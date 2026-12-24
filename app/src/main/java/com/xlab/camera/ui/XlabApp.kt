@@ -47,7 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** What the phone's sensors and buttons tell the interface. */
-class PhoneInput(val degrees: () -> Int, var onVolumeKey: ((up: Boolean) -> Boolean)? = null)
+class PhoneInput(val degrees: () -> Int, var onVolumeKey: ((up: Boolean) -> Unit)? = null)
 
 @Composable
 fun XlabApp(model: CameraModel, input: PhoneInput, tilt: Float?) {
@@ -158,9 +158,8 @@ private fun CameraPage(
     DisposableEffect(settings, ready) {
         input.onVolumeKey = { up ->
             when (settings.text(Keys.VOLUME)) {
-                "shutter" -> { shoot(); true }
-                "exposure" -> { model.setExposure(model.exposure.value + if (up) 0.33f else -0.33f); true }
-                else -> false
+                "shutter" -> shoot()
+                "exposure" -> model.setExposure(model.exposure.value + if (up) 0.33f else -0.33f)
             }
         }
         onDispose { input.onVolumeKey = null }

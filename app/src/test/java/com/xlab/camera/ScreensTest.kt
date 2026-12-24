@@ -50,6 +50,8 @@ class ScreensTest {
     @get:Rule val rule = createComposeRule()
     private val app get() = ApplicationProvider.getApplicationContext<App>()
 
+    private val looks by lazy { app.looks.looks.value }
+
     private fun show(name: String, content: @Composable () -> Unit) {
         rule.setContent { XlabTheme { Surface(Modifier.fillMaxSize()) { Box(Modifier.padding(top = 38.dp, bottom = 16.dp)) { content() } } } }
         rule.waitForIdle()
@@ -69,7 +71,7 @@ class ScreensTest {
         var shots = 0
         var look by mutableStateOf("neutral")
         show("camera") {
-            CameraScreen(CameraUi(Settings().with(Keys.GRID, "true"), app.looks.looks.value, look, tilt = 0f), CameraActions(shutter = { shots++ }, look = { look = it }), scene)
+            CameraScreen(CameraUi(Settings().with(Keys.GRID, "true"), looks, look, tilt = 0f), CameraActions(shutter = { shots++ }, look = { look = it }), scene)
         }
         rule.onNodeWithContentDescription("Take photo").assertIsDisplayed().performClick()
         assertEquals(1, shots)
@@ -81,14 +83,14 @@ class ScreensTest {
 
     @Test fun nightWhileBusyInWideShape() {
         val s = Settings().with(Keys.ASPECT, "16:9").with(Keys.HAND, "right")
-        show("camera-night") { CameraScreen(CameraUi(s, app.looks.looks.value, "leica", mode = "night", busy = true, saving = 1, tilt = 4f), CameraActions(), scene) }
+        show("camera-night") { CameraScreen(CameraUi(s, looks, "leica", mode = "night", busy = true, saving = 1, tilt = 4f), CameraActions(), scene) }
         rule.onNodeWithText("Hold still").assertIsDisplayed()
         rule.onNodeWithContentDescription("Take photo").assertIsNotEnabled()
     }
 
     @Test fun nightWaitsForEarlierPhotosButPhotoDoesNot() {
         var mode by mutableStateOf("photo")
-        show("camera-saving") { CameraScreen(CameraUi(Settings(), app.looks.looks.value, "neutral", mode = mode, saving = 1), CameraActions(), scene) }
+        show("camera-saving") { CameraScreen(CameraUi(Settings(), looks, "neutral", mode = mode, saving = 1), CameraActions(), scene) }
         rule.onNodeWithContentDescription("Take photo").assertIsEnabled()
         mode = "night"
         rule.onNodeWithContentDescription("Take photo").assertIsNotEnabled()
@@ -97,7 +99,7 @@ class ScreensTest {
     @Test fun deniedCameraExplainsAndRetries() {
         var again = 0
         show("camera-denied") {
-            CameraScreen(CameraUi(Settings(), app.looks.looks.value, "neutral", ready = false, problem = "Xlab needs the camera."), CameraActions(retry = { again++ }), scene)
+            CameraScreen(CameraUi(Settings(), looks, "neutral", ready = false, problem = "Xlab needs the camera."), CameraActions(retry = { again++ }), scene)
         }
         rule.onNodeWithText("Try again").performClick()
         assertEquals(1, again)
@@ -105,7 +107,7 @@ class ScreensTest {
 
     @Test fun settingsSearchFindsAndChanges() {
         var s by mutableStateOf(Settings())
-        show("settings") { SettingsScreen(s, app.looks.looks.value, SettingsActions(set = { k, v -> s = s.with(k, v) })) }
+        show("settings") { SettingsScreen(s, looks, SettingsActions(set = { k, v -> s = s.with(k, v) })) }
         rule.onNodeWithText("Processing").performClick()
         rule.waitForIdle()
         picture("settings-processing")
@@ -115,19 +117,19 @@ class ScreensTest {
     }
 
     @Test fun lookEditor() {
-        val look = app.looks.looks.value.first { it.id == "gold" }
+        val look = looks.first { it.id == "gold" }
         show("look") { LookScreen(look, null, true, false, false, false, LookActions()) }
         rule.onNodeWithText("Contrast").assertIsDisplayed()
     }
 
     @Test fun photosEmpty() {
-        show("photos-empty") { PhotoScreen(null, 0, 0, app.looks.looks.value, "neutral", null, false, false, PhotoActions()) }
+        show("photos-empty") { PhotoScreen(null, 0, 0, looks, "neutral", null, false, false, PhotoActions()) }
         rule.onNodeWithText("Open the gallery").assertIsDisplayed()
     }
 
     @Test fun photosWithAPicture() {
         val b = Bitmap.createBitmap(300, 400, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF7A8C5A.toInt()) }
-        show("photos") { PhotoScreen(b, 0, 3, app.looks.looks.value, "gold", "Saved a copy with Kodak Gold", false, true, PhotoActions()) }
+        show("photos") { PhotoScreen(b, 0, 3, looks, "gold", "Saved a copy with Kodak Gold", false, true, PhotoActions()) }
         rule.onNodeWithText("Save a copy").assertIsDisplayed()
     }
 }

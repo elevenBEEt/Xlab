@@ -24,6 +24,7 @@ import com.xlab.camera.ui.PhoneInput
 import com.xlab.camera.ui.XlabApp
 import com.xlab.camera.ui.XlabTheme
 import com.xlab.core.camera.PhoneTilt
+import com.xlab.core.settings.Keys
 
 class MainActivity : ComponentActivity(), SensorEventListener {
     private val model by viewModels<CameraModel>()
@@ -62,16 +63,19 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val up = event.keyCode == KeyEvent.KEYCODE_VOLUME_UP
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val handler = input.onVolumeKey
-        if ((up || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) && handler != null) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                if (handler(up)) return true
-            } else if (model.settings.value.text(com.xlab.core.settings.Keys.VOLUME) != "volume") {
-                return true
-            }
+        if (isVolume(keyCode) && handler != null && takesVolume()) {
+            if (event.repeatCount == 0) handler(keyCode == KeyEvent.KEYCODE_VOLUME_UP)
+            return true
         }
-        return super.dispatchKeyEvent(event)
+        return super.onKeyDown(keyCode, event)
     }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
+        if (isVolume(keyCode) && input.onVolumeKey != null && takesVolume()) true else super.onKeyUp(keyCode, event)
+
+    private fun isVolume(keyCode: Int) = keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+
+    private fun takesVolume() = model.settings.value.text(Keys.VOLUME) != "volume"
 }
