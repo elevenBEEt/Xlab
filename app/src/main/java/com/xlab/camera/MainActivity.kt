@@ -1,39 +1,43 @@
 package com.xlab.camera
 
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Bundle
-import android.view.OrientationEventListener
-import android.view.WindowManager
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import com.xlab.camera.ui.MainScreen
+import com.xlab.camera.ui.CameraModel
+import com.xlab.camera.ui.PhoneInput
+import com.xlab.camera.ui.XlabApp
+import com.xlab.camera.ui.XlabTheme
+import com.xlab.core.camera.PhoneTilt
 
-class MainActivity : ComponentActivity() {
-    /** How far the phone is turned from upright, in steps of 90 degrees. */
-    private var deviceDegrees = 0
-    private lateinit var orientation: OrientationEventListener
+class MainActivity : ComponentActivity(), SensorEventListener {
+    private val model by viewModels<CameraModel>()
+    private val tilt = PhoneTilt()
+    private var lean by mutableStateOf<Float?>(null)
+    private val input = PhoneInput({ tilt.degrees })
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        orientation = object : OrientationEventListener(this) {
-            override fun onOrientationChanged(degrees: Int) {
-                if (degrees != ORIENTATION_UNKNOWN) deviceDegrees = (degrees + 45) / 90 * 90 % 360
-            }
-        }
+        enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            XlabTheme {
                 Surface(Modifier.fillMaxSize()) {
-                    androidx.compose.foundation.layout.Box(Modifier.safeDrawingPadding()) {
-                        MainScreen { deviceDegrees }
-                    }
+                    Box(Modifier.safeDrawingPadding()) { XlabApp(model, input, lean) }
                 }
             }
         }
@@ -41,11 +45,33 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        orientation.enable()
+        val sensors = getSystemService(SensorManager::class.java)
+        sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
     }
 
     override fun onPause() {
-        orientation.disable()
+        getSystemService(SensorManager::class.java).unregisterListener(this)
         super.onPause()
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        tilt.update(event.values[0], event.values[1], event.values[2])
+        // whole tenths, so the screen is not redrawn for nothing
+        lean = tilt.lean?.let { Math.round(it * 5f) / 5f }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val up = event.keyCode == KeyEvent.KEYCODE_VOLUME_UP
+        val handler = input.onVolumeKey
+        if ((up || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) && handler != null) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                if (handler(up)) return true
+            } else if (model.settings.value.text(com.xlab.core.settings.Keys.VOLUME) != "volume") {
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 }

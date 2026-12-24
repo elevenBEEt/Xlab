@@ -1,0 +1,241 @@
+package com.xlab.camera.ui
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.xlab.core.look.Look
+import com.xlab.core.render.aspectRatio
+import com.xlab.core.settings.Keys
+import com.xlab.core.settings.Settings
+import java.util.Locale
+import kotlin.math.abs
+
+data class CameraUi(
+    val settings: Settings,
+    val looks: List<Look>,
+    val lookId: String,
+    val mode: String = "photo",
+    val flash: String = "off",
+    val timer: String = "0",
+    val exposure: Float = 0f,
+    val ready: Boolean = true,
+    val hasRaw: Boolean = true,
+    val busy: Boolean = false,
+    val countdown: Int = 0,
+    val saving: Int = 0,
+    val message: String? = null,
+    val problem: String? = null,
+    val thumbnail: Bitmap? = null,
+    val focusPoint: Pair<Float, Float>? = null,
+    /** How far the phone leans from straight, in degrees, or null when lying flat. */
+    val tilt: Float? = null,
+    /** Which way up the phone is held, in quarter turns. */
+    val turned: Int = 0,
+)
+
+/** An HDR or Night burst fills hundreds of megabytes, so it waits until earlier photos are done. */
+fun savingLimit(mode: String) = if (mode == "photo") 3 else 1
+
+class CameraActions(
+    val shutter: () -> Unit = {},
+    val look: (String) -> Unit = {},
+    val editLook: () -> Unit = {},
+    val mode: (String) -> Unit = {},
+    val flash: () -> Unit = {},
+    val timer: () -> Unit = {},
+    val aspect: () -> Unit = {},
+    val exposure: (Float) -> Unit = {},
+    val focus: (Float, Float) -> Unit = { _, _ -> },
+    val photos: () -> Unit = {},
+    val settings: () -> Unit = {},
+    val retry: () -> Unit = {},
+)
+
+@Composable
+fun CameraScreen(ui: CameraUi, act: CameraActions, viewfinder: @Composable (Modifier) -> Unit) {
+    val s = ui.settings
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (s.on(Keys.SHOW_FLASH)) TextAction("Flash ${label(Keys.FLASH, ui.flash)}", enabled = ui.mode == "photo", onClick = act.flash)
+            if (s.on(Keys.SHOW_TIMER)) TextAction("Timer ${label(Keys.TIMER, ui.timer)}", onClick = act.timer)
+            if (s.on(Keys.SHOW_ASPECT)) TextAction(s.text(Keys.ASPECT), onClick = act.aspect)
+            Spacer(Modifier.weight(1f))
+            TextAction("Settings", onClick = act.settings)
+        }
+        Box(Modifier.weight(1f, fill = false).aspectRatio(3f / 4f).align(Alignment.CenterHorizontally)) {
+            viewfinder(Modifier.fillMaxSize())
+            Overlay(ui, act.focus)
+            if (ui.problem != null) Column(
+                Modifier.fillMaxSize().background(Ink).padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally,
+            ) {
+                Text(ui.problem, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
+                FilledAction("Try again", Modifier.padding(top = 20.dp), onClick = act.retry)
+            }
+            if (ui.countdown > 0) Text("${ui.countdown}", Modifier.align(Alignment.Center), fontSize = 120.sp, fontWeight = FontWeight.Light)
+            val note = if (ui.busy && ui.mode != "photo" && ui.message == null) "Hold still" else ui.message
+            if (note != null && ui.problem == null) Text(
+                note, Modifier.align(Alignment.BottomCenter).padding(16.dp).clip(RoundedCornerShape(8.dp)).background(Ink.copy(alpha = 0.75f)).padding(horizontal = 14.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
+            )
+        }
+        if (s.on(Keys.SHOW_EXPOSURE)) Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            ThinSlider("Exposure", ui.exposure, -2f..2f, Modifier.weight(1f)) { act.exposure(if (abs(it) < 0.12f) 0f else it) }
+            Text(
+                String.format(Locale.US, "%+.1f", ui.exposure).let { if (ui.exposure == 0f) "0.0" else it },
+                Modifier.width(48.dp).clickable(onClickLabel = "Reset exposure") { act.exposure(0f) },
+                textAlign = TextAlign.End, style = MaterialTheme.typography.labelLarge,
+            )
+        }
+        LookStrip(ui.looks, ui.lookId, act.look)
+        Spacer(Modifier.weight(0.01f))
+        if (s.on(Keys.SHOW_MODES)) Segments(
+            optionsOf(Keys.MODE), ui.mode, Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp),
+            enabled = { !ui.busy && (it == "photo" || ui.hasRaw) }, onChoose = act.mode,
+        )
+        ShutterRow(ui, act)
+    }
+}
+
+private fun label(key: String, value: String) = optionsOf(key).first { it.first == value }.second.lowercase()
+
+@Composable
+fun LookStrip(looks: List<Look>, chosen: String, onChoose: (String) -> Unit) {
+    val list = rememberLazyListState()
+    LaunchedEffect(chosen, looks.size) {
+        val i = looks.indexOfFirst { it.id == chosen }
+        if (i >= 0) list.animateScrollToItem(maxOf(0, i - 1))
+    }
+    LazyRow(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp), list,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        items(looks, key = { it.id }) { look ->
+            val on = look.id == chosen
+            Column(Modifier.width(92.dp).selectable(on, role = Role.RadioButton) { onChoose(look.id) }) {
+                Box(Modifier.fillMaxWidth().height(40.dp).border(2.dp, if (on) Bright else Color.Transparent, RoundedCornerShape(6.dp)).padding(4.dp)) {
+                    PatchStrip(look, Modifier.fillMaxSize().clip(RoundedCornerShape(3.dp)))
+                }
+                Text(
+                    look.name, Modifier.padding(start = 4.dp, top = 3.dp), color = if (on) Bright else Quiet,
+                    style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShutterRow(ui: CameraUi, act: CameraActions) {
+    val photos = @Composable {
+        Box(Modifier.width(96.dp), Alignment.Center) {
+            Box(
+                Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)).background(Raised)
+                    .clickable(role = Role.Button, onClick = act.photos).semantics { contentDescription = "Your photos" }, Alignment.Center,
+            ) {
+                ui.thumbnail?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize()) }
+                if (ui.saving > 0) {
+                    Box(Modifier.fillMaxSize().background(Ink.copy(alpha = 0.5f)))
+                    CircularProgressIndicator(Modifier.size(26.dp).semantics { contentDescription = "Saving" }, color = Bright, strokeWidth = 2.dp)
+                }
+            }
+        }
+    }
+    val shutter = @Composable {
+        val enabled = ui.ready && !ui.busy && ui.saving < savingLimit(ui.mode)
+        Box(
+            Modifier.size(80.dp).clip(CircleShape).border(3.dp, if (enabled) Bright else Track, CircleShape)
+                .clickable(enabled = enabled || ui.countdown > 0, role = Role.Button, onClick = act.shutter)
+                .semantics { contentDescription = if (ui.countdown > 0) "Stop the timer" else "Take photo" },
+            Alignment.Center,
+        ) {
+            val shape = if (ui.countdown > 0) RoundedCornerShape(6.dp) else CircleShape
+            Box(Modifier.size(if (ui.countdown > 0) 28.dp else 64.dp).clip(shape).background(if (enabled || ui.countdown > 0) Bright else Track))
+        }
+    }
+    val edit = @Composable { Box(Modifier.width(96.dp), Alignment.Center) { TextAction("Adjust", onClick = act.editLook) } }
+    val order = when (ui.settings.text(Keys.HAND)) {
+        "left" -> listOf(shutter, photos, edit)
+        "right" -> listOf(photos, edit, shutter)
+        else -> listOf(photos, shutter, edit)
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) { order.forEach { it() } }
+}
+
+/** Crop shading, grid, level and focus mark over the live picture. */
+@Composable
+private fun Overlay(ui: CameraUi, onFocus: (Float, Float) -> Unit) {
+    val s = ui.settings
+    Canvas(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onFocus(it.x / size.width, it.y / size.height) } }) {
+        val ratio = aspectRatio(s.text(Keys.ASPECT))
+        var w = size.width
+        var h = w * ratio
+        if (h > size.height) {
+            h = size.height
+            w = h / ratio
+        }
+        val left = (size.width - w) / 2
+        val top = (size.height - h) / 2
+        val shade = Ink.copy(alpha = 0.7f)
+        if (left > 0.5f) for (x in listOf(0f, size.width - left)) drawRect(shade, Offset(x, 0f), Size(left, size.height))
+        if (top > 0.5f) for (y in listOf(0f, size.height - top)) drawRect(shade, Offset(0f, y), Size(size.width, top))
+        if (s.on(Keys.GRID)) for (i in 1..2) {
+            val line = Bright.copy(alpha = 0.35f)
+            drawLine(line, Offset(left + w * i / 3, top), Offset(left + w * i / 3, top + h), 1.dp.toPx())
+            drawLine(line, Offset(left, top + h * i / 3), Offset(left + w, top + h * i / 3), 1.dp.toPx())
+        }
+        if (s.on(Keys.LEVEL) && ui.tilt != null) {
+            val straight = abs(ui.tilt) < 0.7f
+            rotate(-ui.tilt - ui.turned) {
+                drawLine(
+                    if (straight) Signal else Bright.copy(alpha = 0.6f), center - Offset(44.dp.toPx(), 0f), center + Offset(44.dp.toPx(), 0f), 1.5.dp.toPx(),
+                )
+            }
+        }
+        ui.focusPoint?.let { (x, y) -> drawCircle(Signal, 32.dp.toPx(), Offset(x * size.width, y * size.height), style = Stroke(1.5.dp.toPx())) }
+    }
+}

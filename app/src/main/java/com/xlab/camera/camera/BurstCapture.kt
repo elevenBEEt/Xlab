@@ -1,14 +1,9 @@
 package com.xlab.camera.camera
 
 import android.content.Context
-import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.CameraDevice
-import android.hardware.camera2.CaptureFailure
-import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
-import android.hardware.camera2.TotalCaptureResult
-import android.media.ImageReader
+import android.util.Size
 import com.xlab.camera.Diagnostics
 import com.xlab.camera.save.saveDownload
 import com.xlab.core.camera.centerCrop
@@ -16,13 +11,10 @@ import com.xlab.core.camera.cropRaw16
 import com.xlab.core.camera.propertiesText
 import com.xlab.core.night.planBurst
 import com.xlab.core.save.uprightRotation
-import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 
 private const val CROP = 1536
 
@@ -40,53 +32,16 @@ class BurstCapture(private val context: Context, private val camera: CameraContr
         val plan = planBurst(meteredExposure, meteredIso, isoRange.lower, isoRange.upper)
         Diagnostics.log("Burst $plan from ${meteredExposure}ns ISO $meteredIso")
 
-        val size = c.largest(CameraController.RAW)
+        progress("Hold still: ${plan.frames} frames")
+        val captured = camera.captureBurst(plan.exposureNs, plan.iso, plan.frames)
+        val size = captured.raw.first().image.let { Size(it.width, it.height) }
         val crop = centerCrop(size.width, size.height, CROP)
-        val reader = ImageReader.newInstance(size.width, size.height, CameraController.RAW, 6)
-        val pixels = ConcurrentHashMap<Long, ByteArray>()
-        val results = ConcurrentHashMap<Long, TotalCaptureResult>()
-        val done = CompletableDeferred<Unit>()
-        fun check() {
-            if (pixels.size == plan.frames && results.size == plan.frames) done.complete(Unit)
-        }
-        reader.setOnImageAvailableListener({ source ->
-            source.acquireNextImage()?.use { image ->
-                val plane = image.planes[0]
-                pixels[image.timestamp] = cropRaw16(plane.buffer, plane.rowStride, crop)
-                check()
+        val results = captured.results.associateBy { it.get(CaptureResult.SENSOR_TIMESTAMP)!! }
+        val pixels = captured.use {
+            it.raw.associate { held ->
+                val plane = held.image.planes[0]
+                held.timestamp to cropRaw16(plane.buffer, plane.rowStride, crop)
             }
-        }, camera.handler)
-
-        try {
-            progress("Hold still: ${plan.frames} frames")
-            camera.withOutputs(listOf(reader.surface)) { device, session ->
-                val request = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
-                    addTarget(reader.surface)
-                    set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
-                    set(CaptureRequest.CONTROL_AWB_LOCK, true)
-                    set(CaptureRequest.SENSOR_EXPOSURE_TIME, plan.exposureNs)
-                    set(CaptureRequest.SENSOR_SENSITIVITY, plan.iso)
-                    set(CaptureRequest.SENSOR_FRAME_DURATION, plan.exposureNs)
-                    set(CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE, CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE_ON)
-                }.build()
-                session.captureBurst(
-                    List(plan.frames) { request },
-                    object : CameraCaptureSession.CaptureCallback() {
-                        override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
-                            results[result.get(CaptureResult.SENSOR_TIMESTAMP)!!] = result
-                            check()
-                        }
-
-                        override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, failure: CaptureFailure) {
-                            done.completeExceptionally(IllegalStateException("A burst frame failed (${failure.reason})"))
-                        }
-                    },
-                    camera.handler,
-                )
-                withTimeout(20_000) { done.await() }
-            }
-        } finally {
-            reader.close()
         }
 
         progress("Writing the burst")
@@ -98,7 +53,7 @@ class BurstCapture(private val context: Context, private val camera: CameraContr
         val shading = first.get(CaptureResult.STATISTICS_LENS_SHADING_CORRECTION_MAP)
         val black = c.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN)
         val entries = mutableListOf<Pair<String, Any?>>(
-            "frames" to plan.frames,
+            "frames" to results.size,
             "sensorWidth" to size.width,
             "sensorHeight" to size.height,
             "cropX" to crop.x,

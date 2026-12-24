@@ -8,19 +8,27 @@ import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
+import android.media.Image
+import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
+import android.util.Range
 import android.util.Size
 import android.view.Surface
 import com.xlab.camera.Diagnostics
+import com.xlab.core.render.viewToSensor
 import java.util.concurrent.Executor
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,6 +39,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface CameraState {
     data object Opening : CameraState
@@ -40,6 +49,7 @@ sealed interface CameraState {
 }
 
 const val CAMERA_ID = "0"
+private const val MAX_RAW = 17
 
 fun CameraCharacteristics.sizes(format: Int): List<Size> {
     val map = get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return emptyList()
@@ -47,10 +57,95 @@ fun CameraCharacteristics.sizes(format: Int): List<Size> {
 }
 
 /** Largest 4:3 size, or the largest of any shape if the camera has no 4:3 one. */
-fun CameraCharacteristics.largest(format: Int): Size {
-    val all = sizes(format)
+fun CameraCharacteristics.largest(format: Int): Size = largestOf(sizes(format))
+
+private fun largestOf(all: List<Size>): Size {
     val fourByThree = all.filter { it.width * 3 == it.height * 4 }
     return (fourByThree.ifEmpty { all }).maxBy { it.width.toLong() * it.height }
+}
+
+/** An image reader that stays alive until the last of its images has been processed. */
+class SharedReader(size: Size, format: Int, maxImages: Int) {
+    private val reader = ImageReader.newInstance(size.width, size.height, format, maxImages)
+    private var held = 0
+    private var retired = false
+    val surface: Surface = reader.surface
+
+    fun listen(handler: Handler, onImage: (Held) -> Unit) = reader.setOnImageAvailableListener({ take()?.let(onImage) }, handler)
+
+    @Synchronized
+    private fun take(): Held? {
+        if (retired) return null
+        val image = runCatching { reader.acquireNextImage() }
+            .onFailure { Diagnostics.log("Could not take an image", it) }.getOrNull() ?: return null
+        held++
+        return Held(image)
+    }
+
+    @Synchronized
+    fun retire() {
+        retired = true
+        if (held == 0) reader.close()
+    }
+
+    @Synchronized
+    private fun release(image: Image) {
+        image.close()
+        if (--held == 0 && retired) reader.close()
+    }
+
+    inner class Held(val image: Image) : AutoCloseable {
+        private var open = true
+        val timestamp = image.timestamp
+
+        @Synchronized
+        override fun close() {
+            if (open) {
+                open = false
+                release(image)
+            }
+        }
+    }
+}
+
+typealias HeldImage = SharedReader.Held
+
+/** The images of one shutter press. Must be closed. */
+class Captured(val results: List<TotalCaptureResult>, val yuv: List<HeldImage>, val raw: List<HeldImage>) : AutoCloseable {
+    override fun close() = (yuv + raw).forEach { it.close() }
+}
+
+/** Waits until every requested frame has arrived or is known to be lost. */
+private class Collector(private val shots: Int, private val wantYuv: Boolean, private val wantRaw: Boolean) {
+    private val results = mutableListOf<TotalCaptureResult>()
+    private val yuv = mutableListOf<HeldImage>()
+    private val raw = mutableListOf<HeldImage>()
+    private var failed = 0
+    private var ended = false
+    val done = CompletableDeferred<Unit>()
+
+    @Synchronized fun result(r: TotalCaptureResult) { results += r; check() }
+    @Synchronized fun failure() { failed++; check() }
+    @Synchronized fun yuv(i: HeldImage) = if (ended) i.close() else { yuv += i; check() }
+    @Synchronized fun raw(i: HeldImage) = if (ended) i.close() else { raw += i; check() }
+
+    private fun check() {
+        val good = shots - failed
+        if (results.size >= good && (!wantYuv || yuv.size >= good) && (!wantRaw || raw.size >= good)) done.complete(Unit)
+    }
+
+    /** Pairs images with their metadata and drops anything incomplete. */
+    @Synchronized fun finish(): Captured {
+        ended = true
+        val byTime = results.associateBy { it.get(CaptureResult.SENSOR_TIMESTAMP) }
+        val good = byTime.keys.filterNotNull().filter { t ->
+            (!wantYuv || yuv.any { it.timestamp == t }) && (!wantRaw || raw.any { it.timestamp == t })
+        }.sorted()
+        val (keepYuv, dropYuv) = yuv.partition { it.timestamp in good }
+        val (keepRaw, dropRaw) = raw.partition { it.timestamp in good }
+        (dropYuv + dropRaw).forEach { it.close() }
+        return Captured(good.map { byTime.getValue(it) }, keepYuv.sortedBy { it.timestamp }, keepRaw.sortedBy { it.timestamp })
+    }
 }
 
 class CameraController(context: Context) {
@@ -62,23 +157,33 @@ class CameraController(context: Context) {
     private val lock = Mutex()
 
     val state = MutableStateFlow<CameraState>(CameraState.Opening)
+    val hasRaw = MutableStateFlow(false)
     val characteristics: CameraCharacteristics by lazy { manager.getCameraCharacteristics(CAMERA_ID) }
+    val sensorOrientation: Int by lazy { characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90 }
 
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var preview: Surface? = null
+    private var yuvReader: SharedReader? = null
+    private var rawReader: SharedReader? = null
     private val frames = MutableStateFlow(0L)
+
+    @Volatile private var collector: Collector? = null
+
+    private var exposureStops = 0f
+    private var flash = "off"
+    private var focusAt: MeteringRectangle? = null
 
     /** The latest preview metadata, used to meter a manual burst. */
     @Volatile
     var lastResult: TotalCaptureResult? = null
         private set
 
+    /** 1440x1080 is the largest 4:3 preview Android guarantees beside full-size photo and RAW. */
     val previewSize: Size by lazy {
         val all = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
             .getOutputSizes(SurfaceTexture::class.java)
-        all.filter { it.width * 3 == it.height * 4 && it.width <= 1920 }
-            .maxByOrNull { it.width } ?: all.first()
+        all.filter { it.width * 3 == it.height * 4 && it.width <= 1440 }.maxByOrNull { it.width } ?: all.first()
     }
 
     fun open(surface: Surface) {
@@ -88,10 +193,8 @@ class CameraController(context: Context) {
                 preview = surface
                 state.value = CameraState.Opening
                 runCatching {
-                    withTimeout(8_000) {
-                        device = openDevice()
-                        startPreview()
-                    }
+                    withTimeout(8_000) { device = openDevice() }
+                    startStreams()
                 }.onSuccess {
                     state.value = CameraState.Ready
                 }.onFailure { fail("Could not open the camera", it) }
@@ -100,47 +203,247 @@ class CameraController(context: Context) {
     }
 
     fun close() {
+        // ends a capture that is still waiting, so the camera is free for other apps at once
+        collector?.done?.completeExceptionally(IllegalStateException("The camera was closed"))
         scope.launch { lock.withLock { closeNow() } }
+    }
+
+    fun setExposure(stops: Float) {
+        exposureStops = stops
+        refresh()
+    }
+
+    fun setFlash(mode: String) {
+        flash = mode
+        refresh()
+    }
+
+    /** Focuses and meters at a point on the upright picture (0..1), or everywhere for null. */
+    fun focus(point: Pair<Float, Float>?) {
+        val array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+        focusAt = if (point == null || array == null) null else {
+            val (sx, sy) = viewToSensor(point.first, point.second, sensorOrientation)
+            val side = array.width() / 10
+            MeteringRectangle(
+                (sx * array.width() - side / 2).toInt().coerceIn(0, array.width() - side),
+                (sy * array.height() - side / 2).toInt().coerceIn(0, array.height() - side),
+                side, side, MeteringRectangle.METERING_WEIGHT_MAX - 1,
+            )
+        }
+        refresh()
+        val camera = device ?: return
+        val current = session ?: return
+        runCatching {
+            val trigger = if (focusAt != null) CaptureRequest.CONTROL_AF_TRIGGER_START else CaptureRequest.CONTROL_AF_TRIGGER_CANCEL
+            current.capture(previewRequest(camera).apply { set(CaptureRequest.CONTROL_AF_TRIGGER, trigger) }.build(), null, handler)
+        }.onFailure { Diagnostics.log("Focus failed", it) }
+    }
+
+    /** One photo with the phone's own processing, plus RAW when asked. */
+    suspend fun capturePhoto(withRaw: Boolean, edge: String, noise: String): Captured = lock.withLock {
+        settleFocus()
+        if (flash != "off") meterFlash()
+        capture(1, wantYuv = true, wantRaw = withRaw && rawReader != null) {
+            applyControls(this)
+            val edges = characteristics.get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)
+            pick(edges, edge, CaptureRequest.EDGE_MODE_OFF, CaptureRequest.EDGE_MODE_FAST, CaptureRequest.EDGE_MODE_HIGH_QUALITY)
+                ?.let { set(CaptureRequest.EDGE_MODE, it) }
+            val noises = characteristics.get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES)
+            pick(noises, noise, CaptureRequest.NOISE_REDUCTION_MODE_OFF, CaptureRequest.NOISE_REDUCTION_MODE_FAST, CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY)
+                ?.let { set(CaptureRequest.NOISE_REDUCTION_MODE, it) }
+        }
+    }
+
+    /** One automatically exposed RAW frame, to see how much of the scene is blown out. */
+    suspend fun captureMeteringRaw(): Captured = lock.withLock {
+        settleFocus()
+        capture(1, wantYuv = false, wantRaw = true) { applyControls(this, allowFlash = false) }
+    }
+
+    suspend fun captureBurst(exposureNs: Long, iso: Int, count: Int): Captured = lock.withLock {
+        capture(count, wantYuv = false, wantRaw = true) {
+            applyControls(this, allowFlash = false)
+            set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+            set(CaptureRequest.CONTROL_AWB_LOCK, true)
+            set(CaptureRequest.SENSOR_EXPOSURE_TIME, exposureNs)
+            set(CaptureRequest.SENSOR_SENSITIVITY, iso)
+            set(CaptureRequest.SENSOR_FRAME_DURATION, exposureNs)
+        }
     }
 
     /**
      * Reconfigures the camera with the preview plus [outputs], runs [block], then returns to
-     * preview only.
+     * normal. Used by the test tools only.
      */
     suspend fun <T> withOutputs(
         outputs: List<Surface>,
         block: suspend (CameraDevice, CameraCaptureSession) -> T,
     ): T = lock.withLock {
-        val camera = checkNotNull(device) { "Camera is not open" }
+        val camera = checkNotNull(device) { "The camera is not open" }
         try {
             val current = configure(listOf(preview!!) + outputs)
             repeatPreview(camera, current)
             awaitFrames(12)
             block(camera, current)
         } finally {
-            if (device != null) {
-                runCatching { startPreview() }.onFailure { fail("Preview stopped", it) }
-            }
+            if (device != null) runCatching { startStreams() }.onFailure { fail("Preview stopped", it) }
         }
     }
 
-    suspend fun awaitFrames(count: Int) {
+    private suspend fun awaitFrames(count: Int) {
         val target = frames.value + count
         withTimeout(5_000) { frames.first { it >= target } }
     }
 
-    private suspend fun startPreview() {
+    private fun pick(available: IntArray?, wanted: String, off: Int, fast: Int, best: Int): Int? {
+        val order = when (wanted) {
+            "off" -> listOf(off, fast)
+            "fast" -> listOf(fast)
+            else -> listOf(best, fast)
+        }
+        return order.firstOrNull { available?.contains(it) == true }
+    }
+
+    private suspend fun capture(
+        shots: Int, wantYuv: Boolean, wantRaw: Boolean, setup: CaptureRequest.Builder.() -> Unit,
+    ): Captured {
+        val camera = checkNotNull(device) { "The camera is not open" }
+        val current = checkNotNull(session) { "The camera is not ready" }
+        check(!wantRaw || rawReader != null) { "RAW is not available" }
+        val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+            if (wantYuv) addTarget(yuvReader!!.surface)
+            if (wantRaw) {
+                addTarget(rawReader!!.surface)
+                set(CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE, CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE_ON)
+            }
+            setup()
+        }.build()
+        val wait = Collector(shots, wantYuv, wantRaw)
+        collector = wait
+        try {
+            current.captureBurst(List(shots) { request }, object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) = wait.result(result)
+                override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, failure: CaptureFailure) {
+                    Diagnostics.log("A frame failed (${failure.reason})")
+                    wait.failure()
+                }
+            }, handler)
+            // a lost buffer is not always reported, so work with what arrived in time
+            withTimeoutOrNull(4_000L + 700L * shots) { wait.done.await() } ?: Diagnostics.log("Some frames never arrived")
+        } catch (e: Throwable) {
+            wait.finish().close()
+            throw e
+        } finally {
+            collector = null
+        }
+        val captured = wait.finish()
+        if (captured.results.isEmpty()) {
+            captured.close()
+            error("The camera did not deliver the photo")
+        }
+        return captured
+    }
+
+    private suspend fun settleFocus() {
+        withTimeoutOrNull(700) {
+            frames.first {
+                when (lastResult?.get(CaptureResult.CONTROL_AF_STATE)) {
+                    CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN, CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN -> false
+                    else -> true
+                }
+            }
+        }
+    }
+
+    /** Lets the camera fire its pre-flash, so the real one is not too bright. */
+    private suspend fun meterFlash() {
         val camera = device ?: return
-        repeatPreview(camera, configure(listOf(preview!!)))
+        val current = session ?: return
+        current.capture(
+            previewRequest(camera).apply {
+                set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER_START)
+            }.build(), null, handler,
+        )
+        withTimeoutOrNull(3_000) {
+            awaitFrames(4)
+            frames.first {
+                val ae = lastResult?.get(CaptureResult.CONTROL_AE_STATE)
+                ae != CaptureResult.CONTROL_AE_STATE_PRECAPTURE && ae != CaptureResult.CONTROL_AE_STATE_SEARCHING
+            }
+        }
+    }
+
+    private fun applyControls(b: CaptureRequest.Builder, allowFlash: Boolean = true) {
+        val step = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f
+        val range = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE) ?: Range(0, 0)
+        if (step > 0f) {
+            b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, Math.round(exposureStops / step).coerceIn(range.lower, range.upper))
+        }
+        b.set(
+            CaptureRequest.CONTROL_AE_MODE,
+            when (if (allowFlash) flash else "off") {
+                "auto" -> CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH
+                "on" -> CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH
+                else -> CaptureRequest.CONTROL_AE_MODE_ON
+            },
+        )
+        val point = focusAt
+        if (point == null) {
+            b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+        } else {
+            b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
+            if ((characteristics.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0) > 0) b.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(point))
+            if ((characteristics.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0) > 0) b.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(point))
+        }
+        // the slowest allowed rate gives the preview the longest exposures in the dark
+        characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            ?.filter { it.upper == 30 }?.minByOrNull { it.lower }
+            ?.let { b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
+    }
+
+    private fun previewRequest(camera: CameraDevice) =
+        camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+            addTarget(preview!!)
+            applyControls(this)
+        }
+
+    private fun refresh() {
+        val camera = device ?: return
+        val current = session ?: return
+        runCatching { repeatPreview(camera, current) }.onFailure { Diagnostics.log("Could not update the preview", it) }
+    }
+
+    /** Keeps photo and RAW outputs ready all the time, so the shutter never waits for a restart. */
+    private suspend fun startStreams() {
+        val camera = device ?: return
+        val c = characteristics
+        val map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
+        if (yuvReader == null) {
+            yuvReader = SharedReader(largestOf(map.getOutputSizes(ImageFormat.YUV_420_888).toList()), ImageFormat.YUV_420_888, 5)
+                .also { r -> r.listen(handler) { i -> collector?.yuv(i) ?: i.close() } }
+        }
+        val rawSizes = map.getOutputSizes(ImageFormat.RAW_SENSOR).orEmpty().toList()
+        if (rawReader == null && rawSizes.isNotEmpty()) {
+            rawReader = SharedReader(largestOf(rawSizes), ImageFormat.RAW_SENSOR, MAX_RAW)
+                .also { r -> r.listen(handler) { i -> collector?.raw(i) ?: i.close() } }
+        }
+        val base = listOf(preview!!, yuvReader!!.surface)
+        val withRaw = rawReader?.let { base + it.surface }
+        val current = if (withRaw == null) configure(base) else try {
+            configure(withRaw)
+        } catch (e: IllegalStateException) {
+            Diagnostics.log("RAW beside photos was refused, HDR and Night are off", e)
+            rawReader?.retire()
+            rawReader = null
+            configure(base)
+        }
+        hasRaw.value = rawReader != null
+        repeatPreview(camera, current)
     }
 
     private fun repeatPreview(camera: CameraDevice, current: CameraCaptureSession) {
-        val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-            addTarget(preview!!)
-            set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-        }
         current.setRepeatingRequest(
-            request.build(),
+            previewRequest(camera).build(),
             object : CameraCaptureSession.CaptureCallback() {
                 override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
                     lastResult = result
@@ -173,17 +476,12 @@ class CameraController(context: Context) {
         if (c.isActive) {
             c.resumeWithException(IllegalStateException(message))
         } else {
-            scope.launch {
-                if (device === camera) {
-                    device = null
-                    session = null
-                    fail(message, null)
-                }
-            }
+            collector?.done?.completeExceptionally(IllegalStateException(message))
+            scope.launch { if (device === camera) fail(message, null) }
         }
     }
 
-    private suspend fun configure(surfaces: List<Surface>): CameraCaptureSession =
+    private suspend fun configure(surfaces: List<Surface>): CameraCaptureSession = withTimeout(6_000) {
         suspendCancellableCoroutine { c ->
             val callback = object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(s: CameraCaptureSession) {
@@ -197,22 +495,23 @@ class CameraController(context: Context) {
                     }
                 }
             }
-            device!!.createCaptureSession(
-                SessionConfiguration(
-                    SessionConfiguration.SESSION_REGULAR,
-                    surfaces.map { OutputConfiguration(it) },
-                    executor,
-                    callback,
-                ),
+            checkNotNull(device) { "The camera was closed" }.createCaptureSession(
+                SessionConfiguration(SessionConfiguration.SESSION_REGULAR, surfaces.map { OutputConfiguration(it) }, executor, callback),
             )
         }
+    }
 
     private fun closeNow() {
         runCatching { session?.close() }
         runCatching { device?.close() }
+        yuvReader?.retire()
+        rawReader?.retire()
         session = null
         device = null
+        yuvReader = null
+        rawReader = null
         lastResult = null
+        focusAt = null
     }
 
     private fun fail(message: String, error: Throwable?) {

@@ -1,0 +1,178 @@
+package com.xlab.camera.ui
+
+import android.app.Application
+import android.media.MediaActionSound
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.xlab.camera.App
+import com.xlab.camera.Diagnostics
+import com.xlab.camera.camera.BurstCapture
+import com.xlab.camera.camera.CameraController
+import com.xlab.camera.camera.CameraState
+import com.xlab.camera.camera.Recipe
+import com.xlab.camera.camera.Shooter
+import com.xlab.camera.camera.StillCapture
+import com.xlab.core.look.Correction
+import com.xlab.core.look.CubeLut
+import com.xlab.core.look.Look
+import com.xlab.core.look.bakeLook
+import com.xlab.core.settings.Keys
+import com.xlab.core.settings.Settings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** A look together with the table made from it. */
+data class Baked(val look: Look, val lut: CubeLut)
+
+fun Settings.correction() = Correction(
+    number(Keys.TUNE_RED), number(Keys.TUNE_GREEN), number(Keys.TUNE_BLUE), number(Keys.TUNE_BRIGHTNESS), number(Keys.TUNE_SATURATION),
+)
+
+class CameraModel(application: Application) : AndroidViewModel(application) {
+    val app = application as App
+    val camera = CameraController(app)
+    private val shooter = Shooter(app, camera)
+    private val stills = StillCapture(app, camera)
+    private val bursts = BurstCapture(app, camera)
+    private val sound = MediaActionSound().apply { load(MediaActionSound.SHUTTER_CLICK) }
+
+    val settings = app.settings.settings
+    val looks = app.looks.looks
+
+    private val start = settings.value
+    val lookId = MutableStateFlow(start.text(if (start.on(Keys.REMEMBER_LOOK)) Keys.LAST_LOOK else Keys.DEFAULT_LOOK))
+    val mode = MutableStateFlow(remembered(Keys.MODE, "photo"))
+    val flash = MutableStateFlow(remembered(Keys.FLASH, "off"))
+    val timer = MutableStateFlow(remembered(Keys.TIMER, "0"))
+    val exposure = MutableStateFlow(0f)
+    val message = MutableStateFlow<String?>(null)
+    val busy = MutableStateFlow(false)
+    val countdown = MutableStateFlow(0)
+    private var waiting: Job? = null
+
+    /** The current look, ready for preview and photo. */
+    val baked = combine(looks, lookId, settings) { all, id, s -> (all.find { it.id == id } ?: all.first()) to s.correction() }
+        .distinctUntilChanged()
+        .map { (look, correction) -> Baked(look, bakeLook(look, correction, app.looks.table(look))) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    init {
+        camera.setFlash(flash.value)
+    }
+
+    private fun remembered(key: String, otherwise: String) = if (start.on(Keys.REMEMBER_MODE)) start.text(key) else otherwise
+
+    fun set(key: String, value: String) = app.settings.set(key, value)
+
+    fun chooseLook(id: String) {
+        lookId.value = id
+        set(Keys.LAST_LOOK, id)
+    }
+
+    fun chooseMode(value: String) {
+        mode.value = value
+        set(Keys.MODE, value)
+    }
+
+    fun nextFlash() {
+        flash.value = next(Keys.FLASH, flash.value)
+        camera.setFlash(flash.value)
+    }
+
+    fun nextTimer() {
+        timer.value = next(Keys.TIMER, timer.value)
+    }
+
+    fun nextAspect() {
+        next(Keys.ASPECT, settings.value.text(Keys.ASPECT))
+    }
+
+    private fun next(key: String, now: String): String {
+        val options = optionsOf(key).map { it.first }
+        return options[(options.indexOf(now) + 1) % options.size].also { set(key, it) }
+    }
+
+    fun setExposure(stops: Float) {
+        exposure.value = stops.coerceIn(-2f, 2f)
+        camera.setExposure(exposure.value)
+    }
+
+    fun shutter(degrees: () -> Int, onTaken: () -> Unit) {
+        if (countdown.value > 0) {
+            waiting?.cancel()
+            countdown.value = 0
+            return
+        }
+        if (busy.value) return
+        waiting = viewModelScope.launch {
+            for (left in timer.value.toInt() downTo 1) {
+                countdown.value = left
+                delay(1_000)
+            }
+            countdown.value = 0
+            val b = baked.value ?: return@launch
+            val recipe = Recipe(b.look, b.lut, settings.value, degrees())
+            val kind = mode.value
+            run(if (kind == "photo") "The photo" else if (kind == "hdr") "The HDR photo" else "The night photo") {
+                if (settings.value.on(Keys.SOUND)) sound.play(MediaActionSound.SHUTTER_CLICK)
+                onTaken()
+                when (kind) {
+                    "hdr" -> shooter.hdr(recipe)
+                    "night" -> shooter.night(recipe)
+                    else -> shooter.photo(recipe)
+                }
+            }
+        }
+    }
+
+    /** Runs a tool as soon as the camera is showing, or gives up after ten seconds. */
+    fun whenReady(tool: () -> Unit) {
+        viewModelScope.launch {
+            camera.state.value = CameraState.Opening
+            if (withTimeoutOrNull(10_000) { camera.state.first { it == CameraState.Ready } } != null) tool()
+        }
+    }
+
+    fun compare(degrees: Int) = run("Compare") { stills.compare(degrees) { message.value = it } }
+    fun recordBurst(degrees: Int) = run("The burst") { bursts.record(degrees) { message.value = it } }
+
+    private fun run(name: String, block: suspend () -> Unit) {
+        busy.value = true
+        message.value = null
+        app.saveError.value = null
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (e: TimeoutCancellationException) {
+                Diagnostics.log("$name timed out", e)
+                message.value = "$name failed because the camera did not answer"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Diagnostics.log("$name failed", e)
+                message.value = "$name failed: ${e.message}"
+            } finally {
+                busy.value = false
+            }
+        }
+    }
+
+    override fun onCleared() {
+        camera.close()
+        sound.release()
+    }
+}
