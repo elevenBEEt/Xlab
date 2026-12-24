@@ -1,0 +1,159 @@
+package com.xlab.core.settings
+
+import java.io.StringReader
+import java.util.Properties
+
+sealed interface Kind {
+    data object Toggle : Kind
+    data class Choice(val options: List<Pair<String, String>>) : Kind
+    data class Slider(val from: Float, val to: Float, val whole: Boolean = false) : Kind
+    /** Stored for the app itself, not shown as a row. */
+    data object Hidden : Kind
+}
+
+data class Spec(
+    val key: String,
+    val section: String,
+    val title: String,
+    val help: String,
+    val default: String,
+    val kind: Kind,
+) {
+    fun accepts(value: String): Boolean = when (kind) {
+        Kind.Toggle -> value == "true" || value == "false"
+        is Kind.Choice -> kind.options.any { it.first == value }
+        is Kind.Slider -> value.toFloatOrNull()?.let { it in kind.from..kind.to } == true
+        Kind.Hidden -> true
+    }
+}
+
+object Keys {
+    const val ASPECT = "aspect"
+    const val QUALITY = "quality"
+    const val KEEP_ORIGINAL = "keepOriginal"
+    const val SAVE_RAW = "saveRaw"
+    const val PHONE_SHARPEN = "phoneSharpen"
+    const val PHONE_NOISE = "phoneNoise"
+    const val SHARPEN = "sharpen"
+    const val DENOISE = "denoise"
+    const val RAW_CONTRAST = "rawContrast"
+    const val HDR_STRENGTH = "hdrStrength"
+    const val HDR_FRAMES = "hdrFrames"
+    const val NIGHT_FRAMES = "nightFrames"
+    const val NIGHT_EXPOSURE = "nightExposure"
+    const val NIGHT_BRIGHTNESS = "nightBrightness"
+    const val TUNE_RED = "tuneRed"
+    const val TUNE_GREEN = "tuneGreen"
+    const val TUNE_BLUE = "tuneBlue"
+    const val TUNE_BRIGHTNESS = "tuneBrightness"
+    const val TUNE_SATURATION = "tuneSaturation"
+    const val GRID = "grid"
+    const val LEVEL = "level"
+    const val VOLUME = "volume"
+    const val SOUND = "sound"
+    const val HAPTIC = "haptic"
+    const val REMEMBER_LOOK = "rememberLook"
+    const val REMEMBER_MODE = "rememberMode"
+    const val SHOW_FLASH = "showFlash"
+    const val SHOW_TIMER = "showTimer"
+    const val SHOW_ASPECT = "showAspect"
+    const val SHOW_EXPOSURE = "showExposure"
+    const val SHOW_MODES = "showModes"
+    const val HAND = "hand"
+    const val KEEP_AWAKE = "keepAwake"
+    const val LAST_LOOK = "lastLook"
+    const val DEFAULT_LOOK = "defaultLook"
+    const val HIDDEN_LOOKS = "hiddenLooks"
+    const val MODE = "mode"
+    const val FLASH = "flash"
+    const val TIMER = "timer"
+}
+
+private fun toggle(key: String, section: String, title: String, help: String, on: Boolean) =
+    Spec(key, section, title, help, on.toString(), Kind.Toggle)
+
+private fun slider(key: String, section: String, title: String, help: String, default: Float, from: Float, to: Float, whole: Boolean = false) =
+    Spec(key, section, title, help, if (whole) default.toInt().toString() else default.toString(), Kind.Slider(from, to, whole))
+
+private fun choice(key: String, section: String, title: String, help: String, default: String, vararg options: Pair<String, String>) =
+    Spec(key, section, title, help, default, Kind.Choice(options.toList()))
+
+private fun hidden(key: String, default: String) = Spec(key, "", "", "", default, Kind.Hidden)
+
+val specs: List<Spec> = listOf(
+    choice(Keys.ASPECT, "Photo", "Shape", "4:3 uses the whole sensor. Other shapes crop it.", "4:3", "4:3" to "4:3", "3:2" to "3:2", "16:9" to "16:9", "1:1" to "1:1"),
+    slider(Keys.QUALITY, "Photo", "JPEG quality", "Higher keeps more detail and makes bigger files.", 97f, 70f, 100f, whole = true),
+    toggle(Keys.KEEP_ORIGINAL, "Photo", "Keep the original", "Saves a copy without the look, so you can change it later.", true),
+    toggle(Keys.SAVE_RAW, "Photo", "Save RAW too", "Adds a DNG file of about 25 MB to each normal photo.", false),
+
+    choice(Keys.PHONE_SHARPEN, "Processing", "Phone sharpening", "What the camera chip does before Xlab sees a normal photo. Off avoids crunchy leaves.", "off", "off" to "Off", "fast" to "Light", "hq" to "Strong"),
+    choice(Keys.PHONE_NOISE, "Processing", "Phone noise reduction", "What the camera chip does to normal photos.", "hq", "off" to "Off", "fast" to "Light", "hq" to "Best"),
+    slider(Keys.SHARPEN, "Processing", "Xlab sharpening", "Fine sharpening applied last, on every photo.", 0.25f, 0f, 1f),
+    slider(Keys.DENOISE, "Processing", "Xlab noise reduction", "For HDR and Night. Too much looks like plastic.", 0.6f, 0f, 1f),
+    slider(Keys.RAW_CONTRAST, "Processing", "HDR and Night contrast", "Contrast before the look is applied.", 0.3f, 0f, 1f),
+
+    slider(Keys.HDR_STRENGTH, "HDR and Night", "HDR strength", "How far dark areas are lifted. High values look unnatural.", 0.5f, 0f, 1f),
+    slider(Keys.HDR_FRAMES, "HDR and Night", "HDR frames", "More frames mean less noise and a longer wait.", 6f, 3f, 10f, whole = true),
+    slider(Keys.NIGHT_FRAMES, "HDR and Night", "Night frames", "More frames mean less noise and a longer wait.", 10f, 4f, 15f, whole = true),
+    choice(Keys.NIGHT_EXPOSURE, "HDR and Night", "Longest night frame", "Longer is cleaner but blurs if your hands or the subject move.", "33", "17" to "1/60", "33" to "1/30", "67" to "1/15", "125" to "1/8"),
+    slider(Keys.NIGHT_BRIGHTNESS, "HDR and Night", "Night brightness", "In stops, compared with what the phone measures.", 0.3f, -1f, 2f),
+
+    slider(Keys.TUNE_RED, "Phone tuning", "Red", "Corrects this camera before every look.", 0f, -0.3f, 0.3f),
+    slider(Keys.TUNE_GREEN, "Phone tuning", "Green", "Corrects this camera before every look.", 0f, -0.3f, 0.3f),
+    slider(Keys.TUNE_BLUE, "Phone tuning", "Blue", "Corrects this camera before every look.", 0f, -0.3f, 0.3f),
+    slider(Keys.TUNE_BRIGHTNESS, "Phone tuning", "Brightness", "Lifts or lowers midtones before every look.", 0f, -0.3f, 0.3f),
+    slider(Keys.TUNE_SATURATION, "Phone tuning", "Saturation", "Color strength before every look.", 1f, 0.5f, 1.5f),
+
+    toggle(Keys.GRID, "Shooting", "Grid", "Thirds lines over the picture.", false),
+    toggle(Keys.LEVEL, "Shooting", "Level", "A line that turns yellow when the phone is straight.", true),
+    choice(Keys.VOLUME, "Shooting", "Volume buttons", "What they do while the camera is open.", "shutter", "shutter" to "Shutter", "exposure" to "Exposure", "volume" to "Volume"),
+    toggle(Keys.SOUND, "Shooting", "Shutter sound", "Plays a click.", false),
+    toggle(Keys.HAPTIC, "Shooting", "Shutter vibration", "A short tap when the photo is taken.", true),
+    toggle(Keys.REMEMBER_LOOK, "Shooting", "Remember the last look", "Otherwise the camera opens with your starting look.", true),
+    toggle(Keys.REMEMBER_MODE, "Shooting", "Remember mode, flash and timer", "Otherwise the camera opens in Photo with both off.", false),
+
+    toggle(Keys.SHOW_MODES, "Screen", "Photo, HDR and Night", "Show the mode buttons.", true),
+    toggle(Keys.SHOW_FLASH, "Screen", "Flash button", "Show it above the picture.", true),
+    toggle(Keys.SHOW_TIMER, "Screen", "Timer button", "Show it above the picture.", true),
+    toggle(Keys.SHOW_ASPECT, "Screen", "Shape button", "Show it above the picture.", true),
+    toggle(Keys.SHOW_EXPOSURE, "Screen", "Exposure slider", "Show it under the picture.", true),
+    choice(Keys.HAND, "Screen", "Shutter position", "Move it toward your thumb.", "center", "left" to "Left", "center" to "Center", "right" to "Right"),
+    toggle(Keys.KEEP_AWAKE, "Screen", "Keep the screen on", "While the camera is open.", true),
+
+    hidden(Keys.LAST_LOOK, "neutral"),
+    hidden(Keys.DEFAULT_LOOK, "neutral"),
+    hidden(Keys.HIDDEN_LOOKS, ""),
+    Spec(Keys.MODE, "", "", "", "photo", Kind.Choice(listOf("photo" to "Photo", "hdr" to "HDR", "night" to "Night"))),
+    Spec(Keys.FLASH, "", "", "", "off", Kind.Choice(listOf("off" to "Off", "auto" to "Auto", "on" to "On"))),
+    Spec(Keys.TIMER, "", "", "", "0", Kind.Choice(listOf("0" to "Off", "3" to "3 s", "10" to "10 s"))),
+)
+
+private val byKey = specs.associateBy { it.key }
+
+/** Only values that differ from the defaults are kept. */
+@ConsistentCopyVisibility
+data class Settings private constructor(private val changed: Map<String, String>) {
+    constructor() : this(emptyMap())
+
+    fun text(key: String): String = changed[key] ?: byKey.getValue(key).default
+    fun on(key: String): Boolean = text(key) == "true"
+    fun number(key: String): Float = text(key).toFloat()
+
+    fun with(key: String, value: String): Settings {
+        val spec = byKey[key] ?: return this
+        if (!spec.accepts(value)) return this
+        return Settings(if (value == spec.default) changed - key else changed + (key to value))
+    }
+
+    fun toText(): String = specs.joinToString("") { "${it.key}=${text(it.key).replace("\\", "\\\\").replace("\n", " ")}\n" }
+}
+
+fun parseSettings(text: String): Settings {
+    val p = Properties()
+    runCatching { p.load(StringReader(text)) }
+    return p.stringPropertyNames().fold(Settings()) { s, key -> s.with(key, p.getProperty(key).trim()) }
+}
+
+fun searchSpecs(query: String): List<Spec> = specs.filter {
+    it.section.isNotEmpty() && (it.title.contains(query, true) || it.help.contains(query, true) || it.section.contains(query, true))
+}

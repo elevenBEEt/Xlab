@@ -1,0 +1,30 @@
+package com.xlab.core.settings
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SettingsTest {
+    @Test fun defaultsSurviveSaveAndLoad() = assertEquals(Settings(), parseSettings(Settings().toText()))
+
+    @Test fun changedValuesSurviveSaveAndLoad() {
+        val s = Settings().with(Keys.GRID, "true").with(Keys.QUALITY, "90").with(Keys.LAST_LOOK, "leica")
+        assertEquals(s, parseSettings(s.toText()))
+        assertTrue(s.on(Keys.GRID)); assertEquals(90f, s.number(Keys.QUALITY))
+    }
+
+    @Test fun unknownKeyIsIgnored() = assertEquals(Settings(), parseSettings("nonsense=1"))
+
+    @Test fun unusableValuesFallBackToDefault() {
+        val s = parseSettings("${Keys.QUALITY}=900\n${Keys.GRID}=maybe\n${Keys.ASPECT}=7:1\n${Keys.HDR_STRENGTH}=NaN")
+        assertEquals(Settings(), s)
+    }
+
+    @Test fun everySpecHasAUsableDefault() = specs.forEach { assertTrue(it.key, it.accepts(it.default)) }
+
+    @Test fun searchFindsByTitleOrHelp() {
+        assertTrue(searchSpecs("grain").isNotEmpty() || searchSpecs("grid").isNotEmpty())
+        assertFalse(searchSpecs("zzzz").isNotEmpty())
+    }
+}
