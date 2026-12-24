@@ -9,12 +9,13 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
-import android.hardware.camera2.DngCreator
 import android.hardware.camera2.TotalCaptureResult
 import android.media.Image
 import android.media.ImageReader
 import androidx.exifinterface.media.ExifInterface
 import com.xlab.camera.Diagnostics
+import com.xlab.camera.save.ShotMeta
+import com.xlab.camera.save.saveDng
 import com.xlab.camera.save.savePicture
 import com.xlab.core.camera.yuv420ToNv21
 import com.xlab.core.save.uprightRotation
@@ -72,10 +73,8 @@ class StillCapture(private val context: Context, private val camera: CameraContr
                 jpegImage.await().use { saveJpegImage(it, "${stamp}_a_phone.jpg") }
                 rawImage.await().use { image ->
                     withContext(Dispatchers.IO) {
-                        DngCreator(c, result).use { dng ->
-                            dng.setOrientation(exifOrientation(rotation))
-                            context.savePicture("${stamp}_c_raw.dng", "image/x-adobe-dng") { dng.writeImage(it, image) }
-                        }
+                        context.saveDng("${stamp}_c_raw", ImageRaw(image), rawMeta(c, result), ShotMeta(stamp, rotation))
+                        Diagnostics.log("Saved ${stamp}_c_raw.dng ${image.width}x${image.height}")
                     }
                 }
             }

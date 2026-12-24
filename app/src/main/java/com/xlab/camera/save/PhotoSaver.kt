@@ -12,6 +12,9 @@ import com.xlab.camera.camera.exifOrientation
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.raw.PackedImage
+import com.xlab.core.raw.RawMeta
+import com.xlab.core.raw.RawSource
+import com.xlab.core.raw.writeDng
 import com.xlab.core.render.Frame
 import com.xlab.core.render.renderPhoto
 import java.io.File
@@ -91,6 +94,13 @@ fun Context.saveJpeg(bitmap: Bitmap, meta: ShotMeta, quality: Int, folder: Strin
         return savePicture(name, "image/jpeg", folder) { out -> temp.inputStream().use { it.copyTo(out) } }
     } finally {
         temp.delete()
+    }
+}
+
+fun Context.saveDng(name: String, frame: RawSource, raw: RawMeta, meta: ShotMeta): Uri {
+    val time = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date(meta.timeMillis))
+    return savePicture("$name.dng", "image/x-adobe-dng") { out ->
+        out.buffered(1 shl 16).also { writeDng(it, frame, raw, exifOrientation(meta.rotation), Build.MANUFACTURER, Build.MODEL, time) }.flush()
     }
 }
 

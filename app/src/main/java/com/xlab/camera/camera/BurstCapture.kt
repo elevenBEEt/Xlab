@@ -96,6 +96,7 @@ class BurstCapture(private val context: Context, private val camera: CameraContr
                 }
             }
         }
+        Diagnostics.log("Saved a burst of ${results.size} frames, ${size.width}x${size.height}")
         progress("Burst saved to Download/Xlab")
     }
 }

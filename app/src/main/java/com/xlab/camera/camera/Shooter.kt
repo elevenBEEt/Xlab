@@ -2,17 +2,13 @@ package com.xlab.camera.camera
 
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureResult
-import android.hardware.camera2.DngCreator
-import android.hardware.camera2.TotalCaptureResult
-import android.media.Image
 import com.xlab.camera.App
 import com.xlab.camera.Diagnostics
 import com.xlab.camera.save.ORIGINALS
-import com.xlab.camera.save.PHOTOS
 import com.xlab.camera.save.ShotMeta
 import com.xlab.camera.save.renderBitmap
+import com.xlab.camera.save.saveDng
 import com.xlab.camera.save.saveJpeg
-import com.xlab.camera.save.savePicture
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.night.clippedFraction
@@ -40,12 +36,19 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val shot = camera.capturePhoto(s.on(Keys.SAVE_RAW), s.text(Keys.PHONE_SHARPEN), s.text(Keys.PHONE_NOISE))
         val meta = describe(shot.results.first(), recipe)
         enqueue(shot) {
-            shot.raw.firstOrNull()?.let { saveDng(it.image, shot.results.first(), meta) }
+            // a RAW problem must never cost the photo itself
+            val rawProblem = shot.raw.firstOrNull()?.let { held ->
+                runCatching { app.saveDng(meta.name, ImageRaw(held.image), rawMeta(camera.characteristics, shot.results.first()), meta) }.exceptionOrNull()
+            }
             val image = shot.yuv.first().image
             val (y, u, v) = image.planes
             val packed = yuvToPacked(image.width, image.height, y.buffer, y.rowStride, u.buffer, v.buffer, u.rowStride, u.pixelStride)
             shot.close()
             finish(packed, meta, recipe)
+            if (rawProblem != null) {
+                Diagnostics.log("RAW was not saved", rawProblem)
+                app.saveError.value = "The photo was saved, but not its RAW file"
+            }
         }
     }
 
@@ -128,13 +131,6 @@ class Shooter(private val app: App, private val camera: CameraController) {
             } finally {
                 plain.recycle()
             }
-        }
-    }
-
-    private fun saveDng(image: Image, result: TotalCaptureResult, meta: ShotMeta) {
-        DngCreator(camera.characteristics, result).use { dng ->
-            dng.setOrientation(exifOrientation(meta.rotation))
-            app.savePicture(meta.name + ".dng", "image/x-adobe-dng", PHOTOS) { dng.writeImage(it, image) }
         }
     }
 
