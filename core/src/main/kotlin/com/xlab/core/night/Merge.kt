@@ -1,7 +1,9 @@
 package com.xlab.core.night
 
+import com.xlab.core.NativeImage
 import com.xlab.core.parallelChunks
 import com.xlab.core.raw.BayerImage
+import com.xlab.core.raw.DirectRaw
 import com.xlab.core.raw.MergedRaw
 import com.xlab.core.raw.RawMeta
 import com.xlab.core.raw.RawSource
@@ -61,13 +63,22 @@ fun mergeBurst(
     frames: List<RawSource>,
     meta: RawMeta,
     reference: Int? = null,
-    progress: (Float) -> Unit = {},
+    native: Boolean = NativeImage.available,
 ): MergedRaw {
     require(frames.isNotEmpty()) { "The burst is empty" }
     val width = frames[0].width and 1.inv()
     val height = frames[0].height and 1.inv()
     require(frames.all { it.width == frames[0].width && it.height == frames[0].height }) { "Frames differ in size" }
     require(width == frames[0].width) { "Odd RAW width is not supported" }
+    val direct = frames.filterIsInstance<DirectRaw>()
+    if (native && direct.size == frames.size && direct.all { it.stride == direct[0].stride && it.buffer.isDirect }) {
+        val sum = FloatArray(width * height)
+        val weight = FloatArray((width / 2) * (height / 2))
+        NativeImage.merge(
+            Array(direct.size) { direct[it].buffer }, direct[0].stride, width, height, meta.black, meta.white, meta.noiseS, meta.noiseO, reference ?: -1, sum, weight,
+        )
+        return MergedRaw(BayerImage(width, height, sum), weight.average().toFloat(), weight)
+    }
     val raw = ShortArray(frames[0].width * frames[0].height)
     val refIndex = reference ?: (0 until minOf(3, frames.size)).maxBy {
         load(frames[it], raw)
@@ -90,7 +101,6 @@ fun mergeBurst(
     }
     val weight = FloatArray(w * h) { 1f }
 
-    var done = 1
     for ((index, frame) in frames.withIndex()) {
         if (index == refIndex) continue
         load(frame, raw)
@@ -149,7 +159,6 @@ fun mergeBurst(
                 }
             }
         }
-        progress(++done / frames.size.toFloat())
     }
     parallelChunks(height, 32) { from, until ->
         for (y in from until until) for (x in 0 until width) sum[y * width + x] /= weight[(y / 2) * w + x / 2]

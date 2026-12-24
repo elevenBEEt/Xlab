@@ -42,8 +42,10 @@ class Shooter(private val app: App, private val camera: CameraController) {
             }
             val image = shot.yuv.first().image
             val (y, u, v) = image.planes
+            val start = System.nanoTime()
             val packed = yuvToPacked(image.width, image.height, y.buffer, y.rowStride, u.buffer, v.buffer, u.rowStride, u.pixelStride)
             shot.close()
+            Diagnostics.log("Photo: ${packed.width}x${packed.height}, colors ${since(start)} ms")
             finish(packed, meta, recipe)
             if (rawProblem != null) {
                 Diagnostics.log("RAW was not saved", rawProblem)
@@ -81,7 +83,9 @@ class Shooter(private val app: App, private val camera: CameraController) {
     }
 
     private suspend fun burst(recipe: Recipe, exposureNs: Long, iso: Int, frames: Int, gain: Float, localTone: Float, kind: String) {
+        val pressed = System.nanoTime()
         val shot = camera.captureBurst(exposureNs, iso, frames)
+        Diagnostics.log("$kind: taking the frames took ${since(pressed)} ms")
         val first = shot.results.first()
         val meta = describe(first, recipe)
         val s = recipe.settings
@@ -116,10 +120,13 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val s = recipe.settings
         val quality = s.number(Keys.QUALITY).toInt()
         val seed = meta.timeMillis.toInt()
+        val start = System.nanoTime()
         val frame = frameFor(picture.width, picture.height, s.text(Keys.ASPECT))
         val bitmap = renderBitmap(picture, recipe.lut, recipe.look, frame, s.number(Keys.SHARPEN), seed)
+        val drawn = System.nanoTime()
         try {
             app.photoSaved(app.saveJpeg(bitmap, meta, quality), bitmap, meta.rotation)
+            Diagnostics.log("Finished: look ${(drawn - start) / 1_000_000} ms, saving ${since(drawn)} ms")
         } finally {
             bitmap.recycle()
         }
@@ -134,6 +141,8 @@ class Shooter(private val app: App, private val camera: CameraController) {
         }
     }
 
+    private fun since(start: Long) = (System.nanoTime() - start) / 1_000_000
+
     private fun describe(r: CaptureResult, recipe: Recipe) = ShotMeta(
         timeMillis = System.currentTimeMillis(),
         rotation = uprightRotation(camera.sensorOrientation, recipe.deviceDegrees),
@@ -141,7 +150,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
         iso = r.get(CaptureResult.SENSOR_SENSITIVITY),
         aperture = r.get(CaptureResult.LENS_APERTURE),
         focalLength = r.get(CaptureResult.LENS_FOCAL_LENGTH),
-        note = recipe.look.name,
+        note = recipe.look.fullName,
     )
 
     private fun exposureOf(r: CaptureResult) = checkNotNull(r.get(CaptureResult.SENSOR_EXPOSURE_TIME)) { "The camera gave no exposure reading" }

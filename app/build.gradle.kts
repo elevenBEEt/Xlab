@@ -7,12 +7,20 @@ android {
     namespace = "com.xlab.camera"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     buildToolsVersion = "37.0.0"
+    ndkVersion = "30.0.16248370"
+    externalNativeBuild {
+        cmake {
+            path = file("../core/src/main/cpp/CMakeLists.txt")
+            version = "4.4.5"
+        }
+    }
     defaultConfig {
         applicationId = "com.xlab.camera"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3"
+        versionCode = 4
+        versionName = "0.4"
+        ndk { abiFilters += "arm64-v8a" }
     }
     signingConfigs {
         getByName("debug") {
@@ -21,6 +29,10 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+    }
+    buildTypes {
+        // This is the one to install: Android runs debug builds much slower
+        release { signingConfig = signingConfigs.getByName("debug") }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildFeatures { compose = true }

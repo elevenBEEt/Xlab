@@ -1,0 +1,141 @@
+package com.xlab.core
+
+import com.xlab.core.look.CubeLut
+import com.xlab.core.look.Look
+import com.xlab.core.night.mergeBurst
+import com.xlab.core.night.meta
+import com.xlab.core.night.raw
+import com.xlab.core.raw.ArrayRaw
+import com.xlab.core.raw.Cfa
+import com.xlab.core.raw.DevelopParams
+import com.xlab.core.raw.DirectRaw
+import com.xlab.core.raw.PackedImage
+import com.xlab.core.raw.ShadingMap
+import com.xlab.core.raw.develop
+import com.xlab.core.render.Frame
+import com.xlab.core.render.renderPhoto
+import com.xlab.core.render.yuvToPacked
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Random
+import kotlin.math.abs
+import kotlin.math.sin
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The fast C++ must make the same picture as the readable Kotlin. */
+class NativeTest {
+    /** Like camera memory: rows are longer than the picture. */
+    class Direct(private val r: ArrayRaw) : DirectRaw {
+        override val width = r.width
+        override val height = r.height
+        override val stride = r.width * 2 + 32
+        override val buffer: ByteBuffer = ByteBuffer.allocateDirect(stride * r.height).order(ByteOrder.nativeOrder()).also { b ->
+            for (y in 0 until height) for (x in 0 until width) b.putShort(y * stride + 2 * x, r.data[y * width + x])
+        }
+        override fun row(y: Int, out: ShortArray, offset: Int) = r.row(y, out, offset)
+    }
+
+    private fun scene(x: Int, y: Int) = 0.02f + 0.4f * (0.5f + 0.5f * sin(x * 0.07f) * sin(y * 0.05f + x * 0.01f)) + if ((x / 40 + y / 40) % 5 == 0) 0.3f else 0f
+
+    /** A handheld burst with something small walking through it. */
+    private fun burst(w: Int = 320, h: Int = 240) = List(5) { n ->
+        Direct(raw(w, h, 10L + n) { x, y -> if (x in 60 + 20 * n..90 + 20 * n && y in 100..140) 0.8f else scene(x + 2 * n, y - 4 * n) })
+    }
+
+    private fun shaded(cfa: Cfa) = meta(cfa, floatArrayOf(1.9f, 1f, 1.02f, 1.6f)).copy(
+        shading = ShadingMap(5, 4, FloatArray(80) { 1f + 0.08f * (it / 4 % 5 - 2) * (it / 4 % 5 - 2) + 0.02f * (it % 4) }),
+    )
+
+    private fun compare(name: String, a: PackedImage, b: PackedImage, average: Double, most: Int) {
+        var sum = 0L
+        var top = 0
+        for (i in a.data.indices) for (shift in intArrayOf(0, 10, 20)) {
+            val d = abs((a.data[i] shr shift and 1023) - (b.data[i] shr shift and 1023))
+            sum += d
+            top = maxOf(top, d)
+        }
+        val mean = sum / (a.data.size * 3.0)
+        println("$name: average difference $mean of 1023, largest $top")
+        assertTrue("$name average $mean", mean < average)
+        assertTrue("$name largest $top", top <= most)
+    }
+
+    @Test fun libraryLoads() = assertTrue(NativeImage.problem.toString(), NativeImage.available)
+
+    @Test fun mergeMatches() {
+        val a = mergeBurst(burst(), meta(), native = false)
+        val b = mergeBurst(burst(), meta(), native = true)
+        val worst = a.image.data.indices.maxOf { abs(a.image.data[it] - b.image.data[it]) }
+        val average = a.image.data.indices.sumOf { abs(a.image.data[it] - b.image.data[it]).toDouble() } / a.image.data.size
+        println("merge: average $average, largest $worst")
+        assertTrue("$average", average < 1e-4)
+        assertTrue("$worst", worst < 0.02f)
+    }
+
+    @Test fun developMatchesForEverySetting() {
+        for (cfa in listOf(Cfa.RGGB, Cfa.GRBG, Cfa.GBRG, Cfa.BGGR)) {
+            val m = shaded(cfa)
+            val merged = mergeBurst(burst(), m, native = false)
+            for (p in listOf(DevelopParams(), DevelopParams(2.5f, 0.5f, 1f, 0.3f), DevelopParams(1f, 0f, 0f, 0f))) {
+                compare("develop $cfa $p", develop(merged, m, p, native = false), develop(merged, m, p, native = true), 1.0, 12)
+            }
+        }
+    }
+
+    @Test fun finalPictureMatches() {
+        val rnd = Random(4)
+        val src = PackedImage(200, 150, IntArray(30_000) { rnd.nextInt() and 0x3fffffff })
+        val lut = CubeLut(17, FloatArray(17 * 17 * 17 * 3) { rnd.nextFloat() })
+        val look = Look("x", "X", grain = 0.7f, grainSize = 2f, vignette = 0.5f, sharpen = 0.4f)
+        val frame = Frame(10, 6, 180, 140)
+        fun draw(native: Boolean) = IntArray(180 * 140).also { out ->
+            renderPhoto(src, lut, look, frame, 0.3f, 9, native) { y, rows, px -> px.copyInto(out, y * 180, 0, rows * 180) }
+        }
+        val a = draw(false)
+        val b = draw(true)
+        assertTrue(a.indices.all { i -> listOf(0, 8, 16, 24).all { abs((a[i] ushr it and 255) - (b[i] ushr it and 255)) <= 1 } })
+    }
+
+    @Test fun yuvMatches() {
+        val rnd = Random(5)
+        fun bytes(n: Int) = ByteBuffer.allocateDirect(n).also { b -> repeat(n) { i -> b.put(i, rnd.nextInt().toByte()) } }
+        val y = bytes(80 * 48)
+        val uv = bytes(80 * 24 + 1)
+        val v = uv.duplicate().apply { position(1) }.slice()
+        fun make(native: Boolean) = yuvToPacked(64, 48, y, 80, uv, v, 80, 2, native)
+        compare("yuv", make(false), make(true), 0.1, 1)
+    }
+
+    @Test fun fullSizeSpeed() {
+        // small scenes stretched, so building the frames does not take longer than the test
+        val w = 4080
+        val h = 3060
+        val frames = List(4) { n ->
+            val small = raw(510, 340, 3L + n) { x, y -> scene(x, y) }
+            object : DirectRaw {
+                override val width = w
+                override val height = h
+                override val stride = w * 2
+                override val buffer: ByteBuffer = ByteBuffer.allocateDirect(stride * h).order(ByteOrder.nativeOrder()).also { b ->
+                    val s = b.asShortBuffer()
+                    for (y in 0 until h) for (k in 0 until 8) s.put(small.data, y % 340 * 510, 510)
+                }
+                override fun row(y: Int, out: ShortArray, offset: Int) { buffer.duplicate().order(ByteOrder.nativeOrder()).asShortBuffer().position(y * w).get(out, offset, w) }
+            }
+        }
+        val m = shaded(Cfa.GRBG)
+        val p = DevelopParams(1.2f, 0.3f)
+        val look = Look("x", "X", grain = 0.5f, vignette = 0.1f)
+        for (native in listOf(false, true)) {
+            var t = System.nanoTime()
+            fun lap() = ((System.nanoTime() - t) / 1_000_000).also { t = System.nanoTime() }
+            val merged = mergeBurst(frames, m, native = native)
+            val a = lap()
+            val picture = develop(merged, m, p, native)
+            val b = lap()
+            renderPhoto(picture, CubeLut.identity(33), look, Frame(0, 0, w, h), 0.25f, 1, native) { _, _, _ -> }
+            println("speed ${if (native) "C++" else "Kotlin"}: merge of 4 $a ms, develop $b ms, look ${lap()} ms")
+        }
+    }
+}

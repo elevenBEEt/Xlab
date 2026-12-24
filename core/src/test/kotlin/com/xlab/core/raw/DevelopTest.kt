@@ -40,6 +40,19 @@ class DevelopTest {
         assertTrue(p.joinToString(), abs(p[0] - p[1]) < 0.01f && abs(p[1] - p[2]) < 0.01f && p[1] > 0.3f)
     }
 
+    @Test fun noiseBelowBlackNeverBecomesAColoredSpeck() {
+        val m = RawMeta(
+            Cfa.RGGB, FloatArray(4) { 64f }, 1023f, floatArrayOf(1f, 1f, 1f, 1f),
+            floatArrayOf(1.6f, -0.5f, -0.1f, -0.2f, 1.5f, -0.3f, 0f, -0.6f, 1.6f), null, 4e-4f, 2e-5f,
+        )
+        // green reads slightly under black while blue reads slightly over it
+        val b = BayerImage(64, 48, FloatArray(64 * 48) { floatArrayOf(0f, -0.02f, 0.02f)[Cfa.RGGB.channel(it % 64, it / 64)] })
+        for (native in listOf(false, true)) {
+            val p = develop(MergedRaw(b, 1f), m, DevelopParams(denoise = 0f), native).rgb(32, 24)
+            assertTrue("native $native: ${p.joinToString()}", p.max() < 0.02f)
+        }
+    }
+
     @Test fun shadingMapBrightensCorners() {
         val map = FloatArray(3 * 3 * 4) { val i = it / 4; if (i == 4) 1f else 2f }
         val m = meta().copy(shading = ShadingMap(3, 3, map))

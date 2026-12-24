@@ -1,5 +1,8 @@
 package com.xlab.core.look
 
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
 /** A 3D color table. Red changes fastest, as in .cube files and GL textures. */
 class CubeLut(val size: Int, val data: FloatArray) {
     init {
@@ -49,6 +52,13 @@ class CubeLut(val size: Int, val data: FloatArray) {
         }
 
         fun identity(size: Int) = build(size) { }
+
+        /** The compact form made by tools/make_fuji_looks.py: size, then every color, as 16-bit numbers. */
+        fun parse(bytes: ByteArray): CubeLut {
+            require(bytes.size >= 2 && bytes.size % 2 == 0) { "Color table is cut short" }
+            val numbers = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            return CubeLut(numbers.get(0).toInt() and 0xffff, FloatArray(numbers.limit() - 1) { (numbers.get(it + 1).toInt() and 0xffff) / 65535f })
+        }
 
         fun parse(text: String): CubeLut {
             var size = 0

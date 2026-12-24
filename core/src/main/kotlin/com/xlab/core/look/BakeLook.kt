@@ -142,6 +142,11 @@ fun bakeLook(look: Look, correction: Correction, table: CubeLut?, size: Int = LU
             p[c] = if (look.contrast > 1f) x + (s - x) * (look.contrast - 1f) else 0.5f + (x - 0.5f) * look.contrast
         }
         if (look.saturation != 1f) saturate(p, look.saturation)
+        if (look.colorChrome > 0f) {
+            val max = maxOf(p[0], p[1], p[2])
+            val strong = if (max < 1e-4f) 0f else (((max - minOf(p[0], p[1], p[2])) / max - 0.35f) / 0.65f).coerceIn(0f, 1f) * max
+            for (c in 0..2) p[c] *= 1f - 0.35f * look.colorChrome * strong
+        }
         for (c in 0..2) p[c] = p[c].coerceIn(0f, 1f)
     }
 }

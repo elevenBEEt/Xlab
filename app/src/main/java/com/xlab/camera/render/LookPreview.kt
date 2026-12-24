@@ -13,6 +13,8 @@ import android.view.Surface
 import com.xlab.camera.Diagnostics
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
+import com.xlab.core.render.GRAIN
+import com.xlab.core.render.grainCell
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import javax.microedition.khronos.egl.EGLConfig
@@ -30,7 +32,7 @@ void main() {
 }"""
 
 /** The same table, vignette and grain that core's renderPhoto applies to the saved picture. */
-private const val FRAGMENT = """#version 300 es
+private val FRAGMENT = """#version 300 es
 #extension GL_OES_EGL_image_external_essl3 : require
 precision highp float;
 precision highp int;
@@ -64,10 +66,13 @@ void main() {
         vec2 f = g - floor(g);
         float n = mix(mix(hash(i), hash(i + ivec2(1, 0)), f.x), mix(hash(i + ivec2(0, 1)), hash(i + ivec2(1, 1)), f.x), f.y);
         float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-        c += n * 0.22 * uGrain * sqrt(max(0.0, 4.0 * l * (1.0 - l)));
+        c += n * $GRAIN * uGrain * sqrt(max(0.0, 4.0 * l * (1.0 - l)));
     }
     color = vec4(c, 1.0);
 }"""
+
+const val SAMPLE_WIDTH = 96
+const val SAMPLE_HEIGHT = 128
 
 /** Live camera picture with the look applied on the GPU. */
 @SuppressLint("ViewConstructor")
@@ -75,15 +80,22 @@ class LookPreview(
     context: Context,
     private val previewSize: () -> Size,
     private val onSurface: (Surface?) -> Unit,
+    /** Gets a small upright picture without any look, about once a second. */
+    private val onSample: (IntArray) -> Unit = {},
 ) : GLSurfaceView(context), GLSurfaceView.Renderer {
     private val main = Handler(Looper.getMainLooper())
     private var program = 0
     private var cameraTexture = 0
     private var tableTexture = 0
+    private var plainTexture = 0
+    private var sampleBuffer = 0
+    private var sampledAt = 0L
     @Volatile private var texture: SurfaceTexture? = null
     @Volatile private var surface: Surface? = null
     private val turn = FloatArray(16)
     private var longSide = 1
+    private var viewWidth = 1
+    private var viewHeight = 1
 
     @Volatile private var look = Look("neutral", "Neutral")
     @Volatile private var lut = CubeLut.identity(2)
@@ -122,10 +134,21 @@ class LookPreview(
         surface?.release()
         texture?.release()
         program = link()
-        val ids = IntArray(2)
-        GLES30.glGenTextures(2, ids, 0)
+        val ids = IntArray(4)
+        GLES30.glGenTextures(4, ids, 0)
         cameraTexture = ids[0]
         tableTexture = ids[1]
+        plainTexture = ids[2]
+        upload(CubeLut.identity(2), plainTexture)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ids[3])
+        GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, SAMPLE_WIDTH, SAMPLE_HEIGHT, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null)
+        smooth(GLES30.GL_TEXTURE_2D)
+        val buffers = IntArray(1)
+        GLES30.glGenFramebuffers(1, buffers, 0)
+        sampleBuffer = buffers[0]
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, sampleBuffer)
+        GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, ids[3], 0)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexture)
         smooth(GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
         lutChanged = true
@@ -143,6 +166,8 @@ class LookPreview(
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
         GLES30.glViewport(0, 0, width, height)
         longSide = maxOf(width, height)
+        viewWidth = width
+        viewHeight = height
     }
 
     override fun onDrawFrame(gl: GL10?) {
@@ -151,32 +176,56 @@ class LookPreview(
         t.getTransformMatrix(turn)
         if (lutChanged) {
             lutChanged = false
-            upload(lut)
+            upload(lut, tableTexture)
         }
-        val l = look
+        val now = System.nanoTime()
+        if (now - sampledAt > 1_200_000_000L && t.timestamp != 0L) {
+            sampledAt = now
+            sample()
+        }
+        draw(look, tableTexture, lut.size, (t.timestamp / 1_000_000).toInt())
+    }
+
+    private fun sample() {
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, sampleBuffer)
+        GLES30.glViewport(0, 0, SAMPLE_WIDTH, SAMPLE_HEIGHT)
+        draw(Look("plain", "Plain"), plainTexture, 2, 0)
+        val bytes = ByteBuffer.allocateDirect(SAMPLE_WIDTH * SAMPLE_HEIGHT * 4).order(ByteOrder.LITTLE_ENDIAN)
+        GLES30.glReadPixels(0, 0, SAMPLE_WIDTH, SAMPLE_HEIGHT, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, bytes)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glViewport(0, 0, viewWidth, viewHeight)
+        val numbers = bytes.asIntBuffer()
+        onSample(IntArray(SAMPLE_WIDTH * SAMPLE_HEIGHT) {
+            // the first row is the lowest one, and the bytes are red, green, blue
+            val v = numbers.get((SAMPLE_HEIGHT - 1 - it / SAMPLE_WIDTH) * SAMPLE_WIDTH + it % SAMPLE_WIDTH)
+            (0xff shl 24) or ((v and 255) shl 16) or (v and 0xff00) or (v shr 16 and 255)
+        })
+    }
+
+    private fun draw(l: Look, table: Int, tableSize: Int, seed: Int) {
         GLES30.glUseProgram(program)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexture)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, tableTexture)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, table)
         GLES30.glUniform1i(at("uCamera"), 0)
         GLES30.glUniform1i(at("uTable"), 1)
         GLES30.glUniformMatrix4fv(at("uTurn"), 1, false, turn, 0)
-        GLES30.glUniform1f(at("uSize"), lut.size.toFloat())
+        GLES30.glUniform1f(at("uSize"), tableSize.toFloat())
         GLES30.glUniform1f(at("uVignette"), l.vignette)
         GLES30.glUniform1f(at("uGrain"), l.grain)
-        GLES30.glUniform1f(at("uCell"), maxOf(1.01f, l.grainSize * longSide / 2200f))
-        GLES30.glUniform1i(at("uSeed"), (t.timestamp / 1_000_000).toInt())
+        GLES30.glUniform1f(at("uCell"), grainCell(l.grainSize, longSide))
+        GLES30.glUniform1i(at("uSeed"), seed)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
     }
 
     private fun at(name: String) = GLES30.glGetUniformLocation(program, name)
 
-    private fun upload(table: CubeLut) {
+    private fun upload(table: CubeLut, into: Int) {
         val data = ByteBuffer.allocateDirect(table.data.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
         data.put(table.data).position(0)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, tableTexture)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, into)
         smooth(GLES30.GL_TEXTURE_3D)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_R, GLES30.GL_CLAMP_TO_EDGE)
         GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)

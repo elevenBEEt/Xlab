@@ -45,6 +45,16 @@ class RenderTest {
         assertEquals(127.5, o.map(::g).average(), 1.5)
     }
 
+    @Test fun grainIsStillVisibleAtScreenSize() {
+        val (f, o) = draw(flat(4080, 3060, 0.5f), plain.copy(grain = 0.35f))
+        // a phone screen shows about one pixel for every three
+        val small = ArrayList<Double>()
+        for (y in 0 until 900 step 3) for (x in 0 until 900 step 3) small += (0..8).map { g(o[(y + it / 3) * f.width + x + it % 3]) }.average()
+        val mean = small.average()
+        val spread = kotlin.math.sqrt(small.sumOf { (it - mean) * (it - mean) } / small.size)
+        assertTrue("$spread", spread in 2.5..9.0)
+    }
+
     @Test fun sharpeningRaisesEdgeContrast() {
         val s = PackedImage(80, 60, IntArray(4800) { val v = if (it % 80 < 40) 0.3f else 0.6f; PackedImage.pack(v, v, v) })
         val (f, a) = draw(s, plain); val (_, b) = draw(s, plain, sharpen = 1f)

@@ -1,0 +1,40 @@
+package com.xlab.core
+
+import java.nio.ByteBuffer
+
+/**
+ * The heavy image math in C++ (core/src/main/cpp/xlab.cpp), many times faster than Kotlin.
+ * Without the library everything still works, only slowly.
+ */
+object NativeImage {
+    var problem: Throwable? = null
+        private set
+
+    val available: Boolean = try {
+        val path = System.getProperty("xlab.native")
+        if (path != null) System.load(path) else System.loadLibrary("xlab")
+        true
+    } catch (e: Throwable) {
+        problem = e
+        false
+    }
+
+    @JvmStatic external fun merge(
+        frames: Array<ByteBuffer>, stride: Int, width: Int, height: Int, black: FloatArray, white: Float, noiseS: Float, noiseO: Float,
+        reference: Int, sum: FloatArray, weight: FloatArray,
+    )
+
+    @JvmStatic external fun develop(
+        image: FloatArray, width: Int, height: Int, frames: Float, weights: FloatArray?, cfa: IntArray, plane: IntArray, wb: FloatArray,
+        matrix: FloatArray, noiseS: Float, noiseO: Float, mapColumns: Int, mapRows: Int, map: FloatArray?, params: FloatArray, out: IntArray,
+    )
+
+    @JvmStatic external fun renderRows(
+        source: IntArray, srcW: Int, srcH: Int, table: FloatArray, tableSize: Int, frameX: Int, frameY: Int, frameW: Int, frameH: Int,
+        amount: Float, cell: Float, vignette: Float, grain: Float, seed: Int, from: Int, until: Int, target: IntArray,
+    )
+
+    @JvmStatic external fun yuvRows(
+        y: ByteBuffer, yStride: Int, u: ByteBuffer, v: ByteBuffer, cStride: Int, cStep: Int, width: Int, height: Int, from: Int, until: Int, target: IntArray,
+    )
+}

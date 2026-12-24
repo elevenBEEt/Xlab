@@ -20,15 +20,15 @@ class LaunchTest {
     @Test fun opensAndEveryPageCanBeReachedAndLeft() {
         rule.onNodeWithContentDescription("Take photo").assertIsDisplayed()
         rule.onNodeWithText("Settings").performClick()
-        rule.onNodeWithText("Kodak Gold").performClick()
+        rule.onNodeWithText("Fuji Velvia").performClick()
         rule.onNodeWithText("Contrast").assertIsDisplayed()
         rule.onNodeWithText("Back").performClick()
         rule.onNodeWithText("Back").performClick()
-        rule.onNodeWithText("Adjust").performClick()
+        rule.onNodeWithText("Edit film").performClick()
         rule.onNodeWithText("Strength").assertIsDisplayed()
-        rule.onNodeWithText("Back").performClick()
+        rule.onNodeWithText("Done").performClick()
         rule.onNodeWithContentDescription("Your photos").performClick()
-        rule.waitUntil(5_000) { runCatching { rule.onNodeWithText("Open the gallery").assertIsDisplayed() }.isSuccess }
+        rule.waitUntil(5_000) { runCatching { rule.onNodeWithText("No photos yet").assertIsDisplayed() }.isSuccess }
         rule.onNodeWithText("Back").performClick()
         rule.onNodeWithContentDescription("Take photo").assertIsDisplayed()
     }

@@ -39,7 +39,7 @@ class LookActions(
 @Composable
 fun LookScreen(look: Look, sample: Bitmap?, builtIn: Boolean, changed: Boolean, hidden: Boolean, isStart: Boolean, act: LookActions) {
     Column(Modifier.fillMaxSize().imePadding()) {
-        ScreenTitle(look.name, act.back)
+        ScreenTitle(look.fullName, act.back)
         // stays in view while the sliders scroll under it
         if (sample != null) Image(sample.asImageBitmap(), "Your last photo with this look", Modifier.fillMaxWidth().height(240.dp).padding(vertical = 8.dp))
         PatchStrip(look, Modifier.fillMaxWidth().height(if (sample == null) 96.dp else 40.dp).padding(horizontal = 20.dp).clip(RoundedCornerShape(4.dp)))
@@ -51,14 +51,7 @@ fun LookScreen(look: Look, sample: Bitmap?, builtIn: Boolean, changed: Boolean, 
                     label = { Text("Name") }, singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 )
             }
-            SliderRow("Strength", "How much of the film recipe is used.", look.strength, 0f..1f) { act.save(look.copy(strength = it)) }
-            SliderRow("Contrast", "", look.contrast, 0.5f..2f) { act.save(look.copy(contrast = it)) }
-            SliderRow("Saturation", "", look.saturation, 0f..2f) { act.save(look.copy(saturation = it)) }
-            SliderRow("Warmth", "Left is cooler, right is warmer.", look.warmth, -1f..1f) { act.save(look.copy(warmth = it)) }
-            SliderRow("Grain", "", look.grain, 0f..1f) { act.save(look.copy(grain = it)) }
-            SliderRow("Grain size", "", look.grainSize, 0.5f..3f) { act.save(look.copy(grainSize = it)) }
-            SliderRow("Dark corners", "", look.vignette, 0f..1f) { act.save(look.copy(vignette = it)) }
-            SliderRow("Sharpness", "Added to the sharpening in Settings.", look.sharpen, 0f..1f) { act.save(look.copy(sharpen = it)) }
+            controls.forEach { c -> SliderRow(c.name, c.help, c.get(look), c.range) { act.save(c.set(look, it)) } }
             ToggleRow("Show in the camera", "", !hidden) { act.hide(!it) }
             TextAction(if (isStart) "This is your starting look" else "Make this the starting look", enabled = !isStart, onClick = act.start)
             TextAction("Move earlier") { act.move(-1) }

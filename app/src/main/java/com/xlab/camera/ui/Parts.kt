@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xlab.core.look.Correction
+import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.look.bakeLook
 import com.xlab.core.settings.Kind
@@ -80,10 +82,17 @@ private val patches = listOf(
     floatArrayOf(0.76f, 0.20f, 0.17f), floatArrayOf(0.62f, 0.62f, 0.62f),
 )
 
+/** Finds the color table of a look that has one. */
+val LocalTables = staticCompositionLocalOf<(Look) -> CubeLut?> { { null } }
+
 @Composable
-fun rememberPatches(look: Look): List<Color> = remember(look) {
-    val lut = bakeLook(look, Correction(), null, 17)
-    patches.map { p -> FloatArray(3).also { lut.sample(p[0], p[1], p[2], it) }.let { Color(it[0], it[1], it[2]) } }
+fun rememberPatches(look: Look): List<Color> {
+    val tables = LocalTables.current
+    return remember(look) { patchColors(bakeLook(look, Correction(), tables(look), 9)) }
+}
+
+private fun patchColors(lut: CubeLut): List<Color> {
+    return patches.map { p -> FloatArray(3).also { lut.sample(p[0], p[1], p[2], it) }.let { Color(it[0], it[1], it[2]) } }
 }
 
 @Composable

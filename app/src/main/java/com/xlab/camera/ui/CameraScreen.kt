@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -76,6 +77,10 @@ data class CameraUi(
     val tilt: Float? = null,
     /** Which way up the phone is held, in quarter turns. */
     val turned: Int = 0,
+    /** What the camera sees now, in each look. */
+    val samples: Map<String, Bitmap> = emptyMap(),
+    val tuning: Boolean = false,
+    val lookChanged: Boolean = false,
 )
 
 /** An HDR or Night burst fills hundreds of megabytes, so it waits until earlier photos are done. */
@@ -84,7 +89,11 @@ fun savingLimit(mode: String) = if (mode == "photo") 3 else 1
 class CameraActions(
     val shutter: () -> Unit = {},
     val look: (String) -> Unit = {},
-    val editLook: () -> Unit = {},
+    val tune: () -> Unit = {},
+    val changeLook: (Look) -> Unit = {},
+    val keepLook: () -> Unit = {},
+    val resetLook: () -> Unit = {},
+    val moreLook: () -> Unit = {},
     val mode: (String) -> Unit = {},
     val flash: () -> Unit = {},
     val timer: () -> Unit = {},
@@ -117,26 +126,32 @@ fun CameraScreen(ui: CameraUi, act: CameraActions, viewfinder: @Composable (Modi
                 FilledAction("Try again", Modifier.padding(top = 20.dp), onClick = act.retry)
             }
             if (ui.countdown > 0) Text("${ui.countdown}", Modifier.align(Alignment.Center), fontSize = 120.sp, fontWeight = FontWeight.Light)
+            if (s.on(Keys.SHOW_EXPOSURE) && ui.problem == null && ui.message == null && !ui.busy && (ui.focusPoint != null || ui.exposure != 0f)) Row(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Ink.copy(alpha = 0.45f)).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ThinSlider("Exposure", ui.exposure, -2f..2f, Modifier.weight(1f)) { act.exposure(if (abs(it) < 0.12f) 0f else it) }
+                Text(
+                    String.format(Locale.US, "%+.1f", ui.exposure).let { if (ui.exposure == 0f) "0.0" else it },
+                    Modifier.width(48.dp).clickable(onClickLabel = "Reset exposure") { act.exposure(0f) },
+                    textAlign = TextAlign.End, style = MaterialTheme.typography.labelLarge,
+                )
+            }
             val note = if (ui.busy && ui.mode != "photo" && ui.message == null) "Hold still" else ui.message
             if (note != null && ui.problem == null) Text(
                 note, Modifier.align(Alignment.BottomCenter).padding(16.dp).clip(RoundedCornerShape(8.dp)).background(Ink.copy(alpha = 0.75f)).padding(horizontal = 14.dp, vertical = 8.dp),
                 style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
             )
         }
-        if (s.on(Keys.SHOW_EXPOSURE)) Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            ThinSlider("Exposure", ui.exposure, -2f..2f, Modifier.weight(1f)) { act.exposure(if (abs(it) < 0.12f) 0f else it) }
-            Text(
-                String.format(Locale.US, "%+.1f", ui.exposure).let { if (ui.exposure == 0f) "0.0" else it },
-                Modifier.width(48.dp).clickable(onClickLabel = "Reset exposure") { act.exposure(0f) },
-                textAlign = TextAlign.End, style = MaterialTheme.typography.labelLarge,
+        val look = ui.looks.find { it.id == ui.lookId }
+        if (ui.tuning && look != null) FilmPanel(look, ui.lookChanged, act.changeLook, act.keepLook, act.resetLook, act.moreLook)
+        else {
+            LookStrip(ui.looks, ui.lookId, ui.samples, act.look)
+            if (s.on(Keys.SHOW_MODES)) Segments(
+                optionsOf(Keys.MODE), ui.mode, Modifier.align(Alignment.CenterHorizontally),
+                enabled = { !ui.busy && (it == "photo" || ui.hasRaw) }, onChoose = act.mode,
             )
         }
-        LookStrip(ui.looks, ui.lookId, act.look)
         Spacer(Modifier.weight(0.01f))
-        if (s.on(Keys.SHOW_MODES)) Segments(
-            optionsOf(Keys.MODE), ui.mode, Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp),
-            enabled = { !ui.busy && (it == "photo" || ui.hasRaw) }, onChoose = act.mode,
-        )
         ShutterRow(ui, act)
     }
 }
@@ -144,26 +159,27 @@ fun CameraScreen(ui: CameraUi, act: CameraActions, viewfinder: @Composable (Modi
 private fun label(key: String, value: String) = optionsOf(key).first { it.first == value }.second.lowercase()
 
 @Composable
-fun LookStrip(looks: List<Look>, chosen: String, onChoose: (String) -> Unit) {
+fun LookStrip(looks: List<Look>, chosen: String, samples: Map<String, Bitmap>, onChoose: (String) -> Unit) {
     val list = rememberLazyListState()
     LaunchedEffect(chosen, looks.size) {
         val i = looks.indexOfFirst { it.id == chosen }
         if (i >= 0) list.animateScrollToItem(maxOf(0, i - 1))
     }
     LazyRow(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp), list,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp), list,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(looks, key = { it.id }) { look ->
             val on = look.id == chosen
-            Column(Modifier.width(92.dp).selectable(on, role = Role.RadioButton) { onChoose(look.id) }) {
-                Box(Modifier.fillMaxWidth().height(40.dp).border(2.dp, if (on) Bright else Color.Transparent, RoundedCornerShape(6.dp)).padding(4.dp)) {
-                    PatchStrip(look, Modifier.fillMaxSize().clip(RoundedCornerShape(3.dp)))
+            Column(Modifier.width(78.dp).selectable(on, role = Role.RadioButton) { onChoose(look.id) }) {
+                Box(Modifier.fillMaxWidth().height(62.dp).border(2.dp, if (on) Bright else Color.Transparent, RoundedCornerShape(8.dp)).padding(4.dp)) {
+                    val inside = Modifier.fillMaxSize().clip(RoundedCornerShape(5.dp))
+                    val sample = samples[look.id]
+                    if (sample != null) Image(sample.asImageBitmap(), null, inside, contentScale = ContentScale.Crop) else PatchStrip(look, inside)
                 }
-                Text(
-                    look.name, Modifier.padding(start = 4.dp, top = 3.dp), color = if (on) Bright else Quiet,
-                    style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
+                val text = Modifier.padding(start = 4.dp)
+                Text(look.name, text, color = if (on) Bright else Quiet, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(look.brand, text, color = Quiet, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1)
             }
         }
     }
@@ -197,13 +213,13 @@ private fun ShutterRow(ui: CameraUi, act: CameraActions) {
             Box(Modifier.size(if (ui.countdown > 0) 28.dp else 64.dp).clip(shape).background(if (enabled || ui.countdown > 0) Bright else Track))
         }
     }
-    val edit = @Composable { Box(Modifier.width(96.dp), Alignment.Center) { TextAction("Adjust", onClick = act.editLook) } }
+    val edit = @Composable { Box(Modifier.width(96.dp), Alignment.Center) { TextAction(if (ui.tuning) "Done" else "Edit film", onClick = act.tune) } }
     val order = when (ui.settings.text(Keys.HAND)) {
         "left" -> listOf(shutter, photos, edit)
         "right" -> listOf(photos, edit, shutter)
         else -> listOf(photos, shutter, edit)
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) { order.forEach { it() } }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) { order.forEach { it() } }
 }
 
 /** Crop shading, grid, level and focus mark over the live picture. */

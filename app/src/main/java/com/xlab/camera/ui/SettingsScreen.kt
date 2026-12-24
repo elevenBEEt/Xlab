@@ -127,7 +127,7 @@ private fun LookRow(look: Look, settings: Settings, onOpen: (String) -> Unit) = 
     Modifier.fillMaxWidth().clickable(role = Role.Button) { onOpen(look.id) }.padding(vertical = 10.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
 ) {
     PatchStrip(look, Modifier.width(92.dp).height(32.dp).clip(RoundedCornerShape(3.dp)))
-    Text(look.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+    Text(look.fullName, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
     val note = listOfNotNull(
         "Starting look".takeIf { look.id == settings.text(Keys.DEFAULT_LOOK) }, "Hidden".takeIf { look.id in settings.hiddenLooks() },
     ).joinToString(", ")

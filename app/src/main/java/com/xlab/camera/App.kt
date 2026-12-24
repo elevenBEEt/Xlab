@@ -10,6 +10,7 @@ import android.util.Log
 import com.xlab.camera.save.LookStore
 import com.xlab.camera.save.SaveService
 import com.xlab.camera.save.SettingsStore
+import com.xlab.core.NativeImage
 import com.xlab.core.diag.appendTrimmed
 import com.xlab.core.job.ProcessingQueue
 import java.io.File
@@ -77,6 +78,7 @@ class App : Application() {
             Diagnostics.log("CRASH on ${thread.name}", error)
             previous?.uncaughtException(thread, error)
         }
+        NativeImage.problem?.let { Diagnostics.log("The fast image code is missing, photos will be slow", it) }
         settings = SettingsStore(this)
         looks = LookStore(this)
     }

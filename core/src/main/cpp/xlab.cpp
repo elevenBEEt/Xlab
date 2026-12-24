@@ -1,0 +1,923 @@
+// The heavy image math. It does the same as the Kotlin in Merge.kt, Align.kt, Develop.kt and
+// RenderPhoto.kt, which stays as the readable reference that NativeTest compares this with.
+#include <jni.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <exception>
+#include <mutex>
+#include <new>
+#include <stdexcept>
+#include <thread>
+#include <vector>
+
+using std::max;
+using std::min;
+using Floats = std::vector<float>;
+
+template <class F>
+static void parallel(int total, int step, F work) {
+    std::atomic<int> next{0};
+    std::exception_ptr failure;
+    std::mutex guard;
+    auto body = [&] {
+        try {
+            for (;;) {
+                int from = next.fetch_add(step);
+                if (from >= total) break;
+                work(from, min(from + step, total));
+            }
+        } catch (...) {
+            std::lock_guard<std::mutex> hold(guard);
+            failure = std::current_exception();
+            next = total;
+        }
+    };
+    int count = min(max((int)std::thread::hardware_concurrency(), 1), 8);
+    std::vector<std::thread> helpers;
+    for (int i = 1; i < count; i++) helpers.emplace_back(body);
+    body();
+    for (auto& t : helpers) t.join();
+    if (failure) std::rethrow_exception(failure);
+}
+
+static inline float clamp(float v, float lo, float hi) { return min(max(v, lo), hi); }
+
+// ---------------------------------------------------------------- alignment
+
+struct Gray {
+    int w = 0, h = 0;
+    Floats d;
+    Gray() = default;
+    Gray(int w, int h) : w(w), h(h), d((size_t)w * h) {}
+};
+
+struct Motion {
+    int columns, rows;
+    std::vector<int> x, y;
+    Motion(int c, int r) : columns(c), rows(r), x(c * r), y(c * r) {}
+};
+
+static std::vector<Gray> pyramid(Gray base) {
+    std::vector<Gray> out;
+    out.push_back(std::move(base));
+    while (out.size() < 4 && min(out.back().w, out.back().h) >= 48) {
+        const Gray& g = out.back();
+        Gray n(g.w / 2, g.h / 2);
+        parallel(n.h, 32, [&](int from, int until) {
+            for (int y = from; y < until; y++) {
+                const float* a = &g.d[(size_t)2 * y * g.w];
+                const float* b = a + g.w;
+                float* o = &n.d[(size_t)y * n.w];
+                for (int x = 0; x < n.w; x++) o[x] = (a[2 * x] + a[2 * x + 1] + b[2 * x] + b[2 * x + 1]) * 0.25f;
+            }
+        });
+        out.push_back(std::move(n));
+    }
+    return out;
+}
+
+static const float NONE = 3.4e38f;
+
+static float difference(const Gray& ref, const Gray& alt, int x0, int y0, int x1, int y1, int dx, int dy, int step, float limit) {
+    int left = max(x0, -dx), right = min(x1, alt.w - dx), top = max(y0, -dy), bottom = min(y1, alt.h - dy);
+    if (right <= left || bottom <= top || (int64_t)(right - left) * (bottom - top) * 2 < (int64_t)(x1 - x0) * (y1 - y0)) return NONE;
+    float count = (float)((right - left + step - 1) / step) * (float)((bottom - top + step - 1) / step);
+    float stop = limit >= NONE ? NONE : limit * count;
+    float sum = 0;
+    for (int y = top; y < bottom; y += step) {
+        const float* a = &ref.d[(size_t)y * ref.w];
+        const float* b = &alt.d[(size_t)(y + dy) * alt.w] + dx;
+        float line = 0;
+        if (step == 1) for (int x = left; x < right; x++) line += std::fabs(a[x] - b[x]);
+        else for (int x = left; x < right; x += step) line += std::fabs(a[x] - b[x]);
+        sum += line;
+        if (sum > stop) return NONE;
+    }
+    return sum / count;
+}
+
+static Motion align(const std::vector<Gray>& ref, const std::vector<Gray>& alt) {
+    const int tile = 16, search = 3, last = (int)ref.size() - 1;
+    int gx = 0, gy = 0;
+    for (int level = last; level >= 0; level--) {
+        const Gray& r = ref[level];
+        int reach = level == last ? min(16, min(r.w, r.h) / 4) : 2;
+        gx *= 2;
+        gy *= 2;
+        int step = level == 0 ? 4 : level == 1 ? 2 : 1, mx = r.w / 8, my = r.h / 8, side = 2 * reach + 1;
+        Floats cost(side * side);
+        parallel(side, 1, [&](int from, int until) {
+            for (int j = from; j < until; j++) {
+                float best = NONE;
+                for (int i = 0; i < side; i++) {
+                    float d = difference(r, alt[level], mx, my, r.w - mx, r.h - my, gx + i - reach, gy + j - reach, step, best);
+                    cost[j * side + i] = d;
+                    best = min(best, d);
+                }
+            }
+        });
+        int at = (int)(std::min_element(cost.begin(), cost.end()) - cost.begin());
+        gx += at % side - reach;
+        gy += at / side - reach;
+    }
+    int start = min(2, last);
+    Motion coarse(1, 1);
+    for (int level = start; level >= 0; level--) {
+        const Gray& r = ref[level];
+        const Gray& a = alt[level];
+        Motion field((r.w + tile - 1) / tile, (r.h + tile - 1) / tile);
+        int wholeX = gx >> level, wholeY = gy >> level;
+        parallel(field.rows, 2, [&](int from, int until) {
+            for (int ty = from; ty < until; ty++) for (int tx = 0; tx < field.columns; tx++) {
+                int x0 = min(tx * tile, max(0, r.w - tile)), y0 = min(ty * tile, max(0, r.h - tile));
+                int x1 = min(x0 + tile, r.w), y1 = min(y0 + tile, r.h);
+                int bx = wholeX, by = wholeY;
+                float best = difference(r, a, x0, y0, x1, y1, bx, by, 1, NONE);
+                auto consider = [&](int dx, int dy) {
+                    float d = difference(r, a, x0, y0, x1, y1, dx, dy, 1, best * 0.97f);
+                    if (d < best * 0.97f) {
+                        best = d;
+                        bx = dx;
+                        by = dy;
+                    }
+                };
+                if (level != start) {
+                    int p = min(ty / 2, coarse.rows - 1) * coarse.columns + min(tx / 2, coarse.columns - 1);
+                    consider(coarse.x[p] * 2, coarse.y[p] * 2);
+                }
+                int cx = bx, cy = by, reach = level == start ? search + 1 : 2;
+                for (int dy = cy - reach; dy <= cy + reach; dy++) for (int dx = cx - reach; dx <= cx + reach; dx++)
+                    if (dx != cx || dy != cy) consider(dx, dy);
+                field.x[ty * field.columns + tx] = bx;
+                field.y[ty * field.columns + tx] = by;
+            }
+        });
+        coarse = std::move(field);
+    }
+    return coarse;
+}
+
+// ---------------------------------------------------------------- merge
+
+struct Frame {
+    const uint8_t* data;
+    int stride;
+};
+
+struct Merge {
+    int width, height;
+    float black[4], white, noiseS, noiseO;
+    float *sum, *weight;
+    std::vector<uint16_t> raw;
+
+    // Camera memory is slow to read, so each frame is copied once, in order
+    void load(const Frame& f) {
+        parallel(height, 32, [&](int from, int until) {
+            for (int y = from; y < until; y++) memcpy(&raw[(size_t)y * width], f.data + (size_t)y * f.stride, (size_t)width * 2);
+        });
+    }
+
+    Gray gray() const {
+        Gray out(width / 2, height / 2);
+        float mean = (black[0] + black[1] + black[2] + black[3]) / 4, scale = 1 / (white - mean) / 4;
+        parallel(out.h, 32, [&](int from, int until) {
+            for (int y = from; y < until; y++) {
+                const uint16_t* a = &raw[(size_t)2 * y * width];
+                const uint16_t* b = a + width;
+                float* o = &out.d[(size_t)y * out.w];
+                for (int x = 0; x < out.w; x++) o[x] = ((float)(a[2 * x] + a[2 * x + 1] + b[2 * x] + b[2 * x + 1]) - 4 * mean) * scale;
+            }
+        });
+        return out;
+    }
+
+    static Floats blur(const Gray& g) {
+        Floats out(g.d.size());
+        int w = g.w;
+        parallel(g.h, 32, [&](int from, int until) {
+            Floats s(w);
+            for (int y = from; y < until; y++) {
+                const float *a = &g.d[(size_t)max(y - 1, 0) * w], *b = &g.d[(size_t)y * w], *c = &g.d[(size_t)min(y + 1, g.h - 1) * w];
+                for (int x = 0; x < w; x++) s[x] = a[x] + b[x] + c[x];
+                float* o = &out[(size_t)y * w];
+                for (int x = 1; x < w - 1; x++) o[x] = (s[x - 1] + s[x] + s[x + 1]) / 9;
+                o[0] = (2 * s[0] + s[1]) / 9;
+                o[w - 1] = (2 * s[w - 1] + s[w - 2]) / 9;
+            }
+        });
+        return out;
+    }
+
+    static double sharpness(const Gray& g) {
+        double sum = 0;
+        for (int y = 1; y < g.h; y += 2) {
+            float line = 0;
+            const float* a = &g.d[(size_t)y * g.w];
+            for (int x = 1; x < g.w; x++) line += std::fabs(a[x] - a[x - 1]);
+            sum += line;
+        }
+        return sum;
+    }
+
+    void run(const std::vector<Frame>& frames, int reference) {
+        raw.resize((size_t)width * height);
+        if (reference < 0) {
+            double best = -1;
+            for (int i = 0; i < min(3, (int)frames.size()); i++) {
+                load(frames[i]);
+                double s = sharpness(gray());
+                if (s > best) {
+                    best = s;
+                    reference = i;
+                }
+            }
+        }
+        load(frames[reference]);
+        Gray refGray = gray();
+        const Floats refBlur = blur(refGray);
+        const int w = refGray.w, h = refGray.h, tile = 16;
+        const std::vector<Gray> refPyramid = pyramid(std::move(refGray));
+        float scale[4];
+        for (int i = 0; i < 4; i++) scale[i] = 1 / (white - black[i]);
+        parallel(height, 32, [&](int from, int until) {
+            for (int y = from; y < until; y++) {
+                const uint16_t* a = &raw[(size_t)y * width];
+                float* o = sum + (size_t)y * width;
+                const float *k = black + (y & 1) * 2, *s = scale + (y & 1) * 2;
+                for (int x = 0; x < w; x++) {
+                    o[2 * x] = (a[2 * x] - k[0]) * s[0];
+                    o[2 * x + 1] = (a[2 * x + 1] - k[1]) * s[1];
+                }
+            }
+        });
+        std::fill(weight, weight + (size_t)w * h, 1.f);
+        float fade[tile];
+        for (int i = 0; i < tile; i++) fade[i] = 0.5f - 0.5f * std::cos((float)M_PI * (i + 0.5f) / tile);
+
+        for (int n = 0; n < (int)frames.size(); n++) {
+            if (n == reference) continue;
+            load(frames[n]);
+            Gray altGray = gray();
+            const Floats altBlur = blur(altGray);
+            const Motion motion = align(refPyramid, pyramid(std::move(altGray)));
+            parallel(h, 32, [&](int from, int until) {
+                Floats allowed(w);
+                for (int y = from; y < until; y++) {
+                    const float *here = &refBlur[(size_t)y * w], *up = &refBlur[(size_t)max(y - 1, 0) * w], *down = &refBlur[(size_t)min(y + 1, h - 1) * w];
+                    for (int x = 0; x < w; x++) {
+                        float slope = std::fabs(here[min(x + 1, w - 1)] - here[max(x - 1, 0)]) + std::fabs(down[x] - up[x]);
+                        allowed[x] = 0.5f / (6 * (noiseS * max(here[x], 0.f) + noiseO) / 18 + 0.01f * slope * slope);
+                    }
+                    int yy = y + tile / 2, ty = yy / tile - 1;
+                    float fy = fade[yy % tile];
+                    int ty0 = min(max(ty, 0), motion.rows - 1), ty1 = min(ty + 1, motion.rows - 1);
+                    float* top = sum + (size_t)2 * y * width;
+                    float* low = top + width;
+                    float* wy = weight + (size_t)y * w;
+                    // between two tile centers the same four tiles apply
+                    for (int start = -tile / 2; start < w; start += tile) {
+                        int tx = (start + tile / 2) / tile - 1, x0 = max(start, 0), x1 = min(start + tile, w);
+                        int tx0 = min(max(tx, 0), motion.columns - 1), tx1 = min(tx + 1, motion.columns - 1);
+                        int at[4] = {ty0 * motion.columns + tx0, ty0 * motion.columns + tx1, ty1 * motion.columns + tx0, ty1 * motion.columns + tx1};
+                        bool same = true;
+                        for (int k = 1; k < 4; k++) same = same && motion.x[at[k]] == motion.x[at[0]] && motion.y[at[k]] == motion.y[at[0]];
+                        for (int k = 0; k < (same ? 1 : 4); k++) {
+                            int mx = motion.x[at[k]], ay = y + motion.y[at[k]];
+                            if (ay < 0 || ay >= h) continue;
+                            float part[tile];
+                            float across = k < 2 ? 1 - fy : fy;
+                            for (int i = 0; i < tile; i++) part[i] = same ? 1.f : (k & 1 ? fade[i] : 1 - fade[i]) * across;
+                            const float* ab = &altBlur[(size_t)ay * w] + mx;
+                            const uint16_t* a = &raw[(size_t)2 * ay * width] + 2 * mx;
+                            const uint16_t* b = a + width;
+                            int xa = max(x0, -mx), xb = min(x1, w - mx);
+                            for (int x = xa; x < xb; x++) {
+                                float d = ab[x] - here[x];
+                                float trust = min(max(1.5f - d * d * allowed[x], 0.f), 1.f) * part[x - start];
+                                wy[x] += trust;
+                                top[2 * x] += trust * (a[2 * x] - black[0]) * scale[0];
+                                top[2 * x + 1] += trust * (a[2 * x + 1] - black[1]) * scale[1];
+                                low[2 * x] += trust * (b[2 * x] - black[2]) * scale[2];
+                                low[2 * x + 1] += trust * (b[2 * x + 1] - black[3]) * scale[3];
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        parallel(height, 32, [&](int from, int until) {
+            for (int y = from; y < until; y++) {
+                float* o = sum + (size_t)y * width;
+                const float* k = weight + (size_t)(y / 2) * w;
+                for (int x = 0; x < w; x++) {
+                    float r = 1 / k[x];
+                    o[2 * x] *= r;
+                    o[2 * x + 1] *= r;
+                }
+            }
+        });
+    }
+};
+
+// ---------------------------------------------------------------- develop
+
+static inline float fastLog2(float v) {
+    int32_t i;
+    memcpy(&i, &v, 4);
+    float e = (float)((i >> 23) - 127);
+    i = (i & 0x7fffff) | 0x3f800000;
+    float m;
+    memcpy(&m, &i, 4);
+    return e + (m - 1) * (3.11684580f + m * (-3.32792526f + m * (2.60402449f + m * (-1.23507624f + m * (0.31940967f + m * -0.03459521f)))));
+}
+
+static inline float fastExp2(float v) {
+    v = clamp(v, -120, 120);
+    int32_t whole = (int32_t)(v + 128) - 128;
+    float t = v - whole, m = 1 + t + t * (t - 1) * (0.30685115f + t * (0.06667901f + t * (0.01086463f + t * 0.00189782f))), scale;
+    int32_t bits = (whole + 127) << 23;
+    memcpy(&scale, &bits, 4);
+    return m * scale;
+}
+
+static inline float stops(float v) { return fastLog2(max(v, 2.5e-4f)); }
+
+static float displayTone(float x, float white, float contrast) {
+    const float knee = 0.6f;
+    float v = clamp(x, 0, white);
+    float rolled = white <= 1 || v <= knee ? v / min(white, 1.f) : 1 - (1 - knee) * std::pow(1 - (v - knee) / (white - knee), (white - knee) / (1 - knee));
+    float s = rolled <= 0.0031308f ? 12.92f * rolled : 1.055f * std::pow(rolled, 1 / 2.4f) - 0.055f;
+    return clamp(s + (s * s * (3 - 2 * s) - s) * contrast, 0, 1);
+}
+
+struct ToneGrid {
+    static const int BINS = 17;
+    int cell, columns, rows;
+    Floats sum, count;
+    ToneGrid(int w, int h, int cell) : cell(cell), columns(w / cell + 3), rows(h / cell + 3), sum(columns * rows * BINS), count(sum.size()) {}
+
+    void add(int x, int y, float s) {
+        int bin = min(max((int)(s + 12.5f), 0), BINS - 1);
+        size_t i = ((size_t)((y + cell / 2) / cell) * columns + (x + cell / 2) / cell) * BINS + bin;
+        sum[i] += s;
+        count[i] += 1;
+    }
+
+    static Floats blur(const Floats& a, int stride, bool bins) {
+        Floats out(a.size());
+        for (int i = 0; i < (int)a.size(); i++) {
+            float before = (bins ? i % BINS > 0 : i >= stride) ? a[i - stride] : 0;
+            float after = (bins ? i % BINS < BINS - 1 : i + stride < (int)a.size()) ? a[i + stride] : 0;
+            out[i] = a[i] * 0.5f + (before + after) * 0.25f;
+        }
+        return out;
+    }
+
+    void smooth() {
+        for (Floats* a : {&sum, &count}) {
+            for (int stride : {BINS, columns * BINS}) for (int k = 0; k < 2; k++) *a = blur(*a, stride, false);
+            *a = blur(*a, 1, true);
+        }
+    }
+
+    /** Everything a picture row needs, already blended between the grid rows above and below. */
+    void row(int y, Floats& line) const {
+        float fy = y / (float)cell;
+        int y0 = (int)fy;
+        float ay = fy - y0;
+        const size_t n = (size_t)columns * BINS, at = (size_t)y0 * n;
+        line.resize(2 * n);
+        for (size_t i = 0; i < n; i++) {
+            line[2 * i] = sum[at + i] + (sum[at + n + i] - sum[at + i]) * ay;
+            line[2 * i + 1] = count[at + i] + (count[at + n + i] - count[at + i]) * ay;
+        }
+    }
+
+    static inline float base(const float* line, int x0, float ax, float s) {
+        float fz = clamp(s + 12, 0, BINS - 1.001f);
+        int z0 = (int)fz;
+        float az = fz - z0;
+        const float *p = line + 2 * ((size_t)x0 * BINS + z0), *q = p + 2 * BINS;
+        float t0 = p[0] + (p[2] - p[0]) * az, t1 = q[0] + (q[2] - q[0]) * az;
+        float c0 = p[1] + (p[3] - p[1]) * az, c1 = q[1] + (q[3] - q[1]) * az;
+        float t = t0 + (t1 - t0) * ax, c = c0 + (c1 - c0) * ax;
+        return c > 1e-3f ? t / c : s;
+    }
+};
+
+struct Develop {
+    int w, h;
+    const float *image, *weights;  // weights may be null
+    float frames;
+    int cfa[4], plane[4];
+    float wb[4], matrix[9], noiseS, noiseO;
+    int mapColumns = 0, mapRows = 0;
+    const float* map = nullptr;
+    float gain, localTone, denoise, contrast;
+    int32_t* out;
+
+    static const int STRIP = 64, MARGIN = 12, TONES = 8192;
+    float noiseGain, white;
+    std::vector<int> mapX;
+    Floats mapA, tone;
+
+    /** Lens shading for one row: four planes, each w long. */
+    void shadeRow(int y, Floats& line) const {
+        if (!map) {
+            std::fill(line.begin(), line.end(), 1.f);
+            return;
+        }
+        float v = y / (h - 1.f) * (mapRows - 1);
+        int y0 = min((int)v, max(mapRows - 2, 0)), y1 = min(y0 + 1, mapRows - 1);
+        float ay = v - y0;
+        for (int p = 0; p < 4; p++) {
+            float* o = &line[(size_t)p * w];
+            for (int x = 0; x < w; x++) {
+                int a = mapX[x], b = min(a + 1, mapColumns - 1);
+                float t = map[(y0 * mapColumns + a) * 4 + p], u = map[(y1 * mapColumns + a) * 4 + p];
+                t += (map[(y0 * mapColumns + b) * 4 + p] - t) * mapA[x];
+                u += (map[(y1 * mapColumns + b) * 4 + p] - u) * mapA[x];
+                o[x] = t + (u - t) * ay;
+            }
+        }
+    }
+
+    void run() {
+        noiseGain = (wb[0] + wb[1] + wb[2] + wb[3]) / 4;
+        white = max(1.f, gain);
+        tone.resize(TONES);
+        for (int i = 0; i < TONES; i++) {
+            float q = i / (TONES - 1.f);
+            tone[i] = displayTone(q * q * white, white, contrast);
+        }
+        if (map) {
+            mapX.resize(w);
+            mapA.resize(w);
+            for (int x = 0; x < w; x++) {
+                float u = x / (w - 1.f) * (mapColumns - 1);
+                mapX[x] = min((int)u, max(mapColumns - 2, 0));
+                mapA[x] = u - mapX[x];
+            }
+        }
+        ToneGrid grid(w, h, max(16, max(w, h) / 48));
+        if (localTone > 0) {
+            Floats shade((size_t)4 * w);
+            for (int y = 0; y < h - 1; y += 4) {
+                shadeRow(y, shade);
+                for (int x = 0; x < w - 1; x += 4) {
+                    float v = 0;
+                    for (int k = 0; k < 4; k++) {
+                        int p = plane[k];
+                        v += min(1.f, image[(size_t)(y + k / 2) * w + x + k % 2] * wb[p] * shade[(size_t)p * w + x]) * 0.25f;
+                    }
+                    grid.add(x, y, stops(v * gain));
+                }
+            }
+            grid.smooth();
+        }
+        parallel(h, STRIP, [&](int from, int until) { strip(from, until, localTone > 0 ? &grid : nullptr); });
+    }
+
+    void strip(int from, int until, const ToneGrid* grid) const {
+        const int top = max(0, from - MARGIN), bottom = min(h, until + MARGIN + ((until + MARGIN) & 1)), n = bottom - top;
+        const size_t size = (size_t)w * n;
+        // two mirrored pixels on every side keep the color filling free of special cases
+        const int pw = w + 4;
+        Floats bayer((size_t)pw * (n + 4)), shade((size_t)4 * w), noise(size);
+        for (int y = 0; y < n; y++) {
+            int sy = y + top;
+            shadeRow(sy, shade);
+            const float* in = image + (size_t)sy * w;
+            float* o = &bayer[(size_t)(y + 2) * pw + 2];
+            for (int k = 0; k < 2; k++) {
+                int p = plane[(sy & 1) * 2 + k];
+                const float* s = &shade[(size_t)p * w];
+                for (int x = k; x < w; x += 2) o[x] = min(1.f, in[x] * wb[p] * s[x]);
+            }
+            o[-1] = o[1];
+            o[-2] = o[2];
+            o[w] = o[w - 2];
+            o[w + 1] = o[w - 3];
+            const float* g = &shade[(size_t)w];
+            const float* k = weights ? weights + (size_t)(sy / 2) * (w / 2) : nullptr;
+            for (int x = 0; x < w; x++) noise[(size_t)y * w + x] = noiseGain * g[x];
+            float* v = &noise[(size_t)y * w];
+            // packed as a = S*k/frames and rebuilt with O below: variance = a * signal + a*k*O/S
+            if (k) for (int x = 0; x < w; x++) v[x] = v[x] / k[min(x / 2, w / 2 - 1)];
+            else for (int x = 0; x < w; x++) v[x] = v[x] / frames;
+        }
+        auto copyRow = [&](int to, int source) { memcpy(&bayer[(size_t)(to + 2) * pw], &bayer[(size_t)(source + 2) * pw], pw * sizeof(float)); };
+        copyRow(-1, 1);
+        copyRow(-2, 2);
+        copyRow(n, n - 2);
+        copyRow(n + 1, n - 3);
+
+        Floats luma(size), red(size), blue(size);
+        for (int y = 0; y < n; y++) {
+            const float* b = &bayer[(size_t)(y + 2) * pw + 2];
+            for (int phase = 0; phase < 2; phase++) {
+                int own = cfa[((y + top) & 1) * 2 + phase], side = cfa[((y + top) & 1) * 2 + (phase ^ 1)];
+                float *L = &luma[(size_t)y * w], *R = &red[(size_t)y * w], *B = &blue[(size_t)y * w];
+                for (int x = phase; x < w; x += 2) {
+                    const float* c = b + x;
+                    float sides = c[-1] + c[1], ends = c[-pw] + c[pw], corners = c[-pw - 1] + c[-pw + 1] + c[pw - 1] + c[pw + 1];
+                    float farSides = c[-2] + c[2], farEnds = c[-2 * pw] + c[2 * pw];
+                    float r, g, bl;
+                    if (own == 1) {
+                        float across = (5 * c[0] + 4 * sides - corners - farSides + 0.5f * farEnds) / 8;
+                        float along = (5 * c[0] + 4 * ends - corners - farEnds + 0.5f * farSides) / 8;
+                        g = c[0];
+                        r = side == 0 ? across : along;
+                        bl = side == 0 ? along : across;
+                    } else {
+                        g = (4 * c[0] + 2 * (sides + ends) - farSides - farEnds) / 8;
+                        float other = (6 * c[0] + 2 * corners - 1.5f * (farSides + farEnds)) / 8;
+                        r = own == 0 ? c[0] : other;
+                        bl = own == 0 ? other : c[0];
+                    }
+                    L[x] = (r + 2 * g + bl) / 4;
+                    R[x] = r - g;
+                    B[x] = bl - g;
+                }
+            }
+        }
+        Floats clean;
+        if (denoise > 0) {
+            clean = cleanLuma(luma, noise, shade, top, from, until, n);
+            cleanColor(luma, red, blue, noise, top, from, until, n);
+        } else {
+            clean = luma;
+        }
+
+        const float* c = matrix;
+        Floats lift(w, gain), slice, rgb((size_t)3 * w);
+        float *R = &rgb[0], *G = &rgb[w], *B = &rgb[(size_t)2 * w];
+        for (int row = from; row < until; row++) {
+            const size_t at = (size_t)(row - top) * w;
+            const float *L = &clean[at], *cr = &red[at], *cb = &blue[at];
+            if (grid) {
+                for (int x = 0; x < w; x++) lift[x] = stops(L[x] * gain);
+                grid->row(row, slice);
+                for (int start = 0; start < w; start += grid->cell) {
+                    const int end = min(start + grid->cell, w), x0 = start / grid->cell;
+                    for (int x = start; x < end; x++) lift[x] = ToneGrid::base(slice.data(), x0, (x - start) * (1.f / grid->cell), lift[x]);
+                }
+                for (int x = 0; x < w; x++) {
+                    float away = -2.47f - lift[x];
+                    lift[x] = gain * fastExp2(away * (away > 0 ? 0.45f : 0.3f) * localTone);
+                }
+            }
+            const float scale = 1 / white;
+            for (int x = 0; x < w; x++) {
+                float g = L[x] - (cr[x] + cb[x]) / 4, r = cr[x] + g, b = cb[x] + g;
+                float lr = c[0] * r + c[1] * g + c[2] * b, lg = c[3] * r + c[4] * g + c[5] * b, lb = c[6] * r + c[7] * g + c[8] * b;
+                // pull out-of-range colors toward grey instead of clipping them to a wrong hue
+                float y = max(0.f, 0.2126f * lr + 0.7152f * lg + 0.0722f * lb), low = min(lr, min(lg, lb));
+                float q = low < 0 ? y / (y - low + 1e-20f) : 1.f;
+                float k = lift[x] * scale;
+                R[x] = std::sqrt(clamp((y + (lr - y) * q) * k, 0, 1)) * (TONES - 1);
+                G[x] = std::sqrt(clamp((y + (lg - y) * q) * k, 0, 1)) * (TONES - 1);
+                B[x] = std::sqrt(clamp((y + (lb - y) * q) * k, 0, 1)) * (TONES - 1);
+            }
+            auto level = [&](float at) {
+                int i = min((int)at, TONES - 2);
+                return (int32_t)((tone[i] + (tone[i + 1] - tone[i]) * (at - i)) * 1023 + 0.5f);
+            };
+            int32_t* o = out + (size_t)row * w;
+            for (int x = 0; x < w; x++) o[x] = level(R[x]) << 20 | level(G[x]) << 10 | level(B[x]);
+        }
+    }
+
+    // noise[] holds k/frames; the variance of a signal s is (S*s + O*k) * k/frames
+    float variance(float signal, float perFrame, float k) const { return (noiseS * max(signal, 0.f) + noiseO * k) * perFrame; }
+
+    Floats cleanLuma(const Floats& luma, const Floats& noise, Floats& shade, int top, int from, int until, int n) const {
+        Floats smooth(luma.size());
+        for (int y = 0; y < n; y++) {
+            int y0 = max(0, y - 1), y1 = min(n - 1, y + 1);
+            Floats s(w);
+            for (int j = y0; j <= y1; j++) for (int x = 0; x < w; x++) s[x] += luma[(size_t)j * w + x];
+            float rows = (float)(y1 - y0 + 1);
+            float* o = &smooth[(size_t)y * w];
+            for (int x = 1; x < w - 1; x++) o[x] = (s[x - 1] + s[x] + s[x + 1]) / (3 * rows);
+            o[0] = (s[0] + s[1]) / (2 * rows);
+            o[w - 1] = (s[w - 1] + s[w - 2]) / (2 * rows);
+        }
+        Floats result = luma;
+        Floats limit(w), sum(w), weights(w);
+        const int radius = 3;
+        const float mix = min(1.f, 0.3f + 0.7f * denoise);
+        for (int y = from - top; y < until - top; y++) {
+            const size_t at = (size_t)y * w;
+            const float *here = &smooth[at], *own = &luma[at];
+            shadeRow(y + top, shade);
+            for (int x = 0; x < w; x++) {
+                limit[x] = 1 / (3 * denoise * variance(here[x], noise[at + x], noiseGain * shade[(size_t)w + x]) + 1e-12f);
+                sum[x] = own[x];
+                weights[x] = 1;
+            }
+            for (int j = max(0, y - radius); j <= min(n - 1, y + radius); j++) for (int i = -radius; i <= radius; i++) {
+                if (j == y && i == 0) continue;
+                const float *sm = &smooth[(size_t)j * w] + i, *lu = &luma[(size_t)j * w] + i;
+                float *su = sum.data(), *we = weights.data();
+                const float* li = limit.data();
+                for (int x = max(0, -i), end = min(w, w - i); x < end; x++) {
+                    float d = sm[x] - here[x], t = max(0.f, 1 - d * d * li[x]);
+                    su[x] += lu[x] * t;
+                    we[x] += t;
+                }
+            }
+            float* o = &result[at];
+            for (int x = 0; x < w; x++) o[x] = own[x] + (sum[x] / weights[x] - own[x]) * mix;
+        }
+        return result;
+    }
+
+    void cleanColor(const Floats& luma, Floats& red, Floats& blue, const Floats& noise, int top, int from, int until, int n) const {
+        const int hw = w / 2, hh = n / 2, radius = 4;
+        const size_t size = (size_t)hw * hh;
+        Floats l(size), r(size), b(size), r2(size), b2(size), limit(hw), sr(hw), sb(hw), we(hw), shade((size_t)4 * w);
+        auto shrink = [&](const Floats& a, Floats& o) {
+            for (int y = 0; y < hh; y++) {
+                const float *p = &a[(size_t)2 * y * w], *q = p + w;
+                float* t = &o[(size_t)y * hw];
+                for (int x = 0; x < hw; x++) t[x] = (p[2 * x] + p[2 * x + 1] + q[2 * x] + q[2 * x + 1]) / 4;
+            }
+        };
+        shrink(luma, l);
+        shrink(red, r);
+        shrink(blue, b);
+        // only the rows the strip will read back
+        const int y0 = max(0, (from - top) / 2 - 1), y1 = min(hh, (until - top) / 2 + 2);
+        for (int y = y0; y < y1; y++) {
+            const size_t at = (size_t)y * hw;
+            const float *lh = &l[at], *rh = &r[at], *bh = &b[at];
+            shadeRow(2 * y + top, shade);
+            for (int x = 0; x < hw; x++)
+                limit[x] = 1 / (12 * denoise * variance(lh[x], noise[(size_t)2 * y * w + 2 * x], noiseGain * shade[(size_t)w + 2 * x]) + 1e-12f);
+            std::fill(sr.begin(), sr.end(), 0.f);
+            std::fill(sb.begin(), sb.end(), 0.f);
+            std::fill(we.begin(), we.end(), 0.f);
+            for (int j = max(0, y - radius); j <= min(hh - 1, y + radius); j++) for (int i = -radius; i <= radius; i++) {
+                const float *lp = &l[(size_t)j * hw] + i, *rp = &r[(size_t)j * hw] + i, *bp = &b[(size_t)j * hw] + i;
+                float *s = sr.data(), *u = sb.data(), *k = we.data();
+                const float* li = limit.data();
+                for (int x = max(0, -i), end = min(hw, hw - i); x < end; x++) {
+                    float dl = lp[x] - lh[x], dr = rp[x] - rh[x], db = bp[x] - bh[x];
+                    float t = max(0.f, 1 - (dl * dl + 0.35f * (dr * dr + db * db)) * li[x]);
+                    s[x] += rp[x] * t;
+                    u[x] += bp[x] * t;
+                    k[x] += t;
+                }
+            }
+            for (int x = 0; x < hw; x++) {
+                r2[at + x] = sr[x] / we[x];
+                b2[at + x] = sb[x] / we[x];
+            }
+        }
+        for (int y = from - top; y < until - top; y++) {
+            float fy = clamp((y - 0.5f) / 2, 0, hh - 1.f);
+            int a = (int)fy, c = min(a + 1, hh - 1);
+            float ay = fy - a;
+            for (auto pair : {std::make_pair(&r2, &red), std::make_pair(&b2, &blue)}) {
+                const float *p = &(*pair.first)[(size_t)a * hw], *q = &(*pair.first)[(size_t)c * hw];
+                float* o = &(*pair.second)[(size_t)y * w];
+                for (int x = 0; x < w; x++) {
+                    float fx = clamp((x - 0.5f) / 2, 0, hw - 1.f);
+                    int i = (int)fx, k = min(i + 1, hw - 1);
+                    float ax = fx - i, t = p[i] + (p[k] - p[i]) * ax, u = q[i] + (q[k] - q[i]) * ax;
+                    o[x] = t + (u - t) * ay;
+                }
+            }
+        }
+    }
+};
+
+// ---------------------------------------------------------------- final picture
+
+static const float GRAIN = 0.42f;  // as in RenderPhoto.kt
+
+static inline float hashed(int32_t x, int32_t y, int32_t seed) {
+    uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + (uint32_t)seed * 1274126177u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return ((h ^ (h >> 16)) & 0xffff) / 65535.f - 0.5f;
+}
+
+static float grainAt(int x, int y, float cell, int seed) {
+    float fx = x / cell, fy = y / cell;
+    int x0 = (int)fx, y0 = (int)fy;
+    float ax = fx - x0, ay = fy - y0;
+    float t = hashed(x0, y0, seed) * (1 - ax) + hashed(x0 + 1, y0, seed) * ax;
+    float b = hashed(x0, y0 + 1, seed) * (1 - ax) + hashed(x0 + 1, y0 + 1, seed) * ax;
+    return t * (1 - ay) + b * ay;
+}
+
+static void sampleTable(const float* data, int size, float* c) {
+    int top = size - 1, i[3];
+    float f[3];
+    for (int k = 0; k < 3; k++) {
+        float v = clamp(c[k], 0, 1) * top;
+        i[k] = min((int)v, top - 1);
+        f[k] = v - i[k];
+    }
+    const int dy = size * 3, dz = size * size * 3;
+    const float* p = data + (size_t)i[2] * dz + i[1] * dy + i[0] * 3;
+    for (int k = 0; k < 3; k++, p++) {
+        float a = p[0] + (p[3] - p[0]) * f[0], b = p[dy] + (p[dy + 3] - p[dy]) * f[0];
+        float d = p[dz] + (p[dz + 3] - p[dz]) * f[0], e = p[dz + dy] + (p[dz + dy + 3] - p[dz + dy]) * f[0];
+        float near = a + (b - a) * f[1], far = d + (e - d) * f[1];
+        c[k] = near + (far - near) * f[2];
+    }
+}
+
+// ---------------------------------------------------------------- Java side
+
+static void raise(JNIEnv* env) {
+    try {
+        throw;
+    } catch (const std::bad_alloc&) {
+        env->ThrowNew(env->FindClass("java/lang/OutOfMemoryError"), "Not enough memory for this photo");
+    } catch (const std::exception& e) {
+        env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), e.what());
+    }
+}
+
+struct FloatArg {
+    JNIEnv* env;
+    jfloatArray array;
+    jfloat* p;
+    jint mode;
+    FloatArg(JNIEnv* env, jfloatArray a, bool write = false) : env(env), array(a), p(a ? env->GetFloatArrayElements(a, nullptr) : nullptr), mode(write ? 0 : JNI_ABORT) {
+        if (a && !p) throw std::bad_alloc();
+    }
+    ~FloatArg() { if (p) env->ReleaseFloatArrayElements(array, p, mode); }
+};
+
+struct IntArg {
+    JNIEnv* env;
+    jintArray array;
+    jint* p;
+    jint mode;
+    IntArg(JNIEnv* env, jintArray a, bool write = false) : env(env), array(a), p(env->GetIntArrayElements(a, nullptr)), mode(write ? 0 : JNI_ABORT) {
+        if (!p) throw std::bad_alloc();
+    }
+    ~IntArg() { env->ReleaseIntArrayElements(array, p, mode); }
+};
+
+// Held only for one short band of rows
+struct Pinned {
+    JNIEnv* env;
+    jarray array;
+    void* p;
+    jint mode;
+    Pinned(JNIEnv* env, jarray a, bool write = false) : env(env), array(a), p(env->GetPrimitiveArrayCritical(a, nullptr)), mode(write ? 0 : JNI_ABORT) {}
+    ~Pinned() { if (p) env->ReleasePrimitiveArrayCritical(array, p, mode); }
+};
+
+extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_merge(
+    JNIEnv* env, jclass, jobjectArray buffers, jint stride, jint width, jint height, jfloatArray black, jfloat white, jfloat noiseS, jfloat noiseO,
+    jint reference, jfloatArray sum, jfloatArray weight) {
+    try {
+        std::vector<Frame> frames;
+        for (int i = 0; i < env->GetArrayLength(buffers); i++) {
+            jobject b = env->GetObjectArrayElement(buffers, i);
+            auto* p = (const uint8_t*)env->GetDirectBufferAddress(b);
+            if (!p || env->GetDirectBufferCapacity(b) < (jlong)stride * (height - 1) + width * 2) throw std::runtime_error("A RAW frame is too small");
+            frames.push_back({p, stride});
+            env->DeleteLocalRef(b);
+        }
+        FloatArg k(env, black), s(env, sum, true), w(env, weight, true);
+        Merge m{width, height, {k.p[0], k.p[1], k.p[2], k.p[3]}, white, noiseS, noiseO, s.p, w.p, {}};
+        m.run(frames, reference);
+    } catch (...) {
+        raise(env);
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_develop(
+    JNIEnv* env, jclass, jfloatArray image, jint width, jint height, jfloat frames, jfloatArray weights, jintArray cfa, jintArray plane, jfloatArray wb,
+    jfloatArray matrix, jfloat noiseS, jfloat noiseO, jint mapColumns, jint mapRows, jfloatArray map, jfloatArray params, jintArray out) {
+    try {
+        FloatArg im(env, image), we(env, weights), w(env, wb), mx(env, matrix), mp(env, map), pr(env, params);
+        IntArg c(env, cfa), pl(env, plane), o(env, out, true);
+        Develop d;
+        d.w = width;
+        d.h = height;
+        d.image = im.p;
+        d.weights = we.p;
+        d.frames = frames;
+        for (int i = 0; i < 4; i++) {
+            d.cfa[i] = c.p[i];
+            d.plane[i] = pl.p[i];
+            d.wb[i] = w.p[i];
+        }
+        for (int i = 0; i < 9; i++) d.matrix[i] = mx.p[i];
+        d.noiseS = noiseS;
+        d.noiseO = noiseO;
+        d.mapColumns = mapColumns;
+        d.mapRows = mapRows;
+        d.map = mp.p;
+        d.gain = pr.p[0];
+        d.localTone = pr.p[1];
+        d.denoise = pr.p[2];
+        d.contrast = pr.p[3];
+        d.out = o.p;
+        d.run();
+    } catch (...) {
+        raise(env);
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_renderRows(
+    JNIEnv* env, jclass, jintArray source, jint srcW, jint srcH, jfloatArray table, jint tableSize, jint frameX, jint frameY, jint frameW, jint frameH,
+    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jint from, jint until, jintArray target) {
+    Pinned s(env, source), t(env, table), o(env, target, true);
+    if (!s.p || !t.p || !o.p) return;
+    auto* src = (const int32_t*)s.p;
+    auto* lut = (const float*)t.p;
+    auto* out = (int32_t*)o.p;
+    const float halfW = frameW / 2.f, halfH = frameH / 2.f;
+    auto light = [](int32_t v) { return 0.2126f * (v >> 20 & 1023) + 0.7152f * (v >> 10 & 1023) + 0.0722f * (v & 1023); };
+    // brightness of three rows, computed once per row instead of nine times per pixel
+    Floats lines[3];
+    int have = -2;
+    auto fill = [&](Floats& a, int y) {
+        a.resize(srcW);
+        const int32_t* p = src + (size_t)min(max(y, 0), srcH - 1) * srcW;
+        for (int x = 0; x < srcW; x++) a[x] = light(p[x]);
+    };
+    for (int row = from; row < until; row++) {
+        const int sy = row + frameY;
+        const int32_t* mid = src + (size_t)sy * srcW;
+        if (amount > 0) {
+            if (have == sy - 1) {
+                std::swap(lines[0], lines[1]);
+                std::swap(lines[1], lines[2]);
+                fill(lines[2], sy + 1);
+            } else for (int k = 0; k < 3; k++) fill(lines[k], sy - 1 + k);
+            have = sy;
+        }
+        for (int col = 0; col < frameW; col++) {
+            const int sx = col + frameX;
+            const int32_t v = mid[sx];
+            float c[3] = {(v >> 20 & 1023) / 1023.f, (v >> 10 & 1023) / 1023.f, (v & 1023) / 1023.f};
+            if (amount > 0) {
+                const int l = max(sx - 1, 0), r = min(sx + 1, srcW - 1);
+                const float *a = lines[0].data(), *b = lines[1].data(), *d = lines[2].data();
+                float around = (a[sx] + d[sx] + b[l] + b[r]) * 2 + a[l] + a[r] + d[l] + d[r];
+                float detail = clamp((b[sx] - around / 12) / 1023 * amount, -0.06f, 0.06f);
+                for (float& k : c) k += detail;
+            }
+            sampleTable(lut, tableSize, c);
+            if (vignette > 0) {
+                float dx = (col + 0.5f - halfW) / halfW, dy = (row + 0.5f - halfH) / halfH, q = (dx * dx + dy * dy) / 2;
+                float k = 1 - 0.55f * vignette * q * q;
+                for (float& i : c) i *= k;
+            }
+            float add = hashed(sx, sy, seed) / 255;
+            if (grain > 0) {
+                float l = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+                add += grainAt(col, row, cell, seed + 1) * GRAIN * grain * std::sqrt(max(0.f, 4 * l * (1 - l)));
+            }
+            int32_t argb = 255;
+            for (float k : c) argb = (int32_t)((uint32_t)argb << 8) | min(max((int)((k + add) * 255 + 0.5f), 0), 255);
+            out[(size_t)(row - from) * frameW + col] = argb;
+        }
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_yuvRows(
+    JNIEnv* env, jclass, jobject yBuffer, jint yStride, jobject uBuffer, jobject vBuffer, jint cStride, jint cStep, jint width, jint height, jint from, jint until,
+    jintArray target) {
+    auto* Y = (const uint8_t*)env->GetDirectBufferAddress(yBuffer);
+    auto* U = (const uint8_t*)env->GetDirectBufferAddress(uBuffer);
+    auto* V = (const uint8_t*)env->GetDirectBufferAddress(vBuffer);
+    const int cw = width / 2, ch = height / 2;
+    Floats us(cw), vs(cw);
+    std::vector<uint8_t> line(width);
+    Pinned o(env, target, true);
+    if (!Y || !U || !V || !o.p) return;
+    auto pack = [](float v) { return min(max((int)(v * (1023 / 255.f) + 0.5f), 0), 1023); };
+    for (int row = from; row < until; row++) {
+        memcpy(line.data(), Y + (size_t)row * yStride, width);
+        float fy = clamp((row - 0.5f) / 2, 0, ch - 1.f);
+        int c0 = (int)fy, c1 = min(c0 + 1, ch - 1);
+        float ay = fy - c0;
+        for (int i = 0; i < cw; i++) {
+            size_t a = (size_t)c0 * cStride + i * cStep, b = (size_t)c1 * cStride + i * cStep;
+            us[i] = U[a] * (1 - ay) + U[b] * ay - 128;
+            vs[i] = V[a] * (1 - ay) + V[b] * ay - 128;
+        }
+        int32_t* out = (int32_t*)o.p + (size_t)row * width;
+        for (int x = 0; x < width; x++) {
+            float fx = clamp((x - 0.5f) / 2, 0, cw - 1.f);
+            int x0 = (int)fx, x1 = min(x0 + 1, cw - 1);
+            float ax = fx - x0, cb = us[x0] + (us[x1] - us[x0]) * ax, cr = vs[x0] + (vs[x1] - vs[x0]) * ax, l = line[x];
+            out[x] = pack(l + 1.402f * cr) << 20 | pack(l - 0.344136f * cb - 0.714136f * cr) << 10 | pack(l + 1.772f * cb);
+        }
+    }
+}

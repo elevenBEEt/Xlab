@@ -14,6 +14,8 @@ val hueFamilies = linkedMapOf(
 data class Look(
     val id: String,
     val name: String,
+    /** Whose color it follows, such as Fuji. Empty for neutral and for your own. */
+    val brand: String = "",
     val order: Float = 100f,
     /** How much of the recipe below is applied. The sliders after it always apply. */
     val strength: Float = 1f,
@@ -23,6 +25,8 @@ data class Look(
     val grain: Float = 0f,
     val grainSize: Float = 1f,
     val vignette: Float = 0f,
+    /** Deepens strong colors so they keep their detail, like Fuji's Color Chrome Effect. */
+    val colorChrome: Float = 0f,
     val sharpen: Float = 0f,
     val lutFile: String? = null,
     val curve: List<Pair<Float, Float>> = emptyList(),
@@ -31,8 +35,11 @@ data class Look(
     val hues: Map<String, HueRule> = emptyMap(),
     val mono: List<Float> = emptyList(),
 ) {
+    val fullName: String get() = if (brand.isEmpty()) name else "$brand $name"
+
     fun toText(): String = buildString {
         appendLine("name=" + name.replace("\\", "").replace("\n", " "))
+        if (brand.isNotEmpty()) appendLine("brand=" + brand.replace("\\", "").replace("\n", " "))
         appendLine("order=$order")
         appendLine("strength=$strength")
         appendLine("contrast=$contrast")
@@ -41,6 +48,7 @@ data class Look(
         appendLine("grain=$grain")
         appendLine("grainSize=$grainSize")
         appendLine("vignette=$vignette")
+        appendLine("colorChrome=$colorChrome")
         appendLine("sharpen=$sharpen")
         lutFile?.let { appendLine("lut=$it") }
         if (curve.isNotEmpty()) appendLine("curve=" + curve.joinToString(",") { "${it.first}:${it.second}" })
@@ -66,6 +74,7 @@ fun parseLook(id: String, text: String): Look {
     return Look(
         id = id,
         name = p.getProperty("name")?.takeIf { it.isNotBlank() } ?: id,
+        brand = p.getProperty("brand")?.trim().orEmpty(),
         order = number("order", 100f, -1e6f..1e6f),
         strength = number("strength", 1f, 0f..1f),
         contrast = number("contrast", 1f, 0.5f..2f),
@@ -74,6 +83,7 @@ fun parseLook(id: String, text: String): Look {
         grain = number("grain", 0f, 0f..1f),
         grainSize = number("grainSize", 1f, 0.5f..3f),
         vignette = number("vignette", 0f, 0f..1f),
+        colorChrome = number("colorChrome", 0f, 0f..1f),
         sharpen = number("sharpen", 0f, 0f..1f),
         lutFile = p.getProperty("lut")?.takeIf { it.isNotBlank() },
         curve = curve,

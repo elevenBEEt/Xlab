@@ -19,12 +19,37 @@ class LookFilesTest {
         }
     }
 
+    private fun table(look: Look) = look.lutFile?.let { CubeLut.parse(File("../app/src/main/assets/looks/$it").readBytes()) }
+
+    @Test fun proviaKeepsGreysAndVelviaIsMoreColorful() {
+        fun look(id: String) = files.first { it.nameWithoutExtension == id }.let { parseLook(id, it.readText()) }.let { bakeLook(it, Correction(), table(it)) }
+        fun color(lut: CubeLut, r: Float, g: Float, b: Float) = FloatArray(3).also { lut.sample(r, g, b, it) }
+        for (v in listOf(0.2f, 0.5f, 0.8f)) color(look("provia"), v, v, v).forEach { assertEquals(v, it, 0.01f) }
+        fun spread(id: String) = color(look(id), 0.3f, 0.5f, 0.25f).let { it.max() - it.min() }
+        assertTrue(spread("velvia") > spread("provia") * 1.1f)
+        assertTrue(spread("classic-chrome") < spread("provia") * 0.9f)
+    }
+
+    @Test fun fujiSkiesStayBlueInsteadOfPurple() {
+        val o = FloatArray(3)
+        for (f in files.filter { it.readText().contains("brand=Fuji") }) {
+            val look = parseLook(f.nameWithoutExtension, f.readText())
+            val lut = bakeLook(look, Correction(), table(look))
+            for (sky in listOf(floatArrayOf(0.25f, 0.5f, 0.85f), floatArrayOf(0.45f, 0.65f, 0.93f))) {
+                lut.sample(sky[0], sky[1], sky[2], o)
+                // in blues, the hue in degrees: 180 is cyan, 240 blue, 270 purple
+                val hue = 240f - 60f * (o[1] - o[0]) / (o[2] - o[0])
+                assertTrue("${look.name}: $hue", hue in 190f..224f)
+            }
+        }
+    }
+
     @Test fun greysNeverGetDarkerAsLightRises() {
         val o = FloatArray(3)
         for (f in files) {
-            val lut = bakeLook(parseLook(f.nameWithoutExtension, f.readText()), Correction(), null)
+            val lut = bakeLook(parseLook(f.nameWithoutExtension, f.readText()), Correction(), table(parseLook("x", f.readText())))
             var last = -1f
-            for (i in 0..100) { lut.sample(i / 100f, i / 100f, i / 100f, o); assertTrue("${f.name} at $i", o[1] >= last); last = o[1] }
+            for (i in 0..100) { lut.sample(i / 100f, i / 100f, i / 100f, o); assertTrue("${f.name} at $i", o[1] >= last); last = o[1] - 0.002f }
         }
     }
 

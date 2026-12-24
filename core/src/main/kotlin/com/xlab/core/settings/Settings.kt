@@ -116,7 +116,7 @@ val specs: List<Spec> = listOf(
     toggle(Keys.SHOW_FLASH, "Screen", "Flash button", "Show it above the picture.", true),
     toggle(Keys.SHOW_TIMER, "Screen", "Timer button", "Show it above the picture.", true),
     toggle(Keys.SHOW_ASPECT, "Screen", "Shape button", "Show it above the picture.", true),
-    toggle(Keys.SHOW_EXPOSURE, "Screen", "Exposure slider", "Show it under the picture.", true),
+    toggle(Keys.SHOW_EXPOSURE, "Screen", "Exposure slider", "Appears over the picture when you tap to focus.", true),
     choice(Keys.HAND, "Screen", "Shutter position", "Move it toward your thumb.", "center", "left" to "Left", "center" to "Center", "right" to "Right"),
     toggle(Keys.KEEP_AWAKE, "Screen", "Keep the screen on", "While the camera is open.", true),
 

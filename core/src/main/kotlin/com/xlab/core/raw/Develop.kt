@@ -1,5 +1,6 @@
 package com.xlab.core.raw
 
+import com.xlab.core.NativeImage
 import com.xlab.core.parallelChunks
 import kotlin.math.log2
 import kotlin.math.pow
@@ -96,12 +97,20 @@ private fun gains(m: RawMeta): FloatArray {
 }
 
 /** White balance, color filling, noise reduction, color and tone: sensor values to a finished picture. */
-fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams): PackedImage {
+fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean = NativeImage.available): PackedImage {
     val src = merged.image
     val w = src.width
     val h = src.height
     val wb = gains(meta)
     val out = PackedImage(w, h)
+    if (native) {
+        NativeImage.develop(
+            src.data, w, h, merged.frames, merged.weights, IntArray(4) { meta.cfa.channel(it % 2, it / 2) }, IntArray(4) { meta.cfa.plane(it % 2, it / 2) }, wb,
+            meta.colorMatrix, meta.noiseS, meta.noiseO, meta.shading?.columns ?: 0, meta.shading?.rows ?: 0, meta.shading?.gains,
+            floatArrayOf(p.exposureGain, p.localTone, p.denoise, p.contrast), out.data,
+        )
+        return out
+    }
     val white = maxOf(1f, p.exposureGain)
 
     val grid = if (p.localTone <= 0f) null else ToneGrid(w, h, maxOf(16, maxOf(w, h) / 48)).apply {
@@ -177,7 +186,7 @@ private class Strip(
             // pull out-of-range colors toward grey instead of clipping them to a wrong hue
             val y = maxOf(0f, 0.2126f * lr + 0.7152f * lg + 0.0722f * lb)
             val low = minOf(lr, lg, lb)
-            if (low < 0f && y > 0f) {
+            if (low < 0f) {
                 val k = y / (y - low)
                 lr = y + (lr - y) * k
                 lg = y + (lg - y) * k

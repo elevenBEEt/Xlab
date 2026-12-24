@@ -1,11 +1,8 @@
 package com.xlab.camera.ui
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.net.Uri
-import android.provider.MediaStore
 import android.view.HapticFeedbackConstants
 import android.view.Surface
 import android.view.WindowManager
@@ -14,13 +11,12 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -32,7 +28,9 @@ import com.xlab.camera.Diagnostics
 import com.xlab.camera.camera.CameraState
 import com.xlab.camera.camera.buildDeviceReport
 import com.xlab.camera.render.LookPreview
-import com.xlab.camera.save.originals
+import com.xlab.camera.save.loadOriginal
+import com.xlab.camera.save.photos
+import com.xlab.camera.save.showWith
 import com.xlab.camera.shareText
 import com.xlab.core.look.Look
 import com.xlab.core.look.bakeLook
@@ -64,8 +62,8 @@ fun XlabApp(model: CameraModel, input: PhoneInput, tilt: Float?) {
         page = "look"
     }
 
-    if (page != "camera") BackHandler { page = if (page == "look") backTo else if (page == "phone") "settings" else "camera" }
-    when (page) {
+    if (page != "camera" && page != "photos") BackHandler { page = if (page == "look") backTo else if (page == "phone") "settings" else "camera" }
+    CompositionLocalProvider(LocalTables provides model.app.looks::table) { when (page) {
         "camera" -> CameraPage(model, input, tilt, settings, visibleLooks(looks, settings, model.lookId.collectAsStateWithLifecycle().value), { page = it }) {
             openLook(it, "camera")
         }
@@ -76,10 +74,10 @@ fun XlabApp(model: CameraModel, input: PhoneInput, tilt: Float?) {
         }
         "photos" -> PhotosPage(model, settings, looks) { page = "camera" }
         "look" -> LookPage(model, settings, looks, editing, { editing = it }) { page = backTo }
-    }
+    } }
 }
 
-private fun visibleLooks(looks: List<Look>, settings: Settings, chosen: String) =
+internal fun visibleLooks(looks: List<Look>, settings: Settings, chosen: String) =
     looks.filter { it.id !in settings.hiddenLooks() || it.id == chosen }
 
 @Composable
@@ -108,6 +106,10 @@ private fun CameraPage(
     var granted by remember { mutableStateOf(context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     // Asking on every resume would loop: the permission dialog itself pauses and resumes the screen
     var asked by rememberSaveable { mutableStateOf(false) }
+    val samples by model.samples.collectAsStateWithLifecycle()
+    var tuning by rememberSaveable { mutableStateOf(false) }
+    val store = model.app.looks
+    if (tuning) BackHandler { tuning = false }
     var focus by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     var preview by remember { mutableStateOf<LookPreview?>(null) }
 
@@ -174,9 +176,11 @@ private fun CameraPage(
                 else -> null
             },
             thumbnail = last?.thumbnail, focusPoint = focus, tilt = tilt, turned = input.degrees(),
+            samples = samples, tuning = tuning, lookChanged = store.isChanged(lookId),
         ),
         CameraActions(
-            shutter = ::shoot, look = model::chooseLook, editLook = { editLook(lookId) }, mode = model::chooseMode, flash = model::nextFlash,
+            shutter = ::shoot, look = model::chooseLook, tune = { tuning = !tuning }, changeLook = store::show,
+            keepLook = { store.looks.value.find { it.id == lookId }?.let(store::save) }, resetLook = { store.reset(lookId) }, moreLook = { editLook(lookId) }, mode = model::chooseMode, flash = model::nextFlash,
             timer = model::nextTimer, aspect = model::nextAspect, exposure = model::setExposure,
             focus = { x, y -> focus = x to y; model.camera.focus(x to y) },
             photos = { go("photos") }, settings = { go("settings") },
@@ -184,7 +188,7 @@ private fun CameraPage(
         ),
     ) { modifier ->
         AndroidView(
-            factory = { LookPreview(it, { model.camera.previewSize }) { s -> surface = s }.also { v -> preview = v } },
+            factory = { LookPreview(it, { model.camera.previewSize }, { s -> surface = s }, model::sampled).also { v -> preview = v } },
             modifier = modifier,
             onRelease = { it.release() },
             update = { v -> baked?.let { v.setLook(it.look, it.lut) } },
@@ -245,7 +249,7 @@ private fun LookPage(model: CameraModel, settings: Settings, looks: List<Look>, 
     var original by remember { mutableStateOf<PackedImage?>(null) }
     var sample by remember { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(Unit) {
-        original = withContext(Dispatchers.IO) { runCatching { context.originals().firstOrNull()?.let { context.loadOriginal(it, 900) } }.getOrNull() }
+        original = withContext(Dispatchers.IO) { runCatching { context.photos().firstNotNullOfOrNull { it.original }?.let { context.loadOriginal(it, 900) } }.getOrNull() }
     }
     LaunchedEffect(original, look, settings.correction()) {
         original?.let { o -> sample = withContext(Dispatchers.Default) { showWith(o, look, bakeLook(look, settings.correction(), store.table(look))) } }
@@ -255,7 +259,7 @@ private fun LookPage(model: CameraModel, settings: Settings, looks: List<Look>, 
         LookActions(
             back = back, save = store::save,
             duplicate = {
-                val copy = look.copy(id = "mine-" + System.currentTimeMillis(), name = "My ${look.name}".take(30), order = look.order + 0.01f)
+                val copy = look.copy(id = "mine-" + System.currentTimeMillis(), name = "My ${look.name}".take(30), brand = "Mine", order = look.order + 0.01f)
                 store.save(copy)
                 model.chooseLook(copy.id)
                 edit(copy.id)
@@ -272,71 +276,6 @@ private fun LookPage(model: CameraModel, settings: Settings, looks: List<Look>, 
                     val beyond = looks.getOrNull(at + 2 * step)?.order ?: (other.order + step)
                     store.save(look.copy(order = (other.order + beyond) / 2f))
                 }
-            },
-        ),
-    )
-}
-
-@Composable
-private fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, back: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var list by remember { mutableStateOf<List<Uri>?>(null) }
-    var at by rememberSaveable { mutableIntStateOf(0) }
-    var id by rememberSaveable { mutableStateOf(model.lookId.value) }
-    var original by remember { mutableStateOf<PackedImage?>(null) }
-    var shown by remember { mutableStateOf<Bitmap?>(null) }
-    var copy by remember { mutableStateOf<Uri?>(null) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var working by remember { mutableStateOf(false) }
-    val saving by model.app.pending.collectAsStateWithLifecycle()
-
-    LaunchedEffect(saving) { list = withContext(Dispatchers.IO) { runCatching { context.originals() }.getOrDefault(emptyList()) } }
-    val all = list ?: return
-    val uri = all.getOrNull(at)
-    val look = looks.find { it.id == id } ?: looks.first()
-    LaunchedEffect(uri) {
-        shown = null
-        original = null
-        copy = null
-        message = null
-        if (uri != null) original = withContext(Dispatchers.IO) {
-            runCatching { context.loadOriginal(uri, 1600) }.onFailure { Diagnostics.log("Could not open an original", it) }.getOrNull()
-        }.also { if (it == null) message = "This photo could not be opened" }
-    }
-    LaunchedEffect(original, look, settings.correction()) {
-        copy = null
-        original?.let { o -> shown = withContext(Dispatchers.Default) { showWith(o, look, bakeLook(look, settings.correction(), model.app.looks.table(look))) } }
-    }
-    PhotoScreen(
-        shown, at, all.size, visibleLooks(looks, settings, id), look.id, message, working, copy != null,
-        PhotoActions(
-            back = back, older = { if (at < all.size - 1) at++ }, newer = { if (at > 0) at-- },
-            look = { id = it; message = null },
-            save = {
-                working = true
-                scope.launch {
-                    runCatching {
-                        withContext(Dispatchers.Default) { context.saveAgain(uri!!, look, bakeLook(look, settings.correction(), model.app.looks.table(look)), settings) }
-                    }.onSuccess {
-                        copy = it
-                        message = "Saved a copy with ${look.name}"
-                    }.onFailure {
-                        Diagnostics.log("Saving a copy failed", it)
-                        message = "The copy was not saved: ${it.message}"
-                    }
-                    working = false
-                }
-            },
-            share = {
-                val send = Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, copy).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                context.startActivity(Intent.createChooser(send, "Share the copy"))
-            },
-            gallery = {
-                val target = model.app.lastPhoto.value?.uri
-                val open = if (target != null) Intent(Intent.ACTION_VIEW).setDataAndType(target, "image/jpeg").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                else Intent(Intent.ACTION_VIEW).setType(MediaStore.Images.Media.CONTENT_TYPE)
-                runCatching { context.startActivity(open) }.onFailure { message = "No gallery app could be opened" }
             },
         ),
     )

@@ -1,12 +1,15 @@
 package com.xlab.camera.save
 
 import android.content.Context
+import com.xlab.camera.Diagnostics
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.look.parseLook
 import com.xlab.core.settings.Settings
 import com.xlab.core.settings.parseSettings
 import java.io.File
+import java.util.Optional
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -69,6 +72,21 @@ class LookStore(private val context: Context) {
         state.value = load()
     }
 
-    fun table(look: Look): CubeLut? =
-        look.lutFile?.let { name -> context.assets.open("looks/$name").bufferedReader().use { CubeLut.parse(it.readText()) } }
+    /** Shows a change without keeping it yet, while a slider is moving. */
+    fun show(look: Look) {
+        state.value = state.value.map { if (it.id == look.id) look else it }
+    }
+
+    private val tables = ConcurrentHashMap<String, Optional<CubeLut>>()
+
+    fun table(look: Look): CubeLut? = look.lutFile?.let { name ->
+        tables.getOrPut(name) {
+            Optional.ofNullable(
+                runCatching {
+                    val bytes = context.assets.open("looks/$name").use { it.readBytes() }
+                    if (name.endsWith(".cube")) CubeLut.parse(bytes.decodeToString()) else CubeLut.parse(bytes)
+                }.onFailure { Diagnostics.log("Color table $name could not be read", it) }.getOrNull(),
+            )
+        }.orElse(null)
+    }
 }

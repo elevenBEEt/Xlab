@@ -1,6 +1,5 @@
 package com.xlab.camera.save
 
-import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
@@ -102,14 +101,4 @@ fun Context.saveDng(name: String, frame: RawSource, raw: RawMeta, meta: ShotMeta
     return savePicture("$name.dng", "image/x-adobe-dng") { out ->
         out.buffered(1 shl 16).also { writeDng(it, frame, raw, exifOrientation(meta.rotation), Build.MANUFACTURER, Build.MODEL, time) }.flush()
     }
-}
-
-/** Kept originals, newest first. Needs no permission because this app made them. */
-fun Context.originals(): List<Uri> {
-    val base = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-    contentResolver.query(
-        base, arrayOf(MediaStore.MediaColumns._ID), "${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
-        arrayOf("$ORIGINALS/"), "${MediaStore.MediaColumns.DISPLAY_NAME} DESC",
-    )?.use { c -> return buildList { while (c.moveToNext()) add(ContentUris.withAppendedId(base, c.getLong(0))) } }
-    return emptyList()
 }

@@ -4,17 +4,18 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureResult
 import android.media.Image
 import com.xlab.core.raw.Cfa
+import com.xlab.core.raw.DirectRaw
 import com.xlab.core.raw.RawMeta
-import com.xlab.core.raw.RawSource
 import com.xlab.core.raw.ShadingMap
+import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /** Reads a RAW image where the camera left it, without copying the whole frame. */
-class ImageRaw(image: Image) : RawSource {
+class ImageRaw(image: Image) : DirectRaw {
     override val width = image.width
     override val height = image.height
-    private val buffer = image.planes[0].buffer
-    private val stride = image.planes[0].rowStride
+    override val buffer: ByteBuffer = image.planes[0].buffer
+    override val stride = image.planes[0].rowStride
 
     override fun row(y: Int, out: ShortArray, offset: Int) {
         val shorts = buffer.duplicate().order(ByteOrder.nativeOrder()).apply { position(y * stride) }.asShortBuffer()

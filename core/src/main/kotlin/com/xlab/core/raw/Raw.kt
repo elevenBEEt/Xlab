@@ -1,5 +1,7 @@
 package com.xlab.core.raw
 
+import java.nio.ByteBuffer
+
 /** Which color each pixel of the sensor sees, listed left to right, top to bottom. */
 enum class Cfa(private val order: IntArray) {
     RGGB(intArrayOf(0, 1, 1, 2)),
@@ -22,6 +24,12 @@ interface RawSource {
     val width: Int
     val height: Int
     fun row(y: Int, out: ShortArray, offset: Int)
+}
+
+/** A frame whose memory C++ can read directly. */
+interface DirectRaw : RawSource {
+    val buffer: ByteBuffer
+    val stride: Int
 }
 
 class ArrayRaw(override val width: Int, override val height: Int, val data: ShortArray) : RawSource {

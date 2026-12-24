@@ -1,17 +1,23 @@
 package com.xlab.camera.ui
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.media.MediaActionSound
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.xlab.camera.App
 import com.xlab.camera.Diagnostics
+import com.xlab.camera.SavedPhoto
 import com.xlab.camera.camera.BurstCapture
 import com.xlab.camera.camera.CameraController
 import com.xlab.camera.camera.CameraState
 import com.xlab.camera.camera.Recipe
 import com.xlab.camera.camera.Shooter
 import com.xlab.camera.camera.StillCapture
+import com.xlab.camera.render.SAMPLE_HEIGHT
+import com.xlab.camera.render.SAMPLE_WIDTH
+import com.xlab.camera.save.photos
+import com.xlab.camera.save.thumbnailOf
 import com.xlab.core.look.Correction
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
@@ -26,6 +32,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
@@ -40,6 +47,16 @@ data class Baked(val look: Look, val lut: CubeLut)
 fun Settings.correction() = Correction(
     number(Keys.TUNE_RED), number(Keys.TUNE_GREEN), number(Keys.TUNE_BLUE), number(Keys.TUNE_BRIGHTNESS), number(Keys.TUNE_SATURATION),
 )
+
+fun lookSample(pixels: IntArray, table: CubeLut): Bitmap {
+    val c = FloatArray(3)
+    val out = IntArray(pixels.size) {
+        val v = pixels[it]
+        table.sample((v shr 16 and 255) / 255f, (v shr 8 and 255) / 255f, (v and 255) / 255f, c)
+        (0xff shl 24) or ((c[0] * 255f + 0.5f).toInt() shl 16) or ((c[1] * 255f + 0.5f).toInt() shl 8) or (c[2] * 255f + 0.5f).toInt()
+    }
+    return Bitmap.createBitmap(out, SAMPLE_WIDTH, SAMPLE_HEIGHT, Bitmap.Config.ARGB_8888)
+}
 
 class CameraModel(application: Application) : AndroidViewModel(application) {
     val app = application as App
@@ -66,12 +83,45 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
     /** The current look, ready for preview and photo. */
     val baked = combine(looks, lookId, settings) { all, id, s -> (all.find { it.id == id } ?: all.first()) to s.correction() }
         .distinctUntilChanged()
+        .conflate()
         .map { (look, correction) -> Baked(look, bakeLook(look, correction, app.looks.table(look))) }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    private val sample = MutableStateFlow<IntArray?>(null)
+
+    fun sampled(pixels: IntArray) {
+        sample.value = pixels
+    }
+
+    private val smallTables = HashMap<String, Pair<Any, CubeLut>>()
+
+    /** The live picture in every look, so choosing a film is choosing a picture. */
+    val samples = combine(sample, looks, settings) { pixels, all, s -> Triple(pixels, all, s.correction()) }
+        .conflate()
+        .map { (pixels, all, correction) ->
+            if (pixels == null) emptyMap() else all.associate { look ->
+                // the size of the grain does not show in something this small
+                val made = look.copy(grain = 0f, name = "") to correction
+                val table = smallTables[look.id]?.takeIf { it.first == made }?.second
+                    ?: bakeLook(look, correction, app.looks.table(look), 17).also { smallTables[look.id] = made to it }
+                look.id to lookSample(pixels, table)
+            }
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(1_000), emptyMap())
+
     init {
         camera.setFlash(flash.value)
+        showLatest()
+    }
+
+    /** Puts the newest photo on the photos button. */
+    fun showLatest() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { app.photos().firstOrNull()?.let { p -> app.thumbnailOf(p.uri)?.let { SavedPhoto(p.uri, it) } } }
+                .onSuccess { app.lastPhoto.value = it }.onFailure { Diagnostics.log("Could not look up photos", it) }
+        }
     }
 
     private fun remembered(key: String, otherwise: String) = if (start.on(Keys.REMEMBER_MODE)) start.text(key) else otherwise

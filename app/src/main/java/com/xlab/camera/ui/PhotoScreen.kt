@@ -1,110 +1,188 @@
 package com.xlab.camera.ui
 
-import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.ImageDecoder
 import android.net.Uri
-import android.provider.MediaStore
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.xlab.camera.save.ShotMeta
-import com.xlab.camera.save.renderBitmap
-import com.xlab.camera.save.saveJpeg
-import com.xlab.core.look.CubeLut
+import com.xlab.camera.save.Photo
 import com.xlab.core.look.Look
-import com.xlab.core.raw.PackedImage
-import com.xlab.core.render.Frame
-import com.xlab.core.render.argbToPacked
-import com.xlab.core.render.frameFor
-import com.xlab.core.settings.Keys
-import com.xlab.core.settings.Settings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-/** Reads a kept original, already turned upright, no larger than [longSide]. */
-fun Context.loadOriginal(uri: Uri, longSide: Int = Int.MAX_VALUE): PackedImage {
-    val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, uri)) { decoder, info, _ ->
-        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-        val scale = longSide.toFloat() / maxOf(info.size.width, info.size.height)
-        if (scale < 1f) decoder.setTargetSize((info.size.width * scale).toInt(), (info.size.height * scale).toInt())
-    }
-    val pixels = IntArray(bitmap.width * bitmap.height)
-    bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-    return argbToPacked(bitmap.width, bitmap.height, pixels).also { bitmap.recycle() }
-}
+/** Reads pictures off the main thread. Null while loading or when the file is gone. */
+class PictureSource(val small: (Uri) -> Bitmap?, val large: (uri: Uri, longSide: Int) -> Bitmap?)
 
-fun showWith(picture: PackedImage, look: Look, lut: CubeLut): Bitmap =
-    renderBitmap(picture, lut, look, Frame(0, 0, picture.width, picture.height), 0f, 1)
-
-/** Saves a new photo from a kept original, with today's look. */
-fun Context.saveAgain(uri: Uri, look: Look, lut: CubeLut, settings: Settings): Uri {
-    val picture = loadOriginal(uri)
-    val taken = contentResolver.query(uri, arrayOf(MediaStore.Images.Media.DATE_TAKEN), null, null, null)
-        ?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null } ?: System.currentTimeMillis()
-    val frame = frameFor(picture.width, picture.height, settings.text(Keys.ASPECT))
-    val bitmap = renderBitmap(picture, lut, look, frame, settings.number(Keys.SHARPEN), taken.toInt())
-    try {
-        return saveJpeg(bitmap, ShotMeta(taken, 0, note = look.name), settings.number(Keys.QUALITY).toInt(), suffix = "_" + look.id.take(20))
-    } finally {
-        bitmap.recycle()
-    }
-}
-
-class PhotoActions(
-    val back: () -> Unit = {},
-    val older: () -> Unit = {},
-    val newer: () -> Unit = {},
-    val look: (String) -> Unit = {},
-    val save: () -> Unit = {},
-    val share: () -> Unit = {},
-    val gallery: () -> Unit = {},
-)
+private const val FIT = 2200
 
 @Composable
-fun PhotoScreen(
-    picture: Bitmap?, position: Int, count: Int, looks: List<Look>, lookId: String, message: String?, working: Boolean, canShare: Boolean, act: PhotoActions,
-) = Column(Modifier.fillMaxSize()) {
-    ScreenTitle(if (count == 0) "Photos" else "Photo ${position + 1} of $count", act.back)
-    if (count == 0) {
+private fun load(key: Any, read: () -> Bitmap?): Bitmap? =
+    produceState<Bitmap?>(null, key) { value = withContext(Dispatchers.IO) { read() } }.value
+
+private fun savingNote(saving: Int) = if (saving == 1) "1 photo is still being finished" else "$saving photos are still being finished"
+
+/** Every photo, newest first. */
+@Composable
+fun PhotoGrid(photos: List<Photo>, saving: Int, source: PictureSource, back: () -> Unit, open: (Int) -> Unit) = Column(Modifier.fillMaxSize()) {
+    ScreenTitle("Photos", back)
+    if (saving > 0) Text(savingNote(saving), Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = Quiet, style = MaterialTheme.typography.bodyMedium)
+    if (photos.isEmpty()) {
         Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-            Text(
-                "Photos you take appear here with their original, so you can try another look. This needs “Keep the original” in Settings.",
-                color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge,
-            )
-            TextAction("Open the gallery", Modifier.padding(top = 12.dp), onClick = act.gallery)
+            Text("No photos yet", style = MaterialTheme.typography.titleMedium)
+            Text("Photos you take with Xlab appear here.", Modifier.padding(top = 6.dp), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
         }
         return@Column
     }
+    LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        itemsIndexed(photos, key = { _, p -> p.uri.toString() }) { i, p ->
+            val picture = load(p.uri) { source.small(p.uri) }
+            Box(Modifier.aspectRatio(1f).background(Raised).clickable(role = Role.Button) { open(i) }.semantics { contentDescription = "Photo ${i + 1}" }) {
+                if (picture != null) Image(picture.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+        }
+    }
+}
+
+class ViewerActions(
+    val back: () -> Unit = {},
+    val all: () -> Unit = {},
+    val moved: (Int) -> Unit = {},
+    val share: (Photo) -> Unit = {},
+    val film: (Photo) -> Unit = {},
+    val delete: (Photo) -> Unit = {},
+)
+
+/** One photo at a time. Swipe for older and newer, pinch or double tap to look closer. */
+@Composable
+fun PhotoViewer(photos: List<Photo>, at: Int, saving: Int, source: PictureSource, act: ViewerActions) = Column(Modifier.fillMaxSize()) {
+    val pager = rememberPagerState(at.coerceIn(0, photos.size - 1)) { photos.size }
+    var asking by remember { mutableStateOf(false) }
+    LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect(act.moved) }
+    val photo = photos[pager.currentPage.coerceIn(0, photos.size - 1)]
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextAction("Back", onClick = act.back)
+        Spacer(Modifier.weight(1f))
+        TextAction("All photos", onClick = act.all)
+    }
+    if (saving > 0) Text(savingNote(saving), Modifier.fillMaxWidth(), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+    HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), key = { photos[it].uri.toString() }, pageSpacing = 16.dp) { page ->
+        ZoomPicture(photos[page].uri, "Photo ${page + 1} of ${photos.size}", source)
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        TextAction("Share") { act.share(photo) }
+        FilledAction("Change film", enabled = photo.original != null) { act.film(photo) }
+        TextAction("Delete") { asking = true }
+    }
+    if (asking) AlertDialog(
+        onDismissRequest = { asking = false }, containerColor = Raised,
+        title = { Text("Delete this photo?") },
+        text = { Text("It is removed from your phone for good, with its original.", color = Quiet) },
+        confirmButton = { TextAction("Delete photo") { asking = false; act.delete(photo) } },
+        dismissButton = { TextAction("Keep") { asking = false } },
+    )
+}
+
+@Composable
+private fun ZoomPicture(uri: Uri, name: String, source: PictureSource) {
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    val fit = load(uri) { source.large(uri, FIT) }
+    // every pixel, but only once someone looks closely
+    val close = scale > 1.5f
+    val full = load(uri to close) { if (close) source.large(uri, Int.MAX_VALUE) else null }
+    fun move(newScale: Float, pan: Offset, size: IntSize) {
+        scale = newScale.coerceIn(1f, 8f)
+        val reach = Offset(size.width * (scale - 1f) / 2f, size.height * (scale - 1f) / 2f)
+        offset = Offset((offset.x + pan.x).coerceIn(-reach.x, reach.x), (offset.y + pan.y).coerceIn(-reach.y, reach.y))
+    }
     Box(
-        Modifier.weight(1f).fillMaxWidth().pointerInput(count) { detectTapGestures { if (it.x < size.width / 3) act.newer() else if (it.x > size.width * 2 / 3) act.older() } },
+        Modifier.fillMaxSize().clipToBounds().pointerInput(uri) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                do {
+                    val event = awaitPointerEvent()
+                    // with one finger on an unzoomed photo, the swipe belongs to the pager
+                    if (event.changes.count { it.pressed } > 1 || scale > 1f) {
+                        move(scale * event.calculateZoom(), event.calculatePan(), size)
+                        event.changes.forEach { if (it.positionChanged()) it.consume() }
+                    }
+                } while (event.changes.any { it.pressed })
+            }
+        }.pointerInput(uri) {
+            detectTapGestures(onDoubleTap = { tap ->
+                if (scale > 1f) move(1f, Offset.Zero, size)
+                else move(3f, Offset(size.width / 2f - tap.x, size.height / 2f - tap.y) * 2f, size)
+            })
+        },
         Alignment.Center,
     ) {
-        if (picture != null) Image(picture.asImageBitmap(), "The photo with the chosen look", Modifier.fillMaxSize())
-        else Text("Opening the photo", color = Quiet)
+        (full ?: fit)?.let {
+            Image(it.asImageBitmap(), name, Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y })
+        }
     }
-    if (message != null) Text(message, Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.SpaceBetween) {
-        TextAction("Newer", enabled = position > 0, onClick = act.newer)
-        TextAction("Open the gallery", onClick = act.gallery)
-        TextAction("Older", enabled = position < count - 1, onClick = act.older)
+}
+
+class FilmActions(val cancel: () -> Unit = {}, val look: (String) -> Unit = {}, val save: () -> Unit = {})
+
+/** Gives a photo another film, from its original. */
+@Composable
+fun ChangeFilm(picture: Bitmap?, looks: List<Look>, lookId: String, samples: Map<String, Bitmap>, problem: String?, working: Boolean, act: FilmActions) = Column(Modifier.fillMaxSize()) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextAction("Cancel", enabled = !working, onClick = act.cancel)
+        Text(looks.find { it.id == lookId }?.fullName.orEmpty(), Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+        FilledAction(if (working) "Saving" else "Save", enabled = !working && picture != null, onClick = act.save)
     }
-    LookStrip(looks, lookId, act.look)
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), Arrangement.spacedBy(12.dp)) {
-        FilledAction(if (working) "Saving" else "Save a copy", Modifier.weight(1f), enabled = !working && picture != null, onClick = act.save)
-        TextAction("Share the copy", enabled = canShare && !working, onClick = act.share)
+    Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
+        if (picture != null) Image(picture.asImageBitmap(), "The photo with the chosen film", Modifier.fillMaxSize())
+        else Text(problem ?: "Opening the photo", color = Quiet)
     }
+    if (problem != null && picture != null) Text(problem, Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center)
+    LookStrip(looks, lookId, samples, act.look)
+    Text("Saves a new photo. This one stays as it is.", Modifier.fillMaxWidth().padding(12.dp), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
 }

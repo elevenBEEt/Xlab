@@ -1,5 +1,6 @@
 package com.xlab.core.render
 
+import com.xlab.core.NativeImage
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.parallelChunks
@@ -53,6 +54,12 @@ private fun grainAt(x: Int, y: Int, cell: Float, seed: Int): Float {
 
 private const val ROWS = 32
 
+/** How far full grain moves a middle grey, from darkest to brightest speck. */
+const val GRAIN = 0.42f
+
+/** Speck size in pixels: big enough to survive a photo being shown at the size of a phone screen. */
+fun grainCell(size: Float, longSide: Int) = maxOf(1.01f, size * longSide / 1300f)
+
 /** Applies the look to the whole picture. [sink] gets finished bands of ARGB rows, from several threads. */
 fun renderPhoto(
     src: PackedImage,
@@ -61,10 +68,11 @@ fun renderPhoto(
     frame: Frame,
     sharpen: Float,
     seed: Int,
+    native: Boolean = NativeImage.available,
     sink: (y: Int, rows: Int, pixels: IntArray) -> Unit,
 ) {
     val amount = 1.2f * (sharpen + look.sharpen)
-    val cell = maxOf(1.01f, look.grainSize * maxOf(frame.width, frame.height) / 2200f)
+    val cell = grainCell(look.grainSize, maxOf(frame.width, frame.height))
     val halfW = frame.width / 2f
     val halfH = frame.height / 2f
     fun level(v: Int, shift: Int) = v shr shift and 1023
@@ -72,6 +80,14 @@ fun renderPhoto(
 
     parallelChunks(frame.height, ROWS) { from, until ->
         val pixels = IntArray(frame.width * (until - from))
+        if (native) {
+            NativeImage.renderRows(
+                src.data, src.width, src.height, lut.data, lut.size, frame.x, frame.y, frame.width, frame.height,
+                amount, cell, look.vignette, look.grain, seed, from, until, pixels,
+            )
+            sink(from, until - from, pixels)
+            return@parallelChunks
+        }
         val c = FloatArray(3)
         for (row in from until until) {
             val sy = row + frame.y
@@ -105,7 +121,7 @@ fun renderPhoto(
                 var add = hash(sx, sy, seed) / 255f
                 if (look.grain > 0f) {
                     val l = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]
-                    add += grainAt(col, row, cell, seed + 1) * 0.22f * look.grain * sqrt(maxOf(0f, 4f * l * (1f - l)))
+                    add += grainAt(col, row, cell, seed + 1) * GRAIN * look.grain * sqrt(maxOf(0f, 4f * l * (1f - l)))
                 }
                 var argb = 255
                 for (i in 0..2) argb = (argb shl 8) or ((c[i] + add) * 255f + 0.5f).toInt().coerceIn(0, 255)
@@ -121,10 +137,15 @@ fun yuvToPacked(
     width: Int, height: Int,
     y: ByteBuffer, yRowStride: Int,
     u: ByteBuffer, v: ByteBuffer, uvRowStride: Int, uvPixelStride: Int,
+    native: Boolean = NativeImage.available,
 ): PackedImage {
     val out = PackedImage(width, height)
     val cw = width / 2
     val ch = height / 2
+    if (native && y.isDirect && u.isDirect && v.isDirect) {
+        parallelChunks(height, ROWS) { from, until -> NativeImage.yuvRows(y, yRowStride, u, v, uvRowStride, uvPixelStride, width, height, from, until, out.data) }
+        return out
+    }
     parallelChunks(height, ROWS) { from, until ->
         val luma = y.duplicate()
         val line = ByteArray(width)
@@ -162,7 +183,13 @@ fun yuvToPacked(
     return out
 }
 
-fun argbToPacked(width: Int, height: Int, argb: IntArray): PackedImage = PackedImage(width, height, IntArray(argb.size) {
-    val v = argb[it]
-    PackedImage.pack((v shr 16 and 255) / 255f, (v shr 8 and 255) / 255f, (v and 255) / 255f)
-})
+fun argbToPacked(width: Int, height: Int, argb: IntArray): PackedImage {
+    val out = PackedImage(width, height)
+    parallelChunks(height, ROWS) { from, until ->
+        for (i in from * width until until * width) {
+            val v = argb[i]
+            out.data[i] = PackedImage.pack((v shr 16 and 255) / 255f, (v shr 8 and 255) / 255f, (v and 255) / 255f)
+        }
+    }
+    return out
+}
