@@ -421,6 +421,16 @@ class BracketTest {
         assertEquals(0L, plan(69_998_000, 21800)[0].exposureNs * 120 % 1_000_000_000)
     }
 
+    @Test fun whoHoldsStillInADimRoomGetsTwiceTheLight() {
+        fun plan(ns: Long, iso: Int, still: Boolean) = planBracket(ns, iso, 50, 6400, 100_000L, 5, 2f, still = still)
+        // as dark as it gets: there is enough light now for a shorter frame that keeps the lamps
+        assertEquals(listOf(Shot(33_333_333, 6400)) + List(4) { Shot(100_000_000, 6400) }, plan(69_998_000, 16700, true))
+        // a little lighter: the same light with less gain
+        assertEquals(Shot(100_000_000, 1878), plan(33_333_333, 5635, true).last())
+        // where there is light enough holding still changes nothing
+        for ((ns, iso) in listOf(33_333_333L to 3000, 10_000_000L to 100)) assertEquals(plan(ns, iso, false), plan(ns, iso, true))
+    }
+
     @Test fun lightsComeFromWhatTheCameraReports() {
         val l = frameLights(listOf(Shot(1_000_000, 50), Shot(4_000_000, 50), Shot(4_000_000, 100))) { i -> i + 1f to i + 2f }
         assertEquals(listOf(FrameLight(1f, 1f, 2f), FrameLight(4f, 2f, 3f), FrameLight(8f, 3f, 4f)), l)

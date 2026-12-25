@@ -24,6 +24,7 @@ fun testInfo(version: String, kind: String, look: String, settings: Settings, re
     line("brightness added after the sensor", r.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST))
     line("white balance mode and state", "${r.get(CaptureResult.CONTROL_AWB_MODE)} ${r.get(CaptureResult.CONTROL_AWB_STATE)}")
     line("focus state and distance", "${r.get(CaptureResult.CONTROL_AF_STATE)} ${r.get(CaptureResult.LENS_FOCUS_DISTANCE)}")
+    line("lens moves against shaking", r.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE))
     line("sharpening and noise reduction", "${r.get(CaptureResult.EDGE_MODE)} ${r.get(CaptureResult.NOISE_REDUCTION_MODE)}")
     line("white balance gains", r.get(CaptureResult.COLOR_CORRECTION_GAINS))
     line("color matrix", r.get(CaptureResult.COLOR_CORRECTION_TRANSFORM))

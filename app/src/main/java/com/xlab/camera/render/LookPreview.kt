@@ -13,13 +13,17 @@ import android.view.Surface
 import com.xlab.camera.Diagnostics
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
+import com.xlab.core.night.SmallPicture
 import com.xlab.core.render.GRAIN
 import com.xlab.core.render.grainCell
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicReference
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.random.Random
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val VERTEX = """#version 300 es
 uniform mat4 uTurn;
@@ -71,6 +75,29 @@ void main() {
     color = vec4(c, 1.0);
 }"""
 
+/** The bare camera picture, for [LookPreview.small]. Sixteen looks at the texture for each point keep the noise down. */
+private const val SMALL_FRAGMENT = """#version 300 es
+#extension GL_OES_EGL_image_external_essl3 : require
+precision highp float;
+uniform samplerExternalOES uCamera;
+in vec2 vCamera;
+in vec2 vView;
+out vec4 color;
+void main() {
+    vec2 across = dFdx(vCamera), down = dFdy(vCamera);
+    float sum = 0.0;
+    for (int i = 0; i < 16; i++) {
+        vec2 at = (vec2(float(i & 3), float(i >> 2)) - 1.5) / 4.0;
+        sum += dot(texture(uCamera, vCamera + at.x * across + at.y * down).rgb, vec3(0.25, 0.5, 0.25));
+    }
+    color = vec4(vec3(sum / 16.0), 1.0);
+}"""
+
+/** Points of a [SmallPicture], and how many points are drawn for each in either direction. */
+private const val SMALL_LONG = 64
+private const val SMALL_SHORT = 48
+private const val FINER = 4
+
 /** Side of the square of random numbers behind the grain. */
 private const val SPECKS = 256
 
@@ -83,6 +110,9 @@ class LookPreview(
 ) : GLSurfaceView(context), GLSurfaceView.Renderer {
     private val main = Handler(Looper.getMainLooper())
     private var program = 0
+    private var smallProgram = 0
+    private var smallTarget = 0
+    private val asked = AtomicReference<CompletableDeferred<SmallPicture?>?>(null)
     private var cameraTexture = 0
     private var tableTexture = 0
     private var specksTexture = 0
@@ -91,6 +121,9 @@ class LookPreview(
     @Volatile private var surface: Surface? = null
     private val turn = FloatArray(16)
     private var longSide = 1
+    private var wide = 1
+    private var high = 1
+    private var lastTime = 0L
 
     @Volatile private var look = Look("neutral", "Neutral")
     @Volatile private var lut = CubeLut.identity(2)
@@ -119,8 +152,16 @@ class LookPreview(
         if (minOf(w, h) > short) holder.setFixedSize(w * short / minOf(w, h), h * short / minOf(w, h)) else holder.setSizeFromLayout()
     }
 
+    /** A tiny grey copy of the next live picture, or null when none comes. */
+    suspend fun small(): SmallPicture? {
+        val answer = CompletableDeferred<SmallPicture?>()
+        asked.getAndSet(answer)?.complete(null)
+        return withTimeoutOrNull(250) { answer.await() }
+    }
+
     /** Call before the view goes away for good. */
     fun release() {
+        asked.getAndSet(null)?.complete(null)
         onSurface(null)
         val oldSurface = surface
         val oldTexture = texture
@@ -136,7 +177,9 @@ class LookPreview(
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         surface?.release()
         texture?.release()
-        program = link()
+        program = link(FRAGMENT)
+        smallProgram = 0
+        smallTarget = 0
         places.clear()
         val ids = IntArray(3)
         GLES30.glGenTextures(3, ids, 0)
@@ -166,6 +209,8 @@ class LookPreview(
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
         GLES30.glViewport(0, 0, width, height)
+        wide = width
+        high = height
         longSide = maxOf(width, height)
     }
 
@@ -178,6 +223,46 @@ class LookPreview(
             upload(lut, tableTexture)
         }
         draw(look, lut.size, Random((t.timestamp / 1_000_000).toInt()))
+        // drawn again for another reason, it is still the picture from before
+        if (t.timestamp != lastTime) asked.getAndSet(null)?.let { lastTime = t.timestamp; it.complete(runCatching(::drawSmall).onFailure { e -> Diagnostics.log("No small picture", e) }.getOrNull()) }
+        lastTime = t.timestamp
+    }
+
+    private fun drawSmall(): SmallPicture {
+        val w = SMALL_SHORT * FINER
+        val h = SMALL_LONG * FINER
+        if (smallProgram == 0) {
+            smallProgram = link(SMALL_FRAGMENT)
+            val ids = IntArray(2)
+            GLES30.glGenTextures(1, ids, 0)
+            GLES30.glGenFramebuffers(1, ids, 1)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ids[0])
+            GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, 1, GLES30.GL_RGBA8, w, h)
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, ids[1])
+            GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, ids[0], 0)
+            smallTarget = ids[1]
+        }
+        val pixels = ByteBuffer.allocateDirect(w * h * 4)
+        try {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, smallTarget)
+            check(GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE) { "Cannot draw a small picture" }
+            GLES30.glViewport(0, 0, w, h)
+            GLES30.glUseProgram(smallProgram)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexture)
+            GLES30.glUniform1i(GLES30.glGetUniformLocation(smallProgram, "uCamera"), 0)
+            GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(smallProgram, "uTurn"), 1, false, turn, 0)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+            GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels)
+            check(GLES30.glGetError() == GLES30.GL_NO_ERROR) { "Cannot read a small picture" }
+        } finally {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            GLES30.glViewport(0, 0, wide, high)
+        }
+        val light = FloatArray(SMALL_SHORT * SMALL_LONG)
+        for (y in 0 until h) for (x in 0 until w) light[y / FINER * SMALL_SHORT + x / FINER] += (pixels.get((y * w + x) * 4).toInt() and 255) / (255f * FINER * FINER)
+        return SmallPicture(SMALL_SHORT, SMALL_LONG, light, lastTime)
     }
 
     private fun draw(l: Look, tableSize: Int, random: Random) {
@@ -224,9 +309,9 @@ class LookPreview(
         GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
     }
 
-    private fun link(): Int {
+    private fun link(fragment: String): Int {
         val p = GLES30.glCreateProgram()
-        for ((type, source) in listOf(GLES30.GL_VERTEX_SHADER to VERTEX, GLES30.GL_FRAGMENT_SHADER to FRAGMENT)) {
+        for ((type, source) in listOf(GLES30.GL_VERTEX_SHADER to VERTEX, GLES30.GL_FRAGMENT_SHADER to fragment)) {
             val s = GLES30.glCreateShader(type)
             GLES30.glShaderSource(s, source)
             GLES30.glCompileShader(s)

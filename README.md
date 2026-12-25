@@ -24,7 +24,11 @@ File names say when, how and with which look: `XLAB_20261225_064056_123_HDR_Fuji
 
 Photo, HDR and Manual are made from one short sensor frame, which keeps the highlights, and two or more long ones, which keep the
 shadows clean (`BracketPlan.kt`, `Merge.kt`). "Fast 8 MP" is the exception, and low memory or the flash switch Photo mode to it by
-itself. Manual takes a single frame when the shutter time is long. Night merges up to 15 frames that are all exposed alike, so nothing protects bright lamps there yet (`BurstPlan.kt`).
+itself. Manual takes a single frame when the shutter time is long. Night merges up to 15 frames that
+are all exposed alike, so nothing protects bright lamps there yet (`BurstPlan.kt`).
+
+In dim places Xlab looks right after the button is pressed whether the phone and the scene hold still (`Stillness.kt`,
+`Steadiness.kt`), and then takes frames of 1/10 s, in Night 1/5 s when the phone is propped up. Otherwise they stay short.
 
 HDR also takes one frame that is two stops darker than the short one. It takes the short one's place only when that is too bright for
 the sensor in more than half a percent of the picture and the darker one is not (`leftOut` in `BracketPlan.kt`). Otherwise it is
