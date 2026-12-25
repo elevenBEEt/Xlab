@@ -1,0 +1,56 @@
+package com.xlab.core.face
+
+import com.xlab.core.night.meta
+import com.xlab.core.night.raw
+import com.xlab.core.night.texture
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** A drawn face: hair, skin, eyes, brows, nose and mouth as soft ovals. [skin] and [behind] are light, 0 to 1. Everything in units of its radius. */
+fun drawnFace(x: Float, y: Float, skin: Float, behind: Float): Float {
+    var v = behind
+    fun oval(cx: Float, cy: Float, rx: Float, ry: Float, value: Float, soft: Float = 1f) {
+        val d = (x - cx) * (x - cx) / (rx * rx) + (y - cy) * (y - cy) / (ry * ry)
+        v += (value - v) * ((1f + soft - d) / soft).coerceIn(0f, 1f)
+    }
+    oval(0f, -0.15f, 1f, 1.3f, skin * 0.06f, 0.25f)
+    oval(0f, 0f, 0.85f, 1.15f, skin, 0.25f)
+    for (s in listOf(-1f, 1f)) {
+        oval(0.38f * s, -0.32f, 0.24f, 0.06f, skin * 0.12f)
+        oval(0.36f * s, -0.15f, 0.2f, 0.1f, skin * 0.15f)
+        oval(0.45f * s, 0.2f, 0.25f, 0.2f, skin * 1.2f)
+    }
+    oval(0f, 0.05f, 0.1f, 0.3f, skin * 1.4f)
+    oval(0f, 0.32f, 0.17f, 0.05f, skin * 0.3f)
+    oval(0f, 0.6f, 0.32f, 0.08f, skin * 0.25f)
+    return v
+}
+
+class FaceFinderTest {
+    /** The upright place (x, y) of a sensor pixel when the picture has to be turned right by [quarter] quarters. */
+    private fun upright(x: Int, y: Int, w: Int, h: Int, quarter: Int) = when (quarter) { 0 -> x to y; 1 -> h - 1 - y to x; 2 -> w - 1 - x to h - 1 - y; else -> y to w - 1 - x }
+
+    @Test fun findsAFaceHoweverThePhoneIsHeld() {
+        val w = 800
+        val h = 600
+        for (quarter in 0..3) for ((skin, behind) in listOf(0.2f to 0.5f, 0.012f to 0.9f, 0.5f to 0.03f)) {
+            val center = if (quarter % 2 == 0) 300f to 330f else 260f to 420f
+            val frame = raw(w, h, 5) { x, y -> upright(x, y, w, h, quarter).let { (a, b) -> drawnFace((a - center.first) / 110f, (b - center.second) / 110f, skin, behind) } }
+            val area = FaceFinder.skinIn(frame, meta(), 90 * quarter)
+            assertTrue("turned $quarter, skin $skin before $behind: nothing found", area != null)
+            val (a, b) = upright(((area!!.left + area.right) / 2 * w).toInt(), ((area.top + area.bottom) / 2 * h).toInt(), w, h, quarter)
+            assertEquals("turned $quarter across", center.first, a.toFloat(), 25f)
+            assertEquals("turned $quarter down", center.second, b.toFloat(), 45f)
+            assertTrue("$area", (area.right - area.left) * w in 80f..170f && (area.bottom - area.top) * h in 80f..170f)
+        }
+    }
+
+    @Test fun seesNoFaceWhereThereIsNone() {
+        val t = texture(800, 600)
+        assertNull(FaceFinder.skinIn(raw(800, 600, 6) { x, y -> 0.02f + 0.5f * t.data[y * 800 + x] }, meta(), 0))
+        assertNull(FaceFinder.skinIn(raw(800, 600, 7) { _, _ -> 0.02f }, meta(), 90))
+        assertNull(FaceFinder.skinIn(raw(800, 600, 8) { x, y -> if ((x / 50 + y / 50) % 2 == 0) 0.6f else 0.05f }, meta(), 0))
+    }
+}

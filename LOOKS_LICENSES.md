@@ -17,4 +17,12 @@ software from those companies are used.
 **Sample picture** (`assets/sample.jpg`): a crop of image 23 of the Kodak Lossless True Color Image Suite. The site it
 comes from, [r0k.us](https://r0k.us/graphics/kodak/), understands the suite to be released by Kodak for unrestricted use.
 
+**Skin tones** in `SkinTest.kt`: the [Monk Skin Tone Scale](https://en.wikipedia.org/wiki/Monk_Skin_Tone_Scale) by Ellis Monk and Google,
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), unchanged, and the two skin patches of the
+[ColorChecker](https://en.wikipedia.org/wiki/ColorChecker) chart. They only test the looks and are not part of the app.
+
+**Finding faces** (`core/src/main/resources/com/xlab/core/face/frontal.table`): the numbers of `haarcascade_frontalface_alt2.xml` by
+Rainer Lienhart from [OpenCV](https://opencv.org), Copyright (C) 2000, Intel Corporation, in a shorter form made by
+`tools/make_face_table.py`. Its license is in `LICENSE.txt` beside it.
+
 The names say what each look follows. None of these companies made or endorsed this app.

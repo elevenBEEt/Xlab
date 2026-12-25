@@ -162,3 +162,76 @@ Real film glow is measured nowhere here: its color and width follow published de
 
 Straightening a 12 MP photo takes 145 to 170 ms on the build computer, a quarter turn 20 ms. Stripes of 4 pixels keep their full
 contrast after 3 degrees. Not yet timed on the phone; each saved edit writes its time into the log.
+
+## Windows in HDR and skin tones in version 0.16
+
+Generated room with a view through a window five stops brighter, from `BracketTest`:
+
+| | Short frame as before | Darker frame |
+|---|---|---|
+| Average of the room, of 255 | 109.6 | 109.5 |
+| Average of the view | 250 | 240 |
+| Share of the view that is plain white | 55 % | 3 % |
+
+Noise in the view stays under 3 %. No photo from the phone has shown this yet. The test note says how much of each dark frame was too
+bright and which one was used.
+
+The tone curve of a look used to bend red, green and blue each on their own, which turned light skin toward yellow and dark skin toward
+red. Now the middle color keeps its place between the other two. Largest turn of hue (CIELAB) over ten Monk skin tones and two
+ColorChecker patches, leaving out tones too weak in color to judge: Neutral 6.9 degrees before, 1.9 now. Films stay within 10. Velvia
+makes one pale tone 12 degrees greener, as its table does. In four real photos 95 % of the pixels change by at most 1 of 255.
+
+## Haze, faces and lamp edges in version 0.17
+
+A lens spreads a little of all light over the whole picture. In four selfies with a lamp behind, the darkest places held 3.5 to 4.7 % of
+the average light, outdoors 1 to 3 %. The old lift of the shadows then raised it up to five times. Now the haze is measured per photo from
+the darkest places and taken out before anything else is decided, and what is far darker than the shade of a scene is lifted less and less.
+
+Drawn scene with a lamp behind someone, five noisy frames at ISO 100, levels of 255:
+
+| | Before | Now |
+|---|---|---|
+| Black shirt | 84, grain 1.7 | 22, grain 2.4 |
+| Black hair | 79, grain 2.0 | 10, grain 3.5 |
+| Face | 111 | 115 |
+| Wall | 216 | 214 |
+
+A face is lit by changing only what has the color of its skin. Changing all shadows also raised hair beside a bright wall and black cloth,
+as these are often just as light as a face in shade.
+
+White lamp that moved between the frames, pixels with a colored tint: 246 to 327 before and at most 77 now at a hard edge, 309 to 635
+before and none now at a soft one.
+
+ARM instructions per pixel (`tools/arm/bench.inc`): merge 241 before and 252 now, develop 646 and 664. Finding the face comes on top and
+is written into the log. Photos were judged on scenes rebuilt from finished JPEGs, not on raw data.
+
+## Faces, skin and thin edges in version 0.18
+
+**Dim room, light of a window on the face.** The room was made half a stop brighter and its shadows lifted as far as they go, then only
+the skin was made darker again. So hair and cloth stayed grey. Now light on a face counts as the picture, and the room behind may stay dim.
+Drawn from the light levels of a real photo: hair .27 of white before and at most .19 now, dark shirt .35 and at most .29.
+
+**Skin in Neutral.** The look alone made skin 1.3 to 1.5 times as colorful as it is, now 0.78 to 1.1 times. Mean strength of color
+(CIELAB) in six scenes, rebuilt from finished JPEGs, beside photos of the same places from the phone's own camera app:
+
+| | Phone | 0.17 | 0.18 |
+|---|---|---|---|
+| Window beside | 26 | 36 | 27 |
+| Window, dim room | 18 | 24 | 20 |
+| Room, light from one side | 28 | 56 | 40 |
+| Wall lamps behind | 16 | 30 | 23 |
+| Ceiling lamp behind | 22 | 29 | 22 |
+| Living room | 31 | 38 | 30 |
+
+**Thin things before a bright window.** A hair is thinner than the distance between two pixels of one color, so it turned green or purple.
+Such an edge now takes its color from all the light around it, and none from what is close to the sensor's limit. Color can only be taken
+away there, never added. Drawn scenes of 256 by 192 pixels, three frames up to 1.7 pixels apart, pixels with a clearly wrong color:
+
+| Window, 1 is white | Hair before | Hair now | Net before | Net now |
+|---|---|---|---|---|
+| 0.5 | 71 | 0 | 252 | 186 |
+| 1.2 | 2271 | 12 | 13186 | 157 |
+| 3 | 4075 | 450 | 29471 | 48 |
+| 8 | 1871 | 645 | 20280 | 77 |
+
+ARM instructions per pixel: develop 664 before and 679 now, merge unchanged. None of this has been tried on the phone yet.

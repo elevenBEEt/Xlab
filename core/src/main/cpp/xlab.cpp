@@ -3,6 +3,7 @@
 #include <jni.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -411,12 +412,12 @@ struct Frame {
     float ratio = 1, noiseS = 0, noiseO = 0;  // as FrameLight in Merge.kt
 };
 
-static const float SHADE = 0.002f, SLACK = 0.1f, BLOWN = 0.95f;  // as in Merge.kt
+static const float SHADE = 0.002f, SLACK = 0.1f, BLOWN = 0.95f, TINT = 0.03f;  // as in Merge.kt
 static const int REACH = 3;
 
 struct Merge {
     int width, height;
-    float black[4], white, noiseS, noiseO, whiteLight[4];
+    float black[4], white, noiseS, noiseO, whiteLight[4], tints = 0;
     float *sum, *weight;
     bool bracketed = false;
 
@@ -433,6 +434,7 @@ struct Merge {
         float ratio = 1, inverse = 1, altS = 0, altO = 0, worth = 1;
         bool darkest = false;
         float shaken = 0;            // 1 when the hand shook differently than in the reference
+        Floats alike;                // 0 for tiles that show another color than the reference. Empty when all are 1
         std::vector<uint8_t> moved;  // tiles in or beside which something moved by itself
     };
 
@@ -816,6 +818,90 @@ struct Merge {
         memcpy(&clear[(size_t)from * w], &a[(size_t)(from - top) * w], (size_t)(until - from) * w * sizeof(float));
     }
 
+    /** How well the colors of a frame moved by [mx], [my] fit in one square, 0 to 1. Only what is as bright as the reference counts. */
+    float sameColor(const Loaded& ref, const Loaded& l, int left, int top, int mx, int my) const {
+        const int w = width / 2, h = height / 2;
+        const float light = refS + l.altS, still = refO + l.altO, half = light / 2, rest = still / 2;
+        const uint16_t limit = (uint16_t)min((int)(0.85f / scale[0] + black[0]), 65535);
+        const float k = blurScale * refInverse, zero = blurZero * refInverse, altK = blurScale * l.inverse, shift = blurZero * l.inverse - zero;
+        const int x0 = max(max(left, 0), -mx), n = min(min(left + TILE, w), w - mx) - x0;
+        if (n <= 0) return 1;
+        uint32_t r[4] = {0, 0, 0, 0}, o[4] = {0, 0, 0, 0}, count = 0;
+        for (int y = max(top + 4, 0); y < min(top + TILE, h); y += 8) {
+            if (y + my < 0 || y + my >= h) continue;
+            const uint16_t *rb = &ref.blur[(size_t)y * w] + x0, *ab = &l.blur[(size_t)(y + my) * w] + mx + x0;
+            const uint16_t *a = &ref.raw[(size_t)2 * y * width] + 2 * x0, *b = a + width, *c = &l.raw[(size_t)2 * (y + my) * width] + 2 * (mx + x0), *d = c + width;
+            int32_t near[TILE];
+            uint16_t in[TILE];
+            for (int x = 0; x < n; x++) {
+                const float here = rb[x] * k - zero, off = ab[x] * altK - shift - rb[x] * k;
+                near[x] = -(int32_t)(off * off <= half * max(here, 0.f) + rest);
+            }
+            for (int x = 0; x < n; x++) {
+                const uint16_t most = max(max(max(a[2 * x], a[2 * x + 1]), max(b[2 * x], b[2 * x + 1])), max(max(c[2 * x], c[2 * x + 1]), max(d[2 * x], d[2 * x + 1])));
+                in[x] = (uint16_t)near[x] & (uint16_t)-(most <= limit);
+            }
+            for (int x = 0; x < n; x++) count += in[x] & 1;
+            auto add = [&](const uint16_t* p, uint32_t& even, uint32_t& odd) {
+                uint32_t e = 0, u = 0;
+                for (int x = 0; x < n; x++) e += (uint16_t)(p[2 * x] & in[x]), u += (uint16_t)(p[2 * x + 1] & in[x]);
+                even += e, odd += u;
+            };
+            add(a, r[0], r[1]);
+            add(b, r[2], r[3]);
+            add(c, o[0], o[1]);
+            add(d, o[2], o[3]);
+        }
+        if (count < 4) return 1;
+        float refSum[4], altSum[4], refAll = 0, altAll = 0, worst = 1;
+        for (int p = 0; p < 4; p++) {
+            refAll += refSum[p] = (r[p] - count * black[p]) * scale[p] * refInverse;
+            altAll += altSum[p] = (o[p] - count * black[p]) * scale[p] * l.inverse;
+        }
+        if (altAll <= 0 || refAll <= 0) return 1;
+        for (int p = 0; p < 4; p++) {
+            const float apart = altSum[p] * refAll / altAll - refSum[p], tint = TINT * refSum[p];
+            worst = max(worst, apart * apart / (tint * tint + 6 * (light * max(refSum[p], 0.f) + count * still)));
+        }
+        return 2 - min(worst, 2.f);
+    }
+
+    /** Which tiles show the same color as the reference, as in Merge.kt. */
+    void compareColors(const Loaded& ref, Loaded& l) const {
+        const Motion& m = l.motion;
+        // each square belongs to the four tiles around it, which mostly went the same way
+        const int across = m.columns + 1;
+        Floats fits((size_t)4 * across * (m.rows + 1), 1);
+        std::atomic<bool> any{false};
+        parallel(m.rows + 1, 4, [&](int from, int until) {
+            for (int y = from; y < until; y++) for (int x = 0; x < across; x++) {
+                float* fit = &fits[(size_t)4 * (y * across + x)];
+                int mx[4], my[4];
+                for (int i = 0; i < 4; i++) {
+                    const int tx = x - 1 + i % 2, ty = y - 1 + i / 2;
+                    mx[i] = 1 << 20;
+                    my[i] = 0;
+                    if (tx < 0 || ty < 0 || tx >= m.columns || ty >= m.rows) continue;
+                    mx[i] = m.x[ty * m.columns + tx];
+                    my[i] = m.y[ty * m.columns + tx];
+                    int same = 0;
+                    while (mx[same] != mx[i] || my[same] != my[i]) same++;
+                    fit[i] = same < i ? fit[same] : sameColor(ref, l, x * TILE - TILE / 2, y * TILE - TILE / 2, mx[i], my[i]);
+                    if (fit[i] < 1) any = true;
+                }
+            }
+        });
+        l.alike.clear();
+        if (!any) return;
+        l.alike.assign(m.x.size(), 1);
+        for (int y = 0; y <= m.rows; y++) for (int x = 0; x < across; x++) for (int i = 0; i < 4; i++) {
+            const int tx = x - 1 + i % 2, ty = y - 1 + i / 2;
+            if (tx < 0 || ty < 0 || tx >= m.columns || ty >= m.rows) continue;
+            float& own = l.alike[ty * m.columns + tx];
+            own = min(own, fits[(size_t)4 * (y * across + x) + i]);
+        }
+    }
+
     /** The reference alone, for one row of blocks. */
     void startRow(const Loaded& ref, int y, const float* here) {
         const int w = width / 2;
@@ -852,10 +938,13 @@ struct Merge {
             auto alike = [&](int k) { return motion.x[k] == motion.x[at[0]] && motion.y[k] == motion.y[at[0]]; };
             const bool same = alike(at[1]) && alike(at[2]) && alike(at[3]);
             int x1 = min(start + tile, w);
+            const float* own = l.alike.empty() ? nullptr : l.alike.data();
+            const bool tinted = own && min(min(own[at[0]], own[at[1]]), min(own[at[2]], own[at[3]])) < 1;
             // hands usually move the whole picture alike, so go on for as long as the tiles agree
-            if (same) while (x1 < w) {
+            if (same && !tinted) while (x1 < w) {
                 const int next = min((x1 + tile / 2) / tile, motion.columns - 1);
                 if (!alike(ty0 * motion.columns + next) || !alike(ty1 * motion.columns + next)) break;
+                if (own && min(own[ty0 * motion.columns + next], own[ty1 * motion.columns + next]) < 1) break;
                 start += tile;
                 x1 = min(x1 + tile, w);
             }
@@ -864,13 +953,14 @@ struct Merge {
                 if (ay < 0 || ay >= h) continue;
                 float mixed[tile];
                 const float across = k < 2 ? 1 - fy : fy;
-                if (!same) for (int i = 0; i < tile; i++) mixed[i] = (k & 1 ? fade[i] : 1 - fade[i]) * across;
+                if (!same) for (int i = 0; i < tile; i++) mixed[i] = (k & 1 ? fade[i] : 1 - fade[i]) * across * (tinted ? own[at[k]] : 1);
+                else if (tinted) for (int i = 0; i < tile; i++) mixed[i] = (own[at[0]] * (1 - fy) + own[at[2]] * fy) * (1 - fade[i]) + (own[at[1]] * (1 - fy) + own[at[3]] * fy) * fade[i];
                 const int xa = max(x0, -mx), xb = min(x1, w - mx);
                 if (xb <= xa) continue;
                 // the average of 3x3 blocks shows what moved, one block alone shows fine texture that does not line up
                 const uint16_t *ab = &l.blur[(size_t)ay * w] + mx, *ag = &l.gray.d[(size_t)ay * w] + mx, *rg = &ref.gray.d[(size_t)y * w];
                 const uint16_t *a = &raw[(size_t)2 * ay * width] + 2 * mx, *b = a + width;
-                if (same) add<true>(l, xa, xb, 0, mixed, a, b, ab, ag, rg, here, allowed, alone, top, low, wy, y);
+                if (same && !tinted) add<true>(l, xa, xb, 0, mixed, a, b, ab, ag, rg, here, allowed, alone, top, low, wy, y);
                 else add<false>(l, xa, xb, start, mixed, a, b, ab, ag, rg, here, allowed, alone, top, low, wy, y);
             }
         }
@@ -1049,14 +1139,26 @@ struct Merge {
                 const float moved = tooDark() * beside;
                 for (int k = 0; k < 4; k++) value[k] += (min(whiteLight[k] * times, 1.f) - value[k]) * moved;
             }
+            // beside an edge the two do not show quite the same. The colors the reference still sees then stay, and the blown out ones
+            // come from this frame made as bright as those. Taken as they are they would paint a colored line around every lamp
+            float apart[4], seenOpen = 0, ownOpen = 0, differs = 0, faintest = 1;
             for (int k = 0; k < 4; k++) {
-                // where both show the same, all four colors come from one frame, or a small difference in brightness would be a tint.
-                // beside an edge only the blown out pixels are replaced
-                const float apart = std::fabs(value[k] / times - seen[k]) / max(seen[k], 0.02f);
-                const float sees = least + (open(seen[k]) - least) * clamp((apart - 0.1f) * 10, 0, 1);
+                const float sees = open(seen[k]);
+                seenOpen += sees * seen[k];
+                ownOpen += sees * value[k] / times;
+                apart[k] = clamp((std::fabs(value[k] / times - seen[k]) / max(seen[k], 0.02f) - 0.1f) * 10, 0, 1);
+                differs = max(differs, sees * apart[k]);
+                faintest = min(faintest, seen[k] / whiteLight[k]);
+            }
+            // where one of them is far from full, the edge itself runs through these four, and the dark ones say nothing about the bright
+            differs *= tints * clamp((faintest - 0.35f) * 10, 0, 1);
+            const float alike = ownOpen <= 0 ? 1 : 1 + (clamp(seenOpen / ownOpen, 0.125f, 8) - 1) * differs;
+            for (int k = 0; k < 4; k++) {
+                // where both show the same, all four colors come from one frame, or a small difference in brightness would be a tint
+                const float sees = least + (open(seen[k]) - least) * apart[k];
                 // what is full here but not in the reference lies elsewhere
                 const float alone = (1 - sees) * (seen[k] < BLOWN ? open(value[k]) : 1);
-                out[2 * x + at[k]] += (share + (1 - share) * alone) * ref.worth * (value[k] * l.inverse - seen[k] * refInverse);
+                out[2 * x + at[k]] += ref.worth * ((share * value[k] + (1 - share) * alone * (seen[k] < BLOWN ? value[k] : value[k] * alike)) * l.inverse - (share + (1 - share) * alone) * seen[k] * refInverse);
             }
             const float light = max(here[x], 0.f), kept = (1 - share) * least;
             n[x] += ref.worth * ref.worth * ((1 - kept) * (1 - kept) * (l.altS * light + l.altO) - (1 - kept * kept) * (refS * light + refO));
@@ -1220,6 +1322,7 @@ struct Merge {
                 l.altS = bracketed ? own.noiseS / own.ratio : noiseS;
                 l.altO = bracketed ? own.noiseO / (own.ratio * own.ratio) : noiseO;
                 l.worth = worthOf(own);
+                compareColors(ref, l);
                 others.push_back(&l);
                 watch.lap("align");
             }
@@ -1277,14 +1380,15 @@ static const float KEEP = 0.7f, MIDDLE = -2.47f, BRIGHT = -0.515f;  // as in Dev
 struct ToneGrid {
     static const int BINS = 17;
     int cell, columns, rows;
-    Floats sum, count;
+    Floats sum, count, skin;
     ToneGrid(int w, int h, int cell) : cell(cell), columns(w / cell + 3), rows(h / cell + 3), sum(columns * rows * BINS), count(sum.size()) {}
 
-    void add(int x, int y, float s) {
+    size_t add(int x, int y, float s) {
         int bin = min(max((int)(s + 12.5f), 0), BINS - 1);
         size_t i = ((size_t)((y + cell / 2) / cell) * columns + (x + cell / 2) / cell) * BINS + bin;
         sum[i] += s;
         count[i] += 1;
+        return i;
     }
 
     static Floats blur(const Floats& a, int stride, bool bins) {
@@ -1298,9 +1402,19 @@ struct ToneGrid {
     }
 
     void smooth() {
-        for (Floats* a : {&sum, &count}) {
+        for (Floats* a : {&sum, &count, &skin}) if (!a->empty()) {
             for (int stride : {BINS, columns * BINS}) for (int k = 0; k < 2; k++) *a = blur(*a, stride, false);
             *a = blur(*a, 1, true);
+        }
+    }
+
+    /** Works out once per node by how many stops the light there changes, given its average brightness and how much of it is skin. */
+    template <class F> void decide(F change) {
+        for (size_t i = 0; i < sum.size(); i++) {
+            const bool some = count[i] > 1e-6f;
+            const float s = some ? sum[i] / count[i] : (float)(i % BINS) - 12;
+            count[i] += 1e-4f;
+            sum[i] = change(s, some && !skin.empty() ? skin[i] / count[i] : 0) * count[i];
         }
     }
 
@@ -1320,8 +1434,8 @@ struct ToneGrid {
         }
     }
 
-    /** The level around [n] pixels of level [s] that lie in the same grid column: the weighted sum and the weight. */
-    static inline void base(const float* line, int n, const float* s, const float* along, float* __restrict sum, float* __restrict count) {
+    /** By how many stops [n] pixels of level [s] change that lie in the same grid column: the weighted sum and the weight. */
+    static inline void change(const float* line, int n, const float* s, const float* along, float* __restrict sum, float* __restrict count) {
         typedef float V4 __attribute__((vector_size(16)));
         typedef float V2 __attribute__((vector_size(8)));
         for (int x = 0; x < n; x++) {
@@ -1488,6 +1602,7 @@ struct Develop {
     int mapColumns = 0, mapRows = 0;
     const float* map = nullptr;
     float gain, localTone, denoise, contrast, automatic, asked, spotX = -1, spotY = -1;
+    float face[4] = {0, 0, 0, 0};  // left, top, right and bottom, 0 to 1. Empty when there is none
     bool fixed = false;  // the exposure was set by hand and stays as it is
     int32_t* out;
 
@@ -1503,9 +1618,122 @@ struct Develop {
 
     float lift = 0, squeeze = 0, boost = 1, crisp = 0, whiteStops = 0;
 
-    static inline float pull(float base, float lift, float squeeze) {
-        float away = min(MIDDLE - base, 4.f);
-        return fastExp2(away * (away > 0 ? lift : squeeze));
+    float shade = 4;  // how many stops below middle grey the shade of this scene ends
+
+    static inline float pull(float base, float lift, float squeeze, float shade) {
+        const float away = MIDDLE - base;
+        return fastExp2(away > 0 ? helped(away, shade) * lift : away * squeeze);
+    }
+
+    /** As in Develop.kt: what is darker than the shade of the scene gets less and less help. */
+    static inline float helped(float away, float shade) { return max(0.f, min(away, shade + 0.45f * (shade - away))); }
+
+    /** The light the lens spreads over the picture, times [gain]: one number per node of the tone grid. See Haze in Develop.kt. */
+    std::vector<float> haze;
+    int hazeColumns = 0, hazeCell = 1;
+
+    /** One row of [nodes] for the pixels from [left] on, [every] apart. */
+    void hazeRow(const std::vector<float>& nodes, int y, int left, int n, int every, float* __restrict o) const {
+        const int g = y / hazeCell;
+        const float ay = (float)y / hazeCell - g, *a = &nodes[(size_t)g * hazeColumns], *b = a + hazeColumns;
+        for (int x = 0; x < n;) {
+            const int c = (left + x * every) / hazeCell, end = min(n, ((c + 1) * hazeCell - left + every - 1) / every);
+            const float from = a[c] + (b[c] - a[c]) * ay, to = a[c + 1] + (b[c + 1] - a[c + 1]) * ay, slope = (to - from) / hazeCell, start = from + slope * (float)(left - c * hazeCell), step = slope * every;
+            for (int i = x; i < end; i++) o[i] = start + step * (float)i;
+            x = end;
+        }
+    }
+
+    /** Finds the haze in the [light] of every fourth pixel and takes it out there. As Haze in Develop.kt. */
+    void findHaze(Work& light, int rows, int columns, int cell) {
+        const int wide = w / cell + 3, high = h / cell + 3;
+        const size_t all = (size_t)wide * high;
+        hazeColumns = wide;
+        hazeCell = cell;
+        double sum = 0;
+        for (int row = 0; row < rows; row++) {
+            const float* p = &light[(size_t)row * columns];
+            float line = 0;
+            for (int c = 0; c < columns; c++) line += p[c];
+            sum += line;
+        }
+        const float average = (float)(sum / ((double)rows * columns)), lamp = max(1.5f, 6 * average);
+        std::vector<float> near(all), count(all), old(all);
+        for (int row = 0; row < rows; row++) {
+            const size_t line = (size_t)((4 * row + cell / 2) / cell) * wide;
+            const float* p = &light[(size_t)row * columns];
+            for (int c = 0; c < columns;) {
+                const int node = (4 * c + cell / 2) / cell, end = min(columns, ((node + 1) * cell - cell / 2 + 3) / 4);
+                float over = 0;
+                for (int i = c; i < end; i++) over += max(p[i] - lamp, 0.f);
+                near[line + node] += over;
+                count[line + node] += (float)(end - c);
+                c = end;
+            }
+        }
+        double above = 0;
+        for (float v : near) above += v;
+        for (int y = 0; y < high; y++) for (int x = 0; x < wide; x++) {
+            const size_t i = (size_t)y * wide + x;
+            near[i] = count[i] > 0 ? near[i] / count[i] : count[(size_t)y * wide] > 0 ? near[i - 1] : near[i - wide];
+        }
+        auto soften = [&](std::vector<float>& a, int times) {
+            while (times--) {
+                old = a;
+                for (int y = 0; y < high; y++) {
+                    const float* p = &old[(size_t)y * wide];
+                    float* __restrict o = &a[(size_t)y * wide];
+                    o[0] = p[0] * 0.75f + p[1] * 0.25f;
+                    for (int x = 1; x < wide - 1; x++) o[x] = p[x] * 0.5f + (p[x - 1] + p[x + 1]) * 0.25f;
+                    o[wide - 1] = p[wide - 1] * 0.75f + p[wide - 2] * 0.25f;
+                }
+                old = a;
+                for (int y = 0; y < high; y++) {
+                    const float *p = &old[(size_t)y * wide], *up = y > 0 ? p - wide : p, *down = y < high - 1 ? p + wide : p;
+                    float* __restrict o = &a[(size_t)y * wide];
+                    for (int x = 0; x < wide; x++) o[x] = p[x] * 0.5f + (up[x] + down[x]) * 0.25f;
+                }
+            }
+        };
+        const float size = min(1.f, (float)(above / ((double)rows * columns)) / (0.01f * average)) * average;
+        if (size > 0) {
+            soften(near, 18);
+            std::vector<float> far = near;
+            soften(far, 50);
+            const float nearest = *std::max_element(near.begin(), near.end()), farthest = *std::max_element(far.begin(), far.end());
+            for (size_t i = 0; i < all; i++) near[i] = size * 0.5f * (near[i] / nearest + far[i] / farthest);
+        }
+        // every ninth of them is enough to tell how much there is
+        const int few = (columns + 2) / 3, lines = (rows + 2) / 3;
+        Work seen((size_t)few * lines), veil(few);
+        for (int row = 0; row < lines; row++) for (int c = 0; c < few; c++) seen[(size_t)row * few + c] = max(light[(size_t)3 * row * columns + 3 * c], 1e-6f);
+        std::vector<float> tried(all);
+        float best = -1;
+        for (int strength = 0; strength < (size > 0 ? 4 : 1); strength++) {
+            const float more = (float)(1 << strength >> 1) * 2;
+            for (size_t i = 0; i < all; i++) tried[i] = average + more * near[i];
+            int shares[128] = {}, left = few * lines / 100, bin = 0;
+            for (int row = 0; row < lines; row++) {
+                const float* p = &seen[(size_t)row * few];
+                hazeRow(tried, 12 * row, 0, few, 12, veil.data());
+                for (int c = 0; c < few; c++) veil[c] = clamp((fastLog2(p[c] / veil[c]) + 12) * 8, 0, 127);
+                for (int c = 0; c < few; c++) shares[(int)veil[c]]++;
+            }
+            while (bin < 127 && left >= shares[bin]) left -= shares[bin++];
+            const float share = std::exp2((bin + left / max(1.f, (float)shares[bin])) / 8 - 12), k = 0.85f * max(0.f, min(share, 0.16f - share));
+            float explained = 0;
+            for (int row = 0; row < lines; row++) {
+                const float* p = &seen[(size_t)row * few];
+                hazeRow(tried, 12 * row, 0, few, 12, veil.data());
+                float line = 0;
+                for (int c = 0; c < few; c++) line += min(1.f, k * veil[c] / p[c]);
+                explained += line;
+            }
+            if (explained <= best) continue;
+            best = explained;
+            haze = tried;
+            for (float& v : haze) v *= k;
+        }
     }
 
     int first;  // the color that reaches the sensor's limit first, usually green
@@ -1611,6 +1839,8 @@ struct Develop {
             // measured in rows by all cores, counted by one
             const int rows = (h + 2) / 4, columns = (w + 2) / 4;
             Work levels((size_t)rows * columns);
+            const bool lit = face[2] > face[0] && spotX < 0 && !fixed;
+            Work redder(lit ? levels.size() : 0), bluer(lit ? levels.size() : 0), veils(lit ? levels.size() : 0);
             parallel(rows, 16, [&](int from, int until) {
                 const Ramp ramp(*this, 0, columns, 4);
                 Work shade((size_t)4 * columns), full(columns);
@@ -1621,20 +1851,69 @@ struct Develop {
                     float* o = &levels[(size_t)row * columns];
                     for (int c = 0; c < columns; c++) {
                         const int x = 4 * c;
-                        float v = 0;
+                        float v[4];
                         for (int k = 0; k < 4; k++) {
                             int p = plane[k];
-                            v += min(full[c], image[(size_t)(y + k / 2) * w + x + k % 2] * wb[p] * shade[(size_t)p * columns + c]) * 0.25f;
+                            v[p] = min(full[c], image[(size_t)(y + k / 2) * w + x + k % 2] * wb[p] * shade[(size_t)p * columns + c]) * gain;
                         }
-                        o[c] = v * gain;
+                        o[c] = (v[0] + v[1] + v[2] + v[3]) * 0.25f;
+                        if (!lit) continue;
+                        redder[(size_t)row * columns + c] = v[0] - (v[1] + v[2]) / 2;
+                        bluer[(size_t)row * columns + c] = v[3] - (v[1] + v[2]) / 2;
                     }
-                    for (int c = 0; c < columns; c++) o[c] = stops(o[c]);
                 }
             });
+            if (!fixed) findHaze(levels, rows, columns, grid.cell);
+            parallel(rows, 16, [&](int from, int until) {
+                float* __restrict o = levels.data();
+                Work veil(columns, 0.f);
+                for (int row = from; row < until; row++) {
+                    float* __restrict p = o + (size_t)row * columns;
+                    if (!haze.empty()) hazeRow(haze, 4 * row, 0, columns, 4, veil.data());
+                    for (int c = 0; c < columns; c++) p[c] = stops(p[c] - veil[c]);
+                    if (lit) std::copy(veil.begin(), veil.end(), veils.begin() + (size_t)row * columns);
+                }
+            });
+            // whose light the face shows, as Person in Develop.kt
+            float person = 0, hazy = 0;
+            if (lit) {
+                double light = 0, sum = 0, r = 0, b = 0, veil = 0;
+                int n = 0;
+                for (int row = 0; row < rows; row++) for (int c = 0; c < columns; c++) {
+                    if (4 * c < face[0] * w || 4 * c >= face[2] * w || 4 * row < face[1] * h || 4 * row >= face[3] * h) continue;
+                    const size_t i = (size_t)row * columns + c;
+                    light += levels[i];
+                    sum += std::exp2(levels[i]);
+                    r += redder[i];
+                    b += bluer[i];
+                    veil += veils[i];
+                    n++;
+                }
+                person = (float)(light / max(n, 1));
+                hazy = (float)(veil / std::max(veil + n * std::exp2((double)person), 1e-9));
+                const float red = (float)(r / std::max(sum, 1e-9)), blue = (float)(b / std::max(sum, 1e-9)), size = red * red + blue * blue, sure = clamp((std::sqrt(size) - 0.1f) * 10, 0, 1);
+                const float middleX = (face[0] + face[2]) / 2 * w, middleY = (face[1] + face[3]) / 2 * h, wide = 1 / max(1.f, (face[2] - face[0]) * w), high = 1 / max(1.f, (face[3] - face[1]) * h);
+                grid.skin.resize(grid.sum.size());
+                parallel(rows, 16, [&](int from, int until) {
+                    for (int row = from; row < until; row++) {
+                        const size_t line = (size_t)row * columns;
+                        const float *s = &levels[line], *u = &redder[line], *v = &bluer[line], dy = (4 * row - middleY) * high;
+                        float* __restrict o = &veils[line];
+                        for (int c = 0; c < columns; c++) {
+                            const float dx = (4 * c - middleX) * wide, away = std::sqrt(dx * dx + dy * dy);
+                            const float place = (1 - smoothStep(0.6f, 0.9f, away)) * (1 - smoothStep(1.5f, 2.5f, std::fabs(s[c] - person)));
+                            const float scale = 1 / max(size * fastExp2(s[c]), 1e-9f), along = (u[c] * red + v[c] * blue) * scale, beside = std::fabs(u[c] * blue - v[c] * red) * scale;
+                            const float color = sure * smoothStep(0.4f, 0.8f, along) * (1 - smoothStep(2, 3, along)) * (1 - smoothStep(0.5f, 1, beside));
+                            o[c] = max(place, color) * smoothStep(person - 3.5f, person - 2, s[c]);
+                        }
+                    }
+                });
+            }
             int dark[68] = {}, all = rows * columns;
             for (int row = 0; row < rows; row++) for (int c = 0; c < columns; c++) {
                 const float s = levels[(size_t)row * columns + c];
-                grid.add(4 * c, 4 * row, s);
+                const size_t node = grid.add(4 * c, 4 * row, s);
+                if (lit) grid.skin[node] += veils[(size_t)row * columns + c];
                 dark[min(max((int)((s + 12) * 4), 0), 67)]++;
             }
             auto level = [&](float share) {
@@ -1651,10 +1930,13 @@ struct Develop {
                 return (float)(sum / max(all, 1));
             };
             const float seen = average([](float v) { return v; });
-            lift = fixed ? 0 : min(0.6f, localTone * (0.45f + 1.3f * automatic * clamp((-2.4f - seen) / 1.5f, 0, 1)));
+            shade = clamp(MIDDLE - seen + 1.5f, 2.4f, 4.5f);
+            // as lit in Develop.kt
+            const float t = lit ? clamp((person - asked - seen - 0.5f) / 1.5f, 0, 1) : 0, window = t * t * (3 - 2 * t);
+            lift = fixed ? 0 : min(0.6f, localTone * (0.45f + 1.3f * automatic * clamp((-2.4f - seen) / 1.5f, 0, 1))) * (1 - 0.65f * window);
             const float aim = seen + automatic * (-1.9f + (seen + 2.3f) / 3 - seen) + asked;
-            const float wish = aim - average([&](float v) { return v + asked + std::log2(pull(v + asked, lift, squeeze)); });
-            const float now = std::exp2(bright - asked) * pull(bright, lift, squeeze);
+            const float wish = aim - average([&](float v) { return v + asked + std::log2(pull(v + asked, lift, squeeze, shade)); });
+            const float now = std::exp2(bright - asked) * pull(bright, lift, squeeze, shade);
             // the light of what was tapped
             double tapped = 0;
             int count = 0;
@@ -1666,16 +1948,27 @@ struct Develop {
             const float spot = count ? (float)(tapped / count) : 0;
             boost = max(min(std::exp2(clamp(wish, -0.75f, count ? 3.f : 1.15f)), max(1.f, 1.7f / now)), min(0.41f / now, 1.5f));
             if (count) {
-                const float shown = spot - asked + std::log2(pull(spot, lift, squeeze) * boost);
+                const float shown = spot - asked + std::log2(pull(spot, lift, squeeze, shade) * boost);
                 boost *= std::exp2(clamp(clamp(shown, -2.8f, -0.9f) - shown, -0.7f, 1));
             }
             if (fixed) boost = 1;
+            // only skin changes for the sake of a face, see Exposure in Develop.kt
+            float moved = std::log2(boost);
+            auto change = [&](float s) {
+                const float away = MIDDLE - s;
+                return (away > 0 ? helped(away, shade) * lift : away * squeeze) + moved;
+            };
+            const float shown = person - asked + change(person), wanted = lit ? clamp(clamp(shown, -2.4f, -1.7f) - shown, -0.9f - window, 1.2f - 0.6f * hazy) : 0;
+            const float down = min(0.f, wanted) * window, more = wanted - down;
+            moved += down;
+            boost *= std::exp2(down);
             float s = level(0.005f);
-            blackPoint = min(0.025f, fastExp2(s) * pull(s, lift, squeeze) * boost);
+            blackPoint = min(0.025f, fastExp2(s + change(s)));
             // room for the brightest light that is really there, see Develop.kt
             float top = min(peak, fastExp2(level(0.998f) + 1));
-            white = top * pull(stops(top), lift, squeeze) * boost;
+            white = top * fastExp2(change(stops(top)));
             grid.smooth();
+            grid.decide([&](float s, float skin) { return change(s) + more * skin * (1 - 0.25f * clamp(more > 0 ? s - person : person - s, 0, 2)); });
         }
         white = max(1.f, white);
         const float bend = bendFor(white);
@@ -1732,7 +2025,7 @@ struct Develop {
         const Ramp ramp;
         Rows bayer, limits, greens, luma, red, blue, smooth, around, halfL, halfR, halfB, cleanR, cleanB;
         Averager likeLuma, likeColor;
-        Work shade, full, noise, expected, limit, change, change2, detail, lift, own, line, cr, cb, slice, sum, count, column, share;
+        Work shade, full, noise, expected, likely, limit, change, change2, detail, lift, veil, own, line, cr, cb, slice, sum, count, column, share;
         std::vector<uint16_t, Reuse<uint16_t>> index;
 
         // color differences count for less than brightness, so they are stored smaller by this
@@ -1746,7 +2039,7 @@ struct Develop {
               halfL(hw, clean ? HELD / 2 : 0, first / 2), halfR(hw, clean ? HELD / 2 : 0, first / 2), halfB(hw, clean ? HELD / 2 : 0, first / 2),
               cleanR(hw, clean ? HELD / 2 : 0, max(0, from / 2 - 1)), cleanB(hw, clean ? HELD / 2 : 0, cleanR.top),
               likeLuma(w, clean ? HELD : 0, 2, smooth.top, d.h - 1), likeColor(hw, clean ? HELD / 2 : 0, 3, first / 2, d.h / 2 - 1),
-              shade((size_t)4 * w), full(w), noise(w), expected(w), limit(w), change(w), change2(w), detail(w, 0.f), lift(w, d.gain), own(w), line(w), cr(w), cb(w), sum(w), count(w),
+              shade((size_t)4 * w), full(w), noise(w), expected(w), likely(w + 4), limit(w), change(w), change2(w), detail(w, 0.f), lift(w, d.gain), veil(w, 0.f), own(w), line(w), cr(w), cb(w), sum(w), count(w),
               column((size_t)2 * (w + 2 * AROUND + 4)), share(w), index((size_t)3 * w) {}
 
         void run() {
@@ -1927,8 +2220,45 @@ struct Develop {
                     cr[x] = (r[x] + to[0][x]) * (1 / LESS);
                     cb[x] = (b[x] + to[1][x]) * (1 / LESS);
                 }
+                borrow(y, green, cr, cb);
             }
             cleanR.end = cleanB.end = max(cleanR.end, end);
+        }
+
+        /** As borrow() in Develop.kt: at an edge beside something nearly white, color comes from all the light around. */
+        void borrow(int y, const float* green, float* __restrict cr, float* __restrict cb) {
+            const float *l[5], *r[5], *b[5];
+            for (int k = 0; k < 5; k++) {
+                const int j = clamp(y + k - 2, 0, d.h / 2 - 1);
+                l[k] = halfL[j];
+                r[k] = halfR[j];
+                b[k] = halfB[j];
+            }
+            // first five above each other, with two places more on both sides
+            float *top = full.data() + 2, *low = expected.data() + 2, *all = likely.data() + 2, *allR = change.data() + 2, *allB = change2.data() + 2;
+            for (int x = 0; x < hw; x++) {
+                top[x] = max(max(l[1][x], l[2][x]), l[3][x]);
+                low[x] = min(min(l[1][x], l[2][x]), l[3][x]);
+                all[x] = l[0][x] + l[1][x] + l[2][x] + l[3][x] + l[4][x];
+                allR[x] = r[0][x] + r[1][x] + r[2][x] + r[3][x] + r[4][x];
+                allB[x] = b[0][x] + b[1][x] + b[2][x] + b[3][x] + b[4][x];
+            }
+            for (float* t : {top, low, all, allR, allB}) {
+                t[-1] = t[-2] = t[0];
+                t[hw] = t[hw + 1] = t[hw - 1];
+            }
+            const float light = d.gain, *own = l[2];
+            for (int x = 0; x < hw; x++) {
+                const float high = max(max(top[x - 1], top[x]), top[x + 1]), dark = min(min(low[x - 1], low[x]), low[x + 1]);
+                const float c = clamp(((high - dark) / (high + dark + 1e-6f) - 0.3f) * (1 / 0.3f), 0, 1), w = clamp((high * light - 0.5f) * (1 / 0.7f), 0, 1);
+                // what comes close to the sensor's limit has lost its color, green first
+                const float f = clamp((high / (d.wb[1] * green[2 * x]) - 0.4f) * (1 / 0.4f), 0, 1), known = 1 - f * f * (3 - 2 * f);
+                const float edge = c * c * (3 - 2 * c) * w * w * (3 - 2 * w), share = known * own[x] / ((all[x - 2] + all[x - 1] + all[x] + all[x + 1] + all[x + 2]) * LESS + 1e-6f);
+                // which may take color away but never add any
+                const float red = cr[x], blue = cb[x], mostR = std::fabs(red), mostB = std::fabs(blue);
+                cr[x] = red + (clamp((allR[x - 2] + allR[x - 1] + allR[x] + allR[x + 1] + allR[x + 2]) * share, -mostR, mostR) - red) * edge;
+                cb[x] = blue + (clamp((allB[x - 2] + allB[x - 1] + allB[x] + allB[x + 1] + allB[x + 2]) * share, -mostB, mostB) - blue) * edge;
+            }
         }
 
         /** Colors back at full size: every pixel lies a quarter of the way from its own block to the next. */
@@ -1999,12 +2329,6 @@ struct Develop {
             const int cell = grid->cell, first = (x0 + a) / cell;
             grid->row(row, first, (x0 + z - 1) / cell + 2, slice);
             float* along = change2.data();
-            for (int x = a; x < z;) {
-                const int g = (x0 + x) / cell, end = min(z, (g + 1) * cell - x0);
-                for (int i = x; i < end; i++) along[i] = (float)(x0 + i - g * cell) * (1.f / cell);
-                ToneGrid::base(slice.data() + (size_t)2 * (g - first) * ToneGrid::BINS, end - x, &own[x], &along[x], &sum[x], &count[x]);
-                x = end;
-            }
             if (texture) {
                 // as texture() in Develop.kt
                 const float *up = around[max(0, row - AROUND)], *down = around[min(d.h - 1, row + AROUND)];
@@ -2017,13 +2341,24 @@ struct Develop {
                 for (const int end = min(z, w - AROUND); x < end; x++) stand(x, x - AROUND, x + AROUND);
                 for (; x < z; x++) stand(x, x - AROUND, w - 1);
             }
+            if (!d.haze.empty()) {
+                const float* v = veil.data();
+                d.hazeRow(d.haze, row, x0 + a, z - a, 1, &veil[a]);
+                for (int x = a; x < z; x++) level[x] = stops(L[x] * gain - v[x]);
+            }
+            for (int x = a; x < z;) {
+                const int g = (x0 + x) / cell, end = min(z, (g + 1) * cell - x0);
+                for (int i = x; i < end; i++) along[i] = (float)(x0 + i - g * cell) * (1.f / cell);
+                ToneGrid::change(slice.data() + (size_t)2 * (g - first) * ToneGrid::BINS, end - x, &own[x], &along[x], &sum[x], &count[x]);
+                x = end;
+            }
             const float *__restrict own = this->own.data(), *__restrict sum = this->sum.data(), *__restrict count = this->count.data(), *__restrict apart = detail.data();
             float* __restrict o = lift.data();
-            const float more = fastLog2(d.boost), up = d.lift, down = d.squeeze, most = d.crisp, range = 1 / (d.whiteStops + 1);
+            const float most = d.crisp, range = 1 / (d.whiteStops + 1);
 #pragma clang loop vectorize(enable)
             for (int x = a; x < z; x++) {
-                const float there = sum[x] / max(count[x], 1e-3f), base = count[x] > 1e-3f ? there : own[x], away = min(MIDDLE - base, 4.f), change = away * (away > 0 ? up : down) + more;
-                float t = clamp((base + change + 1) * range, 0, 1);
+                const float change = sum[x] / count[x];
+                float t = clamp((own[x] + change + 1) * range, 0, 1);
                 o[x] = gain * fastExp2(change + most * t * t * (3 - 2 * t) * apart[x]);
             }
         }
@@ -2046,7 +2381,7 @@ struct Develop {
             if (grid) tone(row, L, a, z);
             uint16_t *__restrict R = &index[0], *__restrict G = &index[w], *__restrict B = &index[(size_t)2 * w];
             // copies, so the compiler knows they stay the same and can do several pixels at once
-            const float *c = d.matrix, scale = 1 / d.white, brightest = d.white, darkest = d.blackPoint, *fu = full.data(), *li = lift.data();
+            const float *c = d.matrix, scale = 1 / d.white, brightest = d.white, darkest = d.blackPoint, least = 1 / d.gain, *fu = full.data(), *li = lift.data(), *ve = veil.data();
             const float c0 = c[0], c1 = c[1], c2 = c[2], c3 = c[3], c4 = c[4], c5 = c[5], c6 = c[6], c7 = c[7], c8 = c[8];
             for (int x = a; x < z; x++) {
                 float sum = (Cr[x] + Cb[x]) / 4, top = L[x] - sum + max(max(Cr[x], Cb[x]), 0.f), limit = 1 / fu[x];
@@ -2057,12 +2392,18 @@ struct Develop {
                 float y = max(0.f, 0.2126f * lr + 0.7152f * lg + 0.0722f * lb), low = min(lr, min(lg, lb));
                 float q = low < 0 ? y / (y - low + 1e-20f) : 1.f;
                 float k = li[x];
-                k *= 1 + max(0.f, brightest * limit / k - 1) * smoothStep(0.9f, 1, L[x] * limit);
-                k *= max(0.f, 1 - darkest / max(y * k, 1e-6f)) * scale;
+                const float Y = y;
+                const float blown = smoothStep(0.9f, 1, L[x] * limit);
+                k *= 1 + max(0.f, brightest * limit / k - 1) * blown;
+                // as in Develop.kt: haze has no color, so what is left has more than it seemed
+                const float rest = max(0.f, 1 - (darkest / k + ve[x] * least) * (1 - blown) / max(y, 1e-6f));
+                q *= min(1.f, 1.5f * rest);
+                y *= rest;
+                k *= scale;
                 // the table has so many steps that the nearest one is exact to a third of a level
-                R[x] = (uint16_t)(int)(std::sqrt(clamp((y + (lr - y) * q) * k, 0, 1)) * (TONES - 1) + 0.5f);
-                G[x] = (uint16_t)(int)(std::sqrt(clamp((y + (lg - y) * q) * k, 0, 1)) * (TONES - 1) + 0.5f);
-                B[x] = (uint16_t)(int)(std::sqrt(clamp((y + (lb - y) * q) * k, 0, 1)) * (TONES - 1) + 0.5f);
+                R[x] = (uint16_t)(int)(std::sqrt(clamp((y + (lr - Y) * q) * k, 0, 1)) * (TONES - 1) + 0.5f);
+                G[x] = (uint16_t)(int)(std::sqrt(clamp((y + (lg - Y) * q) * k, 0, 1)) * (TONES - 1) + 0.5f);
+                B[x] = (uint16_t)(int)(std::sqrt(clamp((y + (lb - Y) * q) * k, 0, 1)) * (TONES - 1) + 0.5f);
             }
             uint16_t bright = 0;
             for (int x = a; x < z; x++) bright = max(bright, max(R[x], max(G[x], B[x])));
@@ -2647,6 +2988,8 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_merge(
         FloatArg k(env, black), s(env, sum, true), w(env, weight, true), l(env, whiteLight);
         Merge m;
         for (int i = 0; i < 4; i++) m.whiteLight[i] = l.p[i];
+        // where all colors fill up at the same light, a blown out pixel has no tint to get rid of
+        m.tints = clamp((1 - min(min(l.p[0], l.p[1]), min(l.p[2], l.p[3])) / max(max(l.p[0], l.p[1]), max(l.p[2], l.p[3])) - 0.05f) * 10, 0, 1);
         m.width = width;
         m.height = height;
         for (int i = 0; i < 4; i++) m.black[i] = k.p[i];
@@ -2695,6 +3038,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_develop(
         d.spotY = pr.p[7];
         d.asked = pr.p[5];
         d.fixed = pr.p[8] > 0;
+        for (int i = 0; i < 4; i++) d.face[i] = pr.p[9 + i];
         d.out = o.p;
         d.run();
     } catch (...) {

@@ -16,16 +16,21 @@ import com.xlab.core.camera.Crop
 import com.xlab.core.camera.Manual
 import com.xlab.core.camera.planManual
 import com.xlab.core.camera.zoomCrop
+import com.xlab.core.face.Area
+import com.xlab.core.face.FaceFinder
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.night.Shot
 import com.xlab.core.night.frameLights
+import com.xlab.core.night.fullShare
+import com.xlab.core.night.leftOut
 import com.xlab.core.night.mergeBurst
 import com.xlab.core.night.planBracket
 import com.xlab.core.night.planBurst
 import com.xlab.core.raw.DevelopParams
 import com.xlab.core.raw.PackedImage
 import com.xlab.core.raw.RawMeta
+import com.xlab.core.raw.RawSource
 import com.xlab.core.raw.autoFor
 import com.xlab.core.raw.develop
 import com.xlab.core.raw.part
@@ -38,6 +43,8 @@ import com.xlab.core.render.yuvToPacked
 import com.xlab.core.save.uprightRotation
 import com.xlab.core.settings.Keys
 import com.xlab.core.settings.Settings
+import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
 import kotlin.math.log2
 import kotlin.math.pow
 
@@ -130,7 +137,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val s = recipe.settings
         val condition = phone.read()
         val frames = s.number(Keys.HDR_FRAMES).toInt()
-        bracket(recipe, camera.metered(), frames, 2.5f, s.number(Keys.HDR_STRENGTH), "HDR", linkedMapOf("phone" to condition.facts))
+        bracket(recipe, camera.metered(), frames, 2.5f, s.number(Keys.HDR_STRENGTH), "HDR", linkedMapOf("phone" to condition.facts), spare = if (camera.hasRoomFor(frames + 1)) 2f else 0f)
     }
 
     suspend fun night(recipe: Recipe) {
@@ -144,14 +151,18 @@ class Shooter(private val app: App, private val camera: CameraController) {
         burst(recipe, r, List(plan.frames) { Shot(plan.exposureNs, plan.iso) }, brighter, 0.6f * s.number(Keys.HDR_STRENGTH), "Night", linkedMapOf("phone" to condition.facts))
     }
 
-    private suspend fun bracket(recipe: Recipe, metered: CaptureResult, frames: Int, stops: Float, localTone: Float, kind: String, facts: MutableMap<String, Any?>) {
+    private suspend fun bracket(recipe: Recipe, metered: CaptureResult, frames: Int, stops: Float, localTone: Float, kind: String, facts: MutableMap<String, Any?>, spare: Float = 0f) {
         val l = camera.limits
-        burst(recipe, metered, planBracket(exposureOf(metered), isoOf(metered), l.minIso, l.maxIso, l.minNs, frames, stops), 1.0, localTone, kind, facts)
+        val plan = planBracket(exposureOf(metered), isoOf(metered), l.minIso, l.maxIso, l.minNs, frames, stops, spare = spare)
+        burst(recipe, metered, plan, 1.0, localTone, kind, facts, hasSpare = plan.size > frames)
     }
 
-    /** @param chosen the exposure set by hand, which the photo has to be exactly as bright as */
+    /**
+     * @param chosen the exposure set by hand, which the photo has to be exactly as bright as
+     * @param hasSpare whether the plan starts with a frame that is only used when the short one after it is not dark enough
+     */
     private suspend fun burst(
-        recipe: Recipe, metered: CaptureResult, plan: List<Shot>, brighter: Double, localTone: Float, kind: String, facts: MutableMap<String, Any?>, chosen: Shot? = null,
+        recipe: Recipe, metered: CaptureResult, plan: List<Shot>, brighter: Double, localTone: Float, kind: String, facts: MutableMap<String, Any?>, chosen: Shot? = null, hasSpare: Boolean = false,
     ) {
         val pressed = System.nanoTime()
         val auto = autoFor(exposureOf(metered), isoOf(metered))
@@ -159,7 +170,8 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val locked = camera.isLocked
         val correction = camera.characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f
         val asked = (metered.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION) ?: 0) * correction + log2(brighter).toFloat()
-        val shot = camera.captureBurst(plan)
+        val all = camera.captureBurst(plan)
+        val shot = if (hasSpare) withoutSpare(all, facts) else all
         facts["measured"] = "${exposureOf(metered)} ns, ISO ${isoOf(metered)}"
         facts["plan"] = plan.groupingBy { it }.eachCount().entries.joinToString(" + ") { (s, n) -> "$n of ${s.exposureNs} ns ISO ${s.iso}" }
         facts["taking the frames"] = "${since(pressed)} ms"
@@ -169,7 +181,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val main = taken.indices.maxBy { taken[it].light }
         // the phone brightens its own pictures after the sensor; RAW needs the same help
         val wanted = chosen?.light ?: (exposureOf(metered).toDouble() * isoOf(metered))
-        val gain = (wanted / taken[darkest].light * brighter).toFloat().coerceIn(0.5f, 8f)
+        val gain = (wanted / taken[darkest].light * brighter).toFloat().coerceIn(0.5f, 32f)
         Diagnostics.log("$kind: ${facts["plan"]}, gain $gain, taking the frames took ${facts["taking the frames"]}, ${facts["phone"]}")
         val meta = describe(shot.results[main], recipe, kind)
         val s = recipe.settings
@@ -183,15 +195,24 @@ class Shooter(private val app: App, private val camera: CameraController) {
             facts["zoom"] = "${recipe.zoom}, ${cut.width}x${cut.height} of ${whole.width}x${whole.height}${if (locked) ", locked" else ""}"
             val raw = metas[main].copy(metas[main].shading?.part(cut, whole.width, whole.height), metas[darkest].noiseS, metas[darkest].noiseO)
             val light = frameLights(taken) { metas[it].noiseS to metas[it].noiseO }.takeIf { l -> l.any { it.ratio > 1.02f } }
-            val merged = mergeBurst(frames.map { it.part(cut) }, raw, light = light)
+            // looked for while the frames are put together, so it takes no extra time
+            val seeing = if (s.on(Keys.FACES) && chosen == null && spot == null) faceIn(frames[main].part(cut), raw, meta.rotation) else null
+            var face: Pair<Area?, Long>? = null
+            val merged = try {
+                mergeBurst(frames.map { it.part(cut) }, raw, light = light)
+            } finally {
+                // it reads a frame too, so the frames may only be given back once it is done
+                face = seeing?.get()
+            }
             val between = System.nanoTime()
             val merging = steps()
             val rawProblem = if (kind == "Photo" && s.on(Keys.SAVE_RAW)) saveRaw(shot.raw[main], metas[main], meta) else null
             shot.close()
             val developing = System.nanoTime()
-            val picture = develop(merged, raw, DevelopParams(gain, maxOf(localTone, LEAST_TONE), s.number(Keys.DENOISE), s.number(Keys.RAW_CONTRAST), auto, asked, spot, fixed = chosen != null))
+            val picture = develop(merged, raw, DevelopParams(gain, maxOf(localTone, LEAST_TONE), s.number(Keys.DENOISE), s.number(Keys.RAW_CONTRAST), auto, asked, spot, fixed = chosen != null, face = face?.first))
             facts["work"] = "${shot.raw.size} frames, merge ${(between - start) / 1_000_000} ms$merging, develop ${since(developing)} ms${steps()}, average kept ${merged.frames}, gain $gain, own exposure $auto, asked $asked stops, tapped ${spot?.let { "%.2f %.2f".format(java.util.Locale.ROOT, it.x, it.y) } ?: "nowhere"}"
-            Diagnostics.log("$kind: ${facts["work"]}")
+            if (face != null) facts["face"] = (face.first?.let { "%.2f %.2f to %.2f %.2f".format(java.util.Locale.ROOT, it.left, it.top, it.right, it.bottom) } ?: "none") + ", ${face.second} ms"
+            Diagnostics.log("$kind: ${facts["work"]}, face ${facts["face"]}")
             val test = if (s.on(Keys.TEST_MODE) && kind != "Photo") smallCopy(merged, raw) else null
             finish(picture, meta, recipe, facts) { withDetails(recipe, shot, raw, facts) }
             tell(rawProblem)
@@ -199,6 +220,26 @@ class Shooter(private val app: App, private val camera: CameraController) {
             if (test != null) runCatching { app.saveDng(meta.copy(note = "TEST").name, test.first, test.second, meta, test = true) }
                 .onFailure { Diagnostics.log("The test file was not saved", it) }
         }
+    }
+
+    /** Looks for a face in the background and tells how long it took. The photo never depends on it. */
+    private fun faceIn(frame: RawSource, raw: RawMeta, rotation: Int): Future<Pair<Area?, Long>> = FutureTask {
+        val start = System.nanoTime()
+        val found = runCatching { FaceFinder.skinIn(frame, raw, rotation) }.onFailure { Diagnostics.log("Looking for a face failed", it) }.getOrNull()
+        found to since(start)
+    }.also { Thread(it, "faces").start() }
+
+    /** Of the two dark frames only the one that is needed stays, so the spare costs neither work nor heat. */
+    private fun withoutSpare(all: Captured, facts: MutableMap<String, Any?>): Captured {
+        val lights = all.results.map { (it.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0).toDouble() * (it.get(CaptureResult.SENSOR_SENSITIVITY) ?: 0) }
+        val seen = sortedMapOf<Int, Float>()
+        val drop = leftOut(lights) { i -> fullShare(ImageRaw(all.raw[i].image), rawMeta(camera.characteristics, all.results[i])).also { seen[i] = it } }
+        facts["too bright for the sensor"] = if (drop == null) "a frame got lost" else
+            seen.entries.joinToString { (i, share) -> "%.2f %% of the frame with %.0f %% light%s".format(java.util.Locale.ROOT, share * 100, 100 * lights[i] / lights.max(), if (i == drop) ", left out" else "") }
+        if (drop == null) return all
+        all.raw[drop].close()
+        fun <T> List<T>.rest() = filterIndexed { i, _ -> i != drop }
+        return Captured(all.results.rest(), all.yuv, all.raw.rest())
     }
 
     private fun cutByThePhone(r: CaptureResult): Boolean {

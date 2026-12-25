@@ -1,5 +1,8 @@
 package com.xlab.core.night
 
+import com.xlab.core.raw.RawMeta
+import com.xlab.core.raw.RawSource
+
 /** Exposure and ISO of one frame. */
 data class Shot(val exposureNs: Long, val iso: Int) {
     val light get() = exposureNs.toDouble() * iso
@@ -13,17 +16,57 @@ private const val FREEZES_NS = 10_000_000L
  * to readout noise, not to a lack of light, so one well filled frame is worth more there than many dark ones.
  *
  * @param stops how much darker than metered the short frame is
+ * @param spare comes first and is this many stops darker still, for when the short one is not dark enough, see [needsDarker].
+ * Left out when the sensor cannot expose that little
  */
 fun planBracket(
     meteredNs: Long, meteredIso: Int, minIso: Int, maxIso: Int, minExposureNs: Long, frames: Int, stops: Float, maxExposureNs: Long = 33_333_333L,
+    spare: Float = 0f,
 ): List<Shot> {
     val metered = meteredNs.toDouble() * meteredIso
     fun shot(light: Double, exposureNs: Long) = Shot(exposureNs, Math.round(light / exposureNs).coerceIn(minIso.toLong(), maxIso.toLong()).toInt())
     val target = metered / Math.pow(2.0, stops.toDouble())
     // low ISO first, it holds more highlights; the exposure is shortened only once ISO is at its floor
-    val short = shot(target, minOf(meteredNs, maxExposureNs, (target / minIso).toLong()).coerceAtLeast(minExposureNs))
+    fun dark(light: Double) = shot(light, minOf(meteredNs, maxExposureNs, (light / minIso).toLong()).coerceAtLeast(minExposureNs))
+    val short = dark(target)
+    val darker = dark(target / Math.pow(2.0, spare.toDouble()))
     val long = shot(metered, maxOf(meteredNs, minOf(2 * meteredNs, FREEZES_NS)).coerceIn(minExposureNs, maxExposureNs))
-    return listOf(short) + List(frames - 1) { long }
+    return listOf(darker).filter { it.light < 0.6 * short.light } + short + List(frames - 1) { long }
+}
+
+/** How much of a [frame] is too bright for the sensor. Looks at a few rows only. */
+fun fullShare(frame: RawSource, m: RawMeta): Float {
+    val row = ShortArray(frame.width)
+    val step = maxOf(2, frame.height / 128 and 1.inv())
+    // every row has green in it, which fills up first
+    val offset = m.black.average().toFloat().let { it + FULL * (m.white - it) }
+    var full = 0
+    var seen = 0
+    for (y in step / 2 until frame.height step step) {
+        frame.row(y, row, 0)
+        for (x in 0 until frame.width / 2 step 4) {
+            seen++
+            if (maxOf(row[2 * x].toInt() and 0xffff, row[2 * x + 1].toInt() and 0xffff) >= offset) full++
+        }
+    }
+    return full / maxOf(seen, 1).toFloat()
+}
+
+private const val FULL = 0.95f
+
+/** Whether the spare frame should take the place of the short one, given how much of each is full. */
+fun needsDarker(short: Float, spare: Float): Boolean = short > 0.005f && spare < 0.7f * short
+
+/**
+ * Which of the two dark frames is not needed, or null when one of them got lost. [lights] says how much light each frame received,
+ * [full] how much of it is too bright for the sensor. The merge then works on as many frames as without a spare.
+ */
+fun leftOut(lights: List<Double>, full: (frame: Int) -> Float): Int? {
+    if (lights.size < 3) return null
+    val (spare, short) = lights.indices.sortedBy { lights[it] }
+    // the short one gets at most four times the spare's light, and the long ones more than five times the short one's
+    if (lights[short] > 5 * lights[spare]) return null
+    return if (needsDarker(full(short), full(spare))) short else spare
 }
 
 /** How the frames of a burst compare, from the exposures the camera reports. */

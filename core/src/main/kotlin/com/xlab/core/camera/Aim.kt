@@ -19,3 +19,19 @@ fun Aim?.after(event: AimEvent): Aim? = when (event) {
     AimEvent.Timeout -> this?.takeIf { it.locked }
     AimEvent.ModeChange, AimEvent.Leave -> null
 }
+
+/**
+ * Whether the camera has finished measuring, going by how much light (time times ISO) each preview picture since the request took.
+ * This phone never says that it is still searching, and the first pictures still show the exposure from before.
+ */
+fun settled(light: List<Double>): Boolean {
+    if (light.size < STEADY) return false
+    val last = light.takeLast(STEADY)
+    if (last.max() > 1.03 * last.min()) return false
+    // nothing has moved yet: either it was right from the start, or the camera has not begun
+    val moved = light.max() > 1.03 * light.min()
+    return light.size >= if (moved) 12 else 30
+}
+
+/** So many pictures in a row have to agree. */
+private const val STEADY = 6

@@ -75,4 +75,36 @@ class MergeTest {
             assertTrue("native $native", merged(null).contentEquals(merged(1)))
         }
     }
+
+    /**
+     * A lamp that changes from white to warm during the burst makes one side of a wall darker and the other brighter. In between both are
+     * equally bright, and there the frames of the other color must not get in: that drew orange rings on a white ceiling.
+     */
+    @Test fun lampThatChangesItsColorLeavesNoPatches() {
+        // red, green, green, blue of a pixel, from left to right
+        fun white(x: Int, p: Int) = 0.3f * floatArrayOf(0.8f, 1f, 1f, 0.9f)[p] * (0.6f + 0.4f * x / 512)
+        fun warm(x: Int, p: Int) = 0.3f * floatArrayOf(0.95f, 1f, 1f, 0.75f)[p] * (1f - 0.4f * x / 512)
+        fun plane(x: Int, y: Int) = y % 2 * 2 + x % 2
+        for (light in listOf(null, List(5) { if (it == 0) FrameLight(1f, S / 4, O / 16) else FrameLight(4f, S, O) })) {
+            val frames = List(5) { n -> raw(512, 192, 40L + n) { x, y ->
+                val v = if (n < 3) white(x, plane(x, y)) else warm(x, plane(x, y))
+                if (light != null && n == 0) v / 4 else v
+            } }
+            for (native in listOf(false, true)) {
+                val out = mergeBurst(frames.map { com.xlab.core.NativeTest.Direct(it) }, meta(), 1, native, light).image.data
+                for (bx in 0 until 32) {
+                    val sums = FloatArray(4)
+                    val truth = FloatArray(4)
+                    for (y in 32 until 160) for (x in bx * 16 until bx * 16 + 16) {
+                        sums[plane(x, y)] += out[y * 512 + x]
+                        truth[plane(x, y)] += white(x, plane(x, y))
+                    }
+                    for (p in listOf(0, 3)) {
+                        val off = sums[p] / sums[1] / (truth[p] / truth[1]) - 1f
+                        assertTrue("native $native, bracket ${light != null}: color ${"RGGB"[p]} at ${bx * 16} off by ${100 * off} %", abs(off) < 0.02f)
+                    }
+                }
+            }
+        }
+    }
 }

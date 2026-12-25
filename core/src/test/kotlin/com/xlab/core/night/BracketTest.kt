@@ -4,12 +4,16 @@ import com.xlab.core.raw.part
 import com.xlab.core.camera.zoomCrop
 import com.xlab.core.NativeTest.Direct
 import com.xlab.core.raw.ArrayRaw
+import com.xlab.core.raw.Cfa
 import com.xlab.core.raw.DevelopParams
 import com.xlab.core.raw.MergedRaw
+import com.xlab.core.raw.RawMeta
 import com.xlab.core.raw.develop
 import com.xlab.core.raw.noiseFor
 import java.util.Random
 import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
@@ -283,6 +287,82 @@ class BracketTest {
         }
     }
 
+    /** A white lamp that lies elsewhere in the short frame than what is around it. Each color chosen on its own drew a yellow ring round it. */
+    @Test fun aLampKeepsItsColorAllTheWayToItsEdge() {
+        val phone = RawMeta(Cfa.GRBG, FloatArray(4) { 64f }, 1023f, floatArrayOf(2.17f, 1f, 1f, 1.73f), floatArrayOf(1.63f, -0.68f, 0.05f, -0.19f, 1.15f, 0.04f, 0.12f, -1.14f, 2.02f), null, m.noiseS, m.noiseO)
+        for (soft in listOf(2f, 6f)) for (moved in listOf(5f, -4f)) {
+            fun scene(dx: Float) = { x: Int, y: Int ->
+                val out = hypot(x + dx - 128f, y - 96f) - 40f
+                (0.08f + 0.04f * ((x / 6 + y / 9) % 2) + 0.15f * exp(-maxOf(out, 0f) / 30f) + 6f / (1f + exp(out / soft * 2f))) / phone.wbGains[phone.cfa.plane(x, y)]
+            }
+            val frames = listOf(frame(1f, 1, scene(moved)), frame(4f, 2, scene(0f)), frame(4f, 3, scene(1f)))
+            for (native in listOf(false, true)) {
+                val merged = mergeBurst(frames.map { Direct(it) }, phone, 1, native, listOf(1f, 4f, 4f).map { FrameLight(it, m.noiseS, m.noiseO) })
+                val picture = develop(merged, phone, DevelopParams(4f, 0.35f, 0.6f), native)
+                val colored = (0 until w * h).count { i -> picture.rgb(i % w, i / w).let { it.max() - it.min() > 0.2f } }
+                // 246 to 327 before. What is left at a sharp edge lies where three of four pixels are blown out
+                assertTrue("soft $soft, moved $moved, native $native: $colored colored pixels", colored < if (soft > 4f) 10 else 90)
+            }
+        }
+    }
+
+    /** Light behind something dark: 1 where the dark covers everything, 0 where it leaves all light through, softened by a lens. */
+    private fun hair(x: Float, y: Float): Float {
+        var open = 1f
+        for (n in 0 until 14) {
+            val lean = ((n * 5) % 7 - 3) * 0.17f
+            val away = abs(x - (30f + n * 14f + lean * y)) / sqrt(1f + lean * lean)
+            open *= 1f - 1f / (1f + exp((away - 0.8f - (n % 4) * 0.4f) / 0.45f))
+        }
+        return 1f - open
+    }
+
+    private fun net(x: Float, y: Float): Float {
+        val u = ((x + 3f * kotlin.math.floor(y / 9f)) % 7f + 7f) % 7f - 3.5f
+        val v = (y % 9f + 9f) % 9f - 4.5f
+        return 1f - 1f / (1f + exp((hypot(u / 1.1f, v / 2.2f) - 1f) * 3f))
+    }
+
+    @Test fun thinThingsBeforeABrightWindowTakeNoColor() {
+        val phone = RawMeta(Cfa.GRBG, FloatArray(4) { 64f }, 1023f, floatArrayOf(2.17f, 1f, 1f, 1.73f), floatArrayOf(1.63f, -0.68f, 0.05f, -0.19f, 1.15f, 0.04f, 0.12f, -1.14f, 2.02f), null, m.noiseS, m.noiseO)
+        for ((name, cover) in listOf<Pair<String, (Float, Float) -> Float>>("hair" to ::hair, "net" to ::net)) for (window in listOf(0.5f, 1.2f, 3f, 8f)) {
+            fun scene(dx: Float, dy: Float) = { x: Int, y: Int -> cover(x + dx, y + dy).let { it * 0.03f + (1f - it) * window } / phone.wbGains[phone.cfa.plane(x, y)] }
+            val frames = listOf(frame(1f, 1, scene(0f, 0f)), frame(4f, 2, scene(0.4f, -0.3f)), frame(4f, 3, scene(-1.6f, 0.7f)))
+            for (native in listOf(false, true)) {
+                val merged = mergeBurst(frames.map { Direct(it) }, phone, 1, native, listOf(1f, 4f, 4f).map { FrameLight(it, m.noiseS, m.noiseO) })
+                val picture = develop(merged, phone, DevelopParams(4f, 0.35f, 0.6f), native)
+                val colored = (0 until w * h).count { i -> picture.rgb(i % w, i / w).let { it.max() - it.min() > 0.16f } }
+                // up to 4075 for hair and 29471 for the net before
+                assertTrue("$name before a window of $window, native $native: $colored colored pixels", colored < 700)
+            }
+        }
+    }
+
+    @Test fun colorsBesideABrightWindowStay() {
+        // an orange door and green leaves before a white window, dark branches before a blue sky
+        val phone = RawMeta(Cfa.GRBG, FloatArray(4) { 64f }, 1023f, floatArrayOf(2f, 1f, 1f, 1.7f), floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f), null, m.noiseS, m.noiseO)
+        val door = floatArrayOf(0.12f, 0.045f, 0.045f, 0.02f)
+        val leaves = floatArrayOf(0.05f, 0.1f, 0.1f, 0.03f)
+        val sky = floatArrayOf(0.1f, 0.16f, 0.16f, 0.3f)
+        val scene = { x: Int, y: Int ->
+            val k = phone.cfa.plane(x, y)
+            when {
+                x < 60 -> door[k]
+                x in 100 until 130 -> leaves[k]
+                x < 170 -> 1.2f
+                (x - 170) % 12 < 3 -> 0.01f
+                else -> sky[k]
+            } / phone.wbGains[k]
+        }
+        for (native in listOf(false, true)) {
+            val p = develop(MergedRaw(com.xlab.core.raw.BayerImage(w, h, FloatArray(w * h) { minOf(1f, scene(it % w, it / w)) }), 3f), phone, DevelopParams(4f, 0.35f, 0.6f), native)
+            fun of(x: Int) = p.rgb(x, 96)
+            for (x in listOf(30, 52)) assertTrue("native $native door at $x: ${of(x).toList()}", of(x)[0] > of(x)[2] + 0.3f)
+            for (x in listOf(108, 115)) assertTrue("native $native leaves at $x: ${of(x).toList()}", of(x)[1] > of(x)[2] + 0.2f)
+            for (x in listOf(178, 190, 202)) assertTrue("native $native sky at $x: ${of(x).toList()}", of(x)[2] > of(x)[0] + 0.15f)
+        }
+    }
+
     @Test fun nativeMatches() {
         val scene = { x: Int, y: Int -> 0.02f + 0.3f * ((x / 20 + y / 14) % 3) + if ((x / 40 + y / 40) % 5 == 0) 1.8f else 0f }
         val frames = List(4) { n -> frame(if (n == 0) 0.25f else 1f, 5L + n) { x, y -> scene(x + 2 * n + 60, y + 2 * (n % 2) + 60) } }
@@ -350,5 +430,71 @@ class BracketTest {
             println("cut burst, native $native: ${100 * off / all} % off")
             assertTrue("native $native", off < 0.005 * all)
         }
+    }
+
+    /** A room with a pattern on its wall and a window with a view five stops brighter, as shares of what a metered frame can hold. */
+    private fun room(window: Float) = { x: Int, y: Int ->
+        if (x in 150..221 && y in 40..129) window * (1f + 0.3f * sin(x / 5f) * sin(y / 6f)) else 0.12f + 0.06f * ((x / 10 + y / 10) % 2)
+    }
+
+    private fun shown(window: Float, darkest: Float, seed: Long = 1): FloatArray {
+        val ratio = 1f / darkest
+        val frames = listOf(frame(darkest, seed, room(window))) + List(3) { frame(1f, seed + 1 + it, room(window)) }
+        val merged = merge(frames, listOf(1f, ratio, ratio, ratio), true)
+        val p = develop(merged, m, DevelopParams(ratio, 0.5f, auto = 0.25f), native = true)
+        return FloatArray(w * h) { p.rgb(it % w, it / w)[1] * 255 }
+    }
+
+    private fun FloatArray.over(xs: IntRange, ys: IntRange) = ys.flatMap { y -> xs.map { this[y * w + it] } }
+
+    @Test fun theDarkerFrameShowsWhatIsOutsideTheWindow() {
+        val usual = shown(5.6f, 1 / 5.66f)
+        val saved = shown(5.6f, 1 / 22.6f)
+        val room = 10..130 to 10..180
+        val before = usual.over(room.first, room.second).average()
+        val after = saved.over(room.first, room.second).average()
+        val view = saved.over(156..215, 46..123)
+        val old = usual.over(156..215, 46..123)
+        fun white(a: List<Float>) = a.count { it > 254.5f } / a.size.toFloat()
+        println("room $before -> $after, view ${old.average()} -> ${view.average()}, plain white ${white(old)} -> ${white(view)}")
+        assertEquals(before, after, 5.0)
+        assertTrue("view ${view.average()}", view.average() in 200.0..245.0)
+        assertTrue("plain white ${white(old)} -> ${white(view)}", white(view) < 0.1f * white(old))
+        // the same scene twice differs by its noise alone
+        val again = shown(5.6f, 1 / 22.6f, 50).over(156..215, 46..123)
+        assertTrue(fullShare(frame(1 / 22.6f, 5, room(5.6f)), m) < 0.005f)
+        val noise = sqrt(view.indices.sumOf { ((view[it] - again[it]) * (view[it] - again[it])).toDouble() } / view.size / 2) / view.average()
+        println("noise in the view $noise")
+        assertTrue("noise $noise", noise < 0.03)
+    }
+
+    @Test fun theDarkerFrameIsOnlyUsedWhereItHelps() {
+        fun share(window: Float, light: Float) = fullShare(frame(light, 3, room(window)), m)
+        // 72 by 90 pixels of the picture
+        assertEquals(0.132f, share(50f, 1 / 5.66f), 0.01f)
+        assertTrue(needsDarker(share(5.6f, 1 / 5.66f), share(5.6f, 1 / 22.6f)))
+        // the short frame shows it all
+        assertEquals(false, needsDarker(share(2f, 1 / 5.66f), share(2f, 1 / 22.6f)))
+        // the sun is too bright for either
+        assertEquals(false, needsDarker(share(200f, 1 / 5.66f), share(200f, 1 / 22.6f)))
+    }
+
+    @Test fun aSpareDarkerFrameIsPlannedWhenTheSensorCanTakeIt() {
+        val plan = planBracket(10_000_000, 167, 50, 6400, 100_000L, 4, 2.5f, spare = 2f)
+        val usual = planBracket(10_000_000, 167, 50, 6400, 100_000L, 4, 2.5f)
+        assertEquals(usual, plan.drop(1))
+        assertEquals(4.0, usual[0].light / plan[0].light, 0.05)
+        // already as short as the sensor goes
+        assertEquals(4, planBracket(600_000, 50, 50, 6400, 100_000L, 4, 2.5f, spare = 2f).size)
+    }
+
+    @Test fun oneOfTheTwoDarkFramesIsLeftOut() {
+        // spare, short, and three long ones
+        val lights = listOf(1.0, 4.0, 22.6, 22.6, 22.6)
+        assertEquals(1, leftOut(lights) { if (it == 1) 0.1f else 0f })
+        assertEquals(0, leftOut(lights) { 0f })
+        // the spare got lost on the way, so the short one must stay whatever the long ones look like
+        assertEquals(null, leftOut(lights.drop(1)) { if (it == 0) 0.1f else 0.5f })
+        assertEquals(null, leftOut(listOf(1.0, 4.0)) { 0f })
     }
 }

@@ -68,6 +68,18 @@ fun curveThrough(points: List<Pair<Float, Float>>): (Float) -> Float {
     }
 }
 
+/**
+ * The brightest and the darkest of the three colors follow the [curve] and the one between them keeps its place, so the hue stays.
+ * Each on its own would turn light skin yellow and dark skin red.
+ */
+private fun bendAlike(p: FloatArray, curve: (Float) -> Float) {
+    val high = maxOf(p[0], p[1], p[2])
+    val low = minOf(p[0], p[1], p[2])
+    val top = curve(high)
+    val bottom = curve(low)
+    for (c in 0..2) p[c] = if (high - low < 1e-5f) curve(p[c]) else bottom + (top - bottom) * (p[c] - low) / (high - low)
+}
+
 private fun hueOf(p: FloatArray, max: Float, chroma: Float): Float {
     val h = when (max) {
         p[0] -> (p[1] - p[2]) / chroma
@@ -127,7 +139,7 @@ fun bakeLook(look: Look, correction: Correction, table: CubeLut?, size: Int = LU
         p.copyInto(before)
         if (look.hues.isNotEmpty()) applyHues(p, look.hues)
         if (look.mono.isNotEmpty()) p.fill((p[0] * look.mono[0] + p[1] * look.mono[1] + p[2] * look.mono[2]).coerceIn(0f, 1f))
-        if (curve != null) for (c in 0..2) p[c] = curve(p[c])
+        if (curve != null) bendAlike(p, curve)
         val l = luma(p)
         if (look.shadowTint.isNotEmpty()) for (c in 0..2) p[c] += look.shadowTint[c] * (1f - l) * (1f - l)
         if (look.highlightTint.isNotEmpty()) for (c in 0..2) p[c] += look.highlightTint[c] * l * l

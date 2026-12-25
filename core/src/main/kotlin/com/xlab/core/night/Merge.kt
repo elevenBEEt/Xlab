@@ -110,6 +110,9 @@ private fun worth(l: FrameLight) = 1e-6f / (l.noiseS * SHADE / l.ratio + l.noise
 /** Fades a brighter frame out before it is blown out. [value] is the brightest of four pixels, of the sensor's range. */
 private fun open(value: Float) = ((0.95f - value) * 10f).coerceIn(0f, 1f)
 
+/** How bright a color must be, compared with one that is just full, to tell how bright the full ones beside it are. */
+private const val NEAR_FULL = 0.35f
+
 /** From this much of the sensor's range on, a pixel counts as blown out. */
 private const val BLOWN = 0.95f
 
@@ -118,6 +121,9 @@ private fun goTogether(p: Place, tiles: IntArray) = listOf(p.x, p.y).all { a -> 
 
 /** How much two frames may differ about a block before they do not show the same. */
 private fun tolerance(seen: Float) = 0.15f * seen + 0.01f
+
+/** How much of a color may differ between frames before they do not show the same: less than an eye sees between two walls. */
+private const val TINT = 0.03f
 
 /** How many blocks around a place may show what a shaking hand smeared onto it. */
 private const val REACH = 3
@@ -354,7 +360,7 @@ fun mergeBurst(
     val refGray = gray(raw, width, height, meta)
     val refBlur = blur3(refGray)
     val refPyramid = pyramid(if (ref.ratio == brightest) refGray else gray(raw, width, height, meta, brightest / ref.ratio))
-    val refRaw = if (light == null) raw else raw.copyOf()
+    val refRaw = raw.copyOf()
     val w = refGray.width
     val h = refGray.height
     val scale = FloatArray(4) { 1f / (meta.white - meta.black[it]) }
@@ -363,6 +369,8 @@ fun mergeBurst(
     fun most(from: ShortArray, i: Int) = (0..3).maxOf { (from[i + (it shr 1) * width + (it and 1)].toInt() and 0xffff) - meta.black[0] } * scale[0]
     // white light that blows out every color of the reference, before white balance
     val whiteLight = brightestWhite(meta)
+    // where all colors fill up at the same light, a blown out pixel has no tint to get rid of
+    val tints = ((1f - whiteLight.min() / whiteLight.max() - 0.05f) * 10f).coerceIn(0f, 1f)
 
     val sum = FloatArray(width * height)
     parallelChunks(height, 32) { from, until ->
@@ -415,6 +423,42 @@ fun mergeBurst(
         val altO = (own?.noiseO ?: meta.noiseO) / (own?.let { it.ratio * it.ratio } ?: 1f)
         val altBlur = blur3(altGray)
         val tile = motion.tile
+        // Brightness alone does not tell a frame that fits. When a lamp changes its color, or something of another color moves in, both are
+        // equally bright somewhere, and there the wrong color would come in as a patch. So every tile compares the colors of what it
+        // would let in, in each of the four squares it reaches into, and counts for less where one of them differs
+        val alike = FloatArray(motion.columns * motion.rows) { t ->
+            val tx = t % motion.columns
+            val ty = t / motion.columns
+            val mx = motion.x[t]
+            val my = motion.y[t]
+            (0..3).minOf { part ->
+                val left = tx * tile - tile / 2 + part % 2 * tile
+                val top = ty * tile - tile / 2 + part / 2 * tile
+                val refSum = FloatArray(4)
+                val altSum = FloatArray(4)
+                var n = 0
+                for (y in top + 4 until top + tile step 8) for (x in left until left + tile) {
+                    if (x < 0 || y < 0 || x >= w || y >= h || x + mx < 0 || y + my < 0 || x + mx >= w || y + my >= h) continue
+                    val here = refBlur[y * w + x] / ref.ratio
+                    val d = altBlur[(y + my) * w + x + mx] / ratio - here
+                    if (d * d > ((refS + altS) * maxOf(here, 0f) + refO + altO) / 2f) continue
+                    val a = 2 * y * width + 2 * x
+                    val b = 2 * (y + my) * width + 2 * (x + mx)
+                    if (maxOf(most(refRaw, a), most(raw, b)) > 0.85f) continue
+                    n++
+                    for (p in 0..3) {
+                        refSum[p] += linear(refRaw, a, p) / ref.ratio
+                        altSum[p] += linear(raw, b, p) / ratio
+                    }
+                }
+                val even = refSum.sum() / altSum.sum()
+                if (n < 4 || altSum.sum() <= 0f || refSum.sum() <= 0f) 1f else 2f - (0..3).maxOf { p ->
+                    val apart = altSum[p] * even - refSum[p]
+                    val tint = TINT * refSum[p]
+                    apart * apart / (tint * tint + 6f * ((refS + altS) * maxOf(refSum[p], 0f) + n * (refO + altO)))
+                }.coerceIn(1f, 2f)
+            }
+        }
         val fade = FloatArray(tile) { 0.5f - 0.5f * cos(Math.PI.toFloat() * (it + 0.5f) / tile) }
         val times = ref.ratio / ratio
         /** Where the darkest frame shows a block, between the places of the four tiles around it. */
@@ -494,6 +538,8 @@ fun mergeBurst(
             val part = FloatArray(4)
             val tileAt = IntArray(4)
             val value = FloatArray(4)
+            val was = FloatArray(4)
+            val apart = FloatArray(4)
             for (y in from until until) {
                 val ty = Math.floorDiv(y - tile / 2, tile)
                 val fy = fade[y - tile / 2 - ty * tile]
@@ -515,7 +561,7 @@ fun mergeBurst(
                     part[2] = (1 - fx) * fy
                     part[3] = fx * fy
                     val same = (1..3).all { motion.x[tileAt[it]] == motion.x[tileAt[0]] && motion.y[tileAt[it]] == motion.y[tileAt[0]] }
-                    if (same) part[0] = 1f
+                    if (same) part[0] = (0..3).sumOf { (part[it] * alike[tileAt[it]]).toDouble() }.toFloat() else for (k in 0..3) part[k] *= alike[tileAt[k]]
 
                     val q = y * w + x
                     val here = refBlur[q] / ref.ratio
@@ -584,15 +630,30 @@ fun mergeBurst(
                         val moved = tooDark() * beside
                         for (p in 0..3) value[p] += (minOf(whiteLight[p] / times, 1f) - value[p]) * moved
                     }
+                    // beside an edge the two do not show quite the same. The colors the reference still sees then stay, and the blown out ones
+                    // come from this frame made as bright as those. Taken as they are they would paint a colored line around every lamp
+                    var seenOpen = 0f
+                    var ownOpen = 0f
+                    var differs = 0f
+                    var faintest = 1f
                     for (p in 0..3) {
-                        val was = linear(refRaw, to, p)
-                        // where both show the same, all four colors come from one frame, or a small difference in brightness would be a tint.
-                        // Beside an edge only the blown out pixels are replaced
-                        val apart = abs(value[p] * times - was) / maxOf(was, 0.02f)
-                        val sees = least + (open(was) - least) * ((apart - 0.1f) * 10f).coerceIn(0f, 1f)
+                        was[p] = linear(refRaw, to, p)
+                        val sees = open(was[p])
+                        seenOpen += sees * was[p]
+                        ownOpen += sees * value[p] * times
+                        apart[p] = ((abs(value[p] * times - was[p]) / maxOf(was[p], 0.02f) - 0.1f) * 10f).coerceIn(0f, 1f)
+                        differs = maxOf(differs, sees * apart[p])
+                        faintest = minOf(faintest, was[p] / whiteLight[p])
+                    }
+                    // where one of them is far from full, the edge itself runs through these four, and the dark ones say nothing about the bright
+                    differs *= tints * ((faintest - NEAR_FULL) * 10f).coerceIn(0f, 1f)
+                    val alike = if (ownOpen <= 0f) 1f else 1f + ((seenOpen / ownOpen).coerceIn(0.125f, 8f) - 1f) * differs
+                    for (p in 0..3) {
+                        // where both show the same, all four colors come from one frame, or a small difference in brightness would be a tint
+                        val sees = least + (open(was[p]) - least) * apart[p]
                         // what is full here but not in the reference lies elsewhere
-                        val alone = (1f - sees) * if (was < BLOWN) open(value[p]) else 1f
-                        sum[to + (p shr 1) * width + (p and 1)] += (share + (1f - share) * alone) * refWorth * (value[p] / ratio - was / ref.ratio)
+                        val alone = (1f - sees) * if (was[p] < BLOWN) open(value[p]) else 1f
+                        sum[to + (p shr 1) * width + (p and 1)] += refWorth * ((share * value[p] + (1f - share) * alone * (if (was[p] < BLOWN) value[p] else value[p] * alike)) / ratio - (share + (1f - share) * alone) * was[p] / ref.ratio)
                     }
                     val kept = (1f - share) * least
                     val light = maxOf(here, 0f)
