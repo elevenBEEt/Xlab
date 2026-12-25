@@ -278,10 +278,13 @@ private class Haze(private val width: Int, private val height: Int, private val 
 
 private const val MIDDLE = -2.47f // middle grey, 0.18, in stops
 
-/** How much local tone changes light whose surroundings measure [base] stops: dark comes up by [lift] per stop, bright comes down by [squeeze]. */
-private fun pull(base: Float, lift: Float, squeeze: Float, shade: Float): Float {
+/**
+ * How much local tone changes light whose surroundings measure [base] stops: dark comes up by [lift] per stop, bright comes down by [squeeze].
+ * HDR lifts the shade by [extra] on top, but not what is black.
+ */
+private fun pull(base: Float, lift: Float, extra: Float, squeeze: Float, shade: Float): Float {
     val away = MIDDLE - base
-    return 2f.pow(if (away > 0f) helped(away, shade) * lift else away * squeeze)
+    return 2f.pow(if (away > 0f) helped(away, shade) * lift + helpedMore(away, shade) * extra else away * squeeze)
 }
 
 /**
@@ -291,6 +294,14 @@ private fun pull(base: Float, lift: Float, squeeze: Float, shade: Float): Float 
 private fun helped(away: Float, shade: Float) = maxOf(0f, minOf(away, shade + DEEP * (shade - away)))
 
 private const val DEEP = 0.45f
+
+/** As [helped], for what HDR lifts more than a normal photo: gone [BLACK] stops below the [shade]. */
+private fun helpedMore(away: Float, shade: Float) = maxOf(0f, minOf(away, shade * (1f - (away - shade) / BLACK)))
+
+private const val BLACK = 1f
+
+/** The local tone of a normal photo. What is stronger is there for the shade alone. */
+const val PHOTO_TONE = 0.35f
 
 /** How far below middle grey the shade of a scene ends whose light is [seen] stops on average. */
 private fun shadeFor(seen: Float) = (MIDDLE - seen + 1.5f).coerceIn(2.4f, 4.5f)
@@ -310,6 +321,7 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
     /** An exposure set by hand is as dark as it was meant to be. */
     private val dim = if (fixed) 0f else dim
     private val lift: Float
+    private val extra: Float
     private val squeeze = squeezeFor(bright, localTone)
     private val boost: Float
     private val shade: Float
@@ -323,20 +335,22 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         // someone in the light of a window has more light than the room behind: that is the picture, and its shade may stay shade
         val lit = if (person == null) 0f else smooth(0.5f, 2f, person.light - asked - seen)
         // the darker the scene is for its bright parts, the more its shadows need. But in a dim room that shows their noise
-        lift = if (fixed) 0f else (1f - 0.7f * dim) * minOf(0.6f, localTone * (0.45f + 1.3f * auto * ((-2.4f - seen) / 1.5f).coerceIn(0f, 1f))) * (1f - LEAVE * lit)
+        fun liftBy(tone: Float) = if (fixed) 0f else (1f - 0.7f * dim) * minOf(0.6f, tone * (0.45f + 1.3f * auto * ((-2.4f - seen) / 1.5f).coerceIn(0f, 1f))) * (1f - LEAVE * lit)
+        lift = liftBy(minOf(localTone, PHOTO_TONE))
+        extra = liftBy(localTone) - lift
         val aim = seen + auto * (-1.9f + (seen + 2.3f) / 3f - seen) + asked - 1.6f * dim
-        val wish = aim - average { it + asked + log2(pull(it + asked, lift, squeeze, shade)) }
+        val wish = aim - average { it + asked + log2(pull(it + asked, lift, extra, squeeze, shade)) }
         // the bright areas have to end up light enough to look like white paint, but not past white
-        val now = 2f.pow(bright - asked) * pull(bright, lift, squeeze, shade)
+        val now = 2f.pow(bright - asked) * pull(bright, lift, extra, squeeze, shade)
         // a tap makes the camera read that one place, which may be further from what the whole scene needs
         val scene = maxOf(minOf(2f.pow(wish.coerceIn(-0.75f - dim, if (spot == null) 1.15f else 3f)), maxOf(1f, 1.7f / now)), minOf((0.41f - 0.05f * dim) / now, 1.5f))
         // the tapped place has to end up between a dark coat and a light wall. Most already do, as people tap to focus
-        val shown = if (spot == null) -2f else spot - asked + log2(pull(spot, lift, squeeze, shade) * scene)
+        val shown = if (spot == null) -2f else spot - asked + log2(pull(spot, lift, extra, squeeze, shade) * scene)
         val aimed = if (fixed) 1f else scene * 2f.pow((shown.coerceIn(-2.8f, -0.9f) - shown).coerceIn(-0.7f, 1f))
         // Only skin is brightened for the sake of a face: black hair beside a bright wall and a black shirt are often just as light.
         // The more of its light was haze, the less can be made of what is left.
         // A dim room makes the picture darker, but not whoever is in it
-        val wanted = if (person == null) 0f else (person.light - asked + log2(pull(person.light, lift, squeeze, shade) * aimed)).let { (it.coerceIn(FACE_LEAST + 0.1f * dim, FACE_MOST - 0.4f * dim) - it).coerceIn(-0.9f - lit, 1.2f - 0.6f * person.hazy + 1.4f * dim) }
+        val wanted = if (person == null) 0f else (person.light - asked + log2(pull(person.light, lift, extra, squeeze, shade) * aimed)).let { (it.coerceIn(FACE_LEAST + 0.1f * dim, FACE_MOST - 0.4f * dim) - it).coerceIn(-0.9f - lit, 1.2f - 0.6f * person.hazy + 1.4f * dim) }
         // a face that is too light because the dim room around it was brightened means that the whole picture is
         val all = minOf(0f, wanted) * lit
         boost = aimed * 2f.pow(all)
@@ -346,7 +360,7 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
     /** By how many stops to change what is [stops] light and belongs to a lit person by [skin]. */
     fun change(stops: Float, skin: Float = 0f): Float {
         // black cloth and hair reflect a little light, which in a dim room is hardly more than noise
-        val all = log2(pull(stops, lift, squeeze, shade) * boost) - 0.2f * dim * maxOf(0f, MIDDLE - 1f - stops)
+        val all = log2(pull(stops, lift, extra, squeeze, shade) * boost) - 0.2f * dim * maxOf(0f, MIDDLE - 1f - stops)
         if (person == null || skin == 0f) return all
         // the side of a face that is right already, by a window, changes half as much
         val beyond = if (more > 0f) stops - person.light else person.light - stops

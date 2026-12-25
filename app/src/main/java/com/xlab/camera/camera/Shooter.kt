@@ -35,6 +35,7 @@ import com.xlab.core.night.planBracket
 import com.xlab.core.night.planBurst
 import com.xlab.core.night.planNight
 import com.xlab.core.raw.DevelopParams
+import com.xlab.core.raw.PHOTO_TONE
 import com.xlab.core.raw.PackedImage
 import com.xlab.core.raw.RawMeta
 import com.xlab.core.raw.RawSource
@@ -64,9 +65,6 @@ private const val DARK_FRAMES = 2
 /** How long to look whether everything is still, at most. A photo is for the moment, Night for what can wait. */
 private const val PHOTO_WAIT_MS = 250L
 private const val NIGHT_WAIT_MS = 700L
-
-/** A normal photo lifts its shadows less than HDR does. */
-private const val PHOTO_TONE = 0.35f
 
 /** Without any local tone nothing makes room for highlights brighter than white. */
 private const val LEAST_TONE = 0.1f

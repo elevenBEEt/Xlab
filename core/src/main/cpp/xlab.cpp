@@ -1712,9 +1712,12 @@ struct Develop {
 
     float shade = 4;  // how many stops below middle grey the shade of this scene ends
 
-    static inline float pull(float base, float lift, float squeeze, float shade) {
+    float extra = 0;  // how much more than a normal photo HDR lifts the shade
+
+    /** By how many stops local tone changes light that measures [base] stops, see pull() in Develop.kt. */
+    float pulled(float base) const {
         const float away = MIDDLE - base;
-        return fastExp2(away > 0 ? helped(away, shade) * lift : away * squeeze);
+        return away > 0 ? helped(away, shade) * lift + max(0.f, min(away, shade * (1 - (away - shade)))) * extra : away * squeeze;
     }
 
     /** As in Develop.kt: what is darker than the shade of the scene gets less and less help. */
@@ -2027,10 +2030,12 @@ struct Develop {
             shade = clamp(MIDDLE - seen + 1.5f, 2.4f, 4.5f);
             // as lit in Develop.kt
             const float t = lit ? clamp((person - asked - seen - 0.5f) / 1.5f, 0, 1) : 0, window = t * t * (3 - 2 * t);
-            lift = fixed ? 0 : (1 - 0.7f * dim) * min(0.6f, localTone * (0.45f + 1.3f * automatic * clamp((-2.4f - seen) / 1.5f, 0, 1))) * (1 - 0.65f * window);
+            auto liftBy = [&](float tone) { return fixed ? 0 : (1 - 0.7f * dim) * min(0.6f, tone * (0.45f + 1.3f * automatic * clamp((-2.4f - seen) / 1.5f, 0, 1))) * (1 - 0.65f * window); };
+            lift = liftBy(min(localTone, 0.35f));
+            extra = liftBy(localTone) - lift;
             const float aim = seen + automatic * (-1.9f + (seen + 2.3f) / 3 - seen) + asked - 1.6f * dim;
-            const float wish = aim - average([&](float v) { return v + asked + std::log2(pull(v + asked, lift, squeeze, shade)); });
-            const float now = std::exp2(bright - asked) * pull(bright, lift, squeeze, shade);
+            const float wish = aim - average([&](float v) { return v + asked + pulled(v + asked); });
+            const float now = std::exp2(bright - asked) * fastExp2(pulled(bright));
             // the light of what was tapped
             double tapped = 0;
             int count = 0;
@@ -2042,16 +2047,13 @@ struct Develop {
             const float spot = count ? (float)(tapped / count) : 0;
             boost = max(min(std::exp2(clamp(wish, -0.75f - dim, count ? 3.f : 1.15f)), max(1.f, 1.7f / now)), min((0.41f - 0.05f * dim) / now, 1.5f));
             if (count) {
-                const float shown = spot - asked + std::log2(pull(spot, lift, squeeze, shade) * boost);
+                const float shown = spot - asked + pulled(spot) + std::log2(boost);
                 boost *= std::exp2(clamp(clamp(shown, -2.8f, -0.9f) - shown, -0.7f, 1));
             }
             if (fixed) boost = 1;
             // only skin changes for the sake of a face, see Exposure in Develop.kt
             float moved = std::log2(boost);
-            auto usual = [&](float s) {
-                const float away = MIDDLE - s;
-                return (away > 0 ? helped(away, shade) * lift : away * squeeze) + moved;
-            };
+            auto usual = [&](float s) { return pulled(s) + moved; };
             auto change = [&](float s) { return usual(s) - 0.2f * dim * max(0.f, MIDDLE - 1 - s); };
             const float shown = person - asked + usual(person), wanted = lit ? clamp(clamp(shown, -2.4f + 0.1f * dim, -1.7f - 0.4f * dim) - shown, -0.9f - window, 1.2f - 0.6f * hazy + 1.4f * dim) : 0;
             const float down = min(0.f, wanted) * window, more = wanted - down;

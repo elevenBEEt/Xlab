@@ -224,6 +224,29 @@ class DevelopTest {
         }
     }
 
+    /** HDR is there for the shade. It lifted black hair and black cloth just as much, which turned them grey. */
+    @Test fun hdrLiftsTheShadeButNotWhatIsBlack() {
+        // a wall, shade, cloth that the lamp shines on and cloth that it does not, with small areas as black as can be
+        fun room(light: Float) = BayerImage(512, 384, FloatArray(512 * 384) {
+            val x = it % 512
+            light * when { x < 10 -> 0.0005f; x < 100 -> 0.008f; x < 200 -> 0.014f; x < 330 -> 0.06f; else -> 0.5f }
+        })
+        for (native in listOf(false, true)) for (light in listOf(1f, 0.5f)) for (auto in listOf(1f, 0.5f)) {
+            fun shown(tone: Float) = develop(MergedRaw(room(light), 1f), quiet(), DevelopParams(1f, tone, 0f, auto = auto), native).let { p -> listOf(55, 150, 265, 450).map { x -> p.rgb(x, 200)[1] * 255 } }
+            val photo = shown(0.35f)
+            for (tone in listOf(0.5f, 1f)) {
+                val hdr = shown(tone)
+                val all = "native $native light $light auto $auto tone $tone: photo $photo hdr $hdr"
+                println("BLACKS $all")
+                assertTrue("$all: black cloth", hdr[0] < photo[0] + 2f) // was up to 7 more
+                assertTrue("$all: black cloth in the light of the lamp", hdr[1] < photo[1] + 10f * tone) // was up to 12 more
+                assertTrue("$all: the shade", auto == 1f || hdr[2] > photo[2] + 4f)
+                // darker stays darker, all the way
+                assertTrue(all, hdr.zipWithNext().all { (a, b) -> b > a + 10f })
+            }
+        }
+    }
+
     @Test fun cloudsSurviveWhereOnlyGreenIsFull() {
         // white cloud and brighter white cloud: green is at its limit in both, red and blue are not
         val wb = floatArrayOf(1.9f, 1f, 1f, 1.6f)

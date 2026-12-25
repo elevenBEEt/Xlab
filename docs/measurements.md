@@ -366,3 +366,18 @@ one with a quarter of the light of the first, and the edge is checked as well.
 
 In drawn frames 84 of 96 such pixels were left before, and none now. Of drawn stars as many stay as before: all of them, except up to 3 of
 40 when the lens draws them sharper than a pixel. Three or more faulty pixels in one place are still taken for a lamp.
+
+## Blacks in HDR in version 0.30
+
+In two scenes taken in Photo and in HDR, white came out alike, but black things were 0.3 to 0.8 stops lighter in HDR. It lifted everything
+dark by more, black things as well. What HDR lifts more than Photo now ends one stop below the shade of the scene. In a drawn room, green
+in levels of 255:
+
+| | Photo | HDR before | HDR now |
+|---|---|---|---|
+| black cloth | 24 | 32 | 24 |
+| black cloth in the light of the lamp | 39 | 50 | 42 |
+| shade | 78 | 93 | 93 |
+| wall | 167 | 166 | 166 |
+
+What is black but shines right under a lamp stays grey there.
