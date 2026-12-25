@@ -260,3 +260,24 @@ of 4 pixels that are buried in noise keep 58 % of their contrast instead of 62 %
 
 ARM instructions per pixel: develop 679 before and 704 now, merge 251 and 255. Taking five frames of 1/20 s takes up to 83 ms longer
 than of 1/30 s, and nothing more on a warm phone, whose frames came 67 ms apart. None of this has been tried on the phone yet.
+
+## Fewer trips to main memory in version 0.20
+
+On the phone, developing took 0.9 to 1.9 s, several times longer than its number of instructions explains. Counted with a simulated cache,
+it fetched 2.85 lines of 64 bytes from main memory for every pixel, while the picture itself is only a seventh of a line. Each core
+worked on 32 rows at once and kept about 800 KB, but only has something like 256 KB close by. That size is taken from a chip with the
+same cores (MediaTek MT8186: 128 KB for each small core, 256 KB for each big one, 1 MB for all), as none is published for this one.
+
+Now a core works on two rows at a time. Every step remembers only the rows the next steps still need, and new rows take the place of the
+oldest instead of moving everything up. The parts are 192 instead of 256 pixels wide, and the tables for brightness half as large.
+
+| Lines from main memory per pixel, cache for one core | 0.19 | 0.20 |
+|---|---|---|
+| 256 KB | 2.85 | 0.92 |
+| 512 KB | 2.21 | 0.61 |
+
+Simulated with cachegrind (32 KB first level, one thread, 1024 by 768 pixels, no reading ahead). The price is 5 % more instructions, as
+narrower parts overlap more. On a computer with 2 MB for each core that makes it 7 % slower. How much faster it is on the phone has not
+been measured yet. For that the test note now says how many cores were busy during each step, and what caches the phone reports.
+
+The picture is the same: 0.5 % of all color values differ, by 1 of 1023, because of the smaller tables. Without them it is the same bit for bit.

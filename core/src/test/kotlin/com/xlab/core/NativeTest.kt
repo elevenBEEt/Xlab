@@ -118,6 +118,16 @@ class NativeTest {
         }
     }
 
+    /** C++ works on parts of the picture, a few rows at a time. Every part has to know enough of what is above and beside it. */
+    @Test fun developMatchesWhereItsPartsMeet() {
+        val m = shaded(Cfa.GRBG)
+        // several parts across and down, and an end that fills only half of the last one
+        val merged = mergeBurst(listOf(raw(610, 1090, 5) { x, y -> scene(x, y) }), m, native = true)
+        for (p in listOf(DevelopParams(2.5f, 0.5f, 1f), DevelopParams(2.5f, 0.5f, 0f), DevelopParams(1f, 0f, 1f))) {
+            compare("parts $p", develop(merged, m, p, native = false), develop(merged, m, p, native = true), 0.1, 3)
+        }
+    }
+
     @Test fun finalPictureMatches() {
         val rnd = Random(4)
         val src = PackedImage(200, 150, IntArray(30_000) { rnd.nextInt() and 0x3fffffff })
@@ -187,7 +197,8 @@ class NativeTest {
         } finally {
             NativeImage.pace(0, false)
         }
-        assertTrue(NativeImage.timing(), Regex("measure \\d+, blotches \\d+, develop \\d+").matches(NativeImage.timing()))
+        val cores = "( by \\d\\.\\d cores)?"
+        assertTrue(NativeImage.timing(), Regex("measure \\d+$cores, blotches \\d+$cores, develop \\d+$cores").matches(NativeImage.timing()))
     }
 
     @Test fun yuvMatches() {
@@ -228,7 +239,7 @@ class NativeTest {
             val picture = develop(merged, m, p, native)
             val b = lap()
             renderPhoto(picture, CubeLut.identity(33), look, Frame(0, 0, w, h), 0.25f, 1, native) { _, _, _ -> }
-            println("speed ${if (native) "C++" else "Kotlin"}: merge of 4 $a ms, develop $b ms, look ${lap()} ms")
+            println("speed ${if (native) "C++, ${NativeImage.timing()}" else "Kotlin"}: merge of 4 $a ms, develop $b ms, look ${lap()} ms")
         }
     }
 }

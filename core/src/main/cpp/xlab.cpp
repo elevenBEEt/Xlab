@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <ctime>
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
@@ -218,23 +219,40 @@ static void parallel(int total, int step, F work) {
     if (failure) std::rethrow_exception(failure);
 }
 
-/** How long the steps of the last photo took, for the test record. */
+/** How long the steps of the last photo took and how many cores were busy meanwhile, for the test record. */
 class Stopwatch {
     std::mutex guard;
     std::string text;
     std::chrono::steady_clock::time_point last;
+    double worked = 0;
+
+    /** Milliseconds all cores together have worked for this app. */
+    static double work() {
+        timespec t{};
+        clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t);
+        return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+    }
 
 public:
     void start() {
         std::lock_guard<std::mutex> hold(guard);
         text.clear();
         last = std::chrono::steady_clock::now();
+        worked = work();
     }
     void lap(const char* name) {
         std::lock_guard<std::mutex> hold(guard);
-        auto now = std::chrono::steady_clock::now();
-        text += (text.empty() ? "" : ", ") + std::string(name) + " " + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count());
+        const auto now = std::chrono::steady_clock::now();
+        const double took = std::chrono::duration<double, std::milli>(now - last).count(), all = work();
+        text += (text.empty() ? "" : ", ") + std::string(name) + " " + std::to_string((int)took);
+        // too short a step says nothing
+        if (took >= 30) {
+            char cores[32];
+            snprintf(cores, sizeof cores, " by %.1f cores", (all - worked) / took);
+            text += cores;
+        }
         last = now;
+        worked = all;
     }
     /** Something found out on the way, as a share of 1. */
     void note(const char* name, float share) {
@@ -1535,26 +1553,31 @@ class Averager {
     static const int PAD = 16;
     static constexpr float SCALE = 64, OUTSIDE = 3e4f, MOST = 1e4f;
     const int w, n, stride, last;
-    int top;
     bool half = false;
     std::vector<uint32_t, Reuse<uint32_t>> store;
 
     template <class T>
-    T* row(int plane, int y) { return (T*)store.data() + ((size_t)plane * n + y - top) * stride + PAD; }
+    T* row(int plane, int y) { return (T*)store.data() + ((size_t)plane * n + y % n) * stride + PAD; }
 
     // T is the number type and V sixteen bytes of them. COLOR compares all three planes and averages the last two;
     // otherwise plane 0 is compared and plane 1 averaged.
     template <class T, class V, bool COLOR, int RADIUS>
     __attribute__((always_inline)) inline void run(int y, const T* limit, T* const* change) {
-        const int lanes = sizeof(V) / sizeof(T), y0 = max(0, y - RADIUS), y1 = min(last, y + RADIUS);
+        const int lanes = sizeof(V) / sizeof(T), y0 = max(0, y - RADIUS), rows = min(last, y + RADIUS) - y0 + 1;
         auto load = [](const T* p) __attribute__((always_inline)) { V v; memcpy(&v, p, sizeof(V)); return v; };
         const T *a = row<T>(0, y), *b = row<T>(1, y), *c = COLOR ? row<T>(2, y) : nullptr;
         const V zero = V{}, one = zero + (T)1;
+        const T *as[2 * RADIUS + 1], *bs[2 * RADIUS + 1], *cs[2 * RADIUS + 1];
+        for (int j = 0; j < rows; j++) {
+            as[j] = row<T>(0, y0 + j);
+            bs[j] = row<T>(1, y0 + j);
+            cs[j] = COLOR ? row<T>(2, y0 + j) : nullptr;
+        }
         for (int x = 0; x < w; x += lanes) {
             const V ha = load(a + x), hb = load(b + x), hc = COLOR ? load(c + x) : zero, most = load(limit + x);
             V count = zero, sb = zero, sc = zero;
-            for (int j = y0; j <= y1; j++) {
-                const T *pa = row<T>(0, j) + x, *pb = row<T>(1, j) + x, *pc = COLOR ? row<T>(2, j) + x : nullptr;
+            for (int j = 0; j < rows; j++) {
+                const T *pa = as[j] + x, *pb = bs[j] + x, *pc = COLOR ? cs[j] + x : nullptr;
 #pragma clang loop unroll(full)
                 for (int i = -RADIUS; i <= RADIUS; i++) {
                     V da = load(pa + i) - ha, db = load(pb + i) - hb, dc = zero, d = da * da;
@@ -1606,24 +1629,12 @@ class Averager {
 #endif
 
 public:
-    /** Room for [n] rows at a time, the first one being [top], of a picture that ends at row [last]. [exact] for tiny differences. */
-    Averager(int w, int n, int planes, int top, int last, bool exact = false) : w(w), n(n), stride(w + 2 * PAD), last(last), top(top), lines((size_t)3 * (w + 2 * PAD)) {
+    /** Remembers the [n] rows filled last, of a picture that ends at row [last]. [exact] for tiny differences. */
+    Averager(int w, int n, int planes, int last, bool exact = false) : w(w), n(n), stride(w + 2 * PAD), last(last), lines((size_t)3 * (w + 2 * PAD)) {
 #ifdef __aarch64__
         half = !exact && hasHalf();
 #endif
         store.resize(((size_t)planes * n * stride) / (half ? 2 : 1) + 1);
-    }
-
-    /** Forgets the rows above [from]. Those up to [until] move to the front. */
-    void keep(int from, int until, int planes) {
-        from = min(from, until);
-        if (from <= top) return;
-        const size_t line = (size_t)stride * (half ? 2 : 4);
-        for (int p = 0; p < planes; p++) {
-            char* start = (char*)store.data() + (size_t)p * n * line;
-            memmove(start, start + (from - top) * line, (until - from) * line);
-        }
-        top = from;
     }
 
     /** Hands over a row of a plane. Rows must be filled before they are averaged. */
@@ -1667,9 +1678,9 @@ struct Develop {
     // from main memory takes many times longer than the math does, and costs more power. The side margin covers every filter,
     // so the seams do not show.
 #ifndef TILE_WIDTH
-#define TILE_WIDTH 256
+#define TILE_WIDTH 192
 #endif
-    static constexpr int SIDE = 16, WIDTH = TILE_WIDTH, HEIGHT = 512, SLAB = 32, HELD = SLAB + 2 * MARGIN + 8;
+    static constexpr int SIDE = 16, WIDTH = TILE_WIDTH, HEIGHT = 512, SLAB = 2;
     float noiseGain, white, blackPoint = 0;
 
     float lift = 0, squeeze = 0, boost = 1, crisp = 0, whiteStops = 0;
@@ -1829,8 +1840,10 @@ struct Develop {
     }
 
     Floats tone;
-    std::vector<uint32_t> rolled, own, plain;  // see displayColor in Develop.kt, in fractions of a level
     std::vector<uint16_t> ready;  // [tone] as finished levels
+    // see displayColor in Develop.kt, in 64ths of a level. Small numbers, as every core reads them all over the place
+    std::vector<uint16_t> rolled, own, plain;
+    int rolledBits = 16;
 
     /** Where [n] pixels of a row, starting at [left] and [every] apart, lie between the points of the lens shading map. */
     struct Ramp {
@@ -2035,16 +2048,18 @@ struct Develop {
         }
         whiteStops = std::log2(white);
         tone.resize(TONES);
-        for (auto* t : {&rolled, &own, &plain}) t->resize(TONES);
-        ready.resize(TONES);
+        for (auto* t : {&ready, &rolled, &own, &plain}) t->resize(TONES);
+        // the largest of [rolled] is the square root of [white], which has to fit as well
+        rolledBits = 16;
+        while (std::sqrt(white) * (1 << rolledBits) > 65535) rolledBits--;
         for (int i = 0; i < TONES; i++) {
             float q = i / (TONES - 1.f), v = q * q * white;
             tone[i] = displayTone(v, white, contrast, bend);
             ready[i] = (uint16_t)(tone[i] * 1023 + 0.5f);
-            own[i] = (uint32_t)((tone[i] * (1 - KEEP) * 1023 + 0.5f) * 16384);
-            plain[i] = (uint32_t)(displayTone(q * q, 1, contrast, 0) * KEEP * 1023 * 16384);
+            own[i] = (uint16_t)((tone[i] * (1 - KEEP) * 1023 + 0.5f) * 64);
+            plain[i] = (uint16_t)(displayTone(q * q, 1, contrast, 0) * KEEP * 1023 * 64 + 0.5f);
             // how far a color moves along the square-root scale of [plain] when its brightest part is at i
-            rolled[i] = bend == 0 || v <= KNEE ? 0 : (uint32_t)(65536 * std::sqrt((KNEE + (1 - KNEE) * std::log(1 + bend * (v - KNEE)) / std::log(1 + bend * (white - KNEE))) / (q * q)));
+            rolled[i] = bend == 0 || v <= KNEE ? 0 : (uint16_t)((1 << rolledBits) * std::sqrt((KNEE + (1 - KNEE) * std::log(1 + bend * (v - KNEE)) / std::log(1 + bend * (white - KNEE))) / (q * q)));
         }
         watch.lap("measure");
         if (denoise > 0) findBlotches();
@@ -2168,7 +2183,7 @@ struct Develop {
         Floats red(a.red.size()), blue(a.red.size());
         parallel(a.rows, 12, [&](int from, int until) {
             const int top = max(0, from - reach), end = min(a.rows, until + reach);
-            Averager like(n, end - top, 3, top, a.rows - 1, true);
+            Averager like(n, end - top, 3, a.rows - 1, true);
             Work limit(n), r(n), b(n), line(n + 2), wide(n + 8), wide2(n + 8);
             for (int y = top; y < end; y++) {
                 const size_t at = (size_t)y * n;
@@ -2207,18 +2222,15 @@ struct Develop {
         }
     }
 
-    /** A few rows of a plane, which move down the picture. */
+    /**
+     * The rows of a plane that were made last. A new one takes the place of the oldest, so nothing ever moves, and as few are
+     * kept as the next steps need: what fits in the cache does not have to be fetched from main memory again.
+     */
     struct Rows {
-        int w, top, end;  // the rows from top until end are there
+        int w, count, end;  // the next row to make
         Work d;
-        Rows(int w, int count, int top) : w(w), top(top), end(top), d((size_t)w * count) {}
-        float* operator[](int y) { return d.data() + (size_t)(y - top) * w; }
-        void keep(int from) {
-            from = min(from, end);
-            if (from <= top) return;
-            memmove(d.data(), (*this)[from], (size_t)(end - from) * w * sizeof(float));
-            top = from;
-        }
+        Rows(int w, int count, int first) : w(w), count(count), end(first), d((size_t)w * count) {}
+        float* operator[](int y) { return d.data() + (size_t)(y % count) * w; }
     };
 
     /** One part of the picture, with enough beside it for every filter. */
@@ -2233,39 +2245,41 @@ struct Develop {
         Averager likeLuma, likeColor;
         Work shade, full, noise, expected, likely, limit, change, change2, faint, coarseR, coarseB, detail, lift, veil, own, line, cr, cb, slice, sum, count, column, share;
         std::vector<uint16_t, Reuse<uint16_t>> index;
+        int shared = 0;  // how many rows are in the sums of [surroundings], 0 before the first
 
         static constexpr int PAD = 4;
 
         Tile(const Develop& d, int from, int until, int left, int right, const ToneGrid* grid)
             : d(d), grid(grid), from(from), until(until), left(left), right(right), x0(max(0, left - SIDE)), w(min(d.w, right + SIDE) - x0), hw(w / 2), pw(w + 2 * PAD),
-              first(max(0, from - MARGIN)), clean(d.denoise > 0), texture(grid && d.crisp > 0), ramp(d, x0, w, 1), bayer(pw, HELD, max(0, first - 3)), limits(w, HELD, bayer.top), greens(pw, HELD, max(0, first - 1)),
-              luma(w, HELD, first), red(w, HELD, first), blue(w, HELD, first), smooth(w, clean ? HELD : 0, max(0, from - 3)), around(w, texture ? HELD : 0, max(0, from - AROUND)),
-              halfL(hw, clean ? HELD / 2 : 0, first / 2), halfR(hw, clean ? HELD / 2 : 0, first / 2), halfB(hw, clean ? HELD / 2 : 0, first / 2),
-              cleanR(hw, clean ? HELD / 2 : 0, max(0, from / 2 - 1)), cleanB(hw, clean ? HELD / 2 : 0, cleanR.top),
-              likeLuma(w, clean ? HELD : 0, 2, smooth.top, d.h - 1), likeColor(hw, clean ? HELD / 2 : 0, 3, first / 2, d.h / 2 - 1),
+              first(max(0, from - MARGIN)), clean(d.denoise > 0), texture(grid && d.crisp > 0), ramp(d, x0, w, 1), bayer(pw, SLAB + 6, max(0, first - 3)), limits(w, SLAB + 3, bayer.end), greens(pw, SLAB + 2, max(0, first - 1)),
+              luma(w, SLAB + MARGIN + 1, first), red(w, clean ? SLAB : SLAB + MARGIN, first), blue(w, red.count, first), smooth(w, clean ? SLAB + 3 : 0, max(0, from - 3)), around(w, texture ? SLAB + 2 * AROUND : 0, max(0, from - AROUND)),
+              halfL(hw, clean ? SLAB / 2 + 7 : 0, first / 2), halfR(hw, halfL.count, first / 2), halfB(hw, halfL.count, first / 2),
+              cleanR(hw, clean ? SLAB / 2 + 2 : 0, max(0, from / 2 - 1)), cleanB(hw, cleanR.count, cleanR.end),
+              likeLuma(w, clean ? SLAB + 6 : 0, 2, d.h - 1), likeColor(hw, clean ? SLAB / 2 + 9 : 0, 3, d.h / 2 - 1),
               shade((size_t)4 * w), full(w), noise(w), expected(w), likely(w + 4), limit(w), change(w), change2(w), faint(hw), coarseR(w + 8), coarseB(w + 8), detail(w, 0.f), lift(w, d.gain), veil(w, 0.f), own(w), line(w), cr(w), cb(w), sum(w), count(w),
               column((size_t)2 * (w + 2 * AROUND + 4)), share(w), index((size_t)3 * w) {}
 
         void run() {
-            for (int row = from; row < until; row += SLAB) slab(row, min(row + SLAB, until));
+            // the first rows need some above them, which are made a few at a time as well
+            for (int row = max(0, from - MARGIN); row < until; row += SLAB) slab(row, min(row + SLAB, until));
         }
 
-        void slab(int from, int until) {
-            // what the rows below still need moves up, then every step does its new rows
-            for (Rows* r : {&bayer, &limits}) r->keep(luma.end - 3);
-            greens.keep(luma.end - 1);
-            for (Rows* r : {&luma, &red, &blue}) r->keep(from - MARGIN);
+        /** Every step makes just the rows that the next steps need for the rows up to [until]. */
+        void slab(int row, int until) {
             const int bottom = min(d.h, until + MARGIN);
-            readBayer(min(d.h, bottom + 3));
-            while (greens.end < min(d.h, bottom + 1)) greenRow(greens.end);
-            while (luma.end < bottom) fillRow(luma.end);
-            if (clean) {
-                smoothRows(from, min(d.h, until + 3));
-                shrinkRows(from / 2 - 5, bottom / 2);
-                cleanColor(from / 2 - 1, min(d.h / 2, until / 2 + 1));
+            while (luma.end < bottom) {
+                const int next = min(bottom, luma.end + SLAB);
+                readBayer(min(d.h, next + 3));
+                while (greens.end < min(d.h, next + 1)) greenRow(greens.end);
+                while (luma.end < next) fillRow(luma.end);
+                if (clean) shrinkRows(next / 2);
             }
-            if (texture) surroundings(from - AROUND, min(d.h, until + AROUND));
-            for (int row = from; row < until; row++) deliver(row);
+            if (clean) {
+                smoothRows(min(d.h, until + 3));
+                cleanColor(min(d.h / 2, until / 2 + 1));
+            }
+            if (texture) surroundings(min(d.h, until + AROUND));
+            for (int y = max(row, from); y < until; y++) deliver(y);
         }
 
         // noise[] holds k/frames; the variance of a signal s is (S*s + O*k) * k/frames
@@ -2376,9 +2390,7 @@ struct Develop {
         }
 
         /** Averages of 3x3 pixels, which decide what looks alike. */
-        void smoothRows(int from, int end) {
-            likeLuma.keep(from - 3, smooth.end, 2);
-            smooth.keep(from - 3);
+        void smoothRows(int end) {
             float* s = line.data();
             for (int y = smooth.end; y < end; y++) {
                 const bool edge = y == 0 || y == d.h - 1;
@@ -2396,9 +2408,7 @@ struct Develop {
         }
 
         /** Colors at half size, where averaging them reaches further for less work. */
-        void shrinkRows(int from, int end) {
-            likeColor.keep(from, halfL.end, 3);
-            for (Rows* r : {&halfL, &halfR, &halfB}) r->keep(from);
+        void shrinkRows(int end) {
             const float scales[] = {0.25f, 0.25f * LESS, 0.25f * LESS};
             Rows *in[] = {&luma, &red, &blue}, *out[] = {&halfL, &halfR, &halfB};
             for (int y = halfL.end; y < end; y++) for (int k = 0; k < 3; k++) {
@@ -2410,8 +2420,7 @@ struct Develop {
             for (Rows* r : out) r->end = max(r->end, end);
         }
 
-        void cleanColor(int from, int end) {
-            for (Rows* r : {&cleanR, &cleanB}) r->keep(from);
+        void cleanColor(int end) {
             for (int y = cleanR.end; y < end; y++) {
                 const float *l = halfL[y], *r = halfR[y], *b = halfB[y], *green = &shade[w], denoise = d.denoise, gain = d.noiseGain;
                 float *few = limit.data(), *to[] = {change.data(), change2.data()};
@@ -2486,16 +2495,14 @@ struct Develop {
         }
 
         /** As surroundings() in Develop.kt. */
-        void surroundings(int from, int end) {
-            around.keep(from);
+        void surroundings(int end) {
             const int n = w + 2 * AROUND;
             float *sums = column.data(), *four = sums + n + 4, *inner = sums + AROUND;
-            std::fill(sums, sums + n + 4, 0.f);
-            const int first = around.end;
-            int shared = 0;
-            for (int y = first; y < end; y++) {
+            for (int y = around.end; y < end; y++) {
                 const int j0 = max(0, y - AROUND), j1 = min(d.h - 1, y + AROUND);
-                if (y == first) {
+                // the sums move down with the rows and start afresh now and then, before rounding adds up
+                if (shared == 0 || (y > from + AROUND && (y - from - AROUND) % 32 == 0)) {
+                    std::fill(sums, sums + n + 4, 0.f);
                     for (int j = j0; j <= j1; j++) {
                         const float* p = luma[j];
                         for (int x = 0; x < w; x++) inner[x] += p[x];
@@ -2574,17 +2581,18 @@ struct Develop {
         void deliver(int row) {
             // only the inner part is delivered
             const int a = left - x0, z = right - x0;
-            const float *Cr = red[row], *Cb = blue[row], *L = luma[row];
+            const float *Cr = cr.data(), *Cb = cb.data(), *L = line.data();
             for (int k = 0; k < d.others; k++) d.shadePlane(row, d.otherPlanes[k], ramp, &shade[(size_t)d.otherPlanes[k] * w]);
             if (d.first == 1) d.shadePlane(row, 1, ramp, &shade[w]);
             d.fullRow(shade.data(), w, full.data());
             if (clean) {
                 widen(cleanR, row, cr.data());
                 widen(cleanB, row, cb.data());
-                Cr = cr.data();
-                Cb = cb.data();
                 cleanLuma(row, line.data());
-                L = line.data();
+            } else {
+                Cr = red[row];
+                Cb = blue[row];
+                L = luma[row];
             }
             if (grid) tone(row, L, a, z);
             uint16_t *__restrict R = &index[0], *__restrict G = &index[w], *__restrict B = &index[(size_t)2 * w];
@@ -2613,25 +2621,28 @@ struct Develop {
                 G[x] = (uint16_t)(int)(std::sqrt(clamp((y + (lg - Y) * q) * k, 0, 1)) * (TONES - 1) + 0.5f);
                 B[x] = (uint16_t)(int)(std::sqrt(clamp((y + (lb - Y) * q) * k, 0, 1)) * (TONES - 1) + 0.5f);
             }
-            uint16_t bright = 0;
-            for (int x = a; x < z; x++) bright = max(bright, max(R[x], max(G[x], B[x])));
-            const int knee = (int)std::ceil(std::sqrt(KNEE / d.white) * (TONES - 1));
+            const int knee = (int)std::ceil(std::sqrt(KNEE / d.white) * (TONES - 1)), bits = d.rolledBits, half = 1 << (bits - 1);
             int32_t* o = d.out + (size_t)row * d.w + x0;
-            const uint16_t* ready = d.ready.data();
-            if (bright <= knee) {
-                for (int x = a; x < z; x++) o[x] = ready[R[x]] << 20 | ready[G[x]] << 10 | ready[B[x]];
-                return;
-            }
-            const uint32_t *rolled = d.rolled.data(), *own = d.own.data(), *plain = d.plain.data();
-            for (int x = a; x < z; x++) {
-                const uint32_t r = R[x], g = G[x], b = B[x], most = max(r, max(g, b)), k = rolled[most];
-                if (k == 0) {
-                    o[x] = ready[r] << 20 | ready[g] << 10 | ready[b];
+            const uint16_t *ready = d.ready.data(), *rolled = d.rolled.data(), *own = d.own.data(), *plain = d.plain.data();
+            // what is bright mostly lies together, so the short way is open to every piece without anything bright
+            for (int start = a; start < z; start += 64) {
+                const int end = min(start + 64, z);
+                uint16_t bright = 0;
+                for (int x = start; x < end; x++) bright = max(bright, max(R[x], max(G[x], B[x])));
+                if (bright <= knee) {
+                    for (int x = start; x < end; x++) o[x] = ready[R[x]] << 20 | ready[G[x]] << 10 | ready[B[x]];
                     continue;
                 }
-                // bright colors keep most of their hue, see displayColor in Develop.kt
-                auto level = [&](uint32_t i) { return (own[i] + plain[(i * k + 32768) >> 16]) >> 14; };
-                o[x] = (int32_t)(level(r) << 20 | level(g) << 10 | level(b));
+                for (int x = start; x < end; x++) {
+                    const uint32_t r = R[x], g = G[x], b = B[x], most = max(r, max(g, b)), k = rolled[most];
+                    if (k == 0) {
+                        o[x] = ready[r] << 20 | ready[g] << 10 | ready[b];
+                        continue;
+                    }
+                    // bright colors keep most of their hue, see displayColor in Develop.kt
+                    auto level = [&](uint32_t i) { return ((uint32_t)own[i] + plain[(i * k + half) >> bits]) >> 6; };
+                    o[x] = (int32_t)(level(r) << 20 | level(g) << 10 | level(b));
+                }
             }
         }
     };
