@@ -4,6 +4,7 @@ import com.xlab.core.NativeImage
 import com.xlab.core.face.Area
 import com.xlab.core.parallelChunks
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.log2
 import kotlin.math.pow
@@ -81,26 +82,41 @@ private fun displayColor(c: FloatArray, white: Float, contrast: Float, bend: Flo
     }
 }
 
-/** Average brightness around a point, counting only neighbors of similar brightness, in stops. */
+/** How much to change the light of a point, going by the average brightness of the neighbors that are about as bright. */
 private class ToneGrid(private val width: Int, private val height: Int, private val cell: Int) {
     private val columns = width / cell + 3
     private val rows = height / cell + 3
     private var sum = FloatArray(columns * rows * BINS)
     private var count = FloatArray(columns * rows * BINS)
+    private var skin = FloatArray(columns * rows * BINS)
 
-    fun add(x: Int, y: Int, stops: Float) {
+    /** [skin] is how much this place belongs to a person whose face is to be lit, 0 to 1. */
+    fun add(x: Int, y: Int, stops: Float, skin: Float) {
         val i = (((y + cell / 2) / cell + 0) * columns + (x + cell / 2) / cell) * BINS + (stops - LOWEST + 0.5f).toInt().coerceIn(0, BINS - 1)
         sum[i] += stops
         count[i] += 1f
+        this.skin[i] += skin
     }
 
     fun smooth() {
         for (stride in intArrayOf(BINS, columns * BINS)) repeat(2) {
             sum = blur(sum, stride)
             count = blur(count, stride)
+            skin = blur(skin, stride)
         }
         sum = blurBins(sum)
         count = blurBins(count)
+        skin = blurBins(skin)
+    }
+
+    /** Works out once per node by how many stops the light there changes, given its average brightness and how much of it is skin. */
+    fun decide(change: (Float, Float) -> Float) {
+        for (i in sum.indices) {
+            val some = count[i] > 1e-6f
+            val stops = if (some) sum[i] / count[i] else i % BINS + LOWEST
+            count[i] += 1e-4f
+            sum[i] = change(stops, if (some) skin[i] / count[i] else 0f) * count[i]
+        }
     }
 
     private fun blur(a: FloatArray, stride: Int): FloatArray {
@@ -118,7 +134,8 @@ private class ToneGrid(private val width: Int, private val height: Int, private 
         a[it] * 0.5f + ((if (z > 0) a[it - 1] else 0f) + (if (z < BINS - 1) a[it + 1] else 0f)) * 0.25f
     }
 
-    fun base(x: Int, y: Int, stops: Float): Float {
+    /** By how many stops to change light of this many [stops]. */
+    fun change(x: Int, y: Int, stops: Float): Float {
         val fx = x / cell.toFloat()
         val fy = y / cell.toFloat()
         val fz = (stops - LOWEST).coerceIn(0f, BINS - 1.001f)
@@ -136,7 +153,7 @@ private class ToneGrid(private val width: Int, private val height: Int, private 
             s += w * (sum[at] * (1 - az) + sum[at + 1] * az)
             c += w * (count[at] * (1 - az) + count[at + 1] * az)
         }
-        return if (c > 1e-3f) s / c else stops
+        return s / c
     }
 
     companion object {
@@ -145,14 +162,130 @@ private class ToneGrid(private val width: Int, private val height: Int, private 
     }
 }
 
+/**
+ * The light a lens spreads over the whole picture: a little of everything everywhere, and more around a lamp. It lies over dark places like
+ * a haze. How much it is depends on the lens, on fingerprints and on the scene, so it is measured: no place can be darker than the haze
+ * before it, so the darkest places tell how much there can be at most.
+ */
+private class Haze(private val width: Int, private val height: Int, private val cell: Int) {
+    private val columns = width / cell + 3
+    private val rows = height / cell + 3
+    private var nodes = FloatArray(columns * rows)
+
+    /** Finds the haze in the [light] of every fourth pixel and takes it out there. */
+    fun find(light: FloatArray, across: Int) {
+        val all = light.average().toFloat()
+        // a lamp is far brighter than the sensor can tell, so how much light it spreads cannot be worked out from the lamp itself
+        val lamp = maxOf(1.5f, 6f * all)
+        val near = averages(light, across) { maxOf(it - lamp, 0f) }.also { soften(it, NEAR) }
+        val far = near.copyOf().also { soften(it, FAR) }
+        // glints and small reflections are no lamps
+        val size = minOf(1f, light.sumOf { maxOf(it - lamp, 0f).toDouble() }.toFloat() / light.size / (0.01f * all)) * all
+        val nearest = near.max()
+        val farthest = far.max()
+        for (i in near.indices) near[i] = if (nearest <= 0f) 0f else size * 0.5f * (near[i] / nearest + far[i] / farthest)
+
+        // the light around lamps is as strong as explains the dark places best
+        var best = -1f
+        for (strength in if (size > 0f) 0..3 else 0..0) {
+            val tried = FloatArray(near.size) { all + (1 shl strength shr 1) * 2f * near[it] }
+            // eighths of a stop, from -12 on
+            val shares = IntArray(128)
+            var count = 0
+            for (y in 0 until light.size / across step 3) for (x in 0 until across step 3) {
+                shares[((log2(maxOf(light[y * across + x], 1e-6f) / at(tried, 4 * x, 4 * y)) + 12f) * 8f).toInt().coerceIn(0, 127)]++
+                count++
+            }
+            var left = count / 100
+            var bin = 0
+            while (bin < 127 && left >= shares[bin]) left -= shares[bin++]
+            val share = 2f.pow((bin + left / maxOf(1f, shares[bin].toFloat())) / 8f - 12f)
+            // where nothing is dark there is nothing to tell haze from grey
+            val k = SURE * maxOf(0f, minOf(share, MOST - share))
+            var explained = 0f
+            for (y in 0 until light.size / across step 3) for (x in 0 until across step 3) {
+                explained += minOf(1f, k * at(tried, 4 * x, 4 * y) / maxOf(light[y * across + x], 1e-6f))
+            }
+            if (explained > best) {
+                best = explained
+                nodes = FloatArray(tried.size) { tried[it] * k }
+            }
+        }
+        for (i in light.indices) light[i] -= at(i % across * 4, i / across * 4)
+    }
+
+    /** The average of [of] around every node. */
+    private fun averages(light: FloatArray, across: Int, of: (Float) -> Float): FloatArray {
+        val sum = FloatArray(columns * rows)
+        val count = FloatArray(columns * rows)
+        for (i in light.indices) {
+            val node = (i / across * 4 + cell / 2) / cell * columns + (i % across * 4 + cell / 2) / cell
+            sum[node] += of(light[i])
+            count[node] += 1f
+        }
+        // the last nodes lie outside of the picture and hold nothing
+        for (y in 0 until rows) for (x in 0 until columns) {
+            val i = y * columns + x
+            sum[i] = if (count[i] > 0f) sum[i] / count[i] else if (count[y * columns] > 0f) sum[i - 1] else sum[i - columns]
+        }
+        return sum
+    }
+
+    private fun soften(a: FloatArray, times: Int) = repeat(times) {
+        for (vertical in listOf(false, true)) {
+            val old = a.copyOf()
+            val stride = if (vertical) columns else 1
+            for (i in a.indices) {
+                val at = if (vertical) i / columns else i % columns
+                val before = if (at > 0) old[i - stride] else old[i]
+                val after = if (at < (if (vertical) rows else columns) - 1) old[i + stride] else old[i]
+                a[i] = old[i] * 0.5f + (before + after) * 0.25f
+            }
+        }
+    }
+
+    fun at(x: Int, y: Int) = at(nodes, x, y)
+
+    private fun at(a: FloatArray, x: Int, y: Int): Float {
+        val gx = x / cell
+        val gy = y / cell
+        val ax = x / cell.toFloat() - gx
+        val ay = y / cell.toFloat() - gy
+        fun row(j: Int) = a[j * columns + gx].let { it + (a[j * columns + gx + 1] - it) * ax }
+        return row(gy).let { it + (row(gy + 1) - it) * ay }
+    }
+
+    companion object {
+        /** How often light is softened, each time by 0.7 cells or 1.5 % of the picture's long side. */
+        const val NEAR = 18
+        const val FAR = 50
+
+        /** If the darkest places have this share of the light around them, they are grey, not hazy. */
+        const val MOST = 0.16f
+
+        /** A bit less than there can be, as the darkest places are rarely quite black. */
+        const val SURE = 0.85f
+    }
+}
+
 private const val MIDDLE = -2.47f // middle grey, 0.18, in stops
 
 /** How much local tone changes light whose surroundings measure [base] stops: dark comes up by [lift] per stop, bright comes down by [squeeze]. */
-private fun pull(base: Float, lift: Float, squeeze: Float): Float {
-    // anything more than four stops under middle grey is meant to be dark and gets no extra help
-    val away = minOf(MIDDLE - base, 4f)
-    return 2f.pow(away * (if (away > 0f) lift else squeeze))
+private fun pull(base: Float, lift: Float, squeeze: Float, shade: Float): Float {
+    val away = MIDDLE - base
+    return 2f.pow(if (away > 0f) helped(away, shade) * lift else away * squeeze)
 }
+
+/**
+ * How many stops of the way to middle grey count for light [away] stops below it. Shade is lifted as a whole, but what is darker than the
+ * [shade] of the scene, like black hair and black cloth, is meant to be dark: the further down, the less it gets. Or every shadow turns grey.
+ */
+private fun helped(away: Float, shade: Float) = maxOf(0f, minOf(away, shade + DEEP * (shade - away)))
+
+private const val DEEP = 0.45f
+
+/** How far below middle grey the shade of a scene ends whose light is [seen] stops on average. */
+private fun shadeFor(seen: Float) = (MIDDLE - seen + 1.5f).coerceIn(2.4f, 4.5f)
 
 private const val BRIGHT = -0.515f // 0.7, in stops: where the brightest large areas should end up
 
@@ -165,51 +298,98 @@ private fun squeezeFor(bright: Float, localTone: Float) =
  * A camera's reading aims at grey, so it makes a pale hall glare and leaves what stands before a bright sky black. A third of
  * how much a scene differs from an ordinary one stays, or snow and night would both turn grey.
  */
-private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Float, asked: Float, spot: Float?, face: Float?, fixed: Boolean) {
-    var lift: Float
-        private set
-    var squeeze = squeezeFor(bright, localTone)
-        private set
-    var boost: Float
-        private set
+private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Float, asked: Float, spot: Float?, private val person: Person?, fixed: Boolean) {
+    private val lift: Float
+    private val squeeze = squeezeFor(bright, localTone)
+    private val boost: Float
+    private val shade: Float
+    private val more: Float
 
     init {
         // a few black or blown out places say little about the rest
         fun average(of: (Float) -> Float) = dark.indices.sumOf { (of(((it + 0.5f) / 4f - 12f - asked).coerceIn(-8f, 0f)) * dark[it]).toDouble() }.toFloat() / dark.sum()
         val seen = average { it }
+        shade = shadeFor(seen)
         // the darker the scene is for its bright parts, the more its shadows need
         lift = if (fixed) 0f else minOf(0.6f, localTone * (0.45f + 1.3f * auto * ((-2.4f - seen) / 1.5f).coerceIn(0f, 1f)))
         val aim = seen + auto * (-1.9f + (seen + 2.3f) / 3f - seen) + asked
-        val wish = aim - average { it + asked + log2(pull(it + asked, lift, squeeze)) }
+        val wish = aim - average { it + asked + log2(pull(it + asked, lift, squeeze, shade)) }
         // the bright areas have to end up light enough to look like white paint, but not past white
-        val now = 2f.pow(bright - asked) * pull(bright, lift, squeeze)
+        val now = 2f.pow(bright - asked) * pull(bright, lift, squeeze, shade)
         // a tap makes the camera read that one place, which may be further from what the whole scene needs
         val scene = maxOf(minOf(2f.pow(wish.coerceIn(-0.75f, if (spot == null) 1.15f else 3f)), maxOf(1f, 1.7f / now)), minOf(0.41f / now, 1.5f))
         // the tapped place has to end up between a dark coat and a light wall. Most already do, as people tap to focus
-        val shown = if (spot == null) -2f else spot - asked + log2(pull(spot, lift, squeeze) * scene)
+        val shown = if (spot == null) -2f else spot - asked + log2(pull(spot, lift, squeeze, shade) * scene)
         boost = if (fixed) 1f else scene * 2f.pow((shown.coerceIn(-2.8f, -0.9f) - shown).coerceIn(-0.7f, 1f))
-        if (face != null && spot == null && !fixed) light(face, face - asked + log2(pull(face, lift, squeeze) * boost), log2(0.7f / (now * boost)))
+        // Only skin is changed for the sake of a face: black hair beside a bright wall and a black shirt are often just as light.
+        // The more of its light was haze, the less can be made of what is left
+        more = if (person == null) 0f else (person.light - asked + log2(pull(person.light, lift, squeeze, shade) * boost)).let { (it.coerceIn(FACE_LEAST, FACE_MOST) - it).coerceIn(-0.9f, 1.2f - 0.6f * person.hazy) }
     }
 
-    /**
-     * Puts a face of [base] stops, now shown at [shown], where it looks well lit. Half of it is done to all shadows or all bright areas
-     * and half to the whole picture: only the one would look flat, only the other would lose the window behind or the room around.
-     * Where the bright areas have less than that [left] before they turn white, the shadows do more.
-     */
-    private fun light(base: Float, shown: Float, left: Float) {
-        val missing = (shown.coerceIn(FACE_LEAST, FACE_MOST) - shown).coerceIn(-0.9f, 1.6f)
-        val away = minOf(MIDDLE - base, 4f)
-        var done = 0f
-        if (missing > 0f && away > 0.3f) {
-            val more = minOf(maxOf(0.8f - lift, 0f), (missing - minOf(missing / 2f, maxOf(left, 0f))) / away)
-            lift += more
-            done = more * away
-        } else if (missing < 0f && away < -0.3f) {
-            val more = minOf(maxOf(0.8f - squeeze, 0f), missing / 2f / away)
-            squeeze += more
-            done = more * away
+    /** By how many stops to change what is [stops] light and belongs to a lit person by [skin]. */
+    fun change(stops: Float, skin: Float = 0f): Float {
+        val all = log2(pull(stops, lift, squeeze, shade) * boost)
+        if (person == null || skin == 0f) return all
+        // the side of a face that is right already, by a window, changes half as much
+        val beyond = if (more > 0f) stops - person.light else person.light - stops
+        return all + more * skin * (1f - 0.25f * beyond.coerceIn(0f, 2f))
+    }
+}
+
+/**
+ * Tells whose light [face] shows: how light it is, how much of that was haze and the color of its skin, so that neck and arms are known too.
+ * [samples] holds the light of every fourth pixel without its haze, [red] and [blue] how much more of these it has than green.
+ */
+private class Person(face: Area, private val samples: FloatArray, private val red: FloatArray, private val blue: FloatArray, private val across: Int, w: Int, h: Int, haze: Haze) {
+    /** In stops, on average. */
+    val light: Float
+    val hazy: Float
+    private val middleX = (face.left + face.right) / 2f * w
+    private val middleY = (face.top + face.bottom) / 2f * h
+    private val wide = maxOf(1f, (face.right - face.left) * w)
+    private val high = maxOf(1f, (face.bottom - face.top) * h)
+    private val redness: Float
+    private val blueness: Float
+
+    /** How sure the color is. In light of a single color skin looks like everything else. */
+    private val sure: Float
+
+    init {
+        var stops = 0.0
+        var all = 0.0
+        var r = 0.0
+        var b = 0.0
+        var veil = 0.0
+        var n = 0
+        for (i in samples.indices) {
+            val x = i % across * 4
+            val y = i / across * 4
+            if (x < face.left * w || x >= face.right * w || y < face.top * h || y >= face.bottom * h) continue
+            stops += stops(samples[i])
+            all += samples[i]
+            r += red[i]
+            b += blue[i]
+            veil += haze.at(x, y)
+            n++
         }
-        boost *= 2f.pow((missing - done).coerceIn(-0.9f, maxOf(left, 0f) + 0.5f))
+        this.light = (stops / maxOf(n, 1)).toFloat()
+        hazy = (veil / maxOf(veil + n * 2.0.pow(this.light.toDouble()), 1e-9)).toFloat()
+        redness = (r / maxOf(all, 1e-9)).toFloat()
+        blueness = (b / maxOf(all, 1e-9)).toFloat()
+        sure = ((sqrt(redness * redness + blueness * blueness) - 0.1f) * 10f).coerceIn(0f, 1f)
+    }
+
+    /** How much sample [i] looks like skin of this person, 0 to 1. */
+    fun has(i: Int): Float {
+        val stops = stops(samples[i])
+        val away = hypot((i % across * 4 - middleX) / wide, (i / across * 4 - middleY) / high)
+        val place = (1f - smooth(0.6f, 0.9f, away)) * (1f - smooth(1.5f, 2.5f, abs(stops - this.light)))
+        val size = maxOf((redness * redness + blueness * blueness) * maxOf(samples[i], 2.5e-4f), 1e-9f)
+        val along = (red[i] * redness + blue[i] * blueness) / size
+        val beside = abs(red[i] * blueness - blue[i] * redness) / size
+        val color = sure * smooth(0.4f, 0.8f, along) * (1f - smooth(2f, 3f, along)) * (1f - smooth(0.5f, 1f, beside))
+        // what is far darker is mostly noise
+        return maxOf(place, color) * smooth(this.light - 3.5f, this.light - 2f, stops)
     }
 }
 
@@ -245,7 +425,7 @@ private fun fullAt(m: RawMeta, wb: FloatArray, u: Float, v: Float): Float {
 }
 
 /** Limits that hold for the whole picture. */
-private class Range(val white: Float, val black: Float, val lift: Float, val squeeze: Float, val boost: Float) {
+private class Range(val white: Float, val black: Float) {
     val bend = bendFor(white)
     val crisp = crispFor(white, bend)
     val whiteStops = log2(white)
@@ -276,28 +456,37 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
     val dark = IntArray(68)
     var spotSum = 0.0
     var spotCount = 0
-    var faceSum = 0.0
-    var faceCount = 0
+    var person: Person? = null
 
-    val grid = if (p.localTone <= 0f) null else ToneGrid(w, h, maxOf(16, maxOf(w, h) / 48)).apply {
+    val cell = maxOf(16, maxOf(w, h) / 48)
+    val haze = if (p.localTone <= 0f || p.fixed) null else Haze(w, h, cell)
+    val grid = if (p.localTone <= 0f) null else ToneGrid(w, h, cell).apply {
+        val columns = (w + 2) / 4
+        val light = FloatArray((h + 2) / 4 * columns)
+        val red = FloatArray(light.size)
+        val blue = FloatArray(light.size)
         for (y in 0 until h - 1 step 4) for (x in 0 until w - 1 step 4) {
-            var v = 0f
+            val v = FloatArray(4)
             val full = fullAt(meta, wb, x / (w - 1f), y / (h - 1f))
             for (j in 0..1) for (i in 0..1) {
                 val plane = meta.cfa.plane(x + i, y + j)
                 val shade = meta.shading?.gain(plane, x / (w - 1f), y / (h - 1f)) ?: 1f
-                v += minOf(full, src.data[(y + j) * w + x + i] * wb[plane] * shade) * 0.25f
+                v[plane] = minOf(full, src.data[(y + j) * w + x + i] * wb[plane] * shade) * p.exposureGain
             }
-            val s = stops(v * p.exposureGain)
-            add(x, y, s)
+            val i = y / 4 * columns + x / 4
+            light[i] = v.sum() / 4f
+            red[i] = v[0] - (v[1] + v[2]) / 2f
+            blue[i] = v[3] - (v[1] + v[2]) / 2f
+        }
+        haze?.find(light, columns)
+        if (haze != null && p.face != null && p.spot == null) person = Person(p.face, light, red, blue, columns, w, h, haze)
+        for (y in 0 until h - 1 step 4) for (x in 0 until w - 1 step 4) {
+            val s = stops(light[y / 4 * columns + x / 4])
+            add(x, y, s, person?.has(y / 4 * columns + x / 4) ?: 0f)
             dark[((s + 12f) * 4f).toInt().coerceIn(0, 67)]++
             if (p.spot != null && abs(x - p.spot.x * w) <= SPOT * w && abs(y - p.spot.y * h) <= SPOT * w) {
                 spotSum += s
                 spotCount++
-            }
-            if (p.face != null && x >= p.face.left * w && x < p.face.right * w && y >= p.face.top * h && y < p.face.bottom * h) {
-                faceSum += s
-                faceCount++
             }
         }
         smooth()
@@ -306,9 +495,6 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
     // the darkest half percent of the scene becomes black, if it is dark enough to be meant as black
     var black = 0f
     var white = peak
-    var lift = 0f
-    var squeeze = 0f
-    var boost = 1f
     if (grid != null) {
         fun level(share: Float): Float {
             var left = (dark.sum() * share).toInt()
@@ -316,19 +502,17 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
             while (bin < 67 && left >= dark[bin]) left -= dark[bin++]
             return bin / 4f - 12f
         }
-        val e = Exposure(dark, level(0.95f), p.localTone, p.auto, p.asked, if (spotCount > 0) (spotSum / spotCount).toFloat() else null, if (faceCount > 0) (faceSum / faceCount).toFloat() else null, p.fixed)
-        lift = e.lift
-        squeeze = e.squeeze
-        boost = e.boost
+        val e = Exposure(dark, level(0.95f), p.localTone, p.auto, p.asked, if (spotCount > 0) (spotSum / spotCount).toFloat() else null, person, p.fixed)
+        grid.decide(e::change)
         val s = level(0.005f)
-        black = minOf(0.025f, 2f.pow(s) * pull(s, lift, squeeze) * boost)
+        black = minOf(0.025f, 2f.pow(s + e.change(s)))
         // room for the brightest light that is really there, plus a stop. The sensor's own limit lies far above it in the corners,
         // where the lens correction multiplies, and making room for that squeezes every highlight flat
         val top = minOf(peak, 2f.pow(level(0.998f) + 1f))
-        white = top * pull(stops(top), lift, squeeze) * boost
+        white = top * 2f.pow(e.change(stops(top)))
     }
-    val range = Range(maxOf(1f, white), black, lift, squeeze, boost)
-    parallelChunks(h, STRIP) { from, until -> Strip(merged, meta, p, wb, from, until).run(out, grid, range) }
+    val range = Range(maxOf(1f, white), black)
+    parallelChunks(h, STRIP) { from, until -> Strip(merged, meta, p, wb, from, until).run(out, grid, haze, range) }
     return out
 }
 
@@ -338,6 +522,9 @@ private fun stops(v: Float) = log2(maxOf(v, 2.5e-4f))
 private const val MOSTLY_NOISE = 16f
 
 private const val STRIP = 64
+
+/** How much faster color comes back than light where haze was taken out. */
+private const val VIVID = 1.5f
 private const val MARGIN = 12
 
 /** Twice this must fit in [MARGIN]. */
@@ -361,7 +548,7 @@ private class Strip(
 
     private val first = firstFull(wb)
 
-    fun run(out: PackedImage, grid: ToneGrid?, range: Range) {
+    fun run(out: PackedImage, grid: ToneGrid?, haze: Haze?, range: Range) {
         val bayer = balanced()
         val luma = FloatArray(w * h)
         val red = FloatArray(w * h)
@@ -399,15 +586,17 @@ private class Strip(
             var lg = c[3] * r + c[4] * g + c[5] * b
             var lb = c[6] * r + c[7] * g + c[8] * b
             var gain = p.exposureGain
+            val spread = haze?.at(x, row) ?: 0f
             if (grid != null) {
                 val own = stops(clean[i] * gain)
-                val base = grid.base(x, row, own)
-                val change = pull(base, range.lift, range.squeeze) * range.boost
-                val crisp = range.crisp * smooth(-1f, range.whiteStops, base + log2(change))
-                gain *= change * 2f.pow(crisp * (if (around == null) 0f else texture(around, x, i / w, own)).coerceIn(-1.5f, 1f))
+                val level = stops(clean[i] * gain - spread)
+                val change = grid.change(x, row, level)
+                val crisp = range.crisp * smooth(-1f, range.whiteStops, level + change)
+                gain *= 2f.pow(change + crisp * (if (around == null) 0f else texture(around, x, i / w, own)).coerceIn(-1.5f, 1f))
             }
             // where the sensor was full the picture is white, however bright the rest of it is
-            gain *= 1f + maxOf(0f, range.white / (gain * full) - 1f) * smooth(0.9f, 1f, clean[i] / full)
+            val blown = smooth(0.9f, 1f, clean[i] / full)
+            gain *= 1f + maxOf(0f, range.white / (gain * full) - 1f) * blown
             // pull out-of-range colors toward grey instead of clipping them to a wrong hue
             val y = maxOf(0f, 0.2126f * lr + 0.7152f * lg + 0.0722f * lb)
             val low = minOf(lr, lg, lb)
@@ -417,10 +606,12 @@ private class Strip(
                 lg = y + (lg - y) * k
                 lb = y + (lb - y) * k
             }
-            gain *= maxOf(0f, 1f - range.black / maxOf(y * gain, 1e-6f))
-            px[0] = lr * gain
-            px[1] = lg * gain
-            px[2] = lb * gain
+            val left = maxOf(0f, 1f - (range.black / gain + spread / p.exposureGain) * (1f - blown) / maxOf(y, 1e-6f))
+            // haze has no color, so what is left has more than it seemed. Next to black it is mostly noise and fades
+            val hue = minOf(1f, VIVID * left)
+            px[0] = maxOf(0f, y * left + (lr - y) * hue) * gain
+            px[1] = maxOf(0f, y * left + (lg - y) * hue) * gain
+            px[2] = maxOf(0f, y * left + (lb - y) * hue) * gain
             displayColor(px, range.white, p.contrast, range.bend)
             out.data[row * w + x] = PackedImage.pack(px[0], px[1], px[2])
         }

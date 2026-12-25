@@ -4,12 +4,16 @@ import com.xlab.core.raw.part
 import com.xlab.core.camera.zoomCrop
 import com.xlab.core.NativeTest.Direct
 import com.xlab.core.raw.ArrayRaw
+import com.xlab.core.raw.Cfa
 import com.xlab.core.raw.DevelopParams
 import com.xlab.core.raw.MergedRaw
+import com.xlab.core.raw.RawMeta
 import com.xlab.core.raw.develop
 import com.xlab.core.raw.noiseFor
 import java.util.Random
 import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
@@ -280,6 +284,25 @@ class BracketTest {
                 if ((-1..1).minOf { out[(y + it) * w + x] } > 0.7f) eaten++
             }
             assertTrue("native $native: $eaten of $all", eaten < all / 10)
+        }
+    }
+
+    /** A white lamp that lies elsewhere in the short frame than what is around it. Each color chosen on its own drew a yellow ring round it. */
+    @Test fun aLampKeepsItsColorAllTheWayToItsEdge() {
+        val phone = RawMeta(Cfa.GRBG, FloatArray(4) { 64f }, 1023f, floatArrayOf(2.17f, 1f, 1f, 1.73f), floatArrayOf(1.63f, -0.68f, 0.05f, -0.19f, 1.15f, 0.04f, 0.12f, -1.14f, 2.02f), null, m.noiseS, m.noiseO)
+        for (soft in listOf(2f, 6f)) for (moved in listOf(5f, -4f)) {
+            fun scene(dx: Float) = { x: Int, y: Int ->
+                val out = hypot(x + dx - 128f, y - 96f) - 40f
+                (0.08f + 0.04f * ((x / 6 + y / 9) % 2) + 0.15f * exp(-maxOf(out, 0f) / 30f) + 6f / (1f + exp(out / soft * 2f))) / phone.wbGains[phone.cfa.plane(x, y)]
+            }
+            val frames = listOf(frame(1f, 1, scene(moved)), frame(4f, 2, scene(0f)), frame(4f, 3, scene(1f)))
+            for (native in listOf(false, true)) {
+                val merged = mergeBurst(frames.map { Direct(it) }, phone, 1, native, listOf(1f, 4f, 4f).map { FrameLight(it, m.noiseS, m.noiseO) })
+                val picture = develop(merged, phone, DevelopParams(4f, 0.35f, 0.6f), native)
+                val colored = (0 until w * h).count { i -> picture.rgb(i % w, i / w).let { it.max() - it.min() > 0.2f } }
+                // 246 to 327 before. What is left at a sharp edge lies where three of four pixels are blown out
+                assertTrue("soft $soft, moved $moved, native $native: $colored colored pixels", colored < if (soft > 4f) 10 else 90)
+            }
         }
     }
 

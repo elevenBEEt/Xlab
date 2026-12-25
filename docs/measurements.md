@@ -180,3 +180,27 @@ The tone curve of a look used to bend red, green and blue each on their own, whi
 red. Now the middle color keeps its place between the other two. Largest turn of hue (CIELAB) over ten Monk skin tones and two
 ColorChecker patches, leaving out tones too weak in color to judge: Neutral 6.9 degrees before, 1.9 now. Films stay within 10. Velvia
 makes one pale tone 12 degrees greener, as its table does. In four real photos 95 % of the pixels change by at most 1 of 255.
+
+## Haze, faces and lamp edges in version 0.17
+
+A lens spreads a little of all light over the whole picture. In four selfies with a lamp behind, the darkest places held 3.5 to 4.7 % of
+the average light, outdoors 1 to 3 %. The old lift of the shadows then raised it up to five times. Now the haze is measured per photo from
+the darkest places and taken out before anything else is decided, and what is far darker than the shade of a scene is lifted less and less.
+
+Drawn scene with a lamp behind someone, five noisy frames at ISO 100, levels of 255:
+
+| | Before | Now |
+|---|---|---|
+| Black shirt | 84, grain 1.7 | 22, grain 2.4 |
+| Black hair | 79, grain 2.0 | 10, grain 3.5 |
+| Face | 111 | 115 |
+| Wall | 216 | 214 |
+
+A face is lit by changing only what has the color of its skin. Changing all shadows also raised hair beside a bright wall and black cloth,
+as these are often just as light as a face in shade.
+
+White lamp that moved between the frames, pixels with a colored tint: 246 to 327 before and at most 77 now at a hard edge, 309 to 635
+before and none now at a soft one.
+
+ARM instructions per pixel (`tools/arm/bench.inc`): merge 241 before and 252 now, develop 646 and 664. Finding the face comes on top and
+is written into the log. Photos were judged on scenes rebuilt from finished JPEGs, not on raw data.

@@ -6,6 +6,7 @@ import com.xlab.core.night.mergeBurst
 import com.xlab.core.night.raw
 import kotlin.math.abs
 import kotlin.math.log2
+import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
@@ -118,7 +119,8 @@ class DevelopTest {
     }
 
     @Test fun localToneLiftsShadowsKeepsHighlightDetailAndHasNoHalo() {
-        val b = BayerImage(512, 256, FloatArray(512 * 256) { if (it % 512 < 256) 0.01f else 0.8f })
+        // the black strip below shows that the dark half is no haze
+        val b = BayerImage(512, 256, FloatArray(512 * 256) { if (it / 512 >= 244) 0.0001f else if (it % 512 < 256) 0.01f else 0.8f })
         val m = meta().copy(noiseS = 1e-7f, noiseO = 1e-9f)
         val out = develop(MergedRaw(b, 1f), m, DevelopParams(exposureGain = 4f, localTone = 1f, denoise = 0f))
         val plain = develop(MergedRaw(b, 1f), m, DevelopParams(exposureGain = 4f, localTone = 0f, denoise = 0f))
@@ -328,18 +330,100 @@ class DevelopTest {
             // against a window or a lit wall a face came out nearly black
             val (dark, before) = shown(0.045f, 0.4f, null, native)
             val (lit, after) = shown(0.045f, 0.4f, face, native)
-            println("FACE $native $dark->$lit wall $before->$after")
             assertTrue("native $native against the light: $dark -> $lit", dark < 0.4f && lit in 0.42f..0.56f)
             assertTrue("native $native wall: $before -> $after", after in before - 0.01f..0.9f)
             // and in the light of a window, in a dark room, white like paper
             val (white, _) = shown(0.45f, 0.03f, null, native)
             val (skin, room) = shown(0.45f, 0.03f, face, native)
-            println("FACE $native $white->$skin room $room")
             assertTrue("native $native in the light: $white -> $skin", white > 0.72f && skin in 0.6f..0.69f)
             assertTrue("native $native room: $room", room > 0.15f)
             // one that is fine stays as it is
             val (fine, _) = shown(0.17f, 0.3f, null, native)
             assertEquals("native $native", fine, shown(0.17f, 0.3f, face, native).first, 0.02f)
+        }
+    }
+
+    /**
+     * Someone with black hair and a black shirt before a pale wall, a lamp above and behind. The lens spreads a little of all light over
+     * the whole picture and more of it around the lamp. [haze] 0 is a perfect lens. [near] is how much of the wall's light reaches what is close.
+     */
+    private fun lampBehind(haze: Float, near: Float = 0f): BayerImage {
+        fun there(x: Int, y: Int) = when {
+            hypot(x - 256f, y - 40f) < 16f -> 8f
+            x in 200 until 312 && y in 120 until 170 -> 0.008f
+            x in 200 until 312 && y in 170 until 260 -> 0.065f
+            x in 110 until 402 && y >= 260 -> 0.012f
+            else -> 0.5f
+        }
+        var spread = FloatArray(512 * 384) { minOf(there(it % 512, it / 512), 1f) }
+        // three averages over 25 pixels, one after the other, make a soft spot of 12 pixels
+        if (near > 0f) repeat(3) {
+            for (step in intArrayOf(1, 512)) {
+                val old = spread
+                spread = FloatArray(old.size) { i ->
+                    val at = if (step == 1) i % 512 else i / 512
+                    val last = if (step == 1) 511 else 383
+                    (-12..12).sumOf { d -> old[i + ((at + d).coerceIn(0, last) - at) * step].toDouble() }.toFloat() / 25f
+                }
+            }
+        }
+        return BayerImage(512, 384, FloatArray(512 * 384) {
+            val x = it % 512
+            val y = it / 512
+            (there(x, y) + near * spread[it] + haze * (0.016f + 0.09f / (1f + ((x - 256f).pow(2) + (y - 40f).pow(2)) / 90f.pow(2)))) / 4f
+        })
+    }
+
+    @Test fun aLampBehindSomeoneLeavesNoHaze() {
+        val face = com.xlab.core.face.Area(0.42f, 0.5f, 0.58f, 0.64f)
+        for (native in listOf(false, true)) {
+            fun shown(haze: Float) = develop(MergedRaw(lampBehind(haze), 1f), quiet(), DevelopParams(4f, 0.35f, 0f, face = face), native).let { p -> { x: Int, y: Int -> p.rgb(x, y)[1] } }
+            val p = shown(1f)
+            val clear = shown(0f)
+            val all = "native $native hair ${p(256, 145)} face ${p(256, 215)} shirt ${p(256, 330)} wall ${p(40, 200)}, without haze ${clear(256, 145)} ${clear(256, 215)} ${clear(256, 330)} ${clear(40, 200)}"
+            assertTrue("$all: hair and shirt must be black", p(256, 145) < 0.22f && p(256, 330) < 0.2f)
+            assertTrue("$all: the face must be clear", p(256, 215) in 0.42f..0.58f)
+            assertTrue("$all: the wall must be white", p(40, 200) > 0.72f)
+            // and no light edge around the head
+            assertEquals("$all: halo", p(120, 200), p(190, 200), 0.03f)
+        }
+    }
+
+    @Test fun hairStaysBlackBesideTheWallWhenTheFaceIsLit() {
+        val face = com.xlab.core.face.Area(0.42f, 0.5f, 0.58f, 0.64f)
+        for (native in listOf(false, true)) {
+            val p = develop(MergedRaw(lampBehind(1f, 0.08f), 1f), quiet(), DevelopParams(4f, 0.35f, 0f, face = face), native)
+            fun at(x: Int, y: Int) = p.rgb(x, y)[1]
+            val all = "native $native rim ${at(206, 150)} ${at(305, 150)} middle ${at(256, 150)} wall ${at(190, 150)} ${at(150, 150)}"
+            val before = develop(MergedRaw(lampBehind(1f, 0.08f), 1f), quiet(), DevelopParams(4f, 0.35f, 0f), native)
+            // lighting the face must not bring the haze back
+            assertTrue("$all: rim ${before.rgb(206, 150)[1]} and face ${before.rgb(256, 215)[1]} before, face ${at(256, 215)}", at(206, 150) - before.rgb(206, 150)[1] < at(256, 215) - before.rgb(256, 215)[1])
+            assertTrue("$all: the rim must be black", maxOf(at(206, 150), at(305, 150)) < 0.25f)
+            assertEquals("$all: halo", at(150, 150), at(190, 150), 0.03f)
+        }
+    }
+
+    @Test fun lightingAFaceBringsUpSkinAndNothingElse() {
+        // skin in shade, hair and a grey shirt that are just as light, an arm further away and a bright wall
+        val area = com.xlab.core.face.Area(0.42f, 0.4f, 0.58f, 0.55f)
+        fun isSkin(x: Int, y: Int) = x in 200 until 312 && y in 130 until 260 || x in 60 until 150 && y in 300 until 370
+        fun there(x: Int, y: Int) = when {
+            isSkin(x, y) -> 0.05f
+            x in 200 until 312 && y in 70 until 130 -> 0.045f
+            x in 40 until 472 && y >= 260 -> 0.045f
+            x < 20 && y > 340 -> 0.0005f
+            else -> 0.5f
+        }
+        // red, green and blue of skin compared with grey
+        val tint = floatArrayOf(1.45f, 0.87f, 0.87f, 0.81f)
+        val scene = BayerImage(512, 384, FloatArray(512 * 384) { val x = it % 512; val y = it / 512; there(x, y) * if (isSkin(x, y)) tint[Cfa.RGGB.plane(x, y)] else 1f })
+        for (native in listOf(false, true)) {
+            val (before, after) = listOf(null, area).map { develop(MergedRaw(scene, 1f), quiet(), DevelopParams(1f, 0.35f, 0f, face = it), native) }
+            fun change(x: Int, y: Int) = after.rgb(x, y)[1] - before.rgb(x, y)[1]
+            val all = "native $native face ${before.rgb(256, 190)[1]} ${change(256, 190)} arm ${change(105, 335)} hair ${change(256, 85)} beside the wall ${change(206, 80)} shirt ${change(400, 330)} wall ${change(100, 100)}"
+            assertTrue("$all: the face must come up", change(256, 190) > 0.08f)
+            assertTrue("$all: the arm must come up with it", change(105, 335) > 0.6f * change(256, 190))
+            for ((x, y) in listOf(256 to 85, 206 to 80, 400 to 330, 100 to 100)) assertEquals("$all: $x $y must stay", 0f, change(x, y), 0.02f)
         }
     }
 

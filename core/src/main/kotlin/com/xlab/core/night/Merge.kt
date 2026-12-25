@@ -110,6 +110,9 @@ private fun worth(l: FrameLight) = 1e-6f / (l.noiseS * SHADE / l.ratio + l.noise
 /** Fades a brighter frame out before it is blown out. [value] is the brightest of four pixels, of the sensor's range. */
 private fun open(value: Float) = ((0.95f - value) * 10f).coerceIn(0f, 1f)
 
+/** How bright a color must be, compared with one that is just full, to tell how bright the full ones beside it are. */
+private const val NEAR_FULL = 0.35f
+
 /** From this much of the sensor's range on, a pixel counts as blown out. */
 private const val BLOWN = 0.95f
 
@@ -366,6 +369,8 @@ fun mergeBurst(
     fun most(from: ShortArray, i: Int) = (0..3).maxOf { (from[i + (it shr 1) * width + (it and 1)].toInt() and 0xffff) - meta.black[0] } * scale[0]
     // white light that blows out every color of the reference, before white balance
     val whiteLight = brightestWhite(meta)
+    // where all colors fill up at the same light, a blown out pixel has no tint to get rid of
+    val tints = ((1f - whiteLight.min() / whiteLight.max() - 0.05f) * 10f).coerceIn(0f, 1f)
 
     val sum = FloatArray(width * height)
     parallelChunks(height, 32) { from, until ->
@@ -533,6 +538,8 @@ fun mergeBurst(
             val part = FloatArray(4)
             val tileAt = IntArray(4)
             val value = FloatArray(4)
+            val was = FloatArray(4)
+            val apart = FloatArray(4)
             for (y in from until until) {
                 val ty = Math.floorDiv(y - tile / 2, tile)
                 val fy = fade[y - tile / 2 - ty * tile]
@@ -623,15 +630,30 @@ fun mergeBurst(
                         val moved = tooDark() * beside
                         for (p in 0..3) value[p] += (minOf(whiteLight[p] / times, 1f) - value[p]) * moved
                     }
+                    // beside an edge the two do not show quite the same. The colors the reference still sees then stay, and the blown out ones
+                    // come from this frame made as bright as those. Taken as they are they would paint a colored line around every lamp
+                    var seenOpen = 0f
+                    var ownOpen = 0f
+                    var differs = 0f
+                    var faintest = 1f
                     for (p in 0..3) {
-                        val was = linear(refRaw, to, p)
-                        // where both show the same, all four colors come from one frame, or a small difference in brightness would be a tint.
-                        // Beside an edge only the blown out pixels are replaced
-                        val apart = abs(value[p] * times - was) / maxOf(was, 0.02f)
-                        val sees = least + (open(was) - least) * ((apart - 0.1f) * 10f).coerceIn(0f, 1f)
+                        was[p] = linear(refRaw, to, p)
+                        val sees = open(was[p])
+                        seenOpen += sees * was[p]
+                        ownOpen += sees * value[p] * times
+                        apart[p] = ((abs(value[p] * times - was[p]) / maxOf(was[p], 0.02f) - 0.1f) * 10f).coerceIn(0f, 1f)
+                        differs = maxOf(differs, sees * apart[p])
+                        faintest = minOf(faintest, was[p] / whiteLight[p])
+                    }
+                    // where one of them is far from full, the edge itself runs through these four, and the dark ones say nothing about the bright
+                    differs *= tints * ((faintest - NEAR_FULL) * 10f).coerceIn(0f, 1f)
+                    val alike = if (ownOpen <= 0f) 1f else 1f + ((seenOpen / ownOpen).coerceIn(0.125f, 8f) - 1f) * differs
+                    for (p in 0..3) {
+                        // where both show the same, all four colors come from one frame, or a small difference in brightness would be a tint
+                        val sees = least + (open(was[p]) - least) * apart[p]
                         // what is full here but not in the reference lies elsewhere
-                        val alone = (1f - sees) * if (was < BLOWN) open(value[p]) else 1f
-                        sum[to + (p shr 1) * width + (p and 1)] += (share + (1f - share) * alone) * refWorth * (value[p] / ratio - was / ref.ratio)
+                        val alone = (1f - sees) * if (was[p] < BLOWN) open(value[p]) else 1f
+                        sum[to + (p shr 1) * width + (p and 1)] += refWorth * ((share * value[p] + (1f - share) * alone * (if (was[p] < BLOWN) value[p] else value[p] * alike)) / ratio - (share + (1f - share) * alone) * was[p] / ref.ratio)
                     }
                     val kept = (1f - share) * least
                     val light = maxOf(here, 0f)
