@@ -1694,7 +1694,7 @@ struct Develop {
     const float* map = nullptr;
     float gain, localTone, denoise, contrast, automatic, asked, spotX = -1, spotY = -1;
     float face[4] = {0, 0, 0, 0};  // left, top, right and bottom, 0 to 1. Empty when there is none
-    float dim = 0;  // how dim the place is, 0 to 1
+    float dim = 0;  // how dim the place is as far as the camera can tell, see dimFor() in Develop.kt
     bool fixed = false;  // the exposure was set by hand and stays as it is
     int32_t* out;
 
@@ -2028,6 +2028,10 @@ struct Develop {
             };
             const float seen = average([](float v) { return v; });
             shade = clamp(MIDDLE - seen + 1.5f, 2.4f, 4.5f);
+            int beyond = 0;
+            for (int i = 51; i < 68; i++) beyond += dark[i];
+            const float lamps = spotX < 0 && !lit ? smoothStep(0.001f, 0.003f, (float)beyond / max(all, 1)) : 0;
+            const float dim = fixed ? 0 : clamp(this->dim + lamps * clamp(-3.2f - seen, 0, 1.2f), 0, 1);
             // as lit in Develop.kt
             const float t = lit ? clamp((person - asked - seen - 0.5f) / 1.5f, 0, 1) : 0, window = t * t * (3 - 2 * t);
             auto liftBy = [&](float tone) { return fixed ? 0 : (1 - 0.7f * dim) * min(0.6f, tone * (0.45f + 1.3f * automatic * clamp((-2.4f - seen) / 1.5f, 0, 1))) * (1 - 0.65f * window); };

@@ -395,3 +395,26 @@ Notes of 55 photos from version 0.25: with 20 to 33 ms of exposure a frame came 
 All were asked for with the best sharpening and noise reduction, which sensor frames should not use and which Android says may slow
 the camera down. Now they ask for the fast ones, which may not. Whether the camera gets faster has not been tried on the phone:
 the notes now also hold the pace the camera itself claims for sensor frames ("the camera's own pace").
+
+## Rooms with a lamp in the picture in version 0.39
+
+A lamp in the picture makes the camera measure a bright place, so the room around it was treated as one with all its lamps on. How dark the
+rest of the picture is now tells how dim it really is there. This only counts where at least 0.1 to 0.3 % of the picture is far brighter
+than white, the rest is more than 3.2 stops below white on average, nothing was tapped and no face was found: whoever is in the picture
+comes first, and got darker with it.
+
+Finished photos of 0.21, turned back into raw light and developed again, beside the phone's app within two minutes. Levels of 255:
+
+| | Before | Now | Phone's app |
+|---|---|---|---|
+| One lamp, whole picture | 110 | 86 | 99 |
+| lit wall | 183 | 151 | 149 |
+| wall in the shade | 107 | 78 | 87 |
+| black | 10 | 5 | 16 |
+| Two lamps, whole picture | 103 | 73 | 62 |
+| wall | 130 | 95 | 99 |
+| wall in the shade | 127 | 89 | 73 |
+| black | 5 | 2 | 9 |
+
+The numbers behind it come from three photos with lamps, so they may not fit every room. Night mode takes no darker frame, so there the
+lamp cannot be told from a white wall and nothing changes. It has not been tried on the phone.
