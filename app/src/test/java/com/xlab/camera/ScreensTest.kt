@@ -157,9 +157,8 @@ class ScreensTest {
 
     @Test fun everyModeSaysWhenToHoldStillAndWhenToMove() {
         var busy by mutableStateOf(true)
-        var message by mutableStateOf<String?>(null)
         rule.mainClock.autoAdvance = false
-        show("camera-hold") { CameraScreen(CameraUi(Settings(), looks, "neutral", busy = busy, message = message), CameraActions(), scene) }
+        show("camera-hold") { CameraScreen(CameraUi(Settings(), looks, "neutral", busy = busy), CameraActions(), scene) }
         rule.onNodeWithText("Hold still").assertIsDisplayed()
         busy = false
         rule.mainClock.advanceTimeBy(300)
@@ -167,15 +166,20 @@ class ScreensTest {
         picture("camera-done")
         rule.mainClock.advanceTimeBy(2_000)
         rule.onAllNodesWithText("Done, you can move").assertCountEquals(0)
-        // one that failed is not done
-        busy = true
-        rule.mainClock.advanceTimeBy(300)
+        rule.mainClock.autoAdvance = true
+    }
+
+    @Test fun aFailedPhotoIsNotCalledDone() {
+        var busy by mutableStateOf(true)
+        var message by mutableStateOf<String?>(null)
+        rule.mainClock.autoAdvance = false
+        show("camera-failed") { CameraScreen(CameraUi(Settings(), looks, "neutral", busy = busy, message = message), CameraActions(), scene) }
         message = "The photo failed"
         busy = false
         rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithText("The photo failed").assertIsDisplayed()
         rule.onAllNodesWithText("Done, you can move").assertCountEquals(0)
         rule.mainClock.autoAdvance = true
-        rule.onNodeWithText("The photo failed").assertIsDisplayed()
     }
 
     @Test fun nightWaitsForEarlierPhotosButPhotoDoesNot() {
