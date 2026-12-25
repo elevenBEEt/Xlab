@@ -211,12 +211,7 @@ class CameraController(context: Context) {
     /** Looks for the tapped place, and [roaming] once that has failed: then the camera goes on focusing by itself. */
     private var focusing: Job? = null
     @Volatile private var roaming = false
-    /** A photo was asked for since the last tap, so the lens must not start again. */
-    @Volatile private var photoWaits = false
-
-    /** A photo came before the tapped place was found, see [finishFocus]. [stoodAt] is where the lens was before the tap. */
-    @Volatile private var cutOff = false
-    @Volatile private var stoodAt: Float? = null
+    private val tap = TapFocus()
     private var zoom = 1f
     private var manual: Manual? = null
     private var held: Held? = null
@@ -360,9 +355,7 @@ class CameraController(context: Context) {
         held = null
         roaming = false
         faceAt = null
-        photoWaits = false
-        cutOff = false
-        stoodAt = sharpAt
+        tap.tapped(sharpAt)
         val array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
         focusAt = if (point == null || array == null) null else {
             val (sx, sy) = viewToSensor(point.first, point.second, sensorOrientation)
@@ -399,10 +392,10 @@ class CameraController(context: Context) {
     /** Focuses on the tapped place, once more when the answer is not to be believed, see [focusOnce]. [before] is where the lens stood. */
     private suspend fun focusOnSpot(before: Float?) {
         if (manual?.focus != null) return trigger(CaptureRequest.CONTROL_AF_TRIGGER_START)
-        val found = focusOnce(before, { photoWaits }) {
-            lockFocus().also { Diagnostics.log("Focus after a tap: ${it ?: "no answer"}, before $before${if (photoWaits) ", a photo waits" else ""}") }
+        val found = focusOnce(before, { tap.photoWaits }) {
+            lockFocus().also { Diagnostics.log("Focus after a tap: ${it ?: "no answer"}, before $before${if (tap.photoWaits) ", a photo waits" else ""}") }
         }
-        cutOff = found == Found.CUT_OFF
+        tap.came(found)
         if (found != Found.NOTHING) return
         // better sharp by itself than locked where it is not
         roaming = true
@@ -410,14 +403,10 @@ class CameraController(context: Context) {
         refresh()
     }
 
-    /** After a photo: looks again for the tapped place if the photo cut that off. Or it, and all that follow, would keep a wrong focus. */
-    private fun finishFocus() {
-        photoWaits = false
-        if (cutOff) scope.launch {
-            if (!cutOff) return@launch
-            cutOff = false
-            focusing = scope.launch { focusOnSpot(stoodAt) }
-        }
+    /** After a photo, also one that was given up: looks again for the tapped place if the photo cut that off. Or it, and all that follow, would keep a wrong focus. */
+    fun photoEnds() {
+        tap.photoEnds()
+        scope.launch { if (tap.takeUnfinished()) focusing = scope.launch { focusOnSpot(tap.stoodAt) } }
     }
 
     /** Focuses once and tells where the lens stopped, or null if the camera does not say. */
@@ -451,7 +440,7 @@ class CameraController(context: Context) {
         )
         refresh()
         val answer = lockFocus()
-        val better = answer != null && !answer.failed && !misses(answer.distance, near)
+        val better = hits(answer, near)
         // a photo that is never taken must not leave the lens where it is
         leaving?.cancel()
         if (better) leaving = scope.launch { delay(8_000); leaveFace() } else {
@@ -466,18 +455,13 @@ class CameraController(context: Context) {
         leaving = null
         if (faceAt == null) return
         faceAt = null
-        letGoIn = Long.MAX_VALUE
-        // in case the camera never answers
-        newsFrom = frames.value + 15
-        trigger(CaptureRequest.CONTROL_AF_TRIGGER_CANCEL) { letGoIn = it }
+        news.ordered(frames.value)
+        trigger(CaptureRequest.CONTROL_AF_TRIGGER_CANCEL, news::carried)
         refresh()
     }
 
-    /** The number of the picture that carried the order of [leaveFace]. Those before and right after it still tell of the face. */
-    @Volatile private var letGoIn = 0L
-
-    /** So many pictures after which [letGoIn] no longer matters. */
-    @Volatile private var newsFrom = 0L
+    /** Since [leaveFace]. */
+    private val news = FocusNews()
 
     /** What [focusOnFace] did for the last photo. */
     @Volatile var faceFocus: String? = null
@@ -615,7 +599,7 @@ class CameraController(context: Context) {
         } finally {
             collector = null
             leaveFace()
-            finishFocus()
+            photoEnds()
         }
         val captured = wait.finish()
         if (captured.results.isEmpty()) {
@@ -626,7 +610,7 @@ class CameraController(context: Context) {
     }
 
     private suspend fun settleFocus() {
-        photoWaits = true
+        tap.photoStarts()
         withTimeoutOrNull(1_500) {
             // right after a tap the lens is still on its way
             focusing?.join()
@@ -638,7 +622,7 @@ class CameraController(context: Context) {
     /** Until the camera no longer looks for the focus. */
     private suspend fun awaitFocus() = frames.first {
         val r = lastResult
-        (it >= newsFrom || r != null && letGoIn != Long.MAX_VALUE && r.frameNumber > letGoIn + 2) && when (r?.get(CaptureResult.CONTROL_AF_STATE)) {
+        news.isNew(it, r?.frameNumber) && when (r?.get(CaptureResult.CONTROL_AF_STATE)) {
             CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN, CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN -> false
             else -> true
         }
@@ -863,7 +847,7 @@ class CameraController(context: Context) {
         leaving?.cancel()
         before = null
         roaming = false
-        cutOff = false
+        tap.tapped(null)
         focusing?.cancel()
         focusing = null
         holding?.cancel()

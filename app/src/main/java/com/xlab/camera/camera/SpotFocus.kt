@@ -1,9 +1,13 @@
 package com.xlab.camera.camera
 
+import com.xlab.core.camera.misses
 import com.xlab.core.camera.trusted
 
 /** Where the lens stopped, in diopters, and whether the camera says that it [failed] to get it sharp there. */
 data class Sharpness(val failed: Boolean, val distance: Float?)
+
+/** Whether the lens may stay where it stopped for a face that is [near] by its size. Without an [answer] nobody knows. */
+fun hits(answer: Sharpness?, near: Float): Boolean = answer != null && !answer.failed && !misses(answer.distance, near)
 
 /** What came of a tap. */
 enum class Found {
@@ -29,4 +33,61 @@ suspend fun focusOnce(before: Float?, photo: () -> Boolean, attempt: suspend () 
         earlier = answer.distance
     }
     return Found.NOTHING
+}
+
+/** What becomes of a tapped place while photos are taken. The camera says what happens, this remembers what is still to do. */
+class TapFocus {
+    /** The shutter was pressed, so the lens must not start again. */
+    @Volatile var photoWaits = false
+        private set
+
+    /** Where the lens was before the tap. */
+    @Volatile var stoodAt: Float? = null
+        private set
+    @Volatile private var cutOff = false
+
+    /** Someone tapped, or a tap ended. What was before no longer matters. */
+    @Synchronized fun tapped(lens: Float?) {
+        photoWaits = false
+        cutOff = false
+        stoodAt = lens
+    }
+
+    @Synchronized fun photoStarts() {
+        photoWaits = true
+    }
+
+    @Synchronized fun came(of: Found) {
+        cutOff = of == Found.CUT_OFF
+    }
+
+    /** The photo is taken or given up. */
+    @Synchronized fun photoEnds() {
+        photoWaits = false
+    }
+
+    /** Whether to look for the tapped place again. Says so only once. */
+    @Synchronized fun takeUnfinished(): Boolean = (cutOff && !photoWaits).also { if (it) cutOff = false }
+}
+
+/**
+ * After an order to the lens, the pictures that were on their way already still tell of the time before. Pictures are counted here, while
+ * [carried] gets the camera's own number for the one with the order.
+ */
+class FocusNews {
+    @Volatile private var carrier = 0L
+    @Volatile private var atLatest = 0L
+
+    fun ordered(pictures: Long) {
+        carrier = Long.MAX_VALUE
+        // in case the camera never answers
+        atLatest = pictures + 15
+    }
+
+    fun carried(number: Long) {
+        carrier = number
+    }
+
+    /** Whether picture [number], the [pictures]th, tells of the time after the order. */
+    fun isNew(pictures: Long, number: Long?): Boolean = pictures >= atLatest || number != null && carrier != Long.MAX_VALUE && number > carrier + 2
 }
