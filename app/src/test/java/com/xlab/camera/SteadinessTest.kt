@@ -25,6 +25,14 @@ class SteadinessTest {
         assertEquals(4, peeks)
     }
 
+    /** The last look alone does not tell a hand that never calms down from one that only shook from pressing the button. */
+    @Test fun everyLookIsTold() = runBlocking {
+        val looks = ArrayList<Stillness>()
+        val last = stillness(2_000, { if (peeks < 4) 0.1f else 0.01f }, looks::add) { peeks++; picture(20) }
+        assertEquals(listOf(0.1f, 0.1f, 0.01f), looks.map { it.shake })
+        assertEquals(last, looks.last())
+    }
+
     @Test fun someoneWhoMovesIsNotWaitedForForever() = runBlocking {
         val start = System.nanoTime()
         val s = stillness(300, { 0.01f }) { picture(5 + 6 * (peeks++ % 5)) }
