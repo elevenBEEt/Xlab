@@ -1670,6 +1670,7 @@ struct Develop {
     const float* map = nullptr;
     float gain, localTone, denoise, contrast, automatic, asked, spotX = -1, spotY = -1;
     float face[4] = {0, 0, 0, 0};  // left, top, right and bottom, 0 to 1. Empty when there is none
+    float dim = 0;  // how dim the place is, 0 to 1
     bool fixed = false;  // the exposure was set by hand and stays as it is
     int32_t* out;
 
@@ -2002,8 +2003,8 @@ struct Develop {
             shade = clamp(MIDDLE - seen + 1.5f, 2.4f, 4.5f);
             // as lit in Develop.kt
             const float t = lit ? clamp((person - asked - seen - 0.5f) / 1.5f, 0, 1) : 0, window = t * t * (3 - 2 * t);
-            lift = fixed ? 0 : min(0.6f, localTone * (0.45f + 1.3f * automatic * clamp((-2.4f - seen) / 1.5f, 0, 1))) * (1 - 0.65f * window);
-            const float aim = seen + automatic * (-1.9f + (seen + 2.3f) / 3 - seen) + asked;
+            lift = fixed ? 0 : (1 - 0.7f * dim) * min(0.6f, localTone * (0.45f + 1.3f * automatic * clamp((-2.4f - seen) / 1.5f, 0, 1))) * (1 - 0.65f * window);
+            const float aim = seen + automatic * (-1.9f + (seen + 2.3f) / 3 - seen) + asked - 1.6f * dim;
             const float wish = aim - average([&](float v) { return v + asked + std::log2(pull(v + asked, lift, squeeze, shade)); });
             const float now = std::exp2(bright - asked) * pull(bright, lift, squeeze, shade);
             // the light of what was tapped
@@ -2015,7 +2016,7 @@ struct Develop {
                 count++;
             }
             const float spot = count ? (float)(tapped / count) : 0;
-            boost = max(min(std::exp2(clamp(wish, -0.75f, count ? 3.f : 1.15f)), max(1.f, 1.7f / now)), min(0.41f / now, 1.5f));
+            boost = max(min(std::exp2(clamp(wish, -0.75f - dim, count ? 3.f : 1.15f)), max(1.f, 1.7f / now)), min((0.41f - 0.05f * dim) / now, 1.5f));
             if (count) {
                 const float shown = spot - asked + std::log2(pull(spot, lift, squeeze, shade) * boost);
                 boost *= std::exp2(clamp(clamp(shown, -2.8f, -0.9f) - shown, -0.7f, 1));
@@ -2023,11 +2024,12 @@ struct Develop {
             if (fixed) boost = 1;
             // only skin changes for the sake of a face, see Exposure in Develop.kt
             float moved = std::log2(boost);
-            auto change = [&](float s) {
+            auto usual = [&](float s) {
                 const float away = MIDDLE - s;
                 return (away > 0 ? helped(away, shade) * lift : away * squeeze) + moved;
             };
-            const float shown = person - asked + change(person), wanted = lit ? clamp(clamp(shown, -2.4f, -1.7f) - shown, -0.9f - window, 1.2f - 0.6f * hazy) : 0;
+            auto change = [&](float s) { return usual(s) - 0.2f * dim * max(0.f, MIDDLE - 1 - s); };
+            const float shown = person - asked + usual(person), wanted = lit ? clamp(clamp(shown, -2.4f + 0.1f * dim, -1.7f - 0.4f * dim) - shown, -0.9f - window, 1.2f - 0.6f * hazy + 1.4f * dim) : 0;
             const float down = min(0.f, wanted) * window, more = wanted - down;
             moved += down;
             boost *= std::exp2(down);
@@ -3257,6 +3259,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_develop(
         d.spotY = pr.p[7];
         d.asked = pr.p[5];
         d.fixed = pr.p[8] > 0;
+        d.dim = d.fixed ? 0 : pr.p[13];
         for (int i = 0; i < 4; i++) d.face[i] = pr.p[9 + i];
         d.out = o.p;
         d.run();

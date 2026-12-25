@@ -123,7 +123,7 @@ class NativeTest {
         val m = shaded(Cfa.GRBG)
         // several parts across and down, and an end that fills only half of the last one
         val merged = mergeBurst(listOf(raw(610, 1090, 5) { x, y -> scene(x, y) }), m, native = true)
-        for (p in listOf(DevelopParams(2.5f, 0.5f, 1f), DevelopParams(2.5f, 0.5f, 0f), DevelopParams(1f, 0f, 1f))) {
+        for (p in listOf(DevelopParams(2.5f, 0.5f, 1f), DevelopParams(2.5f, 0.5f, 0f), DevelopParams(2.5f, 0.35f, 0.6f, auto = 0.5f, dim = 0.7f), DevelopParams(1f, 0f, 1f))) {
             compare("parts $p", develop(merged, m, p, native = false), develop(merged, m, p, native = true), 0.1, 3)
         }
     }

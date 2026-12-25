@@ -438,6 +438,76 @@ class DevelopTest {
         }
     }
 
+    @Test fun howDimARoomIsComesFromWhatTheCameraMeasured() {
+        assertEquals("a room by day", 0f, dimFor(20_000_000, 457), 0f)
+        assertEquals("a room with its lamps on", 0f, dimFor(33_333_333, 2468), 0f)
+        assertTrue("fewer lamps", dimFor(33_333_333, 11_500) in 0.4f..0.6f)
+        assertEquals("one lamp", 1f, dimFor(69_998_000, 16187), 0f)
+    }
+
+    /** Someone in a room with one lamp: a pale wall, its darker corner, a face, a black shirt and a dark rug. [face] is how much light falls on the face. */
+    private fun oneLamp(face: Float) = BayerImage(512, 384, FloatArray(512 * 384) {
+        val x = it % 512
+        val y = it / 512
+        val skin = x in 200 until 312 && y in 130 until 260
+        val tint = floatArrayOf(1.45f, 0.87f, 0.87f, 0.6f)
+        when {
+            skin -> face * tint[Cfa.RGGB.plane(x, y)]
+            x in 100 until 412 && y >= 260 -> 0.02f
+            y > 330 -> 0.008f
+            x < 100 -> 0.3f
+            else -> 0.5f
+        }
+    })
+
+    @Test fun aDimRoomStaysDimAndItsBlacksBlack() {
+        val area = com.xlab.core.face.Area(0.42f, 0.4f, 0.58f, 0.6f)
+        for (native in listOf(false, true)) {
+            fun shown(dim: Float) = develop(MergedRaw(oneLamp(0.16f), 1f), quiet(), DevelopParams(1f, 0.35f, 0f, auto = 0.5f, face = area, dim = dim), native).let { p -> { x: Int, y: Int -> p.rgb(x, y)[1] * 255 } }
+            val (lit, dim) = shown(0f) to shown(1f)
+            val all = "native $native, lit and dim: wall ${lit(450, 60)} ${dim(450, 60)}, face ${lit(256, 190)} ${dim(256, 190)}, shirt ${lit(256, 320)} ${dim(256, 320)}"
+            println("LAMP $all")
+            assertTrue("$all: the wall must keep its color", dim(450, 60) in 160f..200f)
+            assertTrue("$all: the shirt must be black", dim(256, 320) < 30f)
+            assertTrue("$all: the face must stay well lit", dim(256, 190) in 105f..150f)
+        }
+    }
+
+    @Test fun someoneBeforeALampInADimRoomComesFirst() {
+        val area = com.xlab.core.face.Area(0.42f, 0.4f, 0.58f, 0.6f)
+        for (native in listOf(false, true)) {
+            fun shown(dim: Float) = develop(MergedRaw(oneLamp(0.05f), 1f), quiet(), DevelopParams(1f, 0.35f, 0f, auto = 0.5f, face = area, dim = dim), native).let { p -> { x: Int, y: Int -> p.rgb(x, y)[1] * 255 } }
+            val (lit, dim) = shown(0f) to shown(1f)
+            val all = "native $native, lit and dim: wall ${lit(450, 60)} ${dim(450, 60)}, face ${lit(256, 190)} ${dim(256, 190)}"
+            println("LAMP $all")
+            assertTrue("$all: the wall must give way", lit(450, 60) - dim(450, 60) > 25f)
+            assertTrue("$all: the face must hardly", lit(256, 190) - dim(256, 190) < 20f)
+        }
+    }
+
+    @Test fun theSameDimRoomTwiceLooksTheSame() {
+        val area = com.xlab.core.face.Area(0.42f, 0.4f, 0.58f, 0.6f)
+        val room = oneLamp(0.16f)
+        for (native in listOf(false, true)) {
+            // the camera measures a third of a stop less the second time, or no face is found
+            fun wall(iso: Int, face: com.xlab.core.face.Area?) =
+                develop(MergedRaw(room, 1f), quiet(), DevelopParams(iso / 9000f, 0.35f, 0f, auto = 0.5f, face = face, dim = dimFor(100_000_000, iso)), native).rgb(450, 60)[1] * 255
+            val first = wall(7000, area)
+            val second = wall(5600, area)
+            val unseen = wall(7000, null)
+            println("LAMP twice native $native: $first $second, no face $unseen")
+            assertEquals("native $native: measured differently", first, second, 14f)
+            assertEquals("native $native: no face found", first, unseen, 14f)
+        }
+    }
+
+    @Test fun anExposureSetByHandIsNeverDimmed() {
+        for (native in listOf(false, true)) {
+            fun shown(dim: Float) = develop(MergedRaw(oneLamp(0.16f), 1f), quiet(), DevelopParams(1f, 0.35f, 0f, fixed = true, dim = dim), native).data.toList()
+            assertEquals("native $native", shown(0f), shown(1f))
+        }
+    }
+
     @Test fun aFaceInTheLightOfAWindowLeavesTheRoomBehindItDim() {
         // the light falls on the face from behind the camera and reaches hair and shirt too. The numbers are those of a real photo
         val area = com.xlab.core.face.Area(0.42f, 0.4f, 0.58f, 0.6f)
