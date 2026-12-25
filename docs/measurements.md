@@ -345,3 +345,14 @@ Xlab's own search looked at every other place only for heads of up to 50 points,
 many votes as larger ones, in drawn faces 0 to 14 where 7 are needed, and now 18 or more. Where it finds none, the face the camera saw
 is used for the brightness. Whether this phone's camera looks for faces, and whether that costs heat, is not known yet: the test note says
 which face the camera saw and what was done about the focus.
+
+## Warm light in version 0.28
+
+The camera makes white white in any light. In 57 photos of one evening its help for blue was 0.14 to 0.68 stops less than for red under
+cold lamps, and 0.65 to 0.97 stops more under warm ones, with nothing in between. The same lamps came out golden in the first case and
+white with blue bands in the second. Now half of that lead of blue over red is taken back: about a third to four tenths of the warmth,
+counted from light as cold as by day. Cold light and a white balance chosen by hand stay as they are.
+
+In a drawn room a beam with a fifth more blue than the rest is no longer blue, a white wall turns slightly cream, and the brightness stays.
+How much to keep was chosen by eye, on finished photos recolored that way. It has not been tried on the phone. The live picture and
+Fast 8 MP photos keep the phone's own white balance.
