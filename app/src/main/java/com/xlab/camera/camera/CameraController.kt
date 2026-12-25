@@ -213,6 +213,10 @@ class CameraController(context: Context) {
     @Volatile private var roaming = false
     /** A photo was asked for since the last tap, so the lens must not start again. */
     @Volatile private var photoWaits = false
+
+    /** A photo came before the tapped place was found, see [finishFocus]. [stoodAt] is where the lens was before the tap. */
+    @Volatile private var cutOff = false
+    @Volatile private var stoodAt: Float? = null
     private var zoom = 1f
     private var manual: Manual? = null
     private var held: Held? = null
@@ -357,6 +361,8 @@ class CameraController(context: Context) {
         roaming = false
         faceAt = null
         photoWaits = false
+        cutOff = false
+        stoodAt = sharpAt
         val array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
         focusAt = if (point == null || array == null) null else {
             val (sx, sy) = viewToSensor(point.first, point.second, sensorOrientation)
@@ -393,14 +399,25 @@ class CameraController(context: Context) {
     /** Focuses on the tapped place, once more when the answer is not to be believed, see [focusOnce]. [before] is where the lens stood. */
     private suspend fun focusOnSpot(before: Float?) {
         if (manual?.focus != null) return trigger(CaptureRequest.CONTROL_AF_TRIGGER_START)
-        val sharp = focusOnce(before, { photoWaits }) {
+        val found = focusOnce(before, { photoWaits }) {
             lockFocus().also { Diagnostics.log("Focus after a tap: ${it ?: "no answer"}, before $before${if (photoWaits) ", a photo waits" else ""}") }
         }
-        if (sharp) return
+        cutOff = found == Found.CUT_OFF
+        if (found != Found.NOTHING) return
         // better sharp by itself than locked where it is not
         roaming = true
         trigger(CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
         refresh()
+    }
+
+    /** After a photo: looks again for the tapped place if the photo cut that off. Or it, and all that follow, would keep a wrong focus. */
+    private fun finishFocus() {
+        photoWaits = false
+        if (cutOff) scope.launch {
+            if (!cutOff) return@launch
+            cutOff = false
+            focusing = scope.launch { focusOnSpot(stoodAt) }
+        }
     }
 
     /** Focuses once and tells where the lens stopped, or null if the camera does not say. */
@@ -598,6 +615,7 @@ class CameraController(context: Context) {
         } finally {
             collector = null
             leaveFace()
+            finishFocus()
         }
         val captured = wait.finish()
         if (captured.results.isEmpty()) {
@@ -845,6 +863,7 @@ class CameraController(context: Context) {
         leaving?.cancel()
         before = null
         roaming = false
+        cutOff = false
         focusing?.cancel()
         focusing = null
         holding?.cancel()
