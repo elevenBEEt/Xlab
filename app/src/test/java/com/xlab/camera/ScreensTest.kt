@@ -42,6 +42,7 @@ import com.xlab.camera.ui.CameraScreen
 import com.xlab.camera.ui.CameraUi
 import com.xlab.camera.ui.ChangeFilm
 import com.xlab.camera.ui.FilmActions
+import com.xlab.camera.ui.HeatWarning
 import com.xlab.camera.ui.LocalTables
 import com.xlab.camera.ui.LookActions
 import com.xlab.camera.ui.LookScreen
@@ -52,8 +53,10 @@ import com.xlab.camera.ui.SettingsActions
 import com.xlab.camera.ui.SettingsScreen
 import com.xlab.camera.ui.ViewerActions
 import com.xlab.camera.ui.XlabTheme
+import com.xlab.camera.ui.heatSign
 import com.xlab.camera.ui.lookSample
 import com.xlab.camera.ui.samplePicture
+import com.xlab.core.camera.Heat
 import com.xlab.core.look.Correction
 import com.xlab.core.look.bakeLook
 import com.xlab.core.settings.Keys
@@ -114,6 +117,21 @@ class ScreensTest {
         rule.onNodeWithContentDescription("Take photo").assertIsEnabled()
         mode = "night"
         rule.onNodeWithContentDescription("Take photo").assertIsNotEnabled()
+    }
+
+    @Test fun aHotPhoneWarnsButTheShutterStaysOpen() {
+        var closed by mutableStateOf(0)
+        show("camera-hot") {
+            CameraScreen(CameraUi(Settings(), looks, "neutral", mode = "night", heat = heatSign(Heat.HOT, 45.4f)), CameraActions(), scene)
+            if (closed == 0) HeatWarning(Heat.HOT, 45.4f) { closed++ }
+        }
+        assertEquals(null, heatSign(Heat.FINE, 40f))
+        assertEquals("Phone is very hot", heatSign(Heat.VERY_HOT, Float.NaN))
+        rule.onNodeWithText("Got it").performClick()
+        assertEquals(1, closed)
+        rule.onNodeWithText("Phone is hot, 45 °C").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Take photo").assertIsEnabled()
+        picture("camera-hot-sign")
     }
 
     @Test fun deniedCameraExplainsAndRetries() {

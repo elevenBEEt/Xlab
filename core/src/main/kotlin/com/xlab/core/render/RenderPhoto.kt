@@ -64,6 +64,36 @@ const val GRAIN = 0.42f
 /** Speck size in pixels: big enough to survive a photo being shown at the size of a phone screen. */
 fun grainCell(size: Float, longSide: Int) = maxOf(1.01f, size * longSide / 1300f)
 
+/** The look applied and written as a JPEG file at once, much faster than one after the other. Only with [NativeImage]. */
+fun encodePhoto(src: PackedImage, lut: CubeLut, look: Look, frame: Frame, sharpen: Float, seed: Int, quality: Int): ByteArray = NativeImage.encode(
+    src.data, src.width, src.height, lut.data, lut.size, frame.x, frame.y, frame.width, frame.height,
+    1.2f * (sharpen + look.sharpen), grainCell(look.grainSize, maxOf(frame.width, frame.height)), look.vignette, look.grain, seed, quality,
+)
+
+/** A small copy of the middle square, for the last-photo button. */
+fun smallSquare(src: PackedImage, side: Int): PackedImage {
+    val short = minOf(src.width, src.height)
+    val out = minOf(side, short)
+    val left = (src.width - short) / 2
+    val top = (src.height - short) / 2
+    return PackedImage(out, out, IntArray(out * out) { i ->
+        val x = left + (i % out * short.toLong() / out).toInt()
+        val y = top + (i / out * short.toLong() / out).toInt()
+        // four pixels spread over the spot, enough at this size
+        val step = short / out / 2
+        var r = 0
+        var g = 0
+        var b = 0
+        for (k in 0..3) {
+            val v = src.data[(y + k / 2 * step) * src.width + x + k % 2 * step]
+            r += v shr 20 and 1023
+            g += v shr 10 and 1023
+            b += v and 1023
+        }
+        r / 4 shl 20 or (g / 4 shl 10) or b / 4
+    })
+}
+
 /** Applies the look to the whole picture. [sink] gets finished bands of ARGB rows, from several threads. */
 fun renderPhoto(
     src: PackedImage,

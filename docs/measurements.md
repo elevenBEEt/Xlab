@@ -45,6 +45,24 @@ So developing took a third fewer instructions. The phone's temperature was never
 measurement. Version 0.8 does slightly more per frame but takes fewer frames, three or four instead of six. Since 0.8 the test
 record holds the battery temperature and Android's heat status.
 
+## Less work per photo in version 0.9
+
+The same count, on a picture of 320x240 with a lens map of 5x5, which is closer to a real photo:
+
+| | 0.8.3 | 0.9 |
+|---|---|---|
+| Merge of six equal frames | 336 | 159 |
+| Develop | 578 | 392 |
+| Look and JPEG together | not counted | 94, with grain 146 |
+
+Counts leave out the other half of the change: pictures are now worked on in small parts that fit into the processor's cache,
+instead of whole pictures fetched from main memory for every step. On the phone 0.8.3 took 1.1 to 2.4 s to merge, 1.4 to 2.9 s
+to develop, 0.5 to 1.2 s for the look and 0.3 to 1.0 s to save, always at heat status 2 and about 40 C. How long 0.9 takes
+there is not known yet; its test record lists every step.
+
+The JPEG writer was compared with libjpeg at quality 97 on a picture that was never a JPEG: 38.78 dB and 1108 KB against
+38.74 dB and 1133 KB.
+
 ## Noise reduction in near black (`MOSTLY_NOISE`)
 
 A striped surface, a quarter brighter and darker than its average, 15 simulated frames at ISO 6400. Each cell gives the

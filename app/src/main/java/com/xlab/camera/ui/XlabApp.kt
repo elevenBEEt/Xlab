@@ -22,16 +22,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.xlab.camera.Diagnostics
 import com.xlab.camera.camera.CameraState
+import com.xlab.camera.camera.PhoneState
 import com.xlab.camera.camera.buildDeviceReport
 import com.xlab.camera.render.LookPreview
 import com.xlab.camera.save.loadOriginal
 import com.xlab.camera.save.photos
 import com.xlab.camera.save.showWith
 import com.xlab.camera.shareText
+import com.xlab.core.camera.Heat
 import com.xlab.core.look.Look
 import com.xlab.core.look.bakeLook
 import com.xlab.core.raw.PackedImage
@@ -152,6 +157,24 @@ private fun CameraPage(
         }
     }
 
+    val condition by model.app.phone.condition.collectAsStateWithLifecycle()
+    val warned by model.warned.collectAsStateWithLifecycle()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                withContext(Dispatchers.Default) { model.app.phone.read() }
+                delay(PhoneState.HEADROOM_EVERY_MS)
+            }
+        }
+    }
+    LaunchedEffect(condition.heat) {
+        model.camera.setCalm(condition.heat != Heat.FINE)
+        // once it has cooled down, the next time deserves a new warning
+        if (condition.heat == Heat.FINE) model.warned.value = Heat.FINE
+    }
+    if (condition.heat > warned) HeatWarning(condition.heat, condition.batteryC) { model.warned.value = condition.heat }
+
     val ready = state == CameraState.Ready
     fun shoot() {
         if (!ready || model.app.pending.value >= savingLimit(mode)) return
@@ -175,7 +198,7 @@ private fun CameraPage(
                 is CameraState.Error -> s.message
                 else -> null
             },
-            thumbnail = last?.thumbnail, focusPoint = focus, tilt = input.lean, turned = input.degrees,
+            heat = heatSign(condition.heat, condition.batteryC), thumbnail = last?.thumbnail, focusPoint = focus, tilt = input.lean, turned = input.degrees,
             samples = samples, tuning = tuning, lookChanged = store.isChanged(lookId),
         ),
         CameraActions(

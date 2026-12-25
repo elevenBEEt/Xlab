@@ -10,7 +10,7 @@ val nativeForTests = tasks.register<Exec>("nativeForTests") {
     inputs.file("src/main/cpp/xlab.cpp")
     outputs.file(nativeLibrary)
     commandLine(
-        "g++", "-std=c++17", "-O3", "-ffast-math", "-Wall", "-shared", "-fPIC", "-pthread", "-I$jdk/include", "-I$jdk/include/linux",
+        "g++", "-std=c++17", "-O3", "-ffast-math", "-Wall", "-Wno-unknown-pragmas", "-shared", "-fPIC", "-pthread", "-I$jdk/include", "-I$jdk/include/linux",
         "src/main/cpp/xlab.cpp", "-o", nativeLibrary.get().asFile.path,
     )
 }

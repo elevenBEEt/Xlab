@@ -34,6 +34,18 @@ object NativeImage {
         amount: Float, cell: Float, vignette: Float, grain: Float, seed: Int, from: Int, until: Int, target: IntArray,
     )
 
+    /** Applies the look and writes the JPEG file in one go. */
+    @JvmStatic external fun encode(
+        source: IntArray, srcW: Int, srcH: Int, table: FloatArray, tableSize: Int, frameX: Int, frameY: Int, frameW: Int, frameH: Int,
+        amount: Float, cell: Float, vignette: Float, grain: Float, seed: Int, quality: Int,
+    ): ByteArray
+
+    /** How many threads the work may use (0 for all) and whether it stays on the economical cores. Never changes the result. */
+    @JvmStatic external fun pace(threads: Int, gentle: Boolean)
+
+    /** How long the steps of the last merge or develop took, in milliseconds. */
+    @JvmStatic external fun timing(): String
+
     @JvmStatic external fun yuvRows(
         y: ByteBuffer, yStride: Int, u: ByteBuffer, v: ByteBuffer, cStride: Int, cStep: Int, width: Int, height: Int, from: Int, until: Int, target: IntArray,
     )

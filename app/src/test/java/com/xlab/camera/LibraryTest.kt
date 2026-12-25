@@ -6,9 +6,11 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import androidx.exifinterface.media.ExifInterface
 import androidx.test.core.app.ApplicationProvider
 import com.xlab.camera.save.ORIGINALS
 import com.xlab.camera.save.PHOTOS
@@ -17,6 +19,7 @@ import com.xlab.camera.save.deletePhoto
 import com.xlab.camera.save.hideOldFiles
 import com.xlab.camera.save.loadOriginal
 import com.xlab.camera.save.photos
+import com.xlab.camera.save.pictureStart
 import com.xlab.camera.save.saveAgain
 import com.xlab.camera.save.saveDownload
 import com.xlab.camera.save.saveJpeg
@@ -89,11 +92,29 @@ class LibraryTest {
 
     @Test fun newOriginalsAreNoPicturesToAGallery() {
         val meta = ShotMeta(1_000, 0, note = "Neutral", kind = "HDR")
-        app.saveJpeg(picture(), meta, 90)
-        val original = app.saveJpeg(picture(), meta.copy(note = "Original"), 90, original = true)
+        app.saveJpeg(jpeg(), meta)
+        val original = app.saveJpeg(jpeg(), meta.copy(note = "Original"), original = true)
         assertEquals(listOf("$PHOTOS/${meta.name}.jpg"), media.names("images"))
         assertEquals("application/octet-stream", media.getType(original))
         assertEquals(original, app.photos().single().original)
+    }
+
+    @Test fun aSavedPhotoCarriesItsNotesAndTheWholePicture() {
+        val meta = ShotMeta(1_000, 90, exposureNs = 10_000_000, iso = 400, note = "Kodak Gold", details = "Xlab: test\nwork: 5 frames")
+        val file = jpeg()
+        val uri = app.saveJpeg(file, meta)
+        val saved = app.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+        val notes = ExifInterface(saved.inputStream())
+        assertEquals(6, notes.getAttributeInt(ExifInterface.TAG_ORIENTATION, 0))
+        assertEquals("Kodak Gold", notes.getAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION))
+        assertEquals("Xlab: test | work: 5 frames", notes.getAttribute(ExifInterface.TAG_USER_COMMENT))
+        assertEquals(400, notes.getAttributeInt(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, 0))
+        // what is shown is byte for byte what was made
+        val start = pictureStart(file)
+        assertEquals(file.drop(start), saved.drop(pictureStart(saved)))
+        val shown = BitmapFactory.decodeByteArray(saved, 0, saved.size)
+        assertEquals(64 to 48, shown.width to shown.height)
+        assertEquals(emptyList<String>(), app.cacheDir.list().orEmpty().filter { it.startsWith("notes") })
     }
 
     @Test fun oldFilesLeaveTheGalleryAndTheFilmCanStillBeChanged() {

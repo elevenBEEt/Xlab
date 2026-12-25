@@ -71,6 +71,8 @@ data class CameraUi(
     val saving: Int = 0,
     val message: String? = null,
     val problem: String? = null,
+    /** Shown while the phone is really hot. */
+    val heat: String? = null,
     val thumbnail: Bitmap? = null,
     val focusPoint: Pair<Float, Float>? = null,
     /** How far the phone leans from straight, in degrees, or null when lying flat. */
@@ -125,6 +127,10 @@ fun CameraScreen(ui: CameraUi, act: CameraActions, viewfinder: @Composable (Modi
                 Text(ui.problem, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
                 FilledAction("Try again", Modifier.padding(top = 20.dp), onClick = act.retry)
             }
+            if (ui.heat != null && ui.problem == null) Text(
+                ui.heat, Modifier.align(Alignment.TopCenter).padding(12.dp).clip(RoundedCornerShape(8.dp)).background(Ink.copy(alpha = 0.75f)).padding(horizontal = 12.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.labelLarge, color = Signal,
+            )
             if (ui.countdown > 0) Text("${ui.countdown}", Modifier.align(Alignment.Center), fontSize = 120.sp, fontWeight = FontWeight.Light)
             if (s.on(Keys.SHOW_EXPOSURE) && ui.problem == null && ui.message == null && !ui.busy && (ui.focusPoint != null || ui.exposure != 0f)) Row(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Ink.copy(alpha = 0.45f)).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically,

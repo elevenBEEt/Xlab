@@ -8,8 +8,9 @@ import com.xlab.camera.Diagnostics
 import com.xlab.camera.save.ShotMeta
 import com.xlab.camera.save.renderBitmap
 import com.xlab.camera.save.saveDng
+import com.xlab.camera.save.jpegOf
 import com.xlab.camera.save.saveJpeg
-import com.xlab.core.camera.Effort
+import com.xlab.core.NativeImage
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.night.Shot
@@ -22,7 +23,9 @@ import com.xlab.core.raw.PackedImage
 import com.xlab.core.raw.RawMeta
 import com.xlab.core.raw.develop
 import com.xlab.core.raw.smallCopy
+import com.xlab.core.render.Frame
 import com.xlab.core.render.frameFor
+import com.xlab.core.render.smallSquare
 import com.xlab.core.render.yuvToPacked
 import com.xlab.core.save.uprightRotation
 import com.xlab.core.settings.Keys
@@ -44,7 +47,7 @@ data class Recipe(val look: Look, val lut: CubeLut, val settings: Settings, val 
 /** Takes a photo, then hands the slow part to the queue. */
 class Shooter(private val app: App, private val camera: CameraController) {
 
-    private val phone = PhoneState(app)
+    private val phone = app.phone
 
     /** A normal photo at the sensor's full size, or the camera chip's own smaller one when that is wiser. */
     suspend fun photo(recipe: Recipe) {
@@ -52,7 +55,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val condition = phone.read()
         val fast = when {
             s.text(Keys.DETAIL) == "fast" -> "chosen in the settings"
-            // heat is no reason: the owner of the phone wants full photos however warm it is
+            // heat is no reason, here or in any other mode: it only slows the work down, see Heat.kt
             condition.lowMemory -> "the phone is low on memory"
             !camera.hasRaw.value || !camera.hasRoomFor(PHOTO_FRAMES + DARK_FRAMES) -> "no room for sensor frames"
             camera.wantsFlash() -> "flash"
@@ -80,7 +83,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
             shot.close()
             facts["work"] = "${packed.width}x${packed.height}, colors ${since(start)} ms"
             Diagnostics.log("Photo: ${facts["work"]}, fast because: ${facts["fast photo"]}")
-            finish(packed, meta.withDetails(recipe, shot, null, facts), recipe)
+            finish(packed, meta, recipe, facts) { withDetails(recipe, shot, null, facts) }
             tell(rawProblem)
         }
     }
@@ -98,26 +101,19 @@ class Shooter(private val app: App, private val camera: CameraController) {
     suspend fun hdr(recipe: Recipe) {
         val s = recipe.settings
         val condition = phone.read()
-        if (condition.effort == Effort.LEAST) return tooHot(recipe, condition)
-        val frames = s.number(Keys.HDR_FRAMES).toInt().let { if (condition.effort == Effort.LESS) minOf(it, 3) else it }
+        val frames = s.number(Keys.HDR_FRAMES).toInt()
         bracket(recipe, camera.metered(), frames, 2.5f, s.number(Keys.HDR_STRENGTH), "HDR", linkedMapOf("phone" to condition.facts))
     }
 
     suspend fun night(recipe: Recipe) {
         val s = recipe.settings
         val condition = phone.read()
-        if (condition.effort == Effort.LEAST) return tooHot(recipe, condition)
         val r = camera.metered()
         val iso = isoRange()
-        val frames = s.number(Keys.NIGHT_FRAMES).toInt().let { if (condition.effort == Effort.LESS) minOf(it, 6) else it }
+        val frames = s.number(Keys.NIGHT_FRAMES).toInt()
         val plan = planBurst(exposureOf(r), isoOf(r), iso.first, iso.second, s.number(Keys.NIGHT_EXPOSURE).toLong() * 1_000_000L, frames, minOf(15, frames * 3 / 2))
         val brighter = 2.0.pow(s.number(Keys.NIGHT_BRIGHTNESS).toDouble())
         burst(recipe, r, List(plan.frames) { Shot(plan.exposureNs, plan.iso) }, brighter, 0.6f * s.number(Keys.HDR_STRENGTH), "Night", linkedMapOf("phone" to condition.facts))
-    }
-
-    private suspend fun tooHot(recipe: Recipe, condition: Condition) {
-        app.saveError.value = "The phone is hot, so this was taken as a normal photo"
-        fastPhoto(recipe, linkedMapOf("phone" to condition.facts, "fast photo" to "the phone is hot"))
     }
 
     private suspend fun bracket(recipe: Recipe, metered: CaptureResult, frames: Int, stops: Float, localTone: Float, kind: String, facts: MutableMap<String, Any?>) {
@@ -148,14 +144,15 @@ class Shooter(private val app: App, private val camera: CameraController) {
             val light = frameLights(taken) { metas[it].noiseS to metas[it].noiseO }.takeIf { l -> l.any { it.ratio > 1.02f } }
             val merged = mergeBurst(shot.raw.map { ImageRaw(it.image) }, raw, light = light)
             val between = System.nanoTime()
+            val merging = steps()
             val rawProblem = if (kind == "Photo" && s.on(Keys.SAVE_RAW)) saveRaw(shot.raw[main], metas[main], meta) else null
             shot.close()
             val developing = System.nanoTime()
             val picture = develop(merged, raw, DevelopParams(gain, maxOf(localTone, LEAST_TONE), s.number(Keys.DENOISE), s.number(Keys.RAW_CONTRAST)))
-            facts["work"] = "${shot.raw.size} frames, merge ${(between - start) / 1_000_000} ms, develop ${since(developing)} ms, average kept ${merged.frames}, gain $gain"
+            facts["work"] = "${shot.raw.size} frames, merge ${(between - start) / 1_000_000} ms$merging, develop ${since(developing)} ms${steps()}, average kept ${merged.frames}, gain $gain"
             Diagnostics.log("$kind: ${facts["work"]}")
             val test = if (s.on(Keys.TEST_MODE) && kind != "Photo") smallCopy(merged, raw) else null
-            finish(picture, meta.withDetails(recipe, shot, raw, facts), recipe)
+            finish(picture, meta, recipe, facts) { withDetails(recipe, shot, raw, facts) }
             tell(rawProblem)
             // a problem with the test file must never look like a problem with the photo
             if (test != null) runCatching { app.saveDng(meta.copy(note = "TEST").name, test.first, test.second, meta, test = true) }
@@ -177,29 +174,26 @@ class Shooter(private val app: App, private val camera: CameraController) {
         }
     }
 
-    private fun finish(picture: PackedImage, meta: ShotMeta, recipe: Recipe) {
+    private fun steps() = if (NativeImage.available) " (${NativeImage.timing()})" else ""
+
+    /** Applies the look and saves. [details] adds the test record, once everything it tells about has happened. */
+    private fun finish(picture: PackedImage, meta: ShotMeta, recipe: Recipe, facts: MutableMap<String, Any?>, details: ShotMeta.() -> ShotMeta) {
         val s = recipe.settings
-        val quality = s.number(Keys.QUALITY).toInt()
         val seed = meta.timeMillis.toInt()
         val start = System.nanoTime()
         val frame = frameFor(picture.width, picture.height, s.text(Keys.ASPECT))
-        val bitmap = renderBitmap(picture, recipe.lut, recipe.look, frame, s.number(Keys.SHARPEN), seed)
-        val drawn = System.nanoTime()
-        try {
-            app.photoSaved(app.saveJpeg(bitmap, meta, quality), bitmap, meta.rotation)
-            Diagnostics.log("Finished: look ${(drawn - start) / 1_000_000} ms, saving ${since(drawn)} ms")
-        } finally {
-            bitmap.recycle()
-        }
-        if (s.on(Keys.KEEP_ORIGINAL)) {
-            val whole = frameFor(picture.width, picture.height, "4:3")
-            val plain = renderBitmap(picture, CubeLut.identity(2), Look("original", "Original"), whole, 0f, seed)
-            try {
-                app.saveJpeg(plain, meta.copy(note = "Original"), 97, original = true)
-            } finally {
-                plain.recycle()
-            }
-        }
+        val file = jpegOf(picture, recipe.lut, recipe.look, frame, s.number(Keys.SHARPEN), seed, s.number(Keys.QUALITY).toInt())
+        facts["look and JPEG"] = "${since(start)} ms"
+        val written = System.nanoTime()
+        val uri = app.saveJpeg(file, meta.details())
+        val small = smallSquare(picture, 160)
+        app.photoSaved(uri, renderBitmap(small, recipe.lut, recipe.look.copy(grain = 0f, vignette = 0f), Frame(0, 0, small.width, small.height), 0f, seed), meta.rotation)
+        Diagnostics.log("Finished: look and JPEG ${facts["look and JPEG"]}, saving ${since(written)} ms, ${file.size shr 10} KB")
+        if (!s.on(Keys.KEEP_ORIGINAL)) return
+        val again = System.nanoTime()
+        val whole = frameFor(picture.width, picture.height, "4:3")
+        app.saveJpeg(jpegOf(picture, CubeLut.identity(2), Look("original", "Original"), whole, 0f, seed, 97), meta.copy(note = "Original").details(), original = true)
+        Diagnostics.log("The original took ${since(again)} ms")
     }
 
     private fun ShotMeta.withDetails(recipe: Recipe, shot: Captured, raw: RawMeta?, facts: Map<String, Any?>): ShotMeta {

@@ -47,10 +47,5 @@ fun Context.saveAgain(uri: Uri, look: Look, lut: CubeLut, settings: Settings): U
     // the same shot in the name links the copy to its original
     val meta = if (name == null) plain else plain.copy(kind = kindOf(name), shot = shotOf(name) ?: plain.shot)
     val frame = frameFor(picture.width, picture.height, settings.text(Keys.ASPECT))
-    val bitmap = renderBitmap(picture, lut, look, frame, settings.number(Keys.SHARPEN), taken.toInt())
-    try {
-        return saveJpeg(bitmap, meta, settings.number(Keys.QUALITY).toInt())
-    } finally {
-        bitmap.recycle()
-    }
+    return saveJpeg(jpegOf(picture, lut, look, frame, settings.number(Keys.SHARPEN), taken.toInt(), settings.number(Keys.QUALITY).toInt()), meta)
 }

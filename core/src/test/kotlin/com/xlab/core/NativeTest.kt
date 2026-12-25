@@ -13,13 +13,17 @@ import com.xlab.core.raw.PackedImage
 import com.xlab.core.raw.ShadingMap
 import com.xlab.core.raw.develop
 import com.xlab.core.render.Frame
+import com.xlab.core.render.encodePhoto
 import com.xlab.core.render.renderPhoto
 import com.xlab.core.render.yuvToPacked
+import java.io.ByteArrayInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Random
+import javax.imageio.ImageIO
 import kotlin.math.abs
 import kotlin.math.sin
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -95,6 +99,64 @@ class NativeTest {
         val a = draw(false)
         val b = draw(true)
         assertTrue(a.indices.all { i -> listOf(0, 8, 16, 24).all { abs((a[i] ushr it and 255) - (b[i] ushr it and 255)) <= 1 } })
+    }
+
+    @Test fun writtenFileShowsThePicture() {
+        val look = Look("x", "X", grain = 0.4f, grainSize = 2f, vignette = 0.5f, sharpen = 0.2f)
+        for ((w, h) in listOf(200 to 150, 208 to 144, 35 to 17)) {
+            // soft, as JPEG keeps color at half the size
+            val src = PackedImage(w + 8, h + 6, IntArray((w + 8) * (h + 6)) { i ->
+                val x = i % (w + 8)
+                val y = i / (w + 8)
+                PackedImage.pack(0.5f + 0.45f * sin(x * 0.05f), 0.5f + 0.4f * sin(y * 0.07f), 0.5f + 0.5f * sin((x + y) * 0.03f))
+            })
+            val lut = CubeLut.identity(17)
+            val frame = Frame(4, 2, w, h)
+            val drawn = IntArray(w * h)
+            renderPhoto(src, lut, look, frame, 0.1f, 3, native = false) { y, rows, px -> px.copyInto(drawn, y * w, 0, rows * w) }
+            val file = encodePhoto(src, lut, look, frame, 0.1f, 3, 97)
+            val shown = ImageIO.read(ByteArrayInputStream(file))
+            assertEquals(w to h, shown.width to shown.height)
+            var total = 0.0
+            var worst = 0
+            for (i in drawn.indices) for (shift in listOf(0, 8, 16)) {
+                val d = abs((drawn[i] ushr shift and 255) - (shown.getRGB(i % w, i / w) ushr shift and 255))
+                total += d
+                worst = maxOf(worst, d)
+            }
+            assertTrue("$w x $h: mean ${total / drawn.size / 3}, worst $worst", total / drawn.size / 3 < 1.2 && worst <= 12)
+        }
+    }
+
+    /** Extreme pictures make the longest codes and the most bytes that look like markers. */
+    @Test fun writtenFileSurvivesNoise() {
+        val rnd = Random(8)
+        val grey = PackedImage(640, 480, IntArray(640 * 480) { (if (rnd.nextBoolean()) rnd.nextInt(2) * 1023 else rnd.nextInt(1024)) * 0x100401 })
+        val color = PackedImage(640, 480, IntArray(640 * 480) { if (rnd.nextBoolean()) 0x3fffffff else rnd.nextInt() and 0x3fffffff })
+        for (quality in listOf(100, 97, 40, 1)) for (src in listOf(grey, color)) {
+            val file = encodePhoto(src, CubeLut.identity(2), Look("x", "X"), Frame(0, 0, 640, 480), 0f, 1, quality)
+            val shown = ImageIO.read(ByteArrayInputStream(file))
+            assertEquals(640 to 480, shown.width to shown.height)
+            if (quality != 100 || src !== grey) continue
+            val mean = src.data.indices.sumOf { i -> abs((src.data[i] and 1023) / 1023.0 * 255 - (shown.getRGB(i % 640, i / 640) and 255)) } / src.data.size
+            assertTrue("mean $mean", mean < 1)
+        }
+    }
+
+    /** Pace is about heat and time only. */
+    @Test fun paceNeverChangesThePicture() {
+        val m = shaded(Cfa.GRBG)
+        fun make() = develop(mergeBurst(burst(), m, native = true), m, DevelopParams(2f, 0.4f), native = true).data
+        val usual = make()
+        try {
+            for ((threads, gentle) in listOf(1 to false, 2 to true, 4 to true)) {
+                NativeImage.pace(threads, gentle)
+                assertTrue("$threads threads", usual.contentEquals(make()))
+            }
+        } finally {
+            NativeImage.pace(0, false)
+        }
+        assertTrue(NativeImage.timing(), Regex("measure \\d+, develop \\d+").matches(NativeImage.timing()))
     }
 
     @Test fun yuvMatches() {

@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.net.Uri
 import android.util.Log
+import com.xlab.camera.camera.PhoneState
 import com.xlab.camera.save.LookStore
 import com.xlab.camera.save.SaveService
 import com.xlab.camera.save.SettingsStore
@@ -57,6 +58,8 @@ class App : Application() {
     lateinit var looks: LookStore
         private set
 
+    val phone by lazy { PhoneState(this) }
+
     val pending = MutableStateFlow(0)
     val lastPhoto = MutableStateFlow<SavedPhoto?>(null)
 
@@ -96,16 +99,15 @@ class App : Application() {
         }
     }
 
-    fun enqueue(job: () -> Unit): Boolean = queue.offer(job).also { if (it) SaveService.start(this) }
+    fun enqueue(job: () -> Unit): Boolean = queue.offer {
+        // photos may wait a while, and the phone may have warmed up since
+        phone.read()
+        job()
+    }.also { if (it) SaveService.start(this) }
 
-    fun photoSaved(uri: Uri, picture: Bitmap, rotation: Int) {
-        val side = minOf(picture.width, picture.height)
-        val scale = 160f / side
-        val turn = Matrix().apply {
-            postScale(scale, scale)
-            postRotate(rotation.toFloat())
-        }
-        val small = Bitmap.createBitmap(picture, (picture.width - side) / 2, (picture.height - side) / 2, side, side, turn, true)
-        lastPhoto.value = SavedPhoto(uri, small)
+    /** [small] is a little square of the photo, as the sensor sees it. */
+    fun photoSaved(uri: Uri, small: Bitmap, rotation: Int) {
+        val turn = Matrix().apply { postRotate(rotation.toFloat()) }
+        lastPhoto.value = SavedPhoto(uri, Bitmap.createBitmap(small, 0, 0, small.width, small.height, turn, true))
     }
 }

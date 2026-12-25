@@ -103,11 +103,9 @@ private fun worth(l: FrameLight) = 1e-6f / (l.noiseS * SHADE / l.ratio + l.noise
 /** Fades a brighter frame out before it is blown out. [value] is the brightest of four pixels, of the sensor's range. */
 private fun open(value: Float) = ((0.95f - value) * 10f).coerceIn(0f, 1f)
 
-/** Where nothing can be checked, two tiles that disagree must not be mixed half and half: the nearest one decides. */
-private fun nearest(part: Float) = part * part * part
 
 /** For comparing positions, every frame is shown as bright as the brightest one. */
-private fun matched(g: GrayImage, times: Float) = if (times == 1f) g else GrayImage(g.width, g.height, FloatArray(g.data.size) { (g.data[it] * times).coerceIn(0f, 1f) })
+private fun matched(g: GrayImage, times: Float) = if (times == 1f) g else GrayImage(g.width, g.height, FloatArray(g.data.size) { minOf(g.data[it] * times, 1f) })
 
 /** Lowest value within two blocks, then the average within two: a frame takes over for a whole area, not for single pixels. */
 private fun spread(a: FloatArray, w: Int, h: Int): FloatArray {
@@ -211,8 +209,9 @@ fun mergeBurst(
         val worth = if (own == null) 1f else worth(own)
         val darkest = own != null && own.ratio <= 1f
         if (darkest) anchor = ratio
-        val altS = (own?.noiseS ?: meta.noiseS) / ratio
-        val altO = (own?.noiseO ?: meta.noiseO) / (ratio * ratio)
+        // the reported light is exact enough for judging noise, and the same for frames taken alike
+        val altS = (own?.noiseS ?: meta.noiseS) / (own?.ratio ?: 1f)
+        val altO = (own?.noiseO ?: meta.noiseO) / (own?.let { it.ratio * it.ratio } ?: 1f)
         val altBlur = blur3(altGray)
         val tile = motion.tile
         val fade = FloatArray(tile) { 0.5f - 0.5f * cos(Math.PI.toFloat() * (it + 0.5f) / tile) }
@@ -241,6 +240,7 @@ fun mergeBurst(
                     part[3] = fx * fy
                     val same = (1..3).all { motion.x[tileAt[it]] == motion.x[tileAt[0]] && motion.y[tileAt[it]] == motion.y[tileAt[0]] }
                     if (same) part[0] = 1f
+                    val nearest = if (same) 0 else (if (fx > 0.5f) 1 else 0) + (if (fy > 0.5f) 2 else 0)
 
                     val q = y * w + x
                     val here = refBlur[q] / ref.ratio
@@ -269,8 +269,9 @@ fun mergeBurst(
                             val opening = open((top - meta.black[0]) * scale[0])
                             // a brighter frame has nothing to say where it is blown out, nor where the reference is and cannot check it
                             if (!darkest) trust *= minOf(opening, clear[q])
-                            // what is full in the darkest frame but not in the reference lies elsewhere, and mixing the two gives a false color
-                            else trust += (1f - trust) * (1f - clear[q]) * (if (clear[q] > 0f) opening else 1f) * nearest(part[k])
+                            // what is full in the darkest frame but not in the reference lies elsewhere. Where nothing can be checked and
+                            // tiles disagree, the nearest one alone decides. Mixing full and not full gives a false color.
+                            else if (k == nearest) trust += (1f - trust) * (1f - clear[q]) * (if (clear[q] > 0f) opening else 1f)
                         }
                         trust *= part[k] * worth
                         if (trust <= 0f) continue

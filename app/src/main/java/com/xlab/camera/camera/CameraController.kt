@@ -177,6 +177,7 @@ class CameraController(context: Context) {
 
     private var exposureStops = 0f
     private var flash = "off"
+    private var calm = false
     private var focusAt: MeteringRectangle? = null
 
     /** The latest preview metadata, used to meter a manual burst. */
@@ -224,6 +225,19 @@ class CameraController(context: Context) {
     }
 
     /** Focuses and meters at a point on the upright picture (0..1), or everywhere for null. */
+    /** Fewer preview pictures a second, which spares the camera chip and the graphics. Photos stay as they are. */
+    fun setCalm(value: Boolean) {
+        if (calm == value) return
+        calm = value
+        refresh()
+    }
+
+    private fun previewRate(all: Array<Range<Int>>): Range<Int>? {
+        val slower = if (calm) all.filter { it.upper in 15..24 } else emptyList()
+        val rate = slower.maxOfOrNull { it.upper } ?: 30
+        return all.filter { it.upper == rate }.minByOrNull { it.lower }
+    }
+
     fun focus(point: Pair<Float, Float>?) {
         val array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
         focusAt = if (point == null || array == null) null else {
@@ -412,7 +426,7 @@ class CameraController(context: Context) {
         }
         // the slowest allowed rate gives the preview the longest exposures in the dark
         characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-            ?.filter { it.upper == 30 }?.minByOrNull { it.lower }
+            ?.let(::previewRate)
             ?.let { b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
     }
 

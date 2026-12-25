@@ -19,8 +19,11 @@ File names say when, how and with which look: `XLAB_20261225_064056_123_HDR_Fuji
 
 Every photo except "Fast 8 MP" is made from one short sensor frame, which keeps the highlights, and two or more long ones,
 which keep the shadows clean (`BracketPlan.kt`, `Merge.kt`). Low memory or the flash switch Photo mode
-to Fast by itself. Heat does not: it only makes HDR and Night take fewer frames, and a phone close to its limit
-takes them as Fast photos (`Effort.kt`, `PhoneState.kt`).
+to Fast by itself.
+
+Heat never makes a photo smaller or takes frames away, in any mode. A phone that is really hot shows a warning, works on
+photos with fewer threads on its economical cores, and draws the preview less often (`Heat.kt`, `PhoneState.kt`, `Crew` in
+`xlab.cpp`).
 
 Test mode (Settings, Testing) writes how each photo was taken into its EXIF comment. HDR and Night also save the
 merged sensor data at a sixteenth of the size, as `..._TEST.dng.bin` in Download/Xlab.

@@ -18,6 +18,7 @@ import com.xlab.camera.camera.Shooter
 import com.xlab.camera.camera.StillCapture
 import com.xlab.camera.save.photos
 import com.xlab.camera.save.thumbnailOf
+import com.xlab.core.camera.Heat
 import com.xlab.core.look.Correction
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
@@ -84,6 +85,9 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
     val busy = MutableStateFlow(false)
     val countdown = MutableStateFlow(0)
     private var waiting: Job? = null
+
+    /** The heat the owner was already warned about. */
+    val warned = MutableStateFlow(Heat.FINE)
 
     /** The current look, ready for preview and photo. */
     val baked = combine(looks, lookId, settings) { all, id, s -> (all.find { it.id == id } ?: all.first()) to s.correction() }

@@ -8,6 +8,7 @@ import android.os.Build
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 import com.xlab.camera.camera.exifOrientation
+import com.xlab.core.NativeImage
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.raw.PackedImage
@@ -15,8 +16,10 @@ import com.xlab.core.raw.RawMeta
 import com.xlab.core.raw.RawSource
 import com.xlab.core.raw.writeDng
 import com.xlab.core.render.Frame
+import com.xlab.core.render.encodePhoto
 import com.xlab.core.render.renderPhoto
 import com.xlab.core.save.photoName
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.OutputStream
 import java.text.SimpleDateFormat
@@ -87,17 +90,46 @@ fun renderBitmap(src: PackedImage, lut: CubeLut, look: Look, frame: Frame, sharp
 /** Photo files take one line of plain letters, and no more than 64 KB of notes. */
 fun forExif(text: String): String = text.trim().replace(Regex("\\s*\\n\\s*"), " | ").replace(Regex("[^\\x20-\\x7E]"), "?").take(30_000)
 
-/** An [original] stays out of the gallery. */
-fun Context.saveJpeg(bitmap: Bitmap, meta: ShotMeta, quality: Int, original: Boolean = false): Uri {
-    val name = meta.name + ".jpg"
-    val temp = File(cacheDir, name)
+/** The picture in this look as a JPEG file, still without notes about the photo. */
+fun jpegOf(src: PackedImage, lut: CubeLut, look: Look, frame: Frame, sharpen: Float, seed: Int, quality: Int): ByteArray {
+    if (NativeImage.available) return encodePhoto(src, lut, look, frame, sharpen, seed, quality)
+    val bitmap = renderBitmap(src, lut, look, frame, sharpen, seed)
     try {
-        temp.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it)) { "Could not write the JPEG" } }
+        return ByteArrayOutputStream().also { check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it)) { "Could not write the JPEG" } }.toByteArray()
+    } finally {
+        bitmap.recycle()
+    }
+}
+
+/** Where the picture data of a JPEG file starts, after all its descriptions. */
+internal fun pictureStart(jpeg: ByteArray): Int {
+    fun at(i: Int) = jpeg[i].toInt() and 255
+    var i = 2
+    while (i + 4 <= jpeg.size) {
+        check(at(i) == 0xff) { "Not a JPEG file" }
+        if (at(i + 1) == 0xda) return i
+        i += 2 + (at(i + 2) shl 8) + at(i + 3)
+    }
+    error("A JPEG file without a picture")
+}
+
+/** Adds the notes to a [jpeg] file and saves it. An [original] stays out of the gallery. */
+fun Context.saveJpeg(jpeg: ByteArray, meta: ShotMeta, original: Boolean = false): Uri {
+    val name = meta.name + ".jpg"
+    val start = pictureStart(jpeg)
+    // The notes go into the first few hundred bytes, so only those take the way through a file. The end marker makes it complete.
+    val temp = File.createTempFile("notes", ".jpg", cacheDir)
+    val head = try {
+        temp.outputStream().use {
+            it.write(jpeg, 0, start)
+            it.write(END)
+        }
         ExifInterface(temp).apply {
             val time = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date(meta.timeMillis))
             setAttribute(ExifInterface.TAG_DATETIME, time)
             setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, time)
             setAttribute(ExifInterface.TAG_ORIENTATION, exifOrientation(meta.rotation).toString())
+            setAttribute(ExifInterface.TAG_COLOR_SPACE, ExifInterface.COLOR_SPACE_S_RGB.toString())
             setAttribute(ExifInterface.TAG_MAKE, Build.MANUFACTURER)
             setAttribute(ExifInterface.TAG_MODEL, Build.MODEL)
             setAttribute(ExifInterface.TAG_SOFTWARE, "Xlab")
@@ -109,12 +141,19 @@ fun Context.saveJpeg(bitmap: Bitmap, meta: ShotMeta, quality: Int, original: Boo
             meta.focalLength?.let { setAttribute(ExifInterface.TAG_FOCAL_LENGTH, "${(it * 1000).toInt()}/1000") }
             saveAttributes()
         }
-        val write = { out: OutputStream -> temp.inputStream().use { it.copyTo(out) }; Unit }
-        return if (original) saveDownload(name + HIDDEN, HIDDEN_TYPE, ORIGINALS, write) else savePicture(name, "image/jpeg", write = write)
+        temp.readBytes()
     } finally {
         temp.delete()
     }
+    check(head.size > start && head.takeLast(2) == END.toList()) { "The notes could not be added" }
+    val write = { out: OutputStream ->
+        out.write(head, 0, head.size - END.size)
+        out.write(jpeg, start, jpeg.size - start)
+    }
+    return if (original) saveDownload(name + HIDDEN, HIDDEN_TYPE, ORIGINALS, write) else savePicture(name, "image/jpeg", write = write)
 }
+
+private val END = byteArrayOf(0xff.toByte(), 0xd9.toByte())
 
 /** A [test] file stays out of the gallery. */
 fun Context.saveDng(name: String, frame: RawSource, raw: RawMeta, meta: ShotMeta, test: Boolean = false): Uri {

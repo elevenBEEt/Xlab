@@ -112,6 +112,23 @@ class BracketTest {
         }
     }
 
+    /** Where two tiles place the edge of a full area differently, a pixel is one or the other. Half full is a pink line. */
+    @Test fun tilesThatDisagreeAboutAFullPlaceAreNotMixed() {
+        // the long frames see nothing in the window but white, the short one sees that its upper part is not quite full
+        fun scene(moved: (Int) -> Int) = { x: Int, y: Int ->
+            val v = y + moved(x)
+            // the wall moves, what is far behind the window does not
+            if (v !in 40..151) 0.1f + 0.06f * ((x / 6 + v / 6) % 2) else if (y >= 60) 6f else 2f
+        }
+        val frames = listOf(frame(0.25f, 1, scene { if (it < 128) 0 else 12 }), frame(2f, 2, scene { 0 }), frame(2f, 3, scene { 0 }))
+        for (native in listOf(false, true)) {
+            val out = merge(frames, listOf(1f, 8f, 8f), native).image.data
+            var mixed = 0
+            for (y in 56 until 130) for (x in 8 until w - 8) if (out[y * w + x] in 0.56f..0.94f) mixed++
+            assertTrue("native $native: $mixed mixed", mixed < 12)
+        }
+    }
+
     @Test fun nativeMatches() {
         val scene = { x: Int, y: Int -> 0.02f + 0.3f * ((x / 20 + y / 14) % 3) + if ((x / 40 + y / 40) % 5 == 0) 1.8f else 0f }
         val frames = List(4) { n -> frame(if (n == 0) 0.25f else 1f, 5L + n) { x, y -> scene(x + 2 * n + 60, y + 2 * (n % 2) + 60) } }
