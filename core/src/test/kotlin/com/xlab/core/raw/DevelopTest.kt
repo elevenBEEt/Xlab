@@ -235,24 +235,27 @@ class DevelopTest {
 
     @Test fun faintTextureInTheDarkSurvivesNoiseReduction() {
         val real = noiseFor(6400, 0f, 0f)
-        // stripes a quarter brighter and darker than a very dark surface, buried in the noise of a single frame
-        val frames = List(15) { n ->
-            val rnd = java.util.Random(n + 9L)
-            ArrayRaw(256, 128, ShortArray(256 * 128) {
-                val v = 0.004f * if (it % 256 / 6 % 2 == 0) 0.75f else 1.25f
-                (64f + (v + rnd.nextGaussian().toFloat() * sqrt(real.first * v + real.second)) * 959f + 0.5f).toInt().coerceIn(0, 1023).toShort()
-            })
-        }
         val m = meta().copy(noiseS = real.first, noiseO = real.second)
-        val merged = mergeBurst(frames, m)
-        fun contrast(denoise: Float, native: Boolean): Double {
-            val p = develop(merged, m, DevelopParams(8f, 0f, denoise), native)
-            fun stripes(odd: Int) = (16 until 240).filter { it / 6 % 2 == odd && it % 6 in 1..4 }.flatMap { x -> (10 until 118).map { y -> p.rgb(x, y)[1].toDouble() } }.average()
-            return stripes(1) - stripes(0)
-        }
-        for (native in listOf(false, true)) {
-            val kept = contrast(0.6f, native) / contrast(0f, native)
-            assertTrue("native $native kept $kept", kept > 0.77) // 0.80. Without the extra cleaning of near black it is 0.84, with 1.6 times the speckle
+        // kept now: 0.45, 0.63 and 0.80. Without the extra cleaning of near black 0.59, 0.73 and 0.84, with 1.6 times the speckle
+        for ((width, least) in listOf(3 to 0.42, 4 to 0.60, 6 to 0.77)) {
+            // stripes a quarter brighter and darker than a very dark surface, buried in the noise of a single frame
+            val frames = List(15) { n ->
+                val rnd = java.util.Random(n + 9L)
+                ArrayRaw(256, 128, ShortArray(256 * 128) {
+                    val v = 0.004f * if (it % 256 / width % 2 == 0) 0.75f else 1.25f
+                    (64f + (v + rnd.nextGaussian().toFloat() * sqrt(real.first * v + real.second)) * 959f + 0.5f).toInt().coerceIn(0, 1023).toShort()
+                })
+            }
+            val merged = mergeBurst(frames, m)
+            fun contrast(denoise: Float, native: Boolean): Double {
+                val p = develop(merged, m, DevelopParams(8f, 0f, denoise), native)
+                fun stripes(odd: Int) = (16 until 240).filter { it / width % 2 == odd && it % width in 1..width - 2 }.flatMap { x -> (10 until 118).map { y -> p.rgb(x, y)[1].toDouble() } }.average()
+                return stripes(1) - stripes(0)
+            }
+            for (native in listOf(false, true)) {
+                val kept = contrast(0.6f, native) / contrast(0f, native)
+                assertTrue("native $native, $width px kept $kept", kept > least)
+            }
         }
     }
 

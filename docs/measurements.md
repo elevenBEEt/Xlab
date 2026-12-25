@@ -47,12 +47,15 @@ record holds the battery temperature and Android's heat status.
 
 ## Noise reduction in near black (`MOSTLY_NOISE`)
 
-A striped surface, a quarter brighter and darker than its average, 15 simulated frames at ISO 6400:
+A striped surface, a quarter brighter and darker than its average, 15 simulated frames at ISO 6400. Each cell gives the
+contrast of the stripes that is kept without and with the extra cleaning:
 
-| Average brightness | Stripes kept, before and with it | Speckle, before and with it |
-|---|---|---|
-| 0.002 | 73 %, 64 % | 0.0122, 0.0076 |
-| 0.004 | 84 %, 80 % | 0.0091, 0.0056 |
-| 0.008 | 98 %, 97 % | 0.0074, 0.0053 |
+| Average brightness | 3 px stripes | 4 px | 6 px | 8 px | Speckle left |
+|---|---|---|---|---|---|
+| 0.002 | 36 %, 12 % | 52 %, 34 % | 73 %, 64 % | 81 %, 74 % | 0.0122, 0.0076 |
+| 0.004 | 59 %, 45 % | 73 %, 63 % | 84 %, 80 % | 90 %, 86 % | 0.0091, 0.0056 |
+| 0.008 | 88 %, 84 % | 94 %, 93 % | 98 %, 97 % | 98 %, 97 % | 0.0074, 0.0053 |
 
-It costs some faint texture and removes about a third of the speckle. `DevelopTest` checks both sides.
+It removes about a third of the speckle. Coarse texture pays little for that. Fine texture in near black pays a lot: at 0.002
+most of what was left of 3 px detail is lost. Whether that is the right trade is to be judged on real Night photos.
+`DevelopTest` checks speckle and texture.
