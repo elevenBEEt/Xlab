@@ -336,10 +336,11 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         val seen = average { it }
         shade = shadeFor(seen)
         // A lamp in the picture makes the camera measure a bright place. How dark the rest is tells how dim it really is there.
-        // But whoever is in the picture comes first, and would get darker with it
-        val lamps = if (spot == null && person == null) smooth(0.001f, 0.003f, (LAMP until dark.size).sumOf { dark[it] } / dark.sum().toFloat()) else 0f
+        // But whoever is in the picture comes first, and would get darker with it.
+        // It counts by how often it doubles in size, from 0.02 to 0.6 % of the picture, so nothing jumps when it enters the picture
+        val lamps = if (spot == null && person == null) (log2((LAMP until dark.size).sumOf { dark[it] } / dark.sum().toFloat() + 1e-6f) / 4.9f + 2.5f).coerceIn(0f, 1f) else 0f
         // An exposure set by hand is as dark as it was meant to be
-        val dim = if (fixed) 0f else (dim + lamps * (-3.2f - seen).coerceIn(0f, 1.2f)).coerceIn(0f, 1f)
+        val dim = if (fixed) 0f else (dim + lamps * (-3.2f - seen).coerceIn(0f, 1.3f)).coerceIn(0f, 1f)
         this.dim = dim
         // someone in the light of a window has more light than the room behind: that is the picture, and its shade may stay shade
         val lit = if (person == null) 0f else smooth(0.5f, 2f, person.light - asked - seen)

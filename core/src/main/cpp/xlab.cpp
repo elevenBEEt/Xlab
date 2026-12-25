@@ -2030,8 +2030,8 @@ struct Develop {
             shade = clamp(MIDDLE - seen + 1.5f, 2.4f, 4.5f);
             int beyond = 0;
             for (int i = 51; i < 68; i++) beyond += dark[i];
-            const float lamps = spotX < 0 && !lit ? smoothStep(0.001f, 0.003f, (float)beyond / max(all, 1)) : 0;
-            const float dim = fixed ? 0 : clamp(this->dim + lamps * clamp(-3.2f - seen, 0, 1.2f), 0, 1);
+            const float lamps = spotX < 0 && !lit ? clamp(std::log2((float)beyond / max(all, 1) + 1e-6f) / 4.9f + 2.5f, 0, 1) : 0;
+            const float dim = fixed ? 0 : clamp(this->dim + lamps * clamp(-3.2f - seen, 0, 1.3f), 0, 1);
             // as lit in Develop.kt
             const float t = lit ? clamp((person - asked - seen - 0.5f) / 1.5f, 0, 1) : 0, window = t * t * (3 - 2 * t);
             auto liftBy = [&](float tone) { return fixed ? 0 : (1 - 0.7f * dim) * min(0.6f, tone * (0.45f + 1.3f * automatic * clamp((-2.4f - seen) / 1.5f, 0, 1))) * (1 - 0.65f * window); };

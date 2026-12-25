@@ -399,9 +399,10 @@ the notes now also hold the pace the camera itself claims for sensor frames ("th
 ## Rooms with a lamp in the picture in version 0.39
 
 A lamp in the picture makes the camera measure a bright place, so the room around it was treated as one with all its lamps on. How dark the
-rest of the picture is now tells how dim it really is there. This only counts where at least 0.1 to 0.3 % of the picture is far brighter
-than white, the rest is more than 3.2 stops below white on average, nothing was tapped and no face was found: whoever is in the picture
-comes first, and got darker with it.
+rest of the picture is now tells how dim it really is there. This only counts where the rest is more than 3.2 stops below white on average, nothing was tapped and no
+face was found: whoever is in the picture comes first, and got darker with it. It counts more with every doubling of the part that is far
+brighter than white, from 0.02 to 0.6 % of the picture. A first version did all of it between 0.1 and 0.3 %, and the shade of a drawn
+room fell from 67 to 32 when a little more of the lamp came into view. Now it changes by at most 12 each time the lamp doubles.
 
 Finished photos of 0.21, turned back into raw light and developed again, beside the phone's app within two minutes. Levels of 255:
 
@@ -411,9 +412,9 @@ Finished photos of 0.21, turned back into raw light and developed again, beside 
 | lit wall | 183 | 151 | 149 |
 | wall in the shade | 107 | 78 | 87 |
 | black | 10 | 5 | 16 |
-| Two lamps, whole picture | 103 | 73 | 62 |
-| wall | 130 | 95 | 99 |
-| wall in the shade | 127 | 89 | 73 |
+| Two lamps, whole picture | 103 | 80 | 62 |
+| wall | 130 | 104 | 99 |
+| wall in the shade | 127 | 98 | 73 |
 | black | 5 | 2 | 9 |
 
 The numbers behind it come from three photos with lamps, so they may not fit every room. Night mode takes no darker frame, so there the

@@ -496,12 +496,12 @@ class DevelopTest {
         }
     }
 
-    /** A dark room with things in it, and maybe a lamp of 32 by 32 points that is far too bright for the sensor. */
-    private fun darkRoom(lamp: Boolean) = BayerImage(512, 384, FloatArray(512 * 384) {
+    /** A dark room with things in it, and maybe a lamp of [size] by [size] points that is far too bright for the sensor. */
+    private fun darkRoom(lamp: Boolean, size: Int = 32) = BayerImage(512, 384, FloatArray(512 * 384) {
         val x = it % 512
         val y = it / 512
         when {
-            lamp && x in 300 until 332 && y in 40 until 72 -> 2f
+            lamp && x in 300 until 300 + size && y in 40 until 40 + size -> 2f
             y > 300 -> 0.004f
             x < 280 -> 0.012f
             else -> 0.2f
@@ -520,6 +520,20 @@ class DevelopTest {
             assertEquals("native $native: without a lamp nothing changes", shown(false, -2f), shown(false, -0.3f), 0f)
             fun someone(dim: Float) = develop(MergedRaw(darkRoom(true), 1f), quiet(), DevelopParams(2f, 0.35f, 0f, auto = 0.7f, dim = dim, face = com.xlab.core.face.Area(0.6f, 0.4f, 0.7f, 0.6f)), native).data.toList()
             assertEquals("native $native: with someone in it neither", someone(-2f), someone(-0.3f))
+        }
+    }
+
+    /** The same room must not look like another one because a little more of the lamp is in the picture. */
+    @Test fun nothingJumpsWhenALampEntersThePicture() {
+        for (native in listOf(false, true)) {
+            // from 0.01 to 3 % of the picture. Every fourth pixel is looked at, so other sizes would count as one of these
+            val sizes = listOf(4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 60, 76)
+            for ((name, x) in listOf("shade" to 100, "wall" to 450)) {
+                val seen = sizes.map { develop(MergedRaw(darkRoom(true, it), 1f), quiet(), DevelopParams(2f, 0.35f, 0f, auto = 0.7f, dim = -0.3f), native).rgb(x, 250)[1] * 255 }
+                println("LAMPGROWS native $native $name: ${seen.map { it.toInt() }}")
+                val steps = seen.zipWithNext { a, b -> abs(a - b) }.zip(sizes.zipWithNext { a, b -> 2f * kotlin.math.log2(b.toFloat() / a) }) { change, doublings -> change / doublings }
+                assertTrue("native $native: the $name jumps, by $steps each time the lamp doubles", steps.all { it < 12f })
+            }
         }
     }
 
