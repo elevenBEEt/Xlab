@@ -2,6 +2,7 @@ package com.xlab.camera.camera
 
 import android.hardware.camera2.CaptureResult
 import com.xlab.camera.Diagnostics
+import com.xlab.core.camera.coresIn
 import com.xlab.core.raw.RawMeta
 import com.xlab.core.settings.Settings
 import java.util.Locale
@@ -31,6 +32,7 @@ fun testInfo(version: String, kind: String, look: String, settings: Settings, re
         val after = f.get(CaptureResult.SENSOR_TIMESTAMP)?.let { t -> start?.let { (t - it) / 1_000_000 } }
         line("frame ${i + 1}", "${f.get(CaptureResult.SENSOR_EXPOSURE_TIME)} ns, ISO ${f.get(CaptureResult.SENSOR_SENSITIVITY)}, after $after ms, the phone claims noise ${f.get(CaptureResult.SENSOR_NOISE_PROFILE)?.distinct()?.joinToString { "${it.first} ${it.second}" } ?: "not reported"}")
     }
+    line("cores", coresIn())
     if (raw != null) {
         line("sensor", "${raw.cfa} black ${raw.black.short()} white ${raw.white}")
         line("noise used for the darkest frame", "${raw.noiseS} ${raw.noiseO}")

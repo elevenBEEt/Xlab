@@ -48,7 +48,7 @@ object NativeImage {
     /** How many threads the work may use (0 for all) and whether it stays on the economical cores. Never changes the result. */
     @JvmStatic external fun pace(threads: Int, gentle: Boolean)
 
-    /** How long the steps of the last merge or develop took, in milliseconds. */
+    /** How long the steps of the last merge or develop took, in milliseconds, and how many cores were busy during the long ones. */
     @JvmStatic external fun timing(): String
 
     @JvmStatic external fun yuvRows(
