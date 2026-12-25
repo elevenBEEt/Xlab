@@ -14,14 +14,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.maxLengthTrim
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,6 +33,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.xlab.core.look.Look
+import kotlinx.coroutines.flow.drop
 
 class LookActions(
     val back: () -> Unit = {},
@@ -55,11 +60,16 @@ fun LookScreen(look: Look, sample: Bitmap?, builtIn: Boolean, changed: Boolean, 
         }
         PatchStrip(look, Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(if (sample == null) 96.dp else 40.dp).clip(RoundedCornerShape(8.dp)))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.spacedBy(12.dp)) {
-            if (!builtIn) {
-                var name by remember(look.id) { mutableStateOf(look.name) }
+            if (!builtIn) key(look.id) {
+                val name = rememberTextFieldState(look.name)
+                val now by rememberUpdatedState(look)
+                val save by rememberUpdatedState(act.save)
+                LaunchedEffect(name) {
+                    snapshotFlow { name.text.toString() }.drop(1).collect { if (it.isNotBlank()) save(now.copy(name = it.trim())) }
+                }
                 OutlinedTextField(
-                    name, { name = it.take(30); if (name.isNotBlank()) act.save(look.copy(name = name.trim())) }, Modifier.fillMaxWidth(),
-                    label = { Text("Name") }, singleLine = true, shape = RoundedCornerShape(16.dp), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    name, Modifier.fillMaxWidth(), label = { Text("Name") }, inputTransformation = OneLine.maxLengthTrim(30),
+                    lineLimits = TextFieldLineLimits.SingleLine, shape = RoundedCornerShape(16.dp), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 )
             }
             CardGroup {
