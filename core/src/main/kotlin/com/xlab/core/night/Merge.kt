@@ -119,6 +119,9 @@ private fun goTogether(p: Place, tiles: IntArray) = listOf(p.x, p.y).all { a -> 
 /** How much two frames may differ about a block before they do not show the same. */
 private fun tolerance(seen: Float) = 0.15f * seen + 0.01f
 
+/** How much of a color may differ between frames before they do not show the same: less than an eye sees between two walls. */
+private const val TINT = 0.03f
+
 /** How many blocks around a place may show what a shaking hand smeared onto it. */
 private const val REACH = 3
 
@@ -354,7 +357,7 @@ fun mergeBurst(
     val refGray = gray(raw, width, height, meta)
     val refBlur = blur3(refGray)
     val refPyramid = pyramid(if (ref.ratio == brightest) refGray else gray(raw, width, height, meta, brightest / ref.ratio))
-    val refRaw = if (light == null) raw else raw.copyOf()
+    val refRaw = raw.copyOf()
     val w = refGray.width
     val h = refGray.height
     val scale = FloatArray(4) { 1f / (meta.white - meta.black[it]) }
@@ -415,6 +418,42 @@ fun mergeBurst(
         val altO = (own?.noiseO ?: meta.noiseO) / (own?.let { it.ratio * it.ratio } ?: 1f)
         val altBlur = blur3(altGray)
         val tile = motion.tile
+        // Brightness alone does not tell a frame that fits. When a lamp changes its color, or something of another color moves in, both are
+        // equally bright somewhere, and there the wrong color would come in as a patch. So every tile compares the colors of what it
+        // would let in, in each of the four squares it reaches into, and counts for less where one of them differs
+        val alike = FloatArray(motion.columns * motion.rows) { t ->
+            val tx = t % motion.columns
+            val ty = t / motion.columns
+            val mx = motion.x[t]
+            val my = motion.y[t]
+            (0..3).minOf { part ->
+                val left = tx * tile - tile / 2 + part % 2 * tile
+                val top = ty * tile - tile / 2 + part / 2 * tile
+                val refSum = FloatArray(4)
+                val altSum = FloatArray(4)
+                var n = 0
+                for (y in top + 4 until top + tile step 8) for (x in left until left + tile) {
+                    if (x < 0 || y < 0 || x >= w || y >= h || x + mx < 0 || y + my < 0 || x + mx >= w || y + my >= h) continue
+                    val here = refBlur[y * w + x] / ref.ratio
+                    val d = altBlur[(y + my) * w + x + mx] / ratio - here
+                    if (d * d > ((refS + altS) * maxOf(here, 0f) + refO + altO) / 2f) continue
+                    val a = 2 * y * width + 2 * x
+                    val b = 2 * (y + my) * width + 2 * (x + mx)
+                    if (maxOf(most(refRaw, a), most(raw, b)) > 0.85f) continue
+                    n++
+                    for (p in 0..3) {
+                        refSum[p] += linear(refRaw, a, p) / ref.ratio
+                        altSum[p] += linear(raw, b, p) / ratio
+                    }
+                }
+                val even = refSum.sum() / altSum.sum()
+                if (n < 4 || altSum.sum() <= 0f || refSum.sum() <= 0f) 1f else 2f - (0..3).maxOf { p ->
+                    val apart = altSum[p] * even - refSum[p]
+                    val tint = TINT * refSum[p]
+                    apart * apart / (tint * tint + 6f * ((refS + altS) * maxOf(refSum[p], 0f) + n * (refO + altO)))
+                }.coerceIn(1f, 2f)
+            }
+        }
         val fade = FloatArray(tile) { 0.5f - 0.5f * cos(Math.PI.toFloat() * (it + 0.5f) / tile) }
         val times = ref.ratio / ratio
         /** Where the darkest frame shows a block, between the places of the four tiles around it. */
@@ -515,7 +554,7 @@ fun mergeBurst(
                     part[2] = (1 - fx) * fy
                     part[3] = fx * fy
                     val same = (1..3).all { motion.x[tileAt[it]] == motion.x[tileAt[0]] && motion.y[tileAt[it]] == motion.y[tileAt[0]] }
-                    if (same) part[0] = 1f
+                    if (same) part[0] = (0..3).sumOf { (part[it] * alike[tileAt[it]]).toDouble() }.toFloat() else for (k in 0..3) part[k] *= alike[tileAt[k]]
 
                     val q = y * w + x
                     val here = refBlur[q] / ref.ratio

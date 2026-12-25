@@ -411,7 +411,7 @@ struct Frame {
     float ratio = 1, noiseS = 0, noiseO = 0;  // as FrameLight in Merge.kt
 };
 
-static const float SHADE = 0.002f, SLACK = 0.1f, BLOWN = 0.95f;  // as in Merge.kt
+static const float SHADE = 0.002f, SLACK = 0.1f, BLOWN = 0.95f, TINT = 0.03f;  // as in Merge.kt
 static const int REACH = 3;
 
 struct Merge {
@@ -433,6 +433,7 @@ struct Merge {
         float ratio = 1, inverse = 1, altS = 0, altO = 0, worth = 1;
         bool darkest = false;
         float shaken = 0;            // 1 when the hand shook differently than in the reference
+        Floats alike;                // 0 for tiles that show another color than the reference. Empty when all are 1
         std::vector<uint8_t> moved;  // tiles in or beside which something moved by itself
     };
 
@@ -816,6 +817,90 @@ struct Merge {
         memcpy(&clear[(size_t)from * w], &a[(size_t)(from - top) * w], (size_t)(until - from) * w * sizeof(float));
     }
 
+    /** How well the colors of a frame moved by [mx], [my] fit in one square, 0 to 1. Only what is as bright as the reference counts. */
+    float sameColor(const Loaded& ref, const Loaded& l, int left, int top, int mx, int my) const {
+        const int w = width / 2, h = height / 2;
+        const float light = refS + l.altS, still = refO + l.altO, half = light / 2, rest = still / 2;
+        const uint16_t limit = (uint16_t)min((int)(0.85f / scale[0] + black[0]), 65535);
+        const float k = blurScale * refInverse, zero = blurZero * refInverse, altK = blurScale * l.inverse, shift = blurZero * l.inverse - zero;
+        const int x0 = max(max(left, 0), -mx), n = min(min(left + TILE, w), w - mx) - x0;
+        if (n <= 0) return 1;
+        uint32_t r[4] = {0, 0, 0, 0}, o[4] = {0, 0, 0, 0}, count = 0;
+        for (int y = max(top + 4, 0); y < min(top + TILE, h); y += 8) {
+            if (y + my < 0 || y + my >= h) continue;
+            const uint16_t *rb = &ref.blur[(size_t)y * w] + x0, *ab = &l.blur[(size_t)(y + my) * w] + mx + x0;
+            const uint16_t *a = &ref.raw[(size_t)2 * y * width] + 2 * x0, *b = a + width, *c = &l.raw[(size_t)2 * (y + my) * width] + 2 * (mx + x0), *d = c + width;
+            int32_t near[TILE];
+            uint16_t in[TILE];
+            for (int x = 0; x < n; x++) {
+                const float here = rb[x] * k - zero, off = ab[x] * altK - shift - rb[x] * k;
+                near[x] = -(int32_t)(off * off <= half * max(here, 0.f) + rest);
+            }
+            for (int x = 0; x < n; x++) {
+                const uint16_t most = max(max(max(a[2 * x], a[2 * x + 1]), max(b[2 * x], b[2 * x + 1])), max(max(c[2 * x], c[2 * x + 1]), max(d[2 * x], d[2 * x + 1])));
+                in[x] = (uint16_t)near[x] & (uint16_t)-(most <= limit);
+            }
+            for (int x = 0; x < n; x++) count += in[x] & 1;
+            auto add = [&](const uint16_t* p, uint32_t& even, uint32_t& odd) {
+                uint32_t e = 0, u = 0;
+                for (int x = 0; x < n; x++) e += (uint16_t)(p[2 * x] & in[x]), u += (uint16_t)(p[2 * x + 1] & in[x]);
+                even += e, odd += u;
+            };
+            add(a, r[0], r[1]);
+            add(b, r[2], r[3]);
+            add(c, o[0], o[1]);
+            add(d, o[2], o[3]);
+        }
+        if (count < 4) return 1;
+        float refSum[4], altSum[4], refAll = 0, altAll = 0, worst = 1;
+        for (int p = 0; p < 4; p++) {
+            refAll += refSum[p] = (r[p] - count * black[p]) * scale[p] * refInverse;
+            altAll += altSum[p] = (o[p] - count * black[p]) * scale[p] * l.inverse;
+        }
+        if (altAll <= 0 || refAll <= 0) return 1;
+        for (int p = 0; p < 4; p++) {
+            const float apart = altSum[p] * refAll / altAll - refSum[p], tint = TINT * refSum[p];
+            worst = max(worst, apart * apart / (tint * tint + 6 * (light * max(refSum[p], 0.f) + count * still)));
+        }
+        return 2 - min(worst, 2.f);
+    }
+
+    /** Which tiles show the same color as the reference, as in Merge.kt. */
+    void compareColors(const Loaded& ref, Loaded& l) const {
+        const Motion& m = l.motion;
+        // each square belongs to the four tiles around it, which mostly went the same way
+        const int across = m.columns + 1;
+        Floats fits((size_t)4 * across * (m.rows + 1), 1);
+        std::atomic<bool> any{false};
+        parallel(m.rows + 1, 4, [&](int from, int until) {
+            for (int y = from; y < until; y++) for (int x = 0; x < across; x++) {
+                float* fit = &fits[(size_t)4 * (y * across + x)];
+                int mx[4], my[4];
+                for (int i = 0; i < 4; i++) {
+                    const int tx = x - 1 + i % 2, ty = y - 1 + i / 2;
+                    mx[i] = 1 << 20;
+                    my[i] = 0;
+                    if (tx < 0 || ty < 0 || tx >= m.columns || ty >= m.rows) continue;
+                    mx[i] = m.x[ty * m.columns + tx];
+                    my[i] = m.y[ty * m.columns + tx];
+                    int same = 0;
+                    while (mx[same] != mx[i] || my[same] != my[i]) same++;
+                    fit[i] = same < i ? fit[same] : sameColor(ref, l, x * TILE - TILE / 2, y * TILE - TILE / 2, mx[i], my[i]);
+                    if (fit[i] < 1) any = true;
+                }
+            }
+        });
+        l.alike.clear();
+        if (!any) return;
+        l.alike.assign(m.x.size(), 1);
+        for (int y = 0; y <= m.rows; y++) for (int x = 0; x < across; x++) for (int i = 0; i < 4; i++) {
+            const int tx = x - 1 + i % 2, ty = y - 1 + i / 2;
+            if (tx < 0 || ty < 0 || tx >= m.columns || ty >= m.rows) continue;
+            float& own = l.alike[ty * m.columns + tx];
+            own = min(own, fits[(size_t)4 * (y * across + x) + i]);
+        }
+    }
+
     /** The reference alone, for one row of blocks. */
     void startRow(const Loaded& ref, int y, const float* here) {
         const int w = width / 2;
@@ -852,10 +937,13 @@ struct Merge {
             auto alike = [&](int k) { return motion.x[k] == motion.x[at[0]] && motion.y[k] == motion.y[at[0]]; };
             const bool same = alike(at[1]) && alike(at[2]) && alike(at[3]);
             int x1 = min(start + tile, w);
+            const float* own = l.alike.empty() ? nullptr : l.alike.data();
+            const bool tinted = own && min(min(own[at[0]], own[at[1]]), min(own[at[2]], own[at[3]])) < 1;
             // hands usually move the whole picture alike, so go on for as long as the tiles agree
-            if (same) while (x1 < w) {
+            if (same && !tinted) while (x1 < w) {
                 const int next = min((x1 + tile / 2) / tile, motion.columns - 1);
                 if (!alike(ty0 * motion.columns + next) || !alike(ty1 * motion.columns + next)) break;
+                if (own && min(own[ty0 * motion.columns + next], own[ty1 * motion.columns + next]) < 1) break;
                 start += tile;
                 x1 = min(x1 + tile, w);
             }
@@ -864,13 +952,14 @@ struct Merge {
                 if (ay < 0 || ay >= h) continue;
                 float mixed[tile];
                 const float across = k < 2 ? 1 - fy : fy;
-                if (!same) for (int i = 0; i < tile; i++) mixed[i] = (k & 1 ? fade[i] : 1 - fade[i]) * across;
+                if (!same) for (int i = 0; i < tile; i++) mixed[i] = (k & 1 ? fade[i] : 1 - fade[i]) * across * (tinted ? own[at[k]] : 1);
+                else if (tinted) for (int i = 0; i < tile; i++) mixed[i] = (own[at[0]] * (1 - fy) + own[at[2]] * fy) * (1 - fade[i]) + (own[at[1]] * (1 - fy) + own[at[3]] * fy) * fade[i];
                 const int xa = max(x0, -mx), xb = min(x1, w - mx);
                 if (xb <= xa) continue;
                 // the average of 3x3 blocks shows what moved, one block alone shows fine texture that does not line up
                 const uint16_t *ab = &l.blur[(size_t)ay * w] + mx, *ag = &l.gray.d[(size_t)ay * w] + mx, *rg = &ref.gray.d[(size_t)y * w];
                 const uint16_t *a = &raw[(size_t)2 * ay * width] + 2 * mx, *b = a + width;
-                if (same) add<true>(l, xa, xb, 0, mixed, a, b, ab, ag, rg, here, allowed, alone, top, low, wy, y);
+                if (same && !tinted) add<true>(l, xa, xb, 0, mixed, a, b, ab, ag, rg, here, allowed, alone, top, low, wy, y);
                 else add<false>(l, xa, xb, start, mixed, a, b, ab, ag, rg, here, allowed, alone, top, low, wy, y);
             }
         }
@@ -1220,6 +1309,7 @@ struct Merge {
                 l.altS = bracketed ? own.noiseS / own.ratio : noiseS;
                 l.altO = bracketed ? own.noiseO / (own.ratio * own.ratio) : noiseO;
                 l.worth = worthOf(own);
+                compareColors(ref, l);
                 others.push_back(&l);
                 watch.lap("align");
             }
