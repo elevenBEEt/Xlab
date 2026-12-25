@@ -356,3 +356,13 @@ counted from light as cold as by day. Cold light and a white balance chosen by h
 In a drawn room a beam with a fifth more blue than the rest is no longer blue, a white wall turns slightly cream, and the brightness stays.
 How much to keep was chosen by eye, on finished photos recolored that way. It has not been tried on the phone. The live picture and
 Fast 8 MP photos keep the phone's own white balance.
+
+## Colored dots in version 0.29
+
+In 53 full size photos of one evening the same small colored dots came back at the same places, one of them in 11 photos. Seen up close
+they are two kinds. In some, two pixels side by side are faulty. Each has a bright neighbor then, and Xlab took that for a tiny lamp. The
+others lie in the three outermost rows and columns, which were never checked. Now a lamp has to light at least two neighbors, the second
+one with a quarter of the light of the first, and the edge is checked as well.
+
+In drawn frames 84 of 96 such pixels were left before, and none now. Of drawn stars as many stay as before: all of them, except up to 3 of
+40 when the lens draws them sharper than a pixel. Three or more faulty pixels in one place are still taken for a lamp.

@@ -33,31 +33,42 @@ private class Around(x: Int, y: Int, white: FloatArray, at: (Int, Int) -> Float)
     init {
         val own = white[(y and 1) * 2 + (x and 1)]
         var lit = 0f
+        var next = 0f
         for (j in -1..1) for (i in -1..1) if (i != 0 || j != 0) {
             val far = at(x + 2 * i, y + 2 * j)
             average += far / 8f
             most = maxOf(most, far)
             // from both sides, as one pixel alone may be noise
             val away = (at(x + 3 * i, y + 3 * j) + at(x - 3 * i, y - 3 * j)) / 2f
-            lit = maxOf(lit, (at(x + i, y + j) - away) * own / white[(y + j and 1) * 2 + (x + i and 1)])
+            val beside = (at(x + i, y + j) - away) * own / white[(y + j and 1) * 2 + (x + i and 1)]
+            if (beside > lit) { next = lit; lit = beside } else next = maxOf(next, beside)
         }
+        // a lamp shines on more than one of them. If only one is lit, that is faulty as well
+        if (next < lit * LONELY) lit = next
         most = maxOf(most, average + lit)
     }
 }
 
-/** Replaces single pixels far brighter than everything around them. No lens can draw a light that small. */
+/** The brightest neighbor says nothing about a pixel when the next one has less than this share of its light. */
+private const val LONELY = 0.25f
+
+/** Beyond the edge the pixels further in stand for the missing ones: of the same color, and not themselves neighbors of the edge. */
+private fun inside(i: Int, size: Int) = if (i < 0) i + 6 else if (i >= size) i - 6 else i
+
+/** Replaces one or two pixels far brighter than everything around them. No lens can draw a light that small. */
 private fun removeStuckPixels(raw: ShortArray, w: Int, h: Int, m: RawMeta) {
     val range = m.white - m.black.average().toFloat()
     val white = brightestWhite(m)
     val found = ArrayList<Pair<Int, Short>>()
+    // the edge can wait for removeFaintStuckPixels()
     for (y in 3 until h - 3) for (x in 3 until w - 3) {
-        fun at(i: Int, j: Int) = (raw[j * w + i].toInt() and 0xffff) - m.black[(j and 1) * 2 + (i and 1)]
+        fun value(i: Int, j: Int) = raw[j * w + i].toInt() and 0xffff
+        fun at(i: Int, j: Int) = value(i, j) - m.black[(j and 1) * 2 + (i and 1)]
         val v = at(x, y)
         if (v <= 2f * maxOf(at(x - 2, y), at(x + 2, y), 0f) + 6f * sqrt(m.noiseO) * range) continue
         val top = Around(x, y, white, ::at).most
         if (v <= 2f * top + 6f * sqrt(m.noiseS * range * top + m.noiseO * range * range)) continue
-        val i = y * w + x
-        found += i to (((raw[i - 2].toInt() and 0xffff) + (raw[i + 2].toInt() and 0xffff) + (raw[i - 2 * w].toInt() and 0xffff) + (raw[i + 2 * w].toInt() and 0xffff) + 2) / 4).toShort()
+        found += y * w + x to ((value(x - 2, y) + value(x + 2, y) + value(x, y - 2) + value(x, y + 2) + 2) / 4).toShort()
     }
     for ((i, v) in found) raw[i] = v
 }
@@ -70,11 +81,12 @@ private fun removeFaintStuckPixels(sum: FloatArray, w: Int, h: Int, m: RawMeta, 
     val white = brightestWhite(m)
     val least = 4f * sqrt(m.noiseO / frames)
     val found = ArrayList<Pair<Int, Float>>()
-    for (y in 3 until h - 3) for (x in 3 until w - 3) {
+    for (y in 0 until h) for (x in 0 until w) {
+        fun at(a: Int, b: Int) = sum[inside(b, h) * w + inside(a, w)]
         val i = y * w + x
         val v = sum[i]
-        if (v <= maxOf(2f * maxOf(sum[i - 2], sum[i + 2]), least)) continue
-        val around = Around(x, y, white) { a, b -> sum[b * w + a] }
+        if (v <= maxOf(2f * maxOf(at(x - 2, y), at(x + 2, y)), least)) continue
+        val around = Around(x, y, white, ::at)
         if (v <= 2f * around.most || v <= 2f * around.average + 4f * sqrt((m.noiseS * maxOf(around.average, 0f) + m.noiseO) / frames)) continue
         found += i to around.average
     }
