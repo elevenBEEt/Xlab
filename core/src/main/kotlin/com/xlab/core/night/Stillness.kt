@@ -49,7 +49,14 @@ fun movement(a: SmallPicture, b: SmallPicture, shake: Float): Float {
     val h = a.height
     val seconds = maxOf((b.timeNs - a.timeNs) * 1e-9f, 0.03f)
     val pixels = LONG_SIDE / maxOf(w, h)
-    val same = (a.light.average() / maxOf(b.light.average(), 1e-6)).toFloat()
+    // A lamp is white however long the camera exposes. So when that changes, the lamp does not get darker with the rest, which looks like
+    // movement. Its edge is mixed with what is beside it.
+    val lamps = BooleanArray(w * h)
+    for (y in 0 until h) for (x in 0 until w) if (a.light[y * w + x] >= WHITE && b.light[y * w + x] >= WHITE) {
+        for (j in maxOf(0, y - 2)..minOf(h - 1, y + 2)) for (i in maxOf(0, x - 2)..minOf(w - 1, x + 2)) lamps[j * w + i] = true
+    }
+    fun light(p: SmallPicture) = p.light.indices.sumOf { if (lamps[it]) 0.0 else p.light[it].toDouble() }
+    val same = (maxOf(light(a), 1e-6) / maxOf(light(b), 1e-6)).toFloat()
     // the steps of hard edges would look like movement
     val before = soft(a)
     val after = soft(b)
@@ -58,6 +65,7 @@ fun movement(a: SmallPicture, b: SmallPicture, shake: Float): Float {
     val change = FloatArray(w * h)
     for (y in 1 until h - 1) for (x in 1 until w - 1) {
         val i = y * w + x
+        if (lamps[i]) continue
         across[i] = (before[i + 1] - before[i - 1] + same * (after[i + 1] - after[i - 1])) / 4
         down[i] = (before[i + w] - before[i - w] + same * (after[i + w] - after[i - w])) / 4
         change[i] = before[i] - same * after[i]
@@ -68,7 +76,8 @@ fun movement(a: SmallPicture, b: SmallPicture, shake: Float): Float {
     val most = shake * PIXELS * seconds / pixels
     val part = if (far > most) most / far else 1f
     val left = FloatArray(w * h) { change[it] - part * (whole.x * across[it] + whole.y * down[it]) }
-    val inside = (1 until h - 1).flatMap { y -> (1 until w - 1).map { y * w + it } }
+    val inside = (1 until h - 1).flatMap { y -> (1 until w - 1).map { y * w + it } }.filter { !lamps[it] }
+    if (inside.isEmpty()) return Float.POSITIVE_INFINITY // nothing to tell it from
     val noise = maxOf(1.5f * inside.map { abs(left[it]) }.sorted()[inside.size / 2], LEAST)
     var fastest = 0f
     for (y in 1..h - 1 - BLOCK step BLOCK / 2) for (x in 1..w - 1 - BLOCK step BLOCK / 2) {
@@ -121,6 +130,9 @@ private const val BLOCK = 8
 private const val SURE = 3f
 private const val EDGE = 10f
 private const val ODD = 0.004f
+
+/** From here on a point of the live picture is as good as white. */
+private const val WHITE = 0.95f
 
 /** Each point mixed with its neighbors, 1 2 1 in both directions. */
 private fun soft(p: SmallPicture): FloatArray {
