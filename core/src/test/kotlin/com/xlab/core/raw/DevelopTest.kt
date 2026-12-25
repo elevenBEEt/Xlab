@@ -485,6 +485,25 @@ class DevelopTest {
         }
     }
 
+    @Test fun bothWaysAgreeOnFacesInADimRoom() {
+        val area = com.xlab.core.face.Area(0.42f, 0.4f, 0.58f, 0.6f)
+        // from a face in the dark to one right under the lamp
+        for (face in floatArrayOf(0.01f, 0.03f, 0.05f, 0.16f, 0.4f, 0.8f)) for (dim in floatArrayOf(0.4f, 1f)) {
+            fun shown(native: Boolean) = develop(MergedRaw(oneLamp(face), 1f), quiet(), DevelopParams(1f, 0.35f, 0f, auto = 0.5f, face = area, dim = dim), native)
+            for ((x, y) in listOf(256 to 190, 450 to 60, 50 to 200, 256 to 320)) for (c in 0..2) assertEquals("face $face dim $dim at $x $y", shown(false).rgb(x, y)[c], shown(true).rgb(x, y)[c], 1.5f / 255)
+        }
+    }
+
+    @Test fun aFaceRightUnderTheLampDoesNotGlare() {
+        val area = com.xlab.core.face.Area(0.42f, 0.4f, 0.58f, 0.6f)
+        for (native in listOf(false, true)) {
+            fun shown(dim: Float) = develop(MergedRaw(oneLamp(0.4f), 1f), quiet(), DevelopParams(1f, 0.35f, 0f, auto = 0.5f, face = area, dim = dim), native).rgb(256, 190)[1] * 255
+            val (lit, dim) = shown(0f) to shown(1f)
+            println("LAMP under native $native $lit $dim")
+            assertTrue("native $native: $lit $dim", lit - dim in 8f..40f)
+        }
+    }
+
     @Test fun theSameDimRoomTwiceLooksTheSame() {
         val area = com.xlab.core.face.Area(0.42f, 0.4f, 0.58f, 0.6f)
         val room = oneLamp(0.16f)

@@ -301,4 +301,8 @@ picture comes out up to 1.6 stops darker, and only a face is held up. Average le
 room, 122 and 104 with two lamps right behind the person. Of 15 night photos, those in well lit rooms change by at most 12 levels.
 
 Grain on black cloth, in a dark room rebuilt with the sensor's own noise, falls from 8.0 to 3.4 (lightness, spread), as it is no longer
-lifted. Nothing changes by day. This has not been tried on the phone yet.
+lifted. Nothing changes by day.
+
+Tried on the phone the same evening: six scenes, each taken with 0.21 and with the phone's app within two minutes. Average level of the
+whole picture, 0.21 and the phone's app: 88 and 99 in the dimmest room, 112 and 103, 127 and 117 in better lit ones. With lamps in the
+picture 0.21 is still brighter: 111 and 99, 103 and 62, 130 and 83. The lamps make the camera measure a bright place there.
