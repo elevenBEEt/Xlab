@@ -520,6 +520,17 @@ class DevelopTest {
         }
     }
 
+    @Test fun aPaleRoomWithOneLampMayGetMuchDarker() {
+        // pale everywhere, so the camera made it too bright, and by more than would be put right in a lit room
+        val scene = BayerImage(512, 384, FloatArray(512 * 384) { 0.62f + 0.1f * (it % 512) / 512 })
+        for (native in listOf(false, true)) {
+            fun shown(dim: Float) = develop(MergedRaw(scene, 1f), quiet(), DevelopParams(3f, 0.35f, 0f, auto = 1f, dim = dim), native).rgb(256, 190)[1] * 255
+            val (lit, dim) = shown(0f) to shown(1f)
+            println("LAMP pale native $native $lit $dim")
+            assertTrue("native $native: $lit $dim", lit - dim > 50f)
+        }
+    }
+
     @Test fun anExposureSetByHandIsNeverDimmed() {
         for (native in listOf(false, true)) {
             fun shown(dim: Float) = develop(MergedRaw(oneLamp(0.16f), 1f), quiet(), DevelopParams(1f, 0.35f, 0f, fixed = true, dim = dim), native).data.toList()

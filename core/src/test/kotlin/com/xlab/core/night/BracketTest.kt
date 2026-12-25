@@ -414,6 +414,8 @@ class BracketTest {
         assertEquals(listOf(Shot(33_333_333, 1409)) + List(4) { Shot(50_000_000, 3757) }, plan(33_333_333, 5635))
         // and where there is light enough, movement comes first
         assertEquals(33_333_333L, plan(33_333_333, 3000).last().exposureNs)
+        assertEquals(33_333_333L, plan(33_333_333, 4700).last().exposureNs)
+        assertEquals(50_000_000L, plan(33_333_333, 4900).last().exposureNs)
         // whole flicker periods, at 50 Hz and at 60 Hz
         assertEquals(0L, plan(69_998_000, 21800)[0].exposureNs % 10_000_000)
         assertEquals(0L, plan(69_998_000, 21800)[0].exposureNs * 120 % 1_000_000_000)
