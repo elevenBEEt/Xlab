@@ -438,10 +438,24 @@ struct Merge {
         std::vector<uint8_t> moved;  // tiles in or beside which something moved by itself
     };
 
+    /** What the pixels around one say about it, as Around in Merge.kt: their average, and how bright they are at most. */
+    template <class At>
+    std::pair<float, float> around(int x, int y, At at) const {
+        const float own = whiteLight[(y & 1) * 2 + (x & 1)];
+        float average = 0, most = 0, lit = 0;
+        for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) if (i || j) {
+            const float far = at(x + 2 * i, y + 2 * j), away = (at(x + 3 * i, y + 3 * j) + at(x - 3 * i, y - 3 * j)) / 2;
+            average += far * 0.125f;
+            most = max(most, far);
+            lit = max(lit, (at(x + i, y + j) - away) * own / whiteLight[((y + j) & 1) * 2 + ((x + i) & 1)]);
+        }
+        return {average, max(most, average + lit)};
+    }
+
     // As in Merge.kt: single pixels far brighter than everything around them are the sensor's fault
     void findStuck(const Numbers& raw, int from, int until, float noiseS, float noiseO, std::vector<uint16_t>& odd, std::vector<std::pair<size_t, uint16_t>>& found) const {
         const float range = white - (black[0] + black[1] + black[2] + black[3]) / 4, floor = 6 * std::sqrt(noiseO) * range;
-        for (int y = max(from, 2); y < min(until, height - 2); y++) {
+        for (int y = max(from, 3); y < min(until, height - 3); y++) {
             const uint16_t* a = &raw[(size_t)y * width];
             // a quick test for the whole row first; almost nothing passes it
             uint16_t* __restrict o = odd.data();
@@ -462,12 +476,12 @@ struct Merge {
                 any |= o[x];
             }
             if (!any) continue;
-            for (int x = 2; x < width - 2; x++) {
+            for (int x = 3; x < width - 3; x++) {
                 if (!o[x]) continue;
                 auto at = [&](int i, int j) { return raw[(size_t)j * width + i] - black[(j & 1) * 2 + (i & 1)]; };
-                float v = at(x, y), top = max(max(at(x - 2, y), at(x + 2, y)), 0.f);
-                if (v <= 2 * top + floor) continue;
-                for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) if (i || j) top = max(top, max(at(x + i, y + j), at(x + 2 * i, y + 2 * j)));
+                const float v = at(x, y);
+                if (v <= 2 * max(max(at(x - 2, y), at(x + 2, y)), 0.f) + floor) continue;
+                const float top = around(x, y, at).second;
                 if (v <= 2 * top + 6 * std::sqrt(noiseS * range * top + noiseO * range * range)) continue;
                 found.emplace_back((size_t)y * width + x, (uint16_t)((a[x - 2] + a[x + 2] + a[x - 2 * width] + a[x + 2 * width] + 2) / 4));
             }
@@ -506,8 +520,8 @@ struct Merge {
             for (int y = from; y < until; y++) memcpy(&l.raw[(size_t)y * width], f.data + (size_t)y * f.stride, (size_t)width * 2);
             std::vector<uint16_t> odd(width);
             std::vector<std::pair<size_t, uint16_t>> mine;
-            // the first and last two rows of a band need the next band's rows, so they wait
-            findStuck(l.raw, from + 2, until - 2, s, o, odd, mine);
+            // the first and last three rows of a band need the next band's rows, so they wait
+            findStuck(l.raw, from + 3, until - 3, s, o, odd, mine);
             for (int y = from / 2; y < until / 2; y++) grayRow(l.raw, y, &l.gray.d[(size_t)y * w], 0, w);
             if (mine.empty()) return;
             std::lock_guard<std::mutex> hold(guard);
@@ -516,9 +530,9 @@ struct Merge {
         parallel(height / band + 1, 8, [&](int from, int until) {
             std::vector<uint16_t> odd(width);
             std::vector<std::pair<size_t, uint16_t>> mine;
-            for (int k = from; k < until; k++) findStuck(l.raw, k * band - 2, k * band + 2, s, o, odd, mine);
+            for (int k = from; k < until; k++) findStuck(l.raw, k * band - 3, k * band + 3, s, o, odd, mine);
             // the last band may be cut short
-            if (until == height / band + 1 && height % band) findStuck(l.raw, max(height - 2, height / band * band + 2), height, s, o, odd, mine);
+            if (until == height / band + 1 && height % band) findStuck(l.raw, max(height - 3, height / band * band + 3), height, s, o, odd, mine);
             std::lock_guard<std::mutex> hold(guard);
             found.insert(found.end(), mine.begin(), mine.end());
         });
@@ -1330,6 +1344,48 @@ struct Merge {
             watch.lap("add");
             begin = false;
         } while (at < rest.size());
+        removeFaintStuck();
+    }
+
+    /** As removeFaintStuckPixels() in Merge.kt: in the finished picture there is less noise, so weaker ones stand out as well. */
+    void removeFaintStuck() const {
+        const int blocks = width / 2 * (height / 2);
+        std::mutex guard;
+        double all = 0;
+        parallel(blocks, 1 << 16, [&](int from, int until) {
+            double part = 0;
+            for (int i = from; i < until; i += 4096) {
+                float some = 0;
+                for (int k = i; k < min(until, i + 4096); k++) some += weight[k];
+                part += some;
+            }
+            std::lock_guard<std::mutex> hold(guard);
+            all += part;
+        });
+        const float each = (float)(blocks / all), least = 4 * std::sqrt(noiseO * each);
+        std::vector<std::pair<size_t, float>> found;
+        parallel(height, 32, [&](int from, int until) {
+            std::vector<std::pair<size_t, float>> mine;
+            for (int y = max(from, 3); y < min(until, height - 3); y++) {
+                const float* a = sum + (size_t)y * width;
+                // a quick test for some pixels at once; almost nothing passes it
+                for (int start = 3; start < width - 3; start += 64) {
+                    const int end = min(start + 64, width - 3);
+                    int any = 0;
+                    for (int x = start; x < end; x++) any |= (a[x] > least) & (a[x] > 2 * a[x - 2]) & (a[x] > 2 * a[x + 2]);
+                    if (any) for (int x = start; x < end; x++) {
+                        if (!(a[x] > least && a[x] > 2 * a[x - 2] && a[x] > 2 * a[x + 2])) continue;
+                        const auto near = around(x, y, [&](int i, int j) { return sum[(size_t)j * width + i]; });
+                        const float same = near.first;
+                        if (a[x] > 2 * near.second && a[x] > 2 * same + 4 * std::sqrt((noiseS * max(same, 0.f) + noiseO) * each)) mine.emplace_back((size_t)y * width + x, same);
+                    }
+                }
+            }
+            std::lock_guard<std::mutex> hold(guard);
+            found.insert(found.end(), mine.begin(), mine.end());
+        });
+        for (auto& p : found) sum[p.first] = p.second;
+        watch.lap("mend");
     }
 };
 
@@ -1529,7 +1585,7 @@ class Averager {
     __attribute__((always_inline)) inline void whole(int y, const float* limit, float* const* change) {
         T* work = (T*)lines.data();
         T* parts[] = {work + stride, work + 2 * stride};
-        for (int x = 0; x < w; x++) work[x] = (T)min(limit[x] * (1 / (SCALE * SCALE)), MOST);
+        for (int x = 0; x < w; x++) work[x] = (T)min(limit[x] * (1 / (SCALE * SCALE)), sizeof(T) == 2 ? MOST : 1e20f);
         run<T, V, COLOR, RADIUS>(y, work, parts);
         for (int k = 0; k < (COLOR ? 2 : 1); k++) for (int x = 0; x < w; x++) change[k][x] = (float)parts[k][x] * (1 / SCALE);
     }
@@ -1550,10 +1606,10 @@ class Averager {
 #endif
 
 public:
-    /** Room for [n] rows at a time, the first one being [top], of a picture that ends at row [last]. */
-    Averager(int w, int n, int planes, int top, int last) : w(w), n(n), stride(w + 2 * PAD), last(last), top(top), lines((size_t)3 * (w + 2 * PAD)) {
+    /** Room for [n] rows at a time, the first one being [top], of a picture that ends at row [last]. [exact] for tiny differences. */
+    Averager(int w, int n, int planes, int top, int last, bool exact = false) : w(w), n(n), stride(w + 2 * PAD), last(last), top(top), lines((size_t)3 * (w + 2 * PAD)) {
 #ifdef __aarch64__
-        half = hasHalf();
+        half = !exact && hasHalf();
 #endif
         store.resize(((size_t)planes * n * stride) / (half ? 2 : 1) + 1);
     }
@@ -1991,6 +2047,8 @@ struct Develop {
             rolled[i] = bend == 0 || v <= KNEE ? 0 : (uint32_t)(65536 * std::sqrt((KNEE + (1 - KNEE) * std::log(1 + bend * (v - KNEE)) / std::log(1 + bend * (white - KNEE))) / (q * q)));
         }
         watch.lap("measure");
+        if (denoise > 0) findBlotches();
+        watch.lap("blotches");
         const int down = max(1, (h + HEIGHT / 2) / HEIGHT), across = max(1, (w + WIDTH / 2) / WIDTH);
         parallel(down * across, 1, [&](int job, int) {
             // even edges, so that every part starts with the same color of the sensor's pattern
@@ -1999,6 +2057,154 @@ struct Develop {
             Tile(*this, edge(h, r, down), edge(h, r + 1, down), edge(w, k, across), edge(w, k + 1, across), localTone > 0 ? &grid : nullptr).run();
         });
         watch.lap("develop");
+    }
+
+    static constexpr int CELL = 4;  // blocks of 2x2 pixels along each side of a cell, and cells along each side of a larger one
+    static constexpr float LESS = 0.5916f;  // color differences count for less than brightness: the square root of 0.35
+
+    /** A small picture, as Level in Blotches.kt: brightness, red and blue against green, and how much of their differences is noise. */
+    struct Level {
+        const int columns, rows;
+        Floats light, red, blue, alike, own;
+        Level(int columns, int rows) : columns(columns), rows(rows) {
+            for (Floats* a : {&light, &red, &blue, &alike, &own}) a->resize((size_t)columns * rows);
+        }
+
+        /** The color at [n] places of a finer picture, [CELL] to a cell, from place [x] in row [y] on. [t] has room for columns + 2, [o] for n + 8. */
+        const float* between(const Floats& a, int x, int y, int n, float* t, float* __restrict o) const {
+            const float fy = clamp((y - (CELL - 1) / 2.f) / CELL, 0, rows - 1.f);
+            const int y0 = (int)fy, first = (x + 2) / CELL - 1, groups = (n + 2 * CELL - 2) / CELL;
+            const float ay = fy - y0, *p = &a[(size_t)y0 * columns], *q = &a[(size_t)min(y0 + 1, rows - 1) * columns];
+            for (int c = first; c <= first + groups; c++) {
+                const int k = min(max(c, 0), columns - 1);
+                t[c - first] = p[k] + (q[k] - p[k]) * ay;
+            }
+            static const float part[CELL] = {0.125f, 0.375f, 0.625f, 0.875f};
+            for (int c = 0; c < groups; c++) for (int i = 0; i < CELL; i++) o[c * CELL + i] = t[c] + (t[c + 1] - t[c]) * part[i];
+            return o + x - (first * CELL + 2);
+        }
+    };
+
+    std::unique_ptr<Level> cells;
+
+    /** Finds the colors of cells of 8x8 and of 32x32 pixels, for taking blotches out. As Blotches.kt. */
+    void findBlotches() {
+        const int hw = w / 2, hh = h / 2;
+        cells.reset(new Level((hw + CELL - 1) / CELL, (hh + CELL - 1) / CELL));
+        parallel(cells->rows, 4, [&](int from, int until) {
+            const int n = cells->columns, whole = hw / CELL;
+            const Ramp ramp(*this, CELL, n, 2 * CELL);
+            Work shade((size_t)4 * n), full(n), most((size_t)16 * n), sums((size_t)16 * n), count(4 * n);
+            for (int cy = from; cy < until; cy++) {
+                shadeRow(2 * CELL * cy + CELL, ramp, shade.data());
+                fullRow(shade.data(), n, full.data());
+                for (int k = 0; k < 4; k++) {
+                    const float *s = &shade[(size_t)plane[k] * n], own = wb[plane[k]];
+                    float* o = &most[(size_t)(k / 2) * 4 * n + k % 2];
+                    for (int c = 0; c < n; c++) o[4 * c] = o[4 * c + 2] = full[c] / (own * s[c]);
+                }
+                std::fill(sums.begin(), sums.begin() + 8 * n, 0.f);
+                std::fill(count.begin(), count.end(), 0.f);
+                const int top = cy * CELL, bottom = min(hh, top + CELL);
+                for (int y = 2 * top; y < 2 * bottom; y++) {
+                    const float *__restrict in = image + (size_t)y * w, *__restrict limit = &most[(size_t)(y & 1) * 4 * n];
+                    float* __restrict o = &sums[(size_t)(y & 1) * 4 * n];
+                    for (int c = 0; c < whole; c++) for (int i = 0; i < 4; i++) o[4 * c + i] += min(in[8 * c + i], limit[4 * c + i]) + min(in[8 * c + 4 + i], limit[4 * c + i]);
+                    for (int x = 8 * whole; x < 2 * hw; x++) o[4 * whole + x % 4] += min(in[x], limit[4 * whole + x % 4]);
+                }
+                if (weights) for (int y = top; y < bottom; y++) {
+                    const float* __restrict in = weights + (size_t)y * hw;
+                    float* __restrict o = count.data();
+                    for (int x = 0; x < hw; x++) o[x] += in[x];
+                }
+                const size_t line = (size_t)cy * n;
+                for (int c = 0; c < n; c++) {
+                    const int blocks = (min(hw, (c + 1) * CELL) - c * CELL) * (bottom - top);
+                    const float each = 1.f / blocks, clean = 1 / (weights ? count[4 * c] + count[4 * c + 1] + count[4 * c + 2] + count[4 * c + 3] : frames * blocks);
+                    float mean[4], noise[4];
+                    for (int k = 0; k < 4; k++) {
+                        const int p = plane[k];
+                        const float *s = &sums[(size_t)(k / 2) * 4 * n + 4 * c + k % 2], own = wb[p] * shade[(size_t)p * n + c], v = (s[0] + s[2]) * each;
+                        mean[p] = v * own;
+                        noise[p] = (noiseS * max(v, 0.f) + noiseO) * own * own * clean;
+                    }
+                    const float green = (mean[1] + mean[2]) / 2, noiseGreen = (noise[1] + noise[2]) / 4, r = mean[0] - green, b = mean[3] - green;
+                    const float colors = noise[0] + 2 * noiseGreen + noise[3];
+                    cells->red[line + c] = r;
+                    cells->blue[line + c] = b;
+                    cells->light[line + c] = green + (r + b) / 4;
+                    cells->alike[line + c] = 16 * denoise * ((noise[0] + 4 * noiseGreen + noise[3]) / 16 + LESS * LESS * colors);
+                    cells->own[line + c] = 0.3f * denoise * colors;
+                }
+            }
+        });
+        Level large((cells->columns + CELL - 1) / CELL, (cells->rows + CELL - 1) / CELL);
+        for (int y = 0; y < large.rows; y++) for (int x = 0; x < large.columns; x++) {
+            const int right = min(cells->columns, (x + 1) * CELL), bottom = min(cells->rows, (y + 1) * CELL);
+            const float each = 1.f / ((right - x * CELL) * (bottom - y * CELL));
+            float l = 0, r = 0, b = 0, alike = 0, own = 0;
+            for (int j = y * CELL; j < bottom; j++) for (int i = x * CELL; i < right; i++) {
+                const size_t k = (size_t)j * cells->columns + i;
+                l += cells->light[k];
+                r += cells->red[k];
+                b += cells->blue[k];
+                alike += cells->alike[k];
+                own += cells->own[k];
+            }
+            const size_t k = (size_t)y * large.columns + x;
+            large.light[k] = l * each;
+            large.red[k] = r * each;
+            large.blue[k] = b * each;
+            large.alike[k] = alike * each * each;
+            large.own[k] = own * each * each;
+        }
+        average(large, nullptr);
+        average(*cells, &large);
+    }
+
+    /** Gives each cell the color of those around it that look the same, and then that of the [coarser] ones where it hardly differs. */
+    static void average(Level& a, const Level* coarser) {
+        const int n = a.columns, reach = 4;
+        Floats red(a.red.size()), blue(a.red.size());
+        parallel(a.rows, 12, [&](int from, int until) {
+            const int top = max(0, from - reach), end = min(a.rows, until + reach);
+            Averager like(n, end - top, 3, top, a.rows - 1, true);
+            Work limit(n), r(n), b(n), line(n + 2), wide(n + 8), wide2(n + 8);
+            for (int y = top; y < end; y++) {
+                const size_t at = (size_t)y * n;
+                for (int x = 0; x < n; x++) {
+                    r[x] = a.red[at + x] * LESS;
+                    b[x] = a.blue[at + x] * LESS;
+                }
+                like.fill(0, y, &a.light[at]);
+                like.fill(1, y, r.data());
+                like.fill(2, y, b.data());
+            }
+            float* to[] = {r.data(), b.data()};
+            for (int y = from; y < until; y++) {
+                const size_t at = (size_t)y * n;
+                for (int x = 0; x < n; x++) limit[x] = 1 / (a.alike[at + x] + 1e-14f);
+                like.color(y, limit.data(), to);
+                for (int x = 0; x < n; x++) {
+                    r[x] = a.red[at + x] + r[x] * (1 / LESS);
+                    b[x] = a.blue[at + x] + b[x] * (1 / LESS);
+                }
+                if (coarser) settle(coarser->between(coarser->red, 0, y, n, line.data(), wide.data()), coarser->between(coarser->blue, 0, y, n, line.data(), wide2.data()), n, &a.own[at], r.data(), b.data());
+                memcpy(&red[at], r.data(), n * sizeof(float));
+                memcpy(&blue[at], b.data(), n * sizeof(float));
+            }
+        });
+        a.red.swap(red);
+        a.blue.swap(blue);
+    }
+
+    /** Moves colors to those of a coarser picture, the less the more they differ. [noise] is the variance of a color before it was averaged. */
+    static void settle(const float* __restrict coarseR, const float* __restrict coarseB, int n, const float* __restrict noise, float* __restrict r, float* __restrict b) {
+        for (int x = 0; x < n; x++) {
+            const float dr = r[x] - coarseR[x], db = b[x] - coarseB[x], apart = dr * dr + db * db, stays = apart / (apart + noise[x] + 1e-14f);
+            r[x] = coarseR[x] + dr * stays;
+            b[x] = coarseB[x] + db * stays;
+        }
     }
 
     /** A few rows of a plane, which move down the picture. */
@@ -2025,11 +2231,9 @@ struct Develop {
         const Ramp ramp;
         Rows bayer, limits, greens, luma, red, blue, smooth, around, halfL, halfR, halfB, cleanR, cleanB;
         Averager likeLuma, likeColor;
-        Work shade, full, noise, expected, likely, limit, change, change2, detail, lift, veil, own, line, cr, cb, slice, sum, count, column, share;
+        Work shade, full, noise, expected, likely, limit, change, change2, faint, coarseR, coarseB, detail, lift, veil, own, line, cr, cb, slice, sum, count, column, share;
         std::vector<uint16_t, Reuse<uint16_t>> index;
 
-        // color differences count for less than brightness, so they are stored smaller by this
-        static constexpr float LESS = 0.5916f;  // square root of 0.35
         static constexpr int PAD = 4;
 
         Tile(const Develop& d, int from, int until, int left, int right, const ToneGrid* grid)
@@ -2039,7 +2243,7 @@ struct Develop {
               halfL(hw, clean ? HELD / 2 : 0, first / 2), halfR(hw, clean ? HELD / 2 : 0, first / 2), halfB(hw, clean ? HELD / 2 : 0, first / 2),
               cleanR(hw, clean ? HELD / 2 : 0, max(0, from / 2 - 1)), cleanB(hw, clean ? HELD / 2 : 0, cleanR.top),
               likeLuma(w, clean ? HELD : 0, 2, smooth.top, d.h - 1), likeColor(hw, clean ? HELD / 2 : 0, 3, first / 2, d.h / 2 - 1),
-              shade((size_t)4 * w), full(w), noise(w), expected(w), likely(w + 4), limit(w), change(w), change2(w), detail(w, 0.f), lift(w, d.gain), veil(w, 0.f), own(w), line(w), cr(w), cb(w), sum(w), count(w),
+              shade((size_t)4 * w), full(w), noise(w), expected(w), likely(w + 4), limit(w), change(w), change2(w), faint(hw), coarseR(w + 8), coarseB(w + 8), detail(w, 0.f), lift(w, d.gain), veil(w, 0.f), own(w), line(w), cr(w), cb(w), sum(w), count(w),
               column((size_t)2 * (w + 2 * AROUND + 4)), share(w), index((size_t)3 * w) {}
 
         void run() {
@@ -2213,13 +2417,17 @@ struct Develop {
                 float *few = limit.data(), *to[] = {change.data(), change2.data()};
                 d.shadePlane(2 * y, 1, ramp, &shade[w]);
                 noiseRow(2 * y, green, noise.data());
-                for (int x = 0; x < hw; x++) few[x] = 1 / (12 * denoise * variance(l[x], noise[2 * x], gain * green[2 * x]) + 1e-12f);
+                float* __restrict faint = this->faint.data();
+                for (int x = 0; x < hw; x++) faint[x] = denoise * variance(l[x], noise[2 * x], gain * green[2 * x]);
+                for (int x = 0; x < hw; x++) few[x] = 1 / (12 * faint[x] + 1e-12f);
                 likeColor.color(y, few, to);
                 float *__restrict cr = cleanR[y], *__restrict cb = cleanB[y];
                 for (int x = 0; x < hw; x++) {
                     cr[x] = (r[x] + to[0][x]) * (1 / LESS);
                     cb[x] = (b[x] + to[1][x]) * (1 / LESS);
+                    faint[x] *= 1.4f;
                 }
+                settle(d.cells->between(d.cells->red, x0 / 2, y, hw, line.data(), coarseR.data()), d.cells->between(d.cells->blue, x0 / 2, y, hw, line.data(), coarseB.data()), hw, faint, cr, cb);
                 borrow(y, green, cr, cb);
             }
             cleanR.end = cleanB.end = max(cleanR.end, end);

@@ -11,6 +11,16 @@ data class Shot(val exposureNs: Long, val iso: Int) {
 /** Up to here a frame may be exposed longer than metered: it still freezes movement, and is one whole flicker of a lamp. */
 private const val FREEZES_NS = 10_000_000L
 
+/** The shutter while there is light enough. */
+private const val USUAL_NS = 33_333_333L
+
+/**
+ * The shutter in a dim room, where the usual one would need more than [DIM_ISO]. Half as much light again takes away a third of the
+ * noise, and more than that of what is left in the shadows. Five or six whole flickers of a lamp, whether at 50 or 60 Hz.
+ */
+private const val DIM_NS = 50_000_000L
+private const val DIM_ISO = 4800
+
 /**
  * One short frame that keeps the highlights, then longer ones for the rest of the picture. This sensor loses its shadows
  * to readout noise, not to a lack of light, so one well filled frame is worth more there than many dark ones.
@@ -20,17 +30,19 @@ private const val FREEZES_NS = 10_000_000L
  * Left out when the sensor cannot expose that little
  */
 fun planBracket(
-    meteredNs: Long, meteredIso: Int, minIso: Int, maxIso: Int, minExposureNs: Long, frames: Int, stops: Float, maxExposureNs: Long = 33_333_333L,
-    spare: Float = 0f,
+    meteredNs: Long, meteredIso: Int, minIso: Int, maxIso: Int, minExposureNs: Long, frames: Int, stops: Float, spare: Float = 0f,
 ): List<Shot> {
     val metered = meteredNs.toDouble() * meteredIso
     fun shot(light: Double, exposureNs: Long) = Shot(exposureNs, Math.round(light / exposureNs).coerceIn(minIso.toLong(), maxIso.toLong()).toInt())
     val target = metered / Math.pow(2.0, stops.toDouble())
     // low ISO first, it holds more highlights; the exposure is shortened only once ISO is at its floor
-    fun dark(light: Double) = shot(light, minOf(meteredNs, maxExposureNs, (light / minIso).toLong()).coerceAtLeast(minExposureNs))
+    fun dark(light: Double) = shot(light, minOf(meteredNs, USUAL_NS, (light / minIso).toLong()).coerceAtLeast(minExposureNs))
     val short = dark(target)
     val darker = dark(target / Math.pow(2.0, spare.toDouble()))
-    val long = shot(metered, maxOf(meteredNs, minOf(2 * meteredNs, FREEZES_NS)).coerceIn(minExposureNs, maxExposureNs))
+    val dim = metered / USUAL_NS > DIM_ISO
+    val long = shot(metered, if (dim) DIM_NS else maxOf(meteredNs, minOf(2 * meteredNs, FREEZES_NS)).coerceIn(minExposureNs, USUAL_NS))
+    // too dark for a frame that is much darker, so it does more good as one of the others
+    if (short.light > 0.6 * long.light) return List(frames) { long }
     return listOf(darker).filter { it.light < 0.6 * short.light } + short + List(frames - 1) { long }
 }
 

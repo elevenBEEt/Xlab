@@ -428,7 +428,7 @@ private val planesOf = arrayOf(intArrayOf(0), intArrayOf(1, 2), intArrayOf(3))
 private fun firstFull(wb: FloatArray) = if (minOf(wb[1], wb[2]) <= minOf(wb[0], wb[3])) 1 else if (wb[0] <= wb[3]) 0 else 2
 
 /** The brightest value the other two colors can still show here. Past it nothing is left to rebuild light from. */
-private fun fullAt(m: RawMeta, wb: FloatArray, u: Float, v: Float): Float {
+internal fun fullAt(m: RawMeta, wb: FloatArray, u: Float, v: Float): Float {
     val first = planesOf[firstFull(wb)]
     return (0..3).filter { it !in first }.minOf { wb[it] * (m.shading?.gain(it, u, v) ?: 1f) }
 }
@@ -521,7 +521,8 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
         white = top * 2f.pow(e.change(stops(top)))
     }
     val range = Range(maxOf(1f, white), black)
-    parallelChunks(h, STRIP) { from, until -> Strip(merged, meta, p, wb, from, until).run(out, grid, haze, range) }
+    val blotches = if (p.denoise > 0f) Blotches(merged, meta, wb, p.denoise) else null
+    parallelChunks(h, STRIP) { from, until -> Strip(merged, meta, p, wb, from, until).run(out, grid, haze, range, blotches) }
     return out
 }
 
@@ -557,7 +558,7 @@ private class Strip(
 
     private val first = firstFull(wb)
 
-    fun run(out: PackedImage, grid: ToneGrid?, haze: Haze?, range: Range) {
+    fun run(out: PackedImage, grid: ToneGrid?, haze: Haze?, range: Range, blotches: Blotches?) {
         val bayer = balanced()
         val luma = FloatArray(w * h)
         val red = FloatArray(w * h)
@@ -577,7 +578,7 @@ private class Strip(
             blue[i] = px[2] - px[1]
         }
         val clean = if (p.denoise > 0f) cleanLuma(luma) else luma
-        if (p.denoise > 0f) cleanColor(luma, red, blue)
+        if (blotches != null) cleanColor(luma, red, blue, blotches)
 
         val around = if (grid != null && range.crisp > 0f) surroundings(luma, p.exposureGain) else null
 
@@ -707,7 +708,7 @@ private class Strip(
     }
 
     /** Color noise is uglier than brightness noise and color detail matters less, so this reaches further. */
-    private fun cleanColor(luma: FloatArray, red: FloatArray, blue: FloatArray) {
+    private fun cleanColor(luma: FloatArray, red: FloatArray, blue: FloatArray, blotches: Blotches) {
         val hw = w / 2
         val hh = h / 2
         val l = FloatArray(hw * hh)
@@ -725,7 +726,8 @@ private class Strip(
         val radius = 4
         for (y in 0 until hh) for (x in 0 until hw) {
             val at = y * hw + x
-            val limit = 1f / (12f * p.denoise * variance(l[at], 2 * x, 2 * y) + 1e-12f)
+            val noise = variance(l[at], 2 * x, 2 * y)
+            val limit = 1f / (12f * p.denoise * noise + 1e-12f)
             var sr = 0f
             var sb = 0f
             var weights = 0f
@@ -743,6 +745,7 @@ private class Strip(
             }
             r2[at] = sr / weights
             b2[at] = sb / weights
+            blotches.settle(x, y + top / 2, noise, r2, b2, at)
         }
         borrow(l, r, b, hw, hh, r2, b2)
         for (y in from - top until until - top) for (x in 0 until w) {

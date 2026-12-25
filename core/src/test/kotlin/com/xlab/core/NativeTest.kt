@@ -167,7 +167,7 @@ class NativeTest {
         } finally {
             NativeImage.pace(0, false)
         }
-        assertTrue(NativeImage.timing(), Regex("measure \\d+, develop \\d+").matches(NativeImage.timing()))
+        assertTrue(NativeImage.timing(), Regex("measure \\d+, blotches \\d+, develop \\d+").matches(NativeImage.timing()))
     }
 
     @Test fun yuvMatches() {
