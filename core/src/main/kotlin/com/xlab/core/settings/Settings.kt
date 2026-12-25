@@ -38,7 +38,8 @@ object Keys {
     const val DENOISE = "denoise"
     const val RAW_CONTRAST = "rawContrast"
     const val HDR_STRENGTH = "hdrStrength"
-    const val HDR_FRAMES = "hdrFrames"
+    const val HDR_FRAMES = "hdrBurst"
+    const val DETAIL = "photoDetail"
     const val NIGHT_FRAMES = "nightFrames"
     const val NIGHT_EXPOSURE = "nightExposure"
     const val NIGHT_BRIGHTNESS = "nightBrightness"
@@ -83,18 +84,23 @@ private fun hidden(key: String, default: String) = Spec(key, "", "", "", default
 
 val specs: List<Spec> = listOf(
     choice(Keys.ASPECT, "Photo", "Shape", "4:3 uses the whole sensor. Other shapes crop it.", "4:3", "4:3" to "4:3", "3:2" to "3:2", "16:9" to "16:9", "1:1" to "1:1"),
+    choice(
+        Keys.DETAIL, "Photo", "Photo detail",
+        "Full builds each photo from three or more sensor frames: more detail, cleaner shadows, safer highlights. Xlab uses Fast by itself when the phone is warm, the flash fires or photos are still waiting.",
+        "full", "full" to "Full 12 MP", "fast" to "Fast 8 MP",
+    ),
     slider(Keys.QUALITY, "Photo", "JPEG quality", "Higher keeps more detail and makes bigger files.", 97f, 70f, 100f, whole = true),
     toggle(Keys.KEEP_ORIGINAL, "Photo", "Keep the original", "Keeps a copy without the look in Download/Xlab/Originals, so you can change the film later. It does not show up in your gallery.", true),
     toggle(Keys.SAVE_RAW, "Photo", "Save RAW too", "Adds a DNG file of about 25 MB to each normal photo.", false),
 
-    choice(Keys.PHONE_SHARPEN, "Processing", "Phone sharpening", "What the camera chip does before Xlab sees a normal photo. Off avoids crunchy leaves.", "off", "off" to "Off", "fast" to "Light", "hq" to "Strong"),
-    choice(Keys.PHONE_NOISE, "Processing", "Phone noise reduction", "What the camera chip does to normal photos.", "hq", "off" to "Off", "fast" to "Light", "hq" to "Best"),
+    choice(Keys.PHONE_SHARPEN, "Processing", "Phone sharpening", "What the camera chip does to Fast 8 MP photos before Xlab sees them. Off avoids crunchy leaves.", "off", "off" to "Off", "fast" to "Light", "hq" to "Strong"),
+    choice(Keys.PHONE_NOISE, "Processing", "Phone noise reduction", "What the camera chip does to Fast 8 MP photos.", "hq", "off" to "Off", "fast" to "Light", "hq" to "Best"),
     slider(Keys.SHARPEN, "Processing", "Xlab sharpening", "Fine sharpening applied last, on every photo.", 0.25f, 0f, 1f),
-    slider(Keys.DENOISE, "Processing", "Xlab noise reduction", "For HDR and Night. Too much looks like plastic.", 0.6f, 0f, 1f),
-    slider(Keys.RAW_CONTRAST, "Processing", "HDR and Night contrast", "Contrast before the look is applied.", 0.3f, 0f, 1f),
+    slider(Keys.DENOISE, "Processing", "Xlab noise reduction", "For everything but Fast 8 MP photos. Too much looks like plastic.", 0.6f, 0f, 1f),
+    slider(Keys.RAW_CONTRAST, "Processing", "Xlab contrast", "Contrast before the look is applied, for everything but Fast 8 MP photos.", 0.3f, 0f, 1f),
 
     slider(Keys.HDR_STRENGTH, "HDR and Night", "HDR strength", "How far dark areas are lifted. High values look unnatural.", 0.5f, 0f, 1f),
-    slider(Keys.HDR_FRAMES, "HDR and Night", "HDR frames", "More frames mean less noise and a longer wait.", 6f, 3f, 10f, whole = true),
+    slider(Keys.HDR_FRAMES, "HDR and Night", "HDR frames", "One short frame keeps the sky, the others clean the shadows. More frames mean more heat and a longer wait.", 4f, 3f, 8f, whole = true),
     slider(Keys.NIGHT_FRAMES, "HDR and Night", "Night frames", "More frames mean less noise and a longer wait.", 10f, 4f, 15f, whole = true),
     choice(Keys.NIGHT_EXPOSURE, "HDR and Night", "Longest night frame", "Longer is cleaner but blurs if your hands or the subject move.", "33", "17" to "1/60", "33" to "1/30", "67" to "1/15", "125" to "1/8"),
     slider(Keys.NIGHT_BRIGHTNESS, "HDR and Night", "Night brightness", "In stops, compared with what the phone measures.", 0.3f, -1f, 2f),

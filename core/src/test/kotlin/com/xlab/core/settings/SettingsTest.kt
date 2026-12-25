@@ -35,4 +35,10 @@ class SettingsTest {
         assertTrue(searchSpecs("grain").isNotEmpty() || searchSpecs("grid").isNotEmpty())
         assertFalse(searchSpecs("zzzz").isNotEmpty())
     }
+
+    @Test fun theOldHdrFrameCountIsForgotten() {
+        // version 0.7 wrote every value to its file, and six frames meant something else then
+        assertEquals(4f, parseSettings("hdrFrames=6\nphotoDetail=fast").number(Keys.HDR_FRAMES))
+        assertEquals("fast", parseSettings("photoDetail=fast").text(Keys.DETAIL))
+    }
 }

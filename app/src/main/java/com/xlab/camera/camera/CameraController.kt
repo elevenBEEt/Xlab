@@ -23,6 +23,7 @@ import android.util.Range
 import android.util.Size
 import android.view.Surface
 import com.xlab.camera.Diagnostics
+import com.xlab.core.night.Shot
 import com.xlab.core.render.viewToSensor
 import java.util.concurrent.Executor
 import kotlin.coroutines.resume
@@ -65,7 +66,7 @@ private fun largestOf(all: List<Size>): Size {
 }
 
 /** An image reader that stays alive until the last of its images has been processed. */
-class SharedReader(size: Size, format: Int, maxImages: Int) {
+class SharedReader(size: Size, format: Int, private val maxImages: Int) {
     private val reader = ImageReader.newInstance(size.width, size.height, format, maxImages)
     private var held = 0
     private var retired = false
@@ -81,6 +82,10 @@ class SharedReader(size: Size, format: Int, maxImages: Int) {
         held++
         return Held(image)
     }
+
+    /** How many more images fit before some have to be processed. */
+    @Synchronized
+    fun free() = maxImages - held
 
     @Synchronized
     fun retire() {
@@ -243,7 +248,7 @@ class CameraController(context: Context) {
     suspend fun capturePhoto(withRaw: Boolean, edge: String, noise: String): Captured = lock.withLock {
         settleFocus()
         if (flash != "off") meterFlash()
-        capture(1, wantYuv = true, wantRaw = withRaw && rawReader != null) {
+        capture(1, wantYuv = true, wantRaw = withRaw && rawReader != null) { _ ->
             applyControls(this)
             val edges = characteristics.get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)
             pick(edges, edge, CaptureRequest.EDGE_MODE_OFF, CaptureRequest.EDGE_MODE_FAST, CaptureRequest.EDGE_MODE_HIGH_QUALITY)
@@ -254,14 +259,22 @@ class CameraController(context: Context) {
         }
     }
 
-    /** One automatically exposed RAW frame, to see how much of the scene is blown out. */
-    suspend fun captureMeteringRaw(): Captured = lock.withLock {
+    fun hasRoomFor(rawFrames: Int) = (rawReader?.free() ?: 0) >= rawFrames
+
+    /** Whether the next normal photo would fire the flash. */
+    fun wantsFlash() = flash == "on" || flash == "auto" && lastResult?.get(CaptureResult.CONTROL_AE_STATE) == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED
+
+    /** What the preview measured, once the focus has settled. */
+    suspend fun metered(): TotalCaptureResult = lock.withLock {
         settleFocus()
-        capture(1, wantYuv = false, wantRaw = true) { applyControls(this, allowFlash = false) }
+        checkNotNull(lastResult) { "Wait for the picture to settle" }
     }
 
-    suspend fun captureBurst(exposureNs: Long, iso: Int, count: Int): Captured = lock.withLock {
-        capture(count, wantYuv = false, wantRaw = true) {
+    /** RAW frames in one go, each with its own exposure. */
+    suspend fun captureBurst(shots: List<Shot>): Captured = lock.withLock {
+        check(hasRoomFor(shots.size)) { "Still saving earlier photos" }
+        capture(shots.size, wantYuv = false, wantRaw = true) { i ->
+            val (exposureNs, iso) = shots[i]
             applyControls(this, allowFlash = false)
             set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
             set(CaptureRequest.CONTROL_AWB_LOCK, true)
@@ -305,23 +318,25 @@ class CameraController(context: Context) {
     }
 
     private suspend fun capture(
-        shots: Int, wantYuv: Boolean, wantRaw: Boolean, setup: CaptureRequest.Builder.() -> Unit,
+        shots: Int, wantYuv: Boolean, wantRaw: Boolean, setup: CaptureRequest.Builder.(shot: Int) -> Unit,
     ): Captured {
         val camera = checkNotNull(device) { "The camera is not open" }
         val current = checkNotNull(session) { "The camera is not ready" }
         check(!wantRaw || rawReader != null) { "RAW is not available" }
-        val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
-            if (wantYuv) addTarget(yuvReader!!.surface)
-            if (wantRaw) {
-                addTarget(rawReader!!.surface)
-                set(CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE, CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE_ON)
-            }
-            setup()
-        }.build()
+        val requests = List(shots) { i ->
+            camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                if (wantYuv) addTarget(yuvReader!!.surface)
+                if (wantRaw) {
+                    addTarget(rawReader!!.surface)
+                    set(CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE, CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE_ON)
+                }
+                setup(i)
+            }.build()
+        }
         val wait = Collector(shots, wantYuv, wantRaw)
         collector = wait
         try {
-            current.captureBurst(List(shots) { request }, object : CameraCaptureSession.CaptureCallback() {
+            current.captureBurst(requests, object : CameraCaptureSession.CaptureCallback() {
                 override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) = wait.result(result)
                 override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, failure: CaptureFailure) {
                     Diagnostics.log("A frame failed (${failure.reason})")

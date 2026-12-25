@@ -105,6 +105,22 @@ class DevelopTest {
         }
     }
 
+    @Test fun sunlitGravelKeepsItsTexture() {
+        // small sunlit stones, in a scene that is mostly shade, through a lens as dark in its corners as this phone's
+        val real = ShadingMap(3, 3, FloatArray(36) { if (it / 4 == 4) 1f else if (it / 4 % 2 == 0) 5.5f else 2.2f })
+        val b = BayerImage(512, 384, FloatArray(512 * 384) {
+            val x = it % 512
+            val y = it / 512
+            if (x !in 160 until 352 || y !in 100 until 220) 0.01f + 0.02f * (x / 32 % 2) else if ((x / 6 + y / 6) % 2 == 0) 0.45f else 0.7f
+        })
+        for (native in listOf(false, true)) {
+            val out = develop(MergedRaw(b, 1f), quiet().copy(shading = real), DevelopParams(5.6f, 0.5f, 0f), native)
+            val stones = (240 until 288).flatMap { x -> (130 until 180).map { y -> out.rgb(x, y)[1] } }.sorted()
+            val step = stones[stones.size * 9 / 10] - stones[stones.size / 10]
+            assertTrue("native $native: $step", step > 0.1f)
+        }
+    }
+
     @Test fun blownSkyIsWhiteNotGreyEverywhere() {
         val b = BayerImage(512, 384, FloatArray(512 * 384) { if (it / 512 < 192) 1f else 0.02f })
         val m = meta(gains = floatArrayOf(1.9f, 1f, 1f, 1.6f)).copy(shading = lens, noiseS = 1e-7f, noiseO = 1e-9f)

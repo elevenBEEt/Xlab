@@ -141,6 +141,17 @@ private fun brighten(bright: Float, middle: Float, lift: Float, squeeze: Float):
     return maxOf(wish(0.74f, bright, 1.5f), wish(0.36f, middle, 1.6f))
 }
 
+/** How much of the texture that squeezed highlights lose is given back. */
+private const val TEXTURE = 0.6f
+
+/** How flat the curve is near [white] compared with a straight one, turned into how much fine differences must grow there. */
+private fun crispFor(white: Float, bend: Float): Float {
+    if (bend == 0f) return 0f
+    val a = 1f + bend * (white - KNEE)
+    val slope = white * (1f - KNEE) * bend / (a * ln(a))
+    return (TEXTURE * (1f / slope - 1f)).coerceIn(0f, 1.5f)
+}
+
 private fun smooth(from: Float, to: Float, x: Float): Float {
     val t = ((x - from) / (to - from)).coerceIn(0f, 1f)
     return t * t * (3f - 2f * t)
@@ -160,6 +171,8 @@ private fun fullAt(m: RawMeta, wb: FloatArray, u: Float, v: Float): Float {
 /** Limits that hold for the whole picture. */
 private class Range(val white: Float, val black: Float, val lift: Float, val squeeze: Float, val boost: Float) {
     val bend = bendFor(white)
+    val crisp = crispFor(white, bend)
+    val whiteStops = log2(white)
 }
 
 private fun gains(m: RawMeta): FloatArray {
@@ -220,7 +233,10 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
         boost = brighten(bright, level(0.5f), lift, squeeze)
         val s = level(0.005f)
         black = minOf(0.015f, 2f.pow(s) * pull(s, lift, squeeze) * boost)
-        white = peak * pull(stops(peak), lift, squeeze) * boost
+        // room for the brightest light that is really there, plus a stop. The sensor's own limit lies far above it in the corners,
+        // where the lens correction multiplies, and making room for that squeezes every highlight flat
+        val top = minOf(peak, 2f.pow(level(0.998f) + 1f))
+        white = top * pull(stops(top), lift, squeeze) * boost
     }
     val range = Range(maxOf(1f, white), black, lift, squeeze, boost)
     parallelChunks(h, STRIP) { from, until -> Strip(merged, meta, p, wb, from, until).run(out, grid, range) }
@@ -290,8 +306,11 @@ private class Strip(
             var lb = c[6] * r + c[7] * g + c[8] * b
             var gain = p.exposureGain
             if (grid != null) {
-                val base = grid.base(x, row, stops(clean[i] * gain))
-                gain *= pull(base, range.lift, range.squeeze) * range.boost
+                val own = stops(clean[i] * gain)
+                val base = grid.base(x, row, own)
+                val change = pull(base, range.lift, range.squeeze) * range.boost
+                val crisp = range.crisp * smooth(-1f, range.whiteStops, base + log2(change))
+                gain *= change * 2f.pow(crisp * (own - base).coerceIn(-1.5f, 1f))
             }
             // where the sensor was full the picture is white, however bright the rest of it is
             gain *= 1f + maxOf(0f, range.white / (gain * full) - 1f) * smooth(0.9f, 1f, clean[i] / full)

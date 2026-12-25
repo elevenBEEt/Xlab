@@ -9,6 +9,7 @@ import com.xlab.camera.save.saveDownload
 import com.xlab.core.camera.centerCrop
 import com.xlab.core.camera.cropRaw16
 import com.xlab.core.camera.propertiesText
+import com.xlab.core.night.Shot
 import com.xlab.core.night.planBurst
 import com.xlab.core.save.uprightRotation
 import java.util.zip.ZipEntry
@@ -33,7 +34,7 @@ class BurstCapture(private val context: Context, private val camera: CameraContr
         Diagnostics.log("Burst $plan from ${meteredExposure}ns ISO $meteredIso")
 
         progress("Hold still: ${plan.frames} frames")
-        val captured = camera.captureBurst(plan.exposureNs, plan.iso, plan.frames)
+        val captured = camera.captureBurst(List(plan.frames) { Shot(plan.exposureNs, plan.iso) })
         val size = captured.raw.first().image.let { Size(it.width, it.height) }
         val crop = centerCrop(size.width, size.height, CROP)
         val results = captured.results.associateBy { it.get(CaptureResult.SENSOR_TIMESTAMP)!! }

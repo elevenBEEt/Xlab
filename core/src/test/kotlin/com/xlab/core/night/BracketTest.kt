@@ -1,0 +1,125 @@
+package com.xlab.core.night
+
+import com.xlab.core.NativeTest.Direct
+import com.xlab.core.raw.ArrayRaw
+import com.xlab.core.raw.MergedRaw
+import com.xlab.core.raw.noiseFor
+import java.util.Random
+import kotlin.math.abs
+import kotlin.math.sqrt
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** One short frame for the highlights and longer ones for everything else. */
+class BracketTest {
+    private val w = 256
+    private val h = 192
+    private val noise = noiseFor(50, 0f, 0f)
+    private val m = meta().copy(noiseS = noise.first, noiseO = noise.second)
+
+    /** A frame that received [light] times the scene's light and is cut off where the sensor is full. */
+    private fun frame(light: Float, seed: Long, scene: (Int, Int) -> Float): ArrayRaw {
+        val rnd = Random(seed)
+        return ArrayRaw(w, h, ShortArray(w * h) {
+            val v = scene(it % w, it / w) * light
+            val p = (it / w and 1) * 2 + (it % w and 1)
+            val noisy = v + rnd.nextGaussian().toFloat() * sqrt(m.noiseS * v + m.noiseO)
+            (m.black[p] + noisy * (m.white - m.black[p]) + 0.5f).toInt().coerceIn(0, m.white.toInt()).toShort()
+        })
+    }
+
+    private fun merge(frames: List<ArrayRaw>, ratios: List<Float>, native: Boolean, reference: Int? = 1): MergedRaw =
+        mergeBurst(frames.map { Direct(it) }, m, reference, native, ratios.map { FrameLight(it, m.noiseS, m.noiseO) })
+
+    private fun error(a: MergedRaw, truth: Float) = sqrt(a.image.data.sumOf { ((it - truth) * (it - truth)).toDouble() } / a.image.data.size)
+
+    @Test fun threeFramesAreCleanerInTheShadeThanSixDarkOnes() {
+        val shade = 0.004f
+        val old = mergeBurst(List(6) { Direct(frame(0.6f, it + 1L) { _, _ -> shade }) }, m)
+        val new = merge(listOf(frame(0.25f, 7) { _, _ -> shade }, frame(2f, 8) { _, _ -> shade }, frame(2f, 9) { _, _ -> shade }), listOf(1f, 8f, 8f), true)
+        val before = error(old, shade * 0.6f) / 0.6
+        val after = error(new, shade * 0.25f) / 0.25
+        assertTrue("$before -> $after", after < before * 0.7)
+    }
+
+    @Test fun whatTheLongFramesBlowOutComesFromTheShortOne() {
+        val scene = { x: Int, _: Int -> if (x < 128) 0.1f else 2.4f }
+        for (native in listOf(false, true)) {
+            val out = merge(listOf(frame(0.25f, 1, scene), frame(1f, 2, scene), frame(1f, 3, scene)), listOf(1f, 4f, 4f), native).image
+            for (y in 8 until h - 8) for (x in 140 until w - 8) assertEquals("native $native at $x,$y", 0.6f, out.data[y * w + x], 0.03f)
+        }
+    }
+
+    @Test fun blownBordersAreFilledEvenWhenTheShortFrameDoesNotReachThem() {
+        // bright patches everywhere, with a dark pattern to align on
+        val still = { x: Int, y: Int -> if ((x / 24 + y / 24) % 3 == 0) 0.2f + 0.1f * ((x / 8 + y / 8) % 2) else 2f }
+        val moved = { x: Int, y: Int -> still(x + 12 + 240, y + 8 + 240) }
+        val here = { x: Int, y: Int -> still(x + 240, y + 240) }
+        for (native in listOf(false, true)) {
+            val out = merge(listOf(frame(0.25f, 1, moved), frame(1f, 2, here)), listOf(1f, 4f), native).image
+            var wrong = 0
+            for (y in 0 until h) for (x in 0 until w) if (here(x, y) == 2f && abs(out.data[y * w + x] - 0.25f) < 0.02f) wrong++
+            assertEquals("native $native: pixels left at the long frame's limit", 0, wrong)
+        }
+    }
+
+    @Test fun movingSquareLeavesNoGhost() {
+        fun scene(i: Int) = { x: Int, y: Int -> if (x - i * 12 in 40..79 && y in 60..99) 0.7f else 0.1f }
+        val out = merge(listOf(frame(0.25f, 1, scene(0)), frame(1f, 2, scene(1)), frame(1f, 3, scene(2))), listOf(1f, 4f, 4f), true).image
+        for (by in 0 until 24) for (bx in 0 until 32) {
+            var sum = 0f
+            for (y in by * 8 until by * 8 + 8) for (x in bx * 8 until bx * 8 + 8) sum += out.data[y * w + x] * 4 - scene(1)(x, y)
+            assertTrue("block $bx,$by off by ${sum / 64}", abs(sum / 64) < 0.04f)
+        }
+    }
+
+    @Test fun aWronglyReportedExposureIsMeasured() {
+        val scene = { x: Int, y: Int -> if (x >= 128) 2f else 0.15f + 0.1f * ((x / 16 + y / 16) % 2) }
+        // reported as four times the light, really 4.4 times
+        val out = merge(listOf(frame(0.25f, 1, scene), frame(1.1f, 2, scene)), listOf(1f, 4f), true).image
+        fun average(from: Int, until: Int) = (8 until 184).flatMap { y -> (from until until).map { out.data[y * w + it].toDouble() } }.average()
+        // both halves must come out equally bright, although one is made from the long frame and the other from the short one
+        assertEquals(0.2 / 2, average(0, 112) / average(144, 256), 0.002)
+    }
+
+    @Test fun nativeMatches() {
+        val scene = { x: Int, y: Int -> 0.02f + 0.3f * ((x / 20 + y / 14) % 3) + if ((x / 40 + y / 40) % 5 == 0) 1.8f else 0f }
+        val frames = List(4) { n -> frame(if (n == 0) 0.25f else 1f, 5L + n) { x, y -> scene(x + 2 * n + 60, y + 2 * (n % 2) + 60) } }
+        for (r in listOf(null, 0, 2)) {
+            val a = merge(frames, listOf(1f, 4f, 4f, 4f), false, r)
+            val b = merge(frames, listOf(1f, 4f, 4f, 4f), true, r)
+            assertTrue("reference $r", a.image.data.indices.sumOf { abs(a.image.data[it] - b.image.data[it]).toDouble() } / (w * h) < 1e-4)
+            assertTrue("reference $r weights", a.weights!!.indices.count { abs(a.weights!![it] / b.weights!![it] - 1) > 0.02f } < a.weights!!.size / 500)
+        }
+    }
+
+    @Test fun planKeepsTheMeteredBrightnessAndProtectsHighlights() {
+        // the phone's own readings from the test photos
+        for ((ns, iso) in listOf(10_000_000L to 53, 2_280_000L to 50, 33_333_333L to 1600, 100_000L to 50, 66_000_000L to 6400)) {
+            val p = planBracket(ns, iso, 50, 6400, 100_000L, 3, 2f)
+            assertEquals(3, p.size)
+            val metered = ns.toDouble() * iso
+            assertTrue("$p", p[0].light <= metered / 4 * 1.05 || p[0] == Shot(100_000L, 50))
+            for (s in p) {
+                assertTrue("$s", s.iso in 50..6400 && s.exposureNs in 100_000L..33_333_333L)
+                // longer than metered only while that still freezes movement
+                assertTrue("$s", s.exposureNs <= maxOf(ns, 10_000_000L))
+            }
+            assertTrue("$p", p[1].light >= p[0].light && p[1].light <= metered * 2.05)
+        }
+    }
+
+    @Test fun daylightFramesTakeTwiceTheLight() {
+        val p = planBracket(2_280_000, 50, 50, 6400, 100_000L, 3, 2f)
+        assertEquals(Shot(4_560_000, 50), p[1])
+        assertEquals(Shot(570_000, 50), p[0])
+    }
+
+    @Test fun lampLightKeepsWholeFlickerPeriods() = assertEquals(10_000_000L, planBracket(10_000_000, 400, 50, 6400, 100_000L, 3, 2f)[1].exposureNs)
+
+    @Test fun lightsComeFromWhatTheCameraReports() {
+        val l = frameLights(listOf(Shot(1_000_000, 50), Shot(4_000_000, 50), Shot(4_000_000, 100))) { i -> i + 1f to i + 2f }
+        assertEquals(listOf(FrameLight(1f, 1f, 2f), FrameLight(4f, 2f, 3f), FrameLight(8f, 3f, 4f)), l)
+    }
+}

@@ -49,17 +49,6 @@ class MergeTest {
         assertTrue("merged $error single $alone", error < alone * 0.55)
     }
 
-    @Test fun moreClippingNeverExposesLonger() {
-        var last = Double.MAX_VALUE
-        for (c in listOf(0f, 0.01f, 0.03f, 0.1f, 0.5f)) {
-            val p = planHdrBurst(20_000_000, 200, c, 50, 6400)
-            val light = p.burst.exposureNs.toDouble() * p.burst.iso
-            assertTrue(light <= last); last = light
-            assertTrue(p.gain in 1f..4.01f)
-            assertEquals(20_000_000.0 * 200, light * p.gain, 20_000_000.0 * 200 * 0.03)
-        }
-    }
-
     @Test fun stuckSensorPixelsDisappearButSmallLampsStay() {
         val stuck = setOf(50 to 40, 101 to 61, 120 to 90)
         // a lamp as small as a lens can draw it: bright middle, dimmer neighbors
@@ -85,12 +74,5 @@ class MergeTest {
             fun merged(r: Int?) = mergeBurst(frames.map { com.xlab.core.NativeTest.Direct(it) }, meta(), r, native).image.data
             assertTrue("native $native", merged(null).contentEquals(merged(1)))
         }
-    }
-
-    @Test fun hdrProtectsEvenASmallBlownSky() {
-        assertEquals(20_000_000L, planHdrBurst(20_000_000, 50, 0f, 50, 6400).burst.exposureNs)
-        // a sky blown over two percent of the picture needs at least a stop
-        assertTrue(planHdrBurst(20_000_000, 50, 0.02f, 50, 6400).gain >= 2f)
-        assertTrue(planHdrBurst(20_000_000, 50, 1f, 50, 6400).gain <= 4.01f)
     }
 }

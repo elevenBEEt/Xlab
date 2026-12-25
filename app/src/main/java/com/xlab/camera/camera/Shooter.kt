@@ -9,12 +9,14 @@ import com.xlab.camera.save.ShotMeta
 import com.xlab.camera.save.renderBitmap
 import com.xlab.camera.save.saveDng
 import com.xlab.camera.save.saveJpeg
+import com.xlab.core.camera.Effort
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
-import com.xlab.core.night.clippedFraction
+import com.xlab.core.night.Shot
+import com.xlab.core.night.frameLights
 import com.xlab.core.night.mergeBurst
+import com.xlab.core.night.planBracket
 import com.xlab.core.night.planBurst
-import com.xlab.core.night.planHdrBurst
 import com.xlab.core.raw.DevelopParams
 import com.xlab.core.raw.PackedImage
 import com.xlab.core.raw.RawMeta
@@ -27,90 +29,134 @@ import com.xlab.core.settings.Keys
 import com.xlab.core.settings.Settings
 import kotlin.math.pow
 
+private const val PHOTO_FRAMES = 3
+private const val DARK_FRAMES = 2
+
+/** A normal photo lifts its shadows less than HDR does. */
+private const val PHOTO_TONE = 0.35f
+
+/** Without any local tone nothing makes room for highlights brighter than white. */
+private const val LEAST_TONE = 0.1f
+
 /** Everything that decides how a photo turns out, fixed at the moment of the shutter press. */
 data class Recipe(val look: Look, val lut: CubeLut, val settings: Settings, val deviceDegrees: Int)
 
 /** Takes a photo, then hands the slow part to the queue. */
 class Shooter(private val app: App, private val camera: CameraController) {
 
+    private val phone = PhoneState(app)
+
+    /** A normal photo at the sensor's full size, or the camera chip's own smaller one when that is wiser. */
     suspend fun photo(recipe: Recipe) {
+        val s = recipe.settings
+        val condition = phone.read()
+        val fast = when {
+            s.text(Keys.DETAIL) == "fast" -> "chosen in the settings"
+            condition.effort != Effort.FULL -> "the phone is warm or low on memory"
+            app.pending.value >= 2 -> "photos are waiting"
+            !camera.hasRaw.value || !camera.hasRoomFor(PHOTO_FRAMES + DARK_FRAMES) -> "no room for sensor frames"
+            camera.wantsFlash() -> "flash"
+            camera.lastResult?.get(CaptureResult.SENSOR_EXPOSURE_TIME) == null -> "nothing measured yet"
+            else -> null
+        }
+        val facts = linkedMapOf<String, Any?>("phone" to condition.facts)
+        if (fast != null) return fastPhoto(recipe, facts.apply { put("fast photo", fast) })
+        val m = camera.metered()
+        // in the dark two more frames are needed to stay clean
+        val frames = PHOTO_FRAMES + if (isoOf(m) >= 800) DARK_FRAMES else 0
+        bracket(recipe, m, frames, 2f, PHOTO_TONE, "Photo", facts)
+    }
+
+    private suspend fun fastPhoto(recipe: Recipe, facts: MutableMap<String, Any?>) {
         val s = recipe.settings
         val shot = camera.capturePhoto(s.on(Keys.SAVE_RAW), s.text(Keys.PHONE_SHARPEN), s.text(Keys.PHONE_NOISE))
         val meta = describe(shot.results.first(), recipe, "Photo")
         enqueue(shot) {
-            // a RAW problem must never cost the photo itself
-            val rawProblem = shot.raw.firstOrNull()?.let { held ->
-                runCatching { app.saveDng(meta.copy(note = "RAW").name, ImageRaw(held.image), rawMeta(camera.characteristics, shot.results.first()), meta) }.exceptionOrNull()
-            }
+            val rawProblem = shot.raw.firstOrNull()?.let { saveRaw(it, rawMeta(camera.characteristics, shot.results.first()), meta) }
             val image = shot.yuv.first().image
             val (y, u, v) = image.planes
             val start = System.nanoTime()
             val packed = yuvToPacked(image.width, image.height, y.buffer, y.rowStride, u.buffer, v.buffer, u.rowStride, u.pixelStride)
             shot.close()
-            val took = "${packed.width}x${packed.height}, colors ${since(start)} ms"
-            Diagnostics.log("Photo: $took")
-            finish(packed, meta.withDetails(recipe, shot, null, mapOf("work" to took)), recipe)
-            if (rawProblem != null) {
-                Diagnostics.log("RAW was not saved", rawProblem)
-                app.saveError.value = "The photo was saved, but not its RAW file"
-            }
+            facts["work"] = "${packed.width}x${packed.height}, colors ${since(start)} ms"
+            Diagnostics.log("Photo: ${facts["work"]}, fast because: ${facts["fast photo"]}")
+            finish(packed, meta.withDetails(recipe, shot, null, facts), recipe)
+            tell(rawProblem)
         }
+    }
+
+    /** A RAW problem must never cost the photo itself, so it is returned and told later. */
+    private fun saveRaw(frame: HeldImage, raw: RawMeta, meta: ShotMeta) =
+        runCatching { app.saveDng(meta.copy(note = "RAW").name, ImageRaw(frame.image), raw, meta) }.exceptionOrNull()
+
+    private fun tell(rawProblem: Throwable?) {
+        if (rawProblem == null) return
+        Diagnostics.log("RAW was not saved", rawProblem)
+        app.saveError.value = "The photo was saved, but not its RAW file"
     }
 
     suspend fun hdr(recipe: Recipe) {
         val s = recipe.settings
-        val c = camera.characteristics
-        val iso = isoRange()
-        val facts = LinkedHashMap<String, Any?>()
-        val plan = camera.captureMeteringRaw().use { m ->
-            val r = m.results.first()
-            val white = (r.get(CaptureResult.SENSOR_DYNAMIC_WHITE_LEVEL) ?: c.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL) ?: 1023).toFloat()
-            val clipped = clippedFraction(ImageRaw(m.raw.first().image), white)
-            // the phone brightens its own pictures after the sensor; RAW needs the same help
-            planHdrBurst(exposureOf(r), isoOf(r), clipped, iso.first, iso.second, s.number(Keys.HDR_FRAMES).toInt())
-                .also {
-                    Diagnostics.log("HDR $it, clipped $clipped")
-                    facts["measured"] = "${exposureOf(r)} ns, ISO ${isoOf(r)}, blown part $clipped"
-                    facts["plan"] = it
-                }
-        }
-        val b = plan.burst
-        burst(recipe, b.exposureNs, b.iso, b.frames, plan.gain, s.number(Keys.HDR_STRENGTH), "HDR", facts)
+        val condition = phone.read()
+        if (condition.effort == Effort.LEAST) return tooHot(recipe, condition)
+        val frames = s.number(Keys.HDR_FRAMES).toInt().let { if (condition.effort == Effort.LESS) minOf(it, 3) else it }
+        bracket(recipe, camera.metered(), frames, 2.5f, s.number(Keys.HDR_STRENGTH), "HDR", linkedMapOf("phone" to condition.facts))
     }
 
     suspend fun night(recipe: Recipe) {
         val s = recipe.settings
-        val r = checkNotNull(camera.lastResult) { "Wait for the picture to settle" }
+        val condition = phone.read()
+        if (condition.effort == Effort.LEAST) return tooHot(recipe, condition)
+        val r = camera.metered()
         val iso = isoRange()
-        val frames = s.number(Keys.NIGHT_FRAMES).toInt()
-        val metered = exposureOf(r).toDouble() * isoOf(r)
+        val frames = s.number(Keys.NIGHT_FRAMES).toInt().let { if (condition.effort == Effort.LESS) minOf(it, 6) else it }
         val plan = planBurst(exposureOf(r), isoOf(r), iso.first, iso.second, s.number(Keys.NIGHT_EXPOSURE).toLong() * 1_000_000L, frames, minOf(15, frames * 3 / 2))
-        val gain = metered / (plan.exposureNs.toDouble() * plan.iso) * 2.0.pow(s.number(Keys.NIGHT_BRIGHTNESS).toDouble())
-        Diagnostics.log("Night $plan, gain $gain")
-        burst(recipe, plan.exposureNs, plan.iso, plan.frames, gain.toFloat().coerceIn(0.5f, 8f), 0.6f * s.number(Keys.HDR_STRENGTH), "Night",
-            linkedMapOf("measured" to "${exposureOf(r)} ns, ISO ${isoOf(r)}", "plan" to "$plan, gain $gain"))
+        val brighter = 2.0.pow(s.number(Keys.NIGHT_BRIGHTNESS).toDouble())
+        burst(recipe, r, List(plan.frames) { Shot(plan.exposureNs, plan.iso) }, brighter, 0.6f * s.number(Keys.HDR_STRENGTH), "Night", linkedMapOf("phone" to condition.facts))
     }
 
-    private suspend fun burst(recipe: Recipe, exposureNs: Long, iso: Int, frames: Int, gain: Float, localTone: Float, kind: String, facts: MutableMap<String, Any?>) {
+    private suspend fun tooHot(recipe: Recipe, condition: Condition) {
+        app.saveError.value = "The phone is hot, so this was taken as a normal photo"
+        fastPhoto(recipe, linkedMapOf("phone" to condition.facts, "fast photo" to "the phone is hot"))
+    }
+
+    private suspend fun bracket(recipe: Recipe, metered: CaptureResult, frames: Int, stops: Float, localTone: Float, kind: String, facts: MutableMap<String, Any?>) {
+        val iso = isoRange()
+        val shortest = camera.characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)?.lower ?: 100_000L
+        burst(recipe, metered, planBracket(exposureOf(metered), isoOf(metered), iso.first, iso.second, shortest, frames, stops), 1.0, localTone, kind, facts)
+    }
+
+    private suspend fun burst(recipe: Recipe, metered: CaptureResult, plan: List<Shot>, brighter: Double, localTone: Float, kind: String, facts: MutableMap<String, Any?>) {
         val pressed = System.nanoTime()
-        val shot = camera.captureBurst(exposureNs, iso, frames)
+        val shot = camera.captureBurst(plan)
+        facts["measured"] = "${exposureOf(metered)} ns, ISO ${isoOf(metered)}"
+        facts["plan"] = plan.groupingBy { it }.eachCount().entries.joinToString(" + ") { (s, n) -> "$n of ${s.exposureNs} ns ISO ${s.iso}" }
         facts["taking the frames"] = "${since(pressed)} ms"
-        Diagnostics.log("$kind: taking the frames took ${facts["taking the frames"]}")
-        val first = shot.results.first()
-        val meta = describe(first, recipe, kind)
+        // what the camera really did, which is not always what it was asked
+        val taken = shot.results.mapIndexed { i, r -> Shot(r.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: plan[minOf(i, plan.lastIndex)].exposureNs, r.get(CaptureResult.SENSOR_SENSITIVITY) ?: plan[minOf(i, plan.lastIndex)].iso) }
+        val darkest = taken.indices.minBy { taken[it].light }
+        val main = taken.indices.maxBy { taken[it].light }
+        // the phone brightens its own pictures after the sensor; RAW needs the same help
+        val gain = (exposureOf(metered).toDouble() * isoOf(metered) / taken[darkest].light * brighter).toFloat().coerceIn(0.5f, 8f)
+        Diagnostics.log("$kind: ${facts["plan"]}, gain $gain, taking the frames took ${facts["taking the frames"]}, ${facts["phone"]}")
+        val meta = describe(shot.results[main], recipe, kind)
         val s = recipe.settings
         enqueue(shot) {
             val start = System.nanoTime()
-            val raw = rawMeta(camera.characteristics, first)
-            val merged = mergeBurst(shot.raw.map { ImageRaw(it.image) }, raw)
-            shot.close()
+            val metas = shot.results.map { rawMeta(camera.characteristics, it) }
+            val raw = metas[main].copy(noiseS = metas[darkest].noiseS, noiseO = metas[darkest].noiseO)
+            val light = frameLights(taken) { metas[it].noiseS to metas[it].noiseO }.takeIf { l -> l.any { it.ratio > 1.02f } }
+            val merged = mergeBurst(shot.raw.map { ImageRaw(it.image) }, raw, light = light)
             val between = System.nanoTime()
-            val picture = develop(merged, raw, DevelopParams(gain, localTone, s.number(Keys.DENOISE), s.number(Keys.RAW_CONTRAST)))
-            val end = System.nanoTime()
-            facts["work"] = "${shot.raw.size} frames, merge ${(between - start) / 1_000_000} ms, develop ${(end - between) / 1_000_000} ms, average kept ${merged.frames}"
+            val rawProblem = if (kind == "Photo" && s.on(Keys.SAVE_RAW)) saveRaw(shot.raw[main], metas[main], meta) else null
+            shot.close()
+            val developing = System.nanoTime()
+            val picture = develop(merged, raw, DevelopParams(gain, maxOf(localTone, LEAST_TONE), s.number(Keys.DENOISE), s.number(Keys.RAW_CONTRAST)))
+            facts["work"] = "${shot.raw.size} frames, merge ${(between - start) / 1_000_000} ms, develop ${since(developing)} ms, average kept ${merged.frames}, gain $gain"
             Diagnostics.log("$kind: ${facts["work"]}")
-            val test = if (s.on(Keys.TEST_MODE)) smallCopy(merged, raw) else null
+            val test = if (s.on(Keys.TEST_MODE) && kind != "Photo") smallCopy(merged, raw) else null
             finish(picture, meta.withDetails(recipe, shot, raw, facts), recipe)
+            tell(rawProblem)
             // a problem with the test file must never look like a problem with the photo
             if (test != null) runCatching { app.saveDng(meta.copy(note = "TEST").name, test.first, test.second, meta, test = true) }
                 .onFailure { Diagnostics.log("The test file was not saved", it) }

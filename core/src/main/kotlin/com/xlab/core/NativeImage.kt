@@ -21,7 +21,7 @@ object NativeImage {
 
     @JvmStatic external fun merge(
         frames: Array<ByteBuffer>, stride: Int, width: Int, height: Int, black: FloatArray, white: Float, noiseS: Float, noiseO: Float,
-        reference: Int, sum: FloatArray, weight: FloatArray,
+        reference: Int, sum: FloatArray, weight: FloatArray, light: FloatArray?,
     )
 
     @JvmStatic external fun develop(
