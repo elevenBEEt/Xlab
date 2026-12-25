@@ -9,7 +9,11 @@ import com.xlab.core.raw.RawMeta
 import com.xlab.core.raw.RawSource
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.sqrt
+
+/** What white light looks like to each pixel of the 2x2 pattern when even the least sensitive color is just full. */
+private fun brightestWhite(m: RawMeta) = FloatArray(4) { m.wbGains.max() / maxOf(m.wbGains[m.cfa.plane(it % 2, it / 2)], 1e-3f) }
 
 private fun load(frame: RawSource, into: ShortArray, m: RawMeta) {
     parallelChunks(frame.height, 32) { from, until -> for (y in from until until) frame.row(y, into, y * frame.width) }
@@ -34,8 +38,11 @@ private fun removeStuckPixels(raw: ShortArray, w: Int, h: Int, m: RawMeta) {
     for ((i, v) in found) raw[i] = v
 }
 
-/** One brightness value per 2x2 block. */
-private fun gray(raw: ShortArray, width: Int, height: Int, m: RawMeta): GrayImage {
+/**
+ * One brightness value per 2x2 block. With [times] the frame is shown as it would look with that much more light, and every color
+ * stops at the sensor's limit by itself. Otherwise a blown out sky would not match itself, and any wrong place would fit better.
+ */
+private fun gray(raw: ShortArray, width: Int, height: Int, m: RawMeta, times: Float = 1f): GrayImage {
     val w = width / 2
     val h = height / 2
     val out = FloatArray(w * h)
@@ -44,9 +51,8 @@ private fun gray(raw: ShortArray, width: Int, height: Int, m: RawMeta): GrayImag
     parallelChunks(h, 32) { from, until ->
         for (y in from until until) for (x in 0 until w) {
             val i = 2 * y * width + 2 * x
-            val sum = (raw[i].toInt() and 0xffff) + (raw[i + 1].toInt() and 0xffff) +
-                (raw[i + width].toInt() and 0xffff) + (raw[i + width + 1].toInt() and 0xffff)
-            out[y * w + x] = (sum - 4f * black) * scale
+            fun at(k: Int) = (raw[k].toInt() and 0xffff).let { if (times == 1f) it.toFloat() else minOf((it - black) * times + black, m.white) }
+            out[y * w + x] = (at(i) + at(i + 1) + at(i + width) + at(i + width + 1) - 4f * black) * scale
         }
     }
     return GrayImage(w, h, out)
@@ -103,9 +109,51 @@ private fun worth(l: FrameLight) = 1e-6f / (l.noiseS * SHADE / l.ratio + l.noise
 /** Fades a brighter frame out before it is blown out. [value] is the brightest of four pixels, of the sensor's range. */
 private fun open(value: Float) = ((0.95f - value) * 10f).coerceIn(0f, 1f)
 
+/** From this much of the sensor's range on, a pixel counts as blown out. */
+private const val BLOWN = 0.95f
 
-/** For comparing positions, every frame is shown as bright as the brightest one. */
-private fun matched(g: GrayImage, times: Float) = if (times == 1f) g else GrayImage(g.width, g.height, FloatArray(g.data.size) { minOf(g.data[it] * times, 1f) })
+/**
+ * Where the reference is blown out nothing shows how the camera moved. Such tiles take over the movement of what is around them,
+ * [lost] saying which they are. Each on its own would find a random one, and a sky would fall into squares.
+ */
+private fun followSurroundings(m: MotionField, lost: BooleanArray) {
+    if (lost.none { it }) return
+    val known = BooleanArray(lost.size) { !lost[it] }
+    val x = FloatArray(lost.size) { if (lost[it]) 0f else m.x[it].toFloat() }
+    val y = FloatArray(lost.size) { if (lost[it]) 0f else m.y[it].toFloat() }
+    fun average(i: Int): Boolean {
+        var n = 0
+        var sx = 0f
+        var sy = 0f
+        for ((dx, dy) in listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)) {
+            val tx = i % m.columns + dx
+            val ty = i / m.columns + dy
+            if (tx !in 0 until m.columns || ty !in 0 until m.rows || !known[ty * m.columns + tx]) continue
+            n++
+            sx += x[ty * m.columns + tx]
+            sy += y[ty * m.columns + tx]
+        }
+        if (n == 0) return false
+        x[i] = sx / n
+        y[i] = sy / n
+        return true
+    }
+    // inwards from the border of the blown out area, ring by ring, then evened out
+    var left = lost.indices.filter { lost[it] }
+    while (left.isNotEmpty()) {
+        val done = left.filter { average(it) }
+        if (done.isEmpty()) break
+        for (i in done) known[i] = true
+        left = left.filter { !known[it] }
+    }
+    repeat(EVENING) { for (i in lost.indices) if (lost[i]) average(i) }
+    for (i in lost.indices) if (lost[i]) {
+        m.x[i] = floor(x[i] + 0.5f).toInt()
+        m.y[i] = floor(y[i] + 0.5f).toInt()
+    }
+}
+
+private const val EVENING = 20
 
 /** Lowest value within two blocks, then the average within two: a frame takes over for a whole area, not for single pixels. */
 private fun spread(a: FloatArray, w: Int, h: Int): FloatArray {
@@ -159,7 +207,7 @@ fun mergeBurst(
         val weight = FloatArray((width / 2) * (height / 2))
         NativeImage.merge(
             Array(direct.size) { direct[it].buffer }, direct[0].stride, width, height, meta.black, meta.white, meta.noiseS, meta.noiseO, reference ?: -1, sum, weight,
-            light?.let { l -> FloatArray(3 * l.size) { l[it / 3].run { if (it % 3 == 0) ratio else if (it % 3 == 1) noiseS else noiseO } } },
+            light?.let { l -> FloatArray(3 * l.size) { l[it / 3].run { if (it % 3 == 0) ratio else if (it % 3 == 1) noiseS else noiseO } } }, brightestWhite(meta),
         )
         return MergedRaw(BayerImage(width, height, sum), weight.average().toFloat(), weight)
     }
@@ -174,10 +222,16 @@ fun mergeBurst(
     load(frames[refIndex], raw, meta.copy(noiseS = ref.noiseS, noiseO = ref.noiseO))
     val refGray = gray(raw, width, height, meta)
     val refBlur = blur3(refGray)
-    val refPyramid = pyramid(matched(refGray, brightest / ref.ratio))
+    val refPyramid = pyramid(if (ref.ratio == brightest) refGray else gray(raw, width, height, meta, brightest / ref.ratio))
+    val refRaw = if (light == null) raw else raw.copyOf()
     val w = refGray.width
     val h = refGray.height
     val scale = FloatArray(4) { 1f / (meta.white - meta.black[it]) }
+    fun linear(from: ShortArray, i: Int, p: Int) = ((from[i + (p shr 1) * width + (p and 1)].toInt() and 0xffff) - meta.black[p]) * scale[p]
+    /** The highest of four pixels, of the sensor's range. */
+    fun most(from: ShortArray, i: Int) = (0..3).maxOf { (from[i + (it shr 1) * width + (it and 1)].toInt() and 0xffff) - meta.black[0] } * scale[0]
+    // white light that blows out every color of the reference, before white balance
+    val whiteLight = brightestWhite(meta)
 
     val sum = FloatArray(width * height)
     parallelChunks(height, 32) { from, until ->
@@ -188,8 +242,7 @@ fun mergeBurst(
     }
     // where the reference is blown out it counts for next to nothing, and only the darkest frame is asked
     val clear = if (light == null) FloatArray(w * h) { 1f } else spread(FloatArray(w * h) { q ->
-        val i = 2 * (q / w) * width + 2 * (q % w)
-        open((maxOf(raw[i].toInt() and 0xffff, raw[i + 1].toInt() and 0xffff, maxOf(raw[i + width].toInt() and 0xffff, raw[i + width + 1].toInt() and 0xffff)) - meta.black[0]) * scale[0])
+        open(most(raw, 2 * (q / w) * width + 2 * (q % w)))
     }, w, h)
     val refWorth = if (light == null) 1f else worth(ref)
     val weight = FloatArray(w * h) { maxOf(clear[it] * refWorth, 1e-6f) }
@@ -204,10 +257,22 @@ fun mergeBurst(
         val own = light?.get(index)
         load(frame, raw, if (own == null) meta else meta.copy(noiseS = own.noiseS, noiseO = own.noiseO))
         val altGray = gray(raw, width, height, meta)
-        val motion = align(refPyramid, pyramid(matched(altGray, brightest / (own?.ratio ?: brightest))))
+        val motion = align(refPyramid, pyramid(if (own == null || own.ratio == brightest) altGray else gray(raw, width, height, meta, brightest / own.ratio)))
+        val darkest = own != null && own.ratio <= 1f
+        if (darkest) followSurroundings(motion, BooleanArray(motion.columns * motion.rows) { t ->
+            // the part of the picture this tile was compared on, looked at in every second block
+            val x0 = minOf(t % motion.columns * motion.tile, maxOf(0, w - motion.tile))
+            val y0 = minOf(t / motion.columns * motion.tile, maxOf(0, h - motion.tile))
+            var blown = 0
+            var all = 0
+            for (y in y0 until minOf(y0 + motion.tile, h) step 2) for (x in x0 until minOf(x0 + motion.tile, w) step 2) {
+                all++
+                if (most(refRaw, 2 * y * width + 2 * x) >= BLOWN) blown++
+            }
+            16 * blown > 15 * all
+        })
         val ratio = if (own == null) 1f else ref.ratio * measuredRatio(refGray, altGray, motion, own.ratio / ref.ratio)
         val worth = if (own == null) 1f else worth(own)
-        val darkest = own != null && own.ratio <= 1f
         if (darkest) anchor = ratio
         // the reported light is exact enough for judging noise, and the same for frames taken alike
         val altS = (own?.noiseS ?: meta.noiseS) / (own?.ratio ?: 1f)
@@ -218,6 +283,7 @@ fun mergeBurst(
         parallelChunks(h, 32) { from, until ->
             val part = FloatArray(4)
             val tileAt = IntArray(4)
+            val value = FloatArray(4)
             for (y in from until until) {
                 val ty = Math.floorDiv(y - tile / 2, tile)
                 val fy = fade[y - tile / 2 - ty * tile]
@@ -265,13 +331,13 @@ fun mergeBurst(
                         var trust = (1.5f - 0.5f * maxOf(d * d / allowed, e * e / allowedAlone)).coerceIn(0f, 1f)
                         if (outside) trust = 0f
                         if (own != null) {
-                            val top = maxOf(maxOf(raw[at].toInt() and 0xffff, raw[at + 1].toInt() and 0xffff), maxOf(raw[at + width].toInt() and 0xffff, raw[at + width + 1].toInt() and 0xffff))
-                            val opening = open((top - meta.black[0]) * scale[0])
+                            val opening = open(most(raw, at))
                             // a brighter frame has nothing to say where it is blown out, nor where the reference is and cannot check it
                             if (!darkest) trust *= minOf(opening, clear[q])
                             // what is full in the darkest frame but not in the reference lies elsewhere. Where nothing can be checked and
                             // tiles disagree, the nearest one alone decides. Mixing full and not full gives a false color.
-                            else if (k == nearest) trust += (1f - trust) * (1f - clear[q]) * (if (clear[q] > 0f) opening else 1f)
+                            // Where the reference sees well after all, it needs no help from a frame that saw something else there.
+                            else if (k == nearest) trust += (1f - trust) * (1f - clear[q]) * (if (clear[q] > 0f) opening else 1f) * (1f - open(most(refRaw, 2 * y * width + 2 * x)))
                         }
                         trust *= part[k] * worth
                         if (trust <= 0f) continue
@@ -279,10 +345,16 @@ fun mergeBurst(
                         if (noise != null) noise[q] += trust * trust * (altS * maxOf(here, 0f) + altO)
                         val to = 2 * y * width + 2 * x
                         trust /= ratio
-                        sum[to] += trust * ((raw[at].toInt() and 0xffff) - meta.black[0]) * scale[0]
-                        sum[to + 1] += trust * ((raw[at + 1].toInt() and 0xffff) - meta.black[1]) * scale[1]
-                        sum[to + width] += trust * ((raw[at + width].toInt() and 0xffff) - meta.black[2]) * scale[2]
-                        sum[to + width + 1] += trust * ((raw[at + width + 1].toInt() and 0xffff) - meta.black[3]) * scale[3]
+                        for (p in 0..3) value[p] = linear(raw, at, p)
+                        if (darkest && clear[q] < 1f) {
+                            // what blew out the reference was at least that bright. Where this frame is much darker, something
+                            // dark was in the way that has moved since, and white light is closer to the truth
+                            val times = ref.ratio / ratio
+                            val full = (0..3).filter { linear(refRaw, to, it) >= BLOWN }
+                            val moved = if (full.isEmpty()) 0f else ((0.7f - full.sumOf { value[it].toDouble() }.toFloat() / full.size * times) / 0.15f).coerceIn(0f, 1f)
+                            for (p in 0..3) value[p] += (minOf(whiteLight[p] / times, 1f) - value[p]) * moved
+                        }
+                        for (p in 0..3) sum[to + (p shr 1) * width + (p and 1)] += trust * value[p]
                     }
                 }
             }

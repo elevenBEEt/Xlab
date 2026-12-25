@@ -12,7 +12,22 @@ data class DevelopParams(
     val localTone: Float = 0f,
     val denoise: Float = 0.6f,
     val contrast: Float = 0.3f,
+    /** How much the picture itself decides about its brightness: 1 for all, 0 when the camera's reading is taken as it is. */
+    val auto: Float = 1f,
+    /** Stops brighter or darker the person asked for. [exposureGain] or the frames already hold them. */
+    val asked: Float = 0f,
 )
+
+/**
+ * How much a photo may decide for itself, see [DevelopParams.auto], from what the camera measured. Someone who taps on a place
+ * has already decided. In the dark, dark is how it should look, and lifting it shows more noise than scene.
+ */
+fun autoFor(exposureNs: Long, iso: Int, tapped: Boolean): Float {
+    if (tapped) return 0.25f
+    // from an evening room to a street at night
+    val dark = log2(exposureNs * 1e-9 * iso / 16) / log2(106.0 / 16)
+    return 1f - 0.5f * dark.toFloat().coerceIn(0f, 1f)
+}
 
 private const val KNEE = 0.6f
 
@@ -133,12 +148,27 @@ private fun squeezeFor(bright: Float, localTone: Float) =
     minOf(0.8f, 2f * localTone * (1f - (BRIGHT - MIDDLE) / maxOf(bright - MIDDLE, 1e-3f)).coerceIn(0.15f, 0.55f))
 
 /**
- * Brings the whole picture up until its bright areas look like white paint in daylight and its middle is not murky.
- * Squeezing and lifting alone leave a shaded room grey.
+ * Decides how bright the picture becomes from the light in it, [dark] being how many samples lie in each quarter of a stop from -12 on.
+ * A camera's reading aims at grey, so it makes a pale hall glare and leaves what stands before a bright sky black. A third of
+ * how much a scene differs from an ordinary one stays, or snow and night would both turn grey.
  */
-private fun brighten(bright: Float, middle: Float, lift: Float, squeeze: Float): Float {
-    fun wish(aim: Float, now: Float, most: Float) = (aim / (2f.pow(now) * pull(now, lift, squeeze))).coerceIn(1f, most)
-    return maxOf(wish(0.74f, bright, 1.5f), wish(0.36f, middle, 1.6f))
+private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Float, asked: Float) {
+    val lift: Float
+    val squeeze = squeezeFor(bright, localTone)
+    val boost: Float
+
+    init {
+        // a few black or blown out places say little about the rest
+        fun average(of: (Float) -> Float) = dark.indices.sumOf { (of(((it + 0.5f) / 4f - 12f - asked).coerceIn(-8f, 0f)) * dark[it]).toDouble() }.toFloat() / dark.sum()
+        val seen = average { it }
+        // the darker the scene is for its bright parts, the more its shadows need
+        lift = minOf(0.6f, localTone * (0.45f + 1.3f * auto * ((-2.4f - seen) / 1.5f).coerceIn(0f, 1f)))
+        val aim = seen + auto * (-1.9f + (seen + 2.3f) / 3f - seen) + asked
+        val wish = aim - average { it + asked + log2(pull(it + asked, lift, squeeze)) }
+        // the bright areas have to end up light enough to look like white paint, but not past white
+        val now = 2f.pow(bright - asked) * pull(bright, lift, squeeze)
+        boost = maxOf(minOf(2f.pow(wish.coerceIn(-0.75f, 1.15f)), maxOf(1f, 1.7f / now)), minOf(0.41f / now, 1.5f))
+    }
 }
 
 /** How much of the texture that squeezed highlights lose is given back. */
@@ -191,7 +221,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
         NativeImage.develop(
             src.data, w, h, merged.frames, merged.weights, IntArray(4) { meta.cfa.channel(it % 2, it / 2) }, IntArray(4) { meta.cfa.plane(it % 2, it / 2) }, wb,
             meta.colorMatrix, meta.noiseS, meta.noiseO, meta.shading?.columns ?: 0, meta.shading?.rows ?: 0, meta.shading?.gains,
-            floatArrayOf(p.exposureGain, p.localTone, p.denoise, p.contrast), out.data,
+            floatArrayOf(p.exposureGain, p.localTone, p.denoise, p.contrast, p.auto, p.asked), out.data,
         )
         return out
     }
@@ -218,7 +248,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
     // the darkest half percent of the scene becomes black, if it is dark enough to be meant as black
     var black = 0f
     var white = peak
-    val lift = 0.45f * p.localTone
+    var lift = 0f
     var squeeze = 0f
     var boost = 1f
     if (grid != null) {
@@ -228,11 +258,12 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
             while (bin < 67 && left >= dark[bin]) left -= dark[bin++]
             return bin / 4f - 12f
         }
-        val bright = level(0.95f)
-        squeeze = squeezeFor(bright, p.localTone)
-        boost = brighten(bright, level(0.5f), lift, squeeze)
+        val e = Exposure(dark, level(0.95f), p.localTone, p.auto, p.asked)
+        lift = e.lift
+        squeeze = e.squeeze
+        boost = e.boost
         val s = level(0.005f)
-        black = minOf(0.015f, 2f.pow(s) * pull(s, lift, squeeze) * boost)
+        black = minOf(0.025f, 2f.pow(s) * pull(s, lift, squeeze) * boost)
         // room for the brightest light that is really there, plus a stop. The sensor's own limit lies far above it in the corners,
         // where the lens correction multiplies, and making room for that squeezes every highlight flat
         val top = minOf(peak, 2f.pow(level(0.998f) + 1f))

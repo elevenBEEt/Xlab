@@ -21,6 +21,7 @@ import com.xlab.core.night.planBurst
 import com.xlab.core.raw.DevelopParams
 import com.xlab.core.raw.PackedImage
 import com.xlab.core.raw.RawMeta
+import com.xlab.core.raw.autoFor
 import com.xlab.core.raw.develop
 import com.xlab.core.raw.smallCopy
 import com.xlab.core.render.Frame
@@ -30,6 +31,7 @@ import com.xlab.core.render.yuvToPacked
 import com.xlab.core.save.uprightRotation
 import com.xlab.core.settings.Keys
 import com.xlab.core.settings.Settings
+import kotlin.math.log2
 import kotlin.math.pow
 
 private const val PHOTO_FRAMES = 3
@@ -124,6 +126,9 @@ class Shooter(private val app: App, private val camera: CameraController) {
 
     private suspend fun burst(recipe: Recipe, metered: CaptureResult, plan: List<Shot>, brighter: Double, localTone: Float, kind: String, facts: MutableMap<String, Any?>) {
         val pressed = System.nanoTime()
+        val auto = autoFor(exposureOf(metered), isoOf(metered), camera.metersAtPoint)
+        val correction = camera.characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f
+        val asked = (metered.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION) ?: 0) * correction + log2(brighter).toFloat()
         val shot = camera.captureBurst(plan)
         facts["measured"] = "${exposureOf(metered)} ns, ISO ${isoOf(metered)}"
         facts["plan"] = plan.groupingBy { it }.eachCount().entries.joinToString(" + ") { (s, n) -> "$n of ${s.exposureNs} ns ISO ${s.iso}" }
@@ -148,8 +153,8 @@ class Shooter(private val app: App, private val camera: CameraController) {
             val rawProblem = if (kind == "Photo" && s.on(Keys.SAVE_RAW)) saveRaw(shot.raw[main], metas[main], meta) else null
             shot.close()
             val developing = System.nanoTime()
-            val picture = develop(merged, raw, DevelopParams(gain, maxOf(localTone, LEAST_TONE), s.number(Keys.DENOISE), s.number(Keys.RAW_CONTRAST)))
-            facts["work"] = "${shot.raw.size} frames, merge ${(between - start) / 1_000_000} ms$merging, develop ${since(developing)} ms${steps()}, average kept ${merged.frames}, gain $gain"
+            val picture = develop(merged, raw, DevelopParams(gain, maxOf(localTone, LEAST_TONE), s.number(Keys.DENOISE), s.number(Keys.RAW_CONTRAST), auto, asked))
+            facts["work"] = "${shot.raw.size} frames, merge ${(between - start) / 1_000_000} ms$merging, develop ${since(developing)} ms${steps()}, average kept ${merged.frames}, gain $gain, own exposure $auto, asked $asked stops"
             Diagnostics.log("$kind: ${facts["work"]}")
             val test = if (s.on(Keys.TEST_MODE) && kind != "Photo") smallCopy(merged, raw) else null
             finish(picture, meta, recipe, facts) { withDetails(recipe, shot, raw, facts) }

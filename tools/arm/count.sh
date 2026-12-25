@@ -13,7 +13,7 @@ count() { # step, denoise
 for source in "$here/../../core/src/main/cpp/xlab.cpp" "$@"; do
     cat "$source" "$here/bench.inc" > "$work/bench.cpp"
     "$clang" -std=c++17 -O3 -ffast-math -static "$work/bench.cpp" -o "$work/bench"
-    count nothing .6 & count merge .6 & count develop .6 & count develop 0 & wait
+    count nothing .6 & count merge .6 & count bracket .6 & count develop .6 & count develop 0 & wait
     per() { echo $((($(cat "$work/$1") - $(cat "$work/nothing.6")) / 12288)); }
-    echo "$source: merge of 6 $(per merge.6), develop $(per develop.6), develop without denoise $(per develop0)"
+    echo "$source: merge of 6 $(per merge.6), merge of a normal photo $(per bracket.6), develop $(per develop.6), develop without denoise $(per develop0)"
 done

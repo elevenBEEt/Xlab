@@ -214,6 +214,9 @@ class CameraController(context: Context) {
         scope.launch { lock.withLock { closeNow() } }
     }
 
+    /** True while the brightness is measured where the person tapped. */
+    val metersAtPoint get() = focusAt != null
+
     fun setExposure(stops: Float) {
         exposureStops = stops
         refresh()

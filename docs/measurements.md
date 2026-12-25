@@ -63,6 +63,21 @@ there is not known yet; its test record lists every step.
 The JPEG writer was compared with libjpeg at quality 97 on a picture that was never a JPEG: 38.78 dB and 1108 KB against
 38.74 dB and 1133 KB.
 
+## Exposure in version 0.11 (`Exposure` in `Develop.kt`)
+
+Until 0.10 a photo was as bright as the camera's own reading, times 1 to 1.6. It could never get darker. In 14 test photos the
+middle brightness (of 255) was 166 to 190 in a white hall and 56 to 91 for what stood under a roof before a bright sky. Photos
+from the phone's own camera app, of other places, lie at 92 to 113. The new rule was tried on light worked back from those
+14 finished photos, so these are estimates until new photos are taken:
+
+| Middle brightness | 0.10 | 0.11 |
+|---|---|---|
+| White hall, 7 photos | 166 to 190 | 149 to 165 |
+| Under the roof, 121847, 121854, 121907, 121914 | 56, 64, 91, 83 | 89, 94, 107, 108 |
+
+The merge of a normal photo costs 14 % more instructions where nothing is blown out and 27 % more in a scene full of blown out
+patches, because the short frame is now checked against what blew out the others. Developing costs the same.
+
 ## Noise reduction in near black (`MOSTLY_NOISE`)
 
 A striped surface, a quarter brighter and darker than its average, 15 simulated frames at ISO 6400. Each cell gives the

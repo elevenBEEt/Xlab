@@ -4,6 +4,7 @@ import com.xlab.core.night.meta
 import com.xlab.core.night.mergeBurst
 import com.xlab.core.night.raw
 import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -214,6 +215,58 @@ class DevelopTest {
         for (native in listOf(false, true)) {
             val out = develop(MergedRaw(b, 1f), quiet(), DevelopParams(1f, 0.5f, 0f), native)
             assertTrue("native $native wall: ${out.rgb(150, 200)[1]}", out.rgb(150, 200)[1] > 0.67f) // was 0.56. Aiming higher bleaches skies in real photos
+        }
+    }
+
+    /** A pale hall: mostly white floor and wall, a few people, no direct light. The camera's own reading makes it far too bright. */
+    private fun hall(light: Float) = BayerImage(512, 384, FloatArray(512 * 384) {
+        light * when (it % 512) { in 0 until 40 -> 0.04f; in 40 until 430 -> 0.24f; else -> 0.42f }
+    })
+
+    /** Motorbikes with their black tyres under a roof, and the sky behind them. */
+    private fun roof(light: Float) = BayerImage(512, 384, FloatArray(512 * 384) { light * if (it % 512 < 10) 0.002f else if (it % 512 < 360) 0.02f else 0.7f })
+
+    @Test fun aPaleHallIsNotWashedOut() {
+        for (native in listOf(false, true)) {
+            val v = develop(MergedRaw(hall(1f), 1f), quiet(), DevelopParams(1f, 0.35f, 0f), native).rgb(200, 200)[1]
+            assertTrue("native $native: $v", v in 0.48f..0.62f) // was 0.68
+        }
+    }
+
+    @Test fun whatStandsInTheShadeBeforeABrightSkyIsReadable() {
+        for (native in listOf(false, true)) {
+            val out = develop(MergedRaw(roof(1f), 1f), quiet(), DevelopParams(1f, 0.35f, 0f), native)
+            assertTrue("native $native shade: ${out.rgb(150, 200)[1]}", out.rgb(150, 200)[1] > 0.27f) // was 0.21
+            assertTrue("native $native sky: ${out.rgb(480, 200)[1]}", out.rgb(480, 200)[1] in 0.8f..0.97f)
+        }
+    }
+
+    @Test fun aWrongReadingIsMostlyPutRight() {
+        // the same place, once read a stop brighter than the other time
+        for (native in listOf(false, true)) {
+            fun shown(gain: Float, auto: Float) = develop(MergedRaw(hall(1f), 1f), quiet(), DevelopParams(gain, 0.35f, 0f, auto = auto), native).rgb(200, 200)[1]
+            val corrected = shown(2f, 1f) - shown(1f, 1f)
+            val asRead = shown(2f, 0f) - shown(1f, 0f)
+            assertTrue("native $native: $corrected of $asRead", asRead > 0.15f && corrected < 0.5f * asRead)
+        }
+    }
+
+    @Test fun aTapAndTheDarkLeaveMoreToTheCamerasReading() {
+        assertEquals(1f, autoFor(2_000_000, 50, false), 0f)
+        assertEquals(1f, autoFor(20_000_000, 457, false), 0f) // a room by day
+        assertEquals(0.5f, autoFor(33_333_333, 6400, false), 1e-6f)
+        assertTrue(autoFor(33_333_333, 1600, false) in 0.6f..0.9f)
+        // whoever taps a dark face wants that face right, whatever happens to the rest
+        for (iso in listOf(50, 6400)) assertEquals(0.25f, autoFor(33_333_333, iso, true), 0f)
+    }
+
+    @Test fun theExposureSliderKeepsItsFullEffect() {
+        for (native in listOf(false, true)) for (scene in listOf(hall(0.5f), roof(0.5f))) {
+            // the camera's reading already holds what was asked for, so the gain changes along with it
+            val (less, normal, more) = listOf(-1f, 0f, 1f).map { develop(MergedRaw(scene, 1f), quiet(), DevelopParams(2f * 2f.pow(it), 0.35f, 0f, asked = it), native).rgb(200, 200)[1] }
+            // one stop is 0.16 to 0.2 at middle grey, and less in the dark
+            val step = if (normal > 0.4f) 0.13f else 0.07f
+            assertTrue("native $native: $less $normal $more", normal - less > step && more - normal > step)
         }
     }
 
