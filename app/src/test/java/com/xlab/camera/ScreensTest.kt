@@ -48,6 +48,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -55,8 +56,8 @@ import com.xlab.camera.save.Photo
 import com.xlab.camera.ui.CameraActions
 import com.xlab.camera.ui.CameraScreen
 import com.xlab.camera.ui.CameraUi
-import com.xlab.camera.ui.ChangeFilm
-import com.xlab.camera.ui.FilmActions
+import com.xlab.camera.ui.EditActions
+import com.xlab.camera.ui.EditPhoto
 import com.xlab.camera.ui.HeatWarning
 import com.xlab.camera.ui.LocalTables
 import com.xlab.camera.ui.LookActions
@@ -85,6 +86,8 @@ import com.xlab.camera.ui.ManualReach
 import com.xlab.camera.ui.focusText
 import com.xlab.core.camera.Manual
 import com.xlab.core.look.arranged
+import com.xlab.core.render.Edit
+import com.xlab.core.render.Extras
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -493,13 +496,13 @@ class ScreensTest {
     @Test fun viewerSwipesAndAsksBeforeDeleting() {
         var deleted: Photo? = null
         show("photo") { PhotoViewer(album, 0, 0, source, ViewerActions(delete = { deleted = it })) }
-        rule.onNodeWithText("Change film").assertIsEnabled()
+        rule.onNodeWithText("Edit").assertIsEnabled()
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Photo 1 of 8").fetchSemanticsNodes().isNotEmpty() }
         picture("photo")
         rule.onNodeWithText("HDR · Fuji Velvia").assertIsDisplayed()
         rule.onNodeWithContentDescription("Photo 1 of 8").performTouchInput { swipeLeft() }
         rule.waitForIdle()
-        rule.onNodeWithText("Change film").assertIsNotEnabled()
+        rule.onNodeWithText("Edit").assertIsNotEnabled()
         rule.onNodeWithText("Delete").performClick()
         assertEquals(null, deleted)
         rule.onNodeWithText("Delete photo").performClick()
@@ -513,15 +516,47 @@ class ScreensTest {
         rule.waitForIdle()
         rule.onNodeWithContentDescription("Photo 1 of 8").performTouchInput { swipeLeft() }
         rule.waitForIdle()
-        rule.onNodeWithText("Change film").assertIsEnabled()
+        rule.onNodeWithText("Edit").assertIsEnabled()
     }
 
-    @Test fun changeFilm() {
+    @Test fun editing() {
         var look by mutableStateOf("gold")
+        var edit by mutableStateOf(Edit())
+        var extras by mutableStateOf(Extras())
+        var moved = 0f
         val samples = samples()
-        show("change-film") { ChangeFilm(tone(3), looks, look, samples, null, false, FilmActions(look = { look = it })) }
+        show("edit-film") {
+            EditPhoto(
+                tone(3), looks, look, samples, edit, extras, null, false,
+                EditActions(look = { look = it }, edit = { edit = it }, extras = { extras = it }, move = { dx, _, _ -> moved += dx }),
+            )
+        }
         rule.onNodeWithText("Kodak Gold").assertIsDisplayed()
         rule.onNodeWithText("Portra").performClick()
         rule.onNodeWithText("Kodak Portra").assertIsDisplayed()
+        // the picture only moves while it is being cut
+        rule.onNodeWithContentDescription("The photo as it will be saved").performTouchInput { swipeRight() }
+        assertEquals(0f, moved, 0f)
+
+        rule.onNodeWithText("Light").performClick()
+        rule.onNodeWithContentDescription("Brightness").performSemanticsAction(SemanticsActions.SetProgress) { it(0.2f) }
+        rule.runOnIdle { assertEquals(0.2f, edit.brightness, 0.01f) }
+        picture("edit-light")
+
+        rule.onNodeWithText("Crop").performClick()
+        rule.onNodeWithText("1:1").performClick()
+        rule.onNodeWithText("Turn").performClick()
+        rule.onNodeWithContentDescription("Straighten").performSemanticsAction(SemanticsActions.SetProgress) { it(-3f) }
+        rule.runOnIdle { assertEquals("1:1" to 1, edit.shape to edit.quarter); assertEquals(-3f, edit.angle, 0.1f) }
+        rule.onNodeWithContentDescription("The photo as it will be saved").performTouchInput { swipeRight() }
+        assertTrue("$moved", moved > 0.2f)
+        picture("edit-crop")
+
+        rule.onNodeWithText("Extras").performClick()
+        rule.onNodeWithText("White").performClick()
+        rule.onNodeWithText("Date").performClick()
+        rule.onNodeWithText("Strong").performClick()
+        rule.runOnIdle { assertEquals(Extras(border = "white", date = true, leak = "strong"), extras) }
+        picture("edit-extras")
     }
 }

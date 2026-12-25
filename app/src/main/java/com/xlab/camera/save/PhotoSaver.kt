@@ -3,6 +3,8 @@ package com.xlab.camera.save
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -15,14 +17,22 @@ import com.xlab.core.raw.PackedImage
 import com.xlab.core.raw.RawMeta
 import com.xlab.core.raw.RawSource
 import com.xlab.core.raw.writeDng
+import com.xlab.core.render.Border
+import com.xlab.core.render.Extras
 import com.xlab.core.render.Frame
+import com.xlab.core.render.LightMap
+import com.xlab.core.render.borderFor
 import com.xlab.core.render.encodePhoto
+import com.xlab.core.render.lightFor
 import com.xlab.core.render.renderPhoto
+import com.xlab.core.render.stampText
+import com.xlab.core.render.withStamp
 import com.xlab.core.save.photoName
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.OutputStream
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -79,9 +89,9 @@ fun Context.savePicture(name: String, mime: String, folder: String = PHOTOS, wri
 fun Context.saveDownload(name: String, mime: String, folder: String = DOWNLOADS, write: (OutputStream) -> Unit): Uri =
     publish(MediaStore.Downloads.EXTERNAL_CONTENT_URI, folder, name, mime, write)
 
-fun renderBitmap(src: PackedImage, lut: CubeLut, look: Look, frame: Frame, sharpen: Float, seed: Int): Bitmap {
+fun renderBitmap(src: PackedImage, lut: CubeLut, look: Look, frame: Frame, sharpen: Float, seed: Int, light: LightMap? = null): Bitmap {
     val bitmap = Bitmap.createBitmap(frame.width, frame.height, Bitmap.Config.ARGB_8888)
-    renderPhoto(src, lut, look, frame, sharpen, seed) { y, rows, pixels ->
+    renderPhoto(src, lut, look, frame, sharpen, seed, light = light) { y, rows, pixels ->
         synchronized(bitmap) { bitmap.setPixels(pixels, 0, frame.width, 0, y, frame.width, rows) }
     }
     return bitmap
@@ -90,10 +100,42 @@ fun renderBitmap(src: PackedImage, lut: CubeLut, look: Look, frame: Frame, sharp
 /** Photo files take one line of plain letters, and no more than 64 KB of notes. */
 fun forExif(text: String): String = text.trim().replace(Regex("\\s*\\n\\s*"), " | ").replace(Regex("[^\\x20-\\x7E]"), "?").take(30_000)
 
-/** The picture in this look as a JPEG file, still without notes about the photo. */
-fun jpegOf(src: PackedImage, lut: CubeLut, look: Look, frame: Frame, sharpen: Float, seed: Int, quality: Int): ByteArray {
-    if (NativeImage.available) return encodePhoto(src, lut, look, frame, sharpen, seed, quality)
-    val bitmap = renderBitmap(src, lut, look, frame, sharpen, seed)
+/** The untouched picture. */
+val NO_EXTRAS = Extras(glow = 0f)
+
+/** Runs [draw] with the light and the border that [extras] ask for, and with the date written into the picture meanwhile. */
+private fun <T> with(extras: Extras, src: PackedImage, look: Look, frame: Frame, seed: Int, timeMillis: Long, rotation: Int, draw: (LightMap?, Border) -> T): T {
+    val light = lightFor(src, frame, look.glow * extras.glow, extras.leakStrength, seed)
+    val border = borderFor(extras.border, frame)
+    if (!extras.date) return draw(light, border)
+    val c = Calendar.getInstance().apply { timeInMillis = timeMillis }
+    return src.withStamp(stampText(c[Calendar.YEAR], c[Calendar.MONTH] + 1, c[Calendar.DAY_OF_MONTH]), frame, rotation) { draw(light, border) }
+}
+
+/** The finished picture for the screen. Two of them from one [src] must not be made at the same time. */
+fun bitmapOf(
+    src: PackedImage, lut: CubeLut, look: Look, frame: Frame, sharpen: Float, seed: Int, extras: Extras, timeMillis: Long = seed.toLong(), rotation: Int = 0,
+): Bitmap = with(extras, src, look, frame, seed, timeMillis, rotation) { light, border ->
+    val inner = renderBitmap(src, lut, look, frame, sharpen, seed, light)
+    if (border.width == 0) return@with inner
+    Bitmap.createBitmap(inner.width + 2 * border.width, inner.height + 2 * border.width, Bitmap.Config.ARGB_8888).also {
+        it.eraseColor(Color.rgb(border.level, border.level, border.level))
+        Canvas(it).drawBitmap(inner, border.width.toFloat(), border.width.toFloat(), null)
+        inner.recycle()
+    }
+}
+
+/**
+ * The picture in this look as a JPEG file, still without notes about the photo.
+ *
+ * @param rotation how far the photo will be turned clockwise when it is shown, so the date is upright then
+ */
+fun jpegOf(
+    src: PackedImage, lut: CubeLut, look: Look, frame: Frame, sharpen: Float, seed: Int, quality: Int,
+    extras: Extras = NO_EXTRAS, timeMillis: Long = seed.toLong(), rotation: Int = 0,
+): ByteArray {
+    if (NativeImage.available) return with(extras, src, look, frame, seed, timeMillis, rotation) { light, border -> encodePhoto(src, lut, look, frame, sharpen, seed, quality, light, border) }
+    val bitmap = bitmapOf(src, lut, look, frame, sharpen, seed, extras, timeMillis, rotation)
     try {
         return ByteArrayOutputStream().also { check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it)) { "Could not write the JPEG" } }.toByteArray()
     } finally {

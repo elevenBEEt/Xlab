@@ -286,8 +286,8 @@ private fun LookPage(model: CameraModel, settings: Settings, looks: List<Look>, 
     LaunchedEffect(Unit) {
         original = withContext(Dispatchers.IO) { runCatching { context.photos().firstNotNullOfOrNull { it.original }?.let { context.loadOriginal(it, 900) } }.getOrNull() }
     }
-    LaunchedEffect(original, look, settings.correction()) {
-        original?.let { o -> sample = withContext(Dispatchers.Default) { showWith(o, look, bakeLook(look, settings.correction(), store.table(look))) } }
+    LaunchedEffect(original, look, settings) {
+        original?.let { o -> sample = withContext(Dispatchers.Default) { showWith(o, look, bakeLook(look, settings.correction(), store.table(look)), settings.number(Keys.GLOW)) } }
     }
     LookScreen(
         look, sample, store.isBuiltIn(id), store.isChanged(id), id in settings.hiddenLooks(), settings.text(Keys.DEFAULT_LOOK) == id, id in settings.favourites(),

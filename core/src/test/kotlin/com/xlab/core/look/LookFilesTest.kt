@@ -91,4 +91,11 @@ class LookFilesTest {
         val change = colors.map { c -> lut.sample(c[0], c[1], c[2], o); (0..2).maxOf { kotlin.math.abs(o[it] - c[it]) } }.average()
         assertTrue("$change", change > 0.035)
     }
+
+    @Test fun onlyFilmGlows() {
+        val glow = files.associate { it.nameWithoutExtension to parseLook("x", it.readText()).glow }
+        for (id in listOf("neutral", "leica", "hasselblad", "canon")) assertEquals(id, 0f, glow.getValue(id), 0f)
+        for ((id, g) in glow) if (id !in listOf("neutral", "leica", "hasselblad", "canon")) assertTrue(id, g in 0.05f..0.5f)
+        assertTrue(glow.getValue("gold") > glow.getValue("provia"))
+    }
 }

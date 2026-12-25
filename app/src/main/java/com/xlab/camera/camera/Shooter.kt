@@ -31,6 +31,7 @@ import com.xlab.core.raw.develop
 import com.xlab.core.raw.part
 import com.xlab.core.raw.smallCopy
 import com.xlab.core.render.Frame
+import com.xlab.core.render.extrasOf
 import com.xlab.core.render.frameFor
 import com.xlab.core.render.smallSquare
 import com.xlab.core.render.yuvToPacked
@@ -229,7 +230,8 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val seed = meta.timeMillis.toInt()
         val start = System.nanoTime()
         val frame = frameFor(picture.width, picture.height, s.text(Keys.ASPECT))
-        val file = jpegOf(picture, recipe.lut, recipe.look, frame, s.number(Keys.SHARPEN), seed, s.number(Keys.QUALITY).toInt())
+        val file = jpegOf(picture, recipe.lut, recipe.look, frame, s.number(Keys.SHARPEN), seed, s.number(Keys.QUALITY).toInt(), extrasOf(s), meta.timeMillis, meta.rotation)
+        (recipe.look.glow * extrasOf(s).glow).let { if (it > 0f) facts["film glow"] = it }
         facts["look and JPEG"] = "${since(start)} ms"
         val written = System.nanoTime()
         val uri = app.saveJpeg(file, meta.details())

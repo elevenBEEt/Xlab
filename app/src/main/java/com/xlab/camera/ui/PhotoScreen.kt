@@ -290,7 +290,7 @@ class ViewerActions(
     val all: () -> Unit = {},
     val moved: (Int) -> Unit = {},
     val share: (Photo) -> Unit = {},
-    val film: (Photo) -> Unit = {},
+    val edit: (Photo) -> Unit = {},
     val delete: (Photo) -> Unit = {},
 )
 
@@ -312,7 +312,7 @@ fun PhotoViewer(photos: List<Photo>, at: Int, saving: Int, source: PictureSource
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         TextAction("Share") { act.share(photo) }
-        FilledAction("Change film", enabled = photo.original != null) { act.film(photo) }
+        FilledAction("Edit", enabled = photo.original != null) { act.edit(photo) }
         TextAction("Delete") { asking = true }
     }
     if (asking) AlertDialog(
@@ -367,23 +367,4 @@ private fun ZoomPicture(photo: Photo, name: String, source: PictureSource) {
             }
         }
     }
-}
-
-class FilmActions(val cancel: () -> Unit = {}, val look: (String) -> Unit = {}, val save: () -> Unit = {})
-
-/** Gives a photo another film, from its original. */
-@Composable
-fun ChangeFilm(picture: Bitmap?, looks: List<Look>, lookId: String, samples: Map<String, Bitmap>, problem: String?, working: Boolean, act: FilmActions) = Column(Modifier.fillMaxSize()) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextAction("Cancel", enabled = !working, onClick = act.cancel)
-        Text(looks.find { it.id == lookId }?.fullName.orEmpty(), Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-        FilledAction(if (working) "Saving" else "Save", enabled = !working && picture != null, onClick = act.save)
-    }
-    Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
-        if (picture != null) Image(picture.asImageBitmap(), "The photo with the chosen film", Modifier.fillMaxSize())
-        else Text(problem ?: "Opening the photo", color = Quiet)
-    }
-    if (problem != null && picture != null) Text(problem, Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center)
-    LookStrip(looks, lookId, samples, onChoose = act.look)
-    Text("Saves a new photo. This one stays as it is.", Modifier.fillMaxWidth().padding(12.dp), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
 }

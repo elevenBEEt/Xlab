@@ -12,7 +12,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -24,14 +26,25 @@ import com.xlab.camera.save.deletePhotos
 import com.xlab.camera.save.loadOriginal
 import com.xlab.camera.save.photos
 import com.xlab.camera.save.saveAgain
-import com.xlab.camera.save.showWith
+import com.xlab.camera.save.showEdited
+import com.xlab.camera.save.timeOf
 import com.xlab.camera.save.thumbnailOf
+import com.xlab.core.look.LUT_SIZE
 import com.xlab.core.look.Look
 import com.xlab.core.look.bakeLook
 import com.xlab.core.raw.PackedImage
+import com.xlab.core.render.Edit
+import com.xlab.core.render.extrasOf
+import com.xlab.core.render.half
+import com.xlab.core.render.turnedSize
+import com.xlab.core.settings.Keys
 import com.xlab.core.settings.Settings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 private fun Context.openPicture(uri: Uri, longSide: Int): Bitmap? = runCatching {
@@ -41,7 +54,7 @@ private fun Context.openPicture(uri: Uri, longSide: Int): Bitmap? = runCatching 
     }
 }.onFailure { Diagnostics.log("Could not open a photo", it) }.getOrNull()
 
-/** Opens on the newest photo. From there: swipe, see all, or give it another film. */
+/** Opens on the newest photo. From there: swipe, see all, or edit. */
 @Composable
 fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, leave: () -> Unit) {
     val context = LocalContext.current
@@ -68,7 +81,7 @@ fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, leave:
     val all = list ?: return
     val edited = editing
     when {
-        edited?.original != null -> ChangeFilmPage(model, settings, looks, edited.original, { editing = null }) { made ->
+        edited?.original != null -> EditPage(model, settings, looks, edited, edited.original, { editing = null }) { made ->
             scope.launch {
                 val fresh = withContext(Dispatchers.IO) { runCatching { context.photos() }.getOrDefault(all) }
                 list = fresh
@@ -103,7 +116,7 @@ fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, leave:
                     val send = Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, photo.uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     context.startActivity(Intent.createChooser(send, "Share photo"))
                 },
-                film = { editing = it },
+                edit = { editing = it },
                 delete = { photo ->
                     scope.launch {
                         withContext(Dispatchers.IO) { runCatching { context.deletePhoto(photo, all) }.onFailure { Diagnostics.log("Could not delete a photo", it) } }
@@ -117,21 +130,30 @@ fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, leave:
 }
 
 @Composable
-private fun ChangeFilmPage(model: CameraModel, settings: Settings, looks: List<Look>, original: Uri, cancel: () -> Unit, saved: (Uri) -> Unit) {
+private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, photo: Photo, original: Uri, cancel: () -> Unit, saved: (Uri) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var id by rememberSaveable { mutableStateOf(model.lookId.value) }
     var picture by remember { mutableStateOf<PackedImage?>(null) }
+    var rough by remember { mutableStateOf<PackedImage?>(null) }
     var shown by remember { mutableStateOf<Bitmap?>(null) }
     var samples by remember { mutableStateOf(emptyMap<String, Bitmap>()) }
+    var edit by remember { mutableStateOf(Edit(shape = settings.text(Keys.ASPECT))) }
+    var extras by remember { mutableStateOf(extrasOf(settings)) }
     var problem by remember { mutableStateOf<String?>(null) }
     var working by remember { mutableStateOf(false) }
     val look = looks.find { it.id == id } ?: looks.first()
     val tables = model.app.looks
+    val taken = remember(photo) { timeOf(photo.name) ?: 0 }
+    val oneAtATime = remember { Mutex() }
+    fun table(size: Int) = bakeLook(look, settings.correction().let { it.copy(brightness = it.brightness + edit.brightness) }, tables.table(look), size)
 
     LaunchedEffect(original) {
         withContext(Dispatchers.IO) { runCatching { context.loadOriginal(original, 1800) } }
-            .onSuccess { picture = it }
+            .onSuccess {
+                rough = withContext(Dispatchers.Default) { it.half() }
+                picture = it
+            }
             .onFailure {
                 Diagnostics.log("Could not open an original", it)
                 problem = "This photo could not be opened"
@@ -147,23 +169,40 @@ private fun ChangeFilmPage(model: CameraModel, settings: Settings, looks: List<L
             looks.associate { it.id to lookSample(small, bakeLook(it, settings.correction(), tables.table(it), 17)) }
         }
     }
-    LaunchedEffect(picture, look) {
-        picture?.let { p -> shown = withContext(Dispatchers.Default) { showWith(p, look, bakeLook(look, settings.correction(), tables.table(look))) } }
+    suspend fun draw(from: PackedImage, size: Int) {
+        shown = withContext(Dispatchers.Default) { oneAtATime.withLock { showEdited(from, look, table(size), edit, extras, taken) } }
     }
-    ChangeFilm(
-        shown, visibleLooks(looks, settings, look.id), look.id, samples, problem, working,
-        FilmActions(cancel, { id = it }, {
-            working = true
-            problem = null
-            scope.launch {
-                runCatching { withContext(Dispatchers.Default) { context.saveAgain(original, look, bakeLook(look, settings.correction(), tables.table(look)), settings) } }
-                    .onSuccess(saved)
-                    .onFailure {
-                        Diagnostics.log("Saving with another film failed", it)
-                        problem = "The photo was not saved: ${it.message}"
-                        working = false
-                    }
-            }
-        }),
+    // a small copy follows the finger, and the clear one comes once it rests
+    val now by rememberUpdatedState<suspend () -> Unit> { rough?.let { draw(it, 17) } }
+    val film by rememberUpdatedState(look)
+    LaunchedEffect(Unit) { snapshotFlow { listOf(rough, film, edit, extras) }.conflate().collect { now() } }
+    LaunchedEffect(picture, look, edit, extras) {
+        delay(250)
+        picture?.let { draw(it, LUT_SIZE) }
+    }
+    EditPhoto(
+        shown, visibleLooks(looks, settings, look.id), look.id, samples, edit, extras, problem, working,
+        EditActions(
+            cancel, { id = it }, { edit = it }, { extras = it },
+            move = { dx, dy, factor ->
+                picture?.let { p ->
+                    val (w, h) = turnedSize(p.width, p.height, edit.quarter, edit.angle)
+                    edit = edit.moved(dx, dy, factor, w, h)
+                }
+            },
+            save = {
+                working = true
+                problem = null
+                scope.launch {
+                    runCatching { withContext(Dispatchers.Default) { context.saveAgain(original, look, table(LUT_SIZE), settings, edit, extras) } }
+                        .onSuccess(saved)
+                        .onFailure {
+                            Diagnostics.log("Saving an edited photo failed", it)
+                            problem = "The photo was not saved: ${it.message}"
+                            working = false
+                        }
+                }
+            },
+        ),
     )
 }

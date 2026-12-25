@@ -38,6 +38,7 @@ val controls = listOf(
     Control("Contrast", "", 0.5f..2f, { it.contrast }) { l, v -> l.copy(contrast = v) },
     Control("Saturation", "", 0f..2f, { it.saturation }) { l, v -> l.copy(saturation = v) },
     Control("Dark corners", "", 0f..1f, { it.vignette }) { l, v -> l.copy(vignette = v) },
+    Control("Glow", "Red glow around lamps and bright windows. It shows in the finished photo, not live.", 0f..1f, { it.glow }) { l, v -> l.copy(glow = v) },
     Control("Sharpness", "Added to the sharpening in Settings.", 0f..1f, { it.sharpen }) { l, v -> l.copy(sharpen = v) },
 )
 

@@ -65,9 +65,10 @@ const val GRAIN = 0.42f
 fun grainCell(size: Float, longSide: Int) = maxOf(1.01f, size * longSide / 1300f)
 
 /** The look applied and written as a JPEG file at once, much faster than one after the other. Only with [NativeImage]. */
-fun encodePhoto(src: PackedImage, lut: CubeLut, look: Look, frame: Frame, sharpen: Float, seed: Int, quality: Int): ByteArray = NativeImage.encode(
+fun encodePhoto(src: PackedImage, lut: CubeLut, look: Look, frame: Frame, sharpen: Float, seed: Int, quality: Int, light: LightMap? = null, border: Border = Border.NONE): ByteArray = NativeImage.encode(
     src.data, src.width, src.height, lut.data, lut.size, frame.x, frame.y, frame.width, frame.height,
-    1.2f * (sharpen + look.sharpen), grainCell(look.grainSize, maxOf(frame.width, frame.height)), look.vignette, look.grain, seed, quality,
+    1.2f * (sharpen + look.sharpen), grainCell(look.grainSize, maxOf(frame.width, frame.height)), look.vignette, look.grain, seed,
+    light?.data, light?.width ?: 0, light?.height ?: 0, light?.cell ?: 1, border.width, border.level, quality,
 )
 
 /** A small copy of the middle square, for the last-photo button. */
@@ -103,6 +104,7 @@ fun renderPhoto(
     sharpen: Float,
     seed: Int,
     native: Boolean = NativeImage.available,
+    light: LightMap? = null,
     sink: (y: Int, rows: Int, pixels: IntArray) -> Unit,
 ) {
     val amount = 1.2f * (sharpen + look.sharpen)
@@ -117,7 +119,7 @@ fun renderPhoto(
         if (native) {
             NativeImage.renderRows(
                 src.data, src.width, src.height, lut.data, lut.size, frame.x, frame.y, frame.width, frame.height,
-                amount, cell, look.vignette, look.grain, seed, from, until, pixels,
+                amount, cell, look.vignette, look.grain, seed, light?.data, light?.width ?: 0, light?.height ?: 0, light?.cell ?: 1, from, until, pixels,
             )
             sink(from, until - from, pixels)
             return@parallelChunks
@@ -142,6 +144,11 @@ fun renderPhoto(
                     // limited, so strong edges do not grow bright outlines
                     val detail = ((light(v) - around / 12f) / 1023f * amount).coerceIn(-0.06f, 0.06f)
                     for (k in 0..2) c[k] += detail
+                }
+                if (light != null) for (k in 0..2) {
+                    // squares are close enough to linear light
+                    val more = light.at(k, col, row)
+                    if (more > 0f) c[k] = maxOf(c[k], 0f).let { sqrt(it * it + more) }
                 }
                 lut.sample(c[0], c[1], c[2], c)
                 if (look.vignette > 0f) {

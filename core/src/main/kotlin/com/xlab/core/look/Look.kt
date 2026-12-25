@@ -25,6 +25,8 @@ data class Look(
     val grain: Float = 0f,
     val grainSize: Float = 1f,
     val vignette: Float = 0f,
+    /** Red glow around very bright spots, as on film (halation). */
+    val glow: Float = 0f,
     /** Deepens strong colors so they keep their detail, like Fuji's Color Chrome Effect. */
     val colorChrome: Float = 0f,
     val sharpen: Float = 0f,
@@ -48,6 +50,7 @@ data class Look(
         appendLine("grain=$grain")
         appendLine("grainSize=$grainSize")
         appendLine("vignette=$vignette")
+        appendLine("glow=$glow")
         appendLine("colorChrome=$colorChrome")
         appendLine("sharpen=$sharpen")
         lutFile?.let { appendLine("lut=$it") }
@@ -83,6 +86,7 @@ fun parseLook(id: String, text: String): Look {
         grain = number("grain", 0f, 0f..1f),
         grainSize = number("grainSize", 1f, 0.5f..3f),
         vignette = number("vignette", 0f, 0f..1f),
+        glow = number("glow", 0f, 0f..1f),
         colorChrome = number("colorChrome", 0f, 0f..1f),
         sharpen = number("sharpen", 0f, 0f..1f),
         lutFile = p.getProperty("lut")?.takeIf { it.isNotBlank() },

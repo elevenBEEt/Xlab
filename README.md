@@ -25,6 +25,10 @@ A zoomed photo is cut out of the sensor frames before they are merged (`zoomCrop
 finished sooner. Holding a finger on the picture locks focus and exposure (`Aim.kt`). In Manual mode a chosen shutter time or ISO
 also decides how bright the photo is, and Xlab adds nothing of its own (`Manual.kt`).
 
+Bright spots glow red as on real film, how much depends on the look. The glow and the light leak are one small map that is added to
+the picture before the look (`Light.kt`). Date and border come with it (`Extras.kt`). The kept original has none of them, so Edit can
+make a new photo from it with another film, brightness, cut or angle (`Turn.kt`, `EditScreen.kt`).
+
 Heat never makes a photo smaller or takes frames away, in any mode. A phone that is really hot shows a warning, works on
 photos with fewer threads on its economical cores, and draws the preview less often (`Heat.kt`, `PhoneState.kt`, `Crew` in
 `xlab.cpp`).

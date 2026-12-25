@@ -2117,6 +2117,13 @@ struct Render {
     int seed;
     const float* table;  // must have one number to spare at its end
     bool same;           // the untouched original has nothing to look up
+    // light that falls on the film besides the picture, see Light.kt: all of red, then green, then blue
+    const float* extra = nullptr;
+    int lightW = 0, lightH = 0, lightCell = 1;
+    int border = 0, borderLevel = 0;
+
+    int outW() const { return frameW + 2 * border; }
+    int outH() const { return frameH + 2 * border; }
 
     static bool isPlain(const float* table, int size) {
         for (int i = 0; i < 24; i++) if (size != 2 || table[i] != (float)(i / 3 >> i % 3 & 1)) return false;
@@ -2128,6 +2135,9 @@ struct Render {
         Work light[3], detail, x, y, z, noise;
         std::vector<int32_t> at;
         int have = -2;
+        Work wide[2];  // two rows of the light map, as wide as the picture
+        int shown[2] = {-1, -1};
+        bool lit[2] = {};
         explicit Lines(const Render& r) : detail(r.frameW, 0.f), x(r.frameW), y(r.frameW), z(r.frameW), noise(r.frameW), at(r.frameW) {
             for (Work& l : light) l.resize(r.srcW + 2);
         }
@@ -2139,6 +2149,63 @@ struct Render {
         for (int x = 0; x < srcW; x++) o[x] = 0.2126f * (p[x] >> 20 & 1023) + 0.7152f * (p[x] >> 10 & 1023) + 0.0722f * (p[x] & 1023);
         o[-1] = o[0];
         o[srcW] = o[srcW - 1];
+    }
+
+    /** Row [y] of the light map for every pixel across. False when it is dark. */
+    bool widen(int y, float* __restrict o) const {
+        const size_t plane = (size_t)lightW * lightH;
+        float most = 0;
+        for (int c = 0; c < 3; c++) for (int i = 0; i < lightW; i++) most = max(most, extra[c * plane + (size_t)y * lightW + i]);
+        if (most <= 0) return false;
+        const float each = 1.f / lightCell;
+        for (int c = 0; c < 3; c++) {
+            const float* p = extra + c * plane + (size_t)y * lightW;
+            float* __restrict to = o + (size_t)c * frameW;
+            for (int x = 0; x < frameW; x++) {
+                const float f = clamp((x + 0.5f) * each - 0.5f, 0, lightW - 1.f);
+                const int i = (int)f, j = min(i + 1, lightW - 1);
+                to[x] = p[i] + (p[j] - p[i]) * (f - i);
+            }
+        }
+        return true;
+    }
+
+    void shine(int row, Lines& l, float* R, float* G, float* B) const {
+        const float f = clamp((row + 0.5f) / lightCell - 0.5f, 0, lightH - 1.f), part = f - (int)f;
+        const int up = (int)f, need[2] = {up, min(up + 1, lightH - 1)};
+        if (l.shown[1] == need[0]) {
+            std::swap(l.wide[0], l.wide[1]);
+            std::swap(l.shown[0], l.shown[1]);
+            std::swap(l.lit[0], l.lit[1]);
+        }
+        for (int k = 0; k < 2; k++) if (l.shown[k] != need[k]) {
+            l.wide[k].resize((size_t)3 * frameW);
+            l.lit[k] = widen(need[k], l.wide[k].data());
+            if (!l.lit[k]) std::fill(l.wide[k].begin(), l.wide[k].end(), 0.f);
+            l.shown[k] = need[k];
+        }
+        if (!l.lit[0] && !l.lit[1]) return;
+        float* to[3] = {R, G, B};
+        for (int c = 0; c < 3; c++) {
+            const float *a = &l.wide[0][(size_t)c * frameW], *b = &l.wide[1][(size_t)c * frameW];
+            float* __restrict o = to[c];
+            for (int x = 0; x < frameW; x++) {
+                const float more = a[x] + (b[x] - a[x]) * part, v = max(o[x], 0.f);
+                // squares are close enough to linear light
+                o[x] = more > 0 ? std::sqrt(v * v + more) : o[x];
+            }
+        }
+    }
+
+    /** As row(), with the border around it. */
+    void framed(int y, Lines& l, float* R, float* G, float* B) const {
+        if (border == 0) return row(y, l, R, G, B);
+        const bool inside = y >= border && y < border + frameH;
+        if (inside) row(y - border, l, R + border, G + border, B + border);
+        for (float* c : {R, G, B}) {
+            std::fill(c, c + (inside ? border : outW()), (float)borderLevel);
+            if (inside) std::fill(c + border + frameW, c + outW(), (float)borderLevel);
+        }
     }
 
     /** One row as red, green and blue from 0 to 255, not rounded and not yet limited. */
@@ -2166,6 +2233,7 @@ struct Render {
                 B[x] += more;
             }
         }
+        if (extra) shine(row, l, R, G, B);
         if (!same) lookUp(n, l, R, G, B);
         if (vignette > 0) {
             const float halfW = frameW / 2.f, halfH = frameH / 2.f, dy = (row + 0.5f - halfH) / halfH, each = 1 / halfW, most = 0.55f * vignette / 4;
@@ -2466,8 +2534,8 @@ struct Jpeg {
     /** The whole file. */
     static std::vector<Writer> encode(const Render& r, int quality, std::vector<uint8_t>& header) {
         const Jpeg jpeg(quality);
-        header = jpeg.header(r.frameW, r.frameH);
-        const int across = (r.frameW + 15) / 16, down = (r.frameH + 15) / 16, wide = across * 16, half = wide / 2;
+        header = jpeg.header(r.outW(), r.outH());
+        const int across = (r.outW() + 15) / 16, down = (r.outH() + 15) / 16, wide = across * 16, half = wide / 2;
         std::vector<Writer> parts(down);
         parallel(down, 2, [&](int from, int until) {
             Render::Lines lines(r);
@@ -2477,11 +2545,11 @@ struct Jpeg {
                     const int row = part * 16 + y;
                     float *R = &rows[0], *G = &rows[wide], *B = &rows[(size_t)2 * wide], *__restrict o = &Y[(size_t)y * wide];
                     // beyond the last row and column the last one goes on
-                    if (row < r.frameH) {
-                        r.row(row, lines, R, G, B);
+                    if (row < r.outH()) {
+                        r.framed(row, lines, R, G, B);
                         for (float* c : {R, G, B}) {
-                            for (int x = 0; x < r.frameW; x++) c[x] = clamp(c[x], 0, 255);
-                            for (int x = r.frameW; x < wide; x++) c[x] = c[r.frameW - 1];
+                            for (int x = 0; x < r.outW(); x++) c[x] = clamp(c[x], 0, 255);
+                            for (int x = r.outW(); x < wide; x++) c[x] = c[r.outW() - 1];
                         }
                     }
                     for (int x = 0; x < wide; x++) o[x] = 0.299f * R[x] + 0.587f * G[x] + 0.114f * B[x] - 128;
@@ -2636,15 +2704,17 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_develop(
 
 extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_renderRows(
     JNIEnv* env, jclass, jintArray source, jint srcW, jint srcH, jfloatArray table, jint tableSize, jint frameX, jint frameY, jint frameW, jint frameH,
-    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jint from, jint until, jintArray target) {
+    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
+    jint from, jint until, jintArray target) {
     try {
         const int numbers = env->GetArrayLength(table);
         Work lut(numbers + 1);
         env->GetFloatArrayRegion(table, 0, numbers, lut.data());
         Work rows((size_t)3 * frameW);
+        FloatArg li(env, light);
         Pinned s(env, source), o(env, target, true);
         if (!s.p || !o.p) return;
-        const Render r{(const int32_t*)s.p, srcW, srcH, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, lut.data(), Render::isPlain(lut.data(), tableSize)};
+        const Render r{(const int32_t*)s.p, srcW, srcH, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, lut.data(), Render::isPlain(lut.data(), tableSize), li.p, lightW, lightH, lightCell};
         Render::Lines lines(r);
         const float *R = &rows[0], *G = &rows[frameW], *B = &rows[(size_t)2 * frameW];
         for (int row = from; row < until; row++) {
@@ -2661,14 +2731,16 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_renderRows(
 /** The finished JPEG file, without any notes about the photo. */
 extern "C" JNIEXPORT jbyteArray JNICALL Java_com_xlab_core_NativeImage_encode(
     JNIEnv* env, jclass, jintArray source, jint srcW, jint srcH, jfloatArray table, jint tableSize, jint frameX, jint frameY, jint frameW, jint frameH,
-    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jint quality) {
+    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
+    jint border, jint borderLevel, jint quality) {
     try {
         PoolUser user;
         const int numbers = env->GetArrayLength(table);
         Work lut(numbers + 1);
         env->GetFloatArrayRegion(table, 0, numbers, lut.data());
         IntArg s(env, source);
-        const Render r{s.p, srcW, srcH, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, lut.data(), Render::isPlain(lut.data(), tableSize)};
+        FloatArg li(env, light);
+        const Render r{s.p, srcW, srcH, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, lut.data(), Render::isPlain(lut.data(), tableSize), li.p, lightW, lightH, lightCell, border, borderLevel};
         std::vector<uint8_t> header;
         const auto parts = Jpeg::encode(r, quality, header);
         size_t total = header.size();
@@ -2685,6 +2757,45 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_com_xlab_core_NativeImage_encode(
     } catch (...) {
         raise(env);
         return nullptr;
+    }
+}
+
+/** As slanted() in Turn.kt. */
+extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_slant(
+    JNIEnv* env, jclass, jintArray source, jint srcW, jint srcH, jfloat c, jfloat s, jintArray target, jint width, jint height) {
+    typedef float V4 __attribute__((vector_size(16)));
+    typedef int32_t I4 __attribute__((vector_size(16)));
+    try {
+        PoolUser user;
+        IntArg in(env, source), out(env, target, true);
+        const int32_t* p = in.p;
+        auto weights = [](float t) { return V4{((-0.5f * t + 1) * t - 0.5f) * t, (1.5f * t - 2.5f) * t * t + 1, ((-1.5f * t + 2) * t + 0.5f) * t, (0.5f * t - 0.5f) * t * t}; };
+        parallel(height, 16, [&](int from, int until) {
+            for (int y = from; y < until; y++) {
+                const float dy = y + 0.5f - height / 2.f;
+                for (int x = 0; x < width; x++) {
+                    const float dx = x + 0.5f - width / 2.f, sx = dx * c + dy * s + srcW / 2.f - 0.5f, sy = dy * c - dx * s + srcH / 2.f - 0.5f;
+                    const int x0 = (int)std::floor(sx), y0 = (int)std::floor(sy);
+                    const V4 a = weights(sx - x0), b = weights(sy - y0);
+                    V4 R = {0, 0, 0, 0}, G = R, B = R;
+                    const bool inside = x0 >= 1 && x0 + 2 < srcW;
+                    for (int j = 0; j < 4; j++) {
+                        const int32_t* line = p + (size_t)min(max(y0 - 1 + j, 0), srcH - 1) * srcW;
+                        I4 v;
+                        if (inside) memcpy(&v, line + x0 - 1, sizeof v);
+                        else for (int i = 0; i < 4; i++) v[i] = line[min(max(x0 - 1 + i, 0), srcW - 1)];
+                        R += __builtin_convertvector(v >> 20 & 1023, V4) * b[j];
+                        G += __builtin_convertvector(v >> 10 & 1023, V4) * b[j];
+                        B += __builtin_convertvector(v & 1023, V4) * b[j];
+                    }
+                    R *= a, G *= a, B *= a;
+                    auto level = [](V4 c) { return (int32_t)(clamp(c[0] + c[1] + c[2] + c[3], 0, 1023) + 0.5f); };
+                    out.p[(size_t)y * width + x] = level(R) << 20 | level(G) << 10 | level(B);
+                }
+            }
+        });
+    } catch (...) {
+        raise(env);
     }
 }
 

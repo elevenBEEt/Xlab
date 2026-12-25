@@ -149,3 +149,16 @@ for developing, less the bigger the picture.
 
 Generated scenes: a burst that is cut before the merge differs from the same part of the whole one by 0.45 % on average, which is
 noise. Twice the light in a photo exposed by hand comes out 0.98 to 1.02 stops brighter in the shade.
+
+## Film glow, extras and editing in version 0.15
+
+With everything off, the finished file is byte for byte the one of 0.14 for all looks, for the same work.
+
+ARM instructions per pixel for sharpening, look and JPEG together, on a noisy picture of 480x360, without grain: 150.2 in 0.13 and in
+0.15 without glow, 170.1 with light added to every pixel. In 26 real photos the glow touched 3 to 15 % of the picture. Finding the
+bright spots of a 12 MP photo and spreading them takes 10 to 24 ms on the build computer.
+
+Real film glow is measured nowhere here: its color and width follow published descriptions of halation, its strength was chosen by eye.
+
+Straightening a 12 MP photo takes 145 to 170 ms on the build computer, a quarter turn 20 ms. Stripes of 4 pixels keep their full
+contrast after 3 degrees. Not yet timed on the phone; each saved edit writes its time into the log.

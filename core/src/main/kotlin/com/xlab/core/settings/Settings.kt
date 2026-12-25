@@ -43,6 +43,10 @@ object Keys {
     const val NIGHT_FRAMES = "nightFrames"
     const val NIGHT_EXPOSURE = "nightExposure"
     const val NIGHT_BRIGHTNESS = "nightBrightness"
+    const val GLOW = "glow"
+    const val LEAK = "leak"
+    const val BORDER = "border"
+    const val DATE = "date"
     const val TUNE_RED = "tuneRed"
     const val TUNE_GREEN = "tuneGreen"
     const val TUNE_BLUE = "tuneBlue"
@@ -106,6 +110,11 @@ val specs: List<Spec> = listOf(
     slider(Keys.NIGHT_FRAMES, "HDR and Night", "Night frames", "More frames mean less noise and a longer wait.", 10f, 4f, 15f, whole = true),
     choice(Keys.NIGHT_EXPOSURE, "HDR and Night", "Longest night frame", "Longer is cleaner but blurs if your hands or the subject move.", "33", "17" to "1/60", "33" to "1/30", "67" to "1/15", "125" to "1/8"),
     slider(Keys.NIGHT_BRIGHTNESS, "HDR and Night", "Night brightness", "In stops, compared with what the phone measures.", 0.3f, -1f, 2f),
+
+    slider(Keys.GLOW, "Film extras", "Film glow", "The red glow around lamps and bright windows that real film has. How much depends on the film. It shows in the finished photo, not on the live picture.", 1f, 0f, 1.5f),
+    choice(Keys.LEAK, "Film extras", "Light leak", "Warm light from one side, different in every photo.", "off", "off" to "Off", "soft" to "Soft", "strong" to "Strong"),
+    choice(Keys.BORDER, "Film extras", "Border", "Added around the photo, so nothing is hidden.", "none", "none" to "None", "white" to "White", "black" to "Black"),
+    toggle(Keys.DATE, "Film extras", "Date", "Prints the date in orange into the lower right corner. The kept original never has any of these extras.", false),
 
     slider(Keys.TUNE_RED, "Phone tuning", "Red", "Corrects this camera before every look.", 0f, -0.3f, 0.3f),
     slider(Keys.TUNE_GREEN, "Phone tuning", "Green", "Corrects this camera before every look.", 0f, -0.3f, 0.3f),

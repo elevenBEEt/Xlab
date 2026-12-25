@@ -31,14 +31,19 @@ object NativeImage {
 
     @JvmStatic external fun renderRows(
         source: IntArray, srcW: Int, srcH: Int, table: FloatArray, tableSize: Int, frameX: Int, frameY: Int, frameW: Int, frameH: Int,
-        amount: Float, cell: Float, vignette: Float, grain: Float, seed: Int, from: Int, until: Int, target: IntArray,
+        amount: Float, cell: Float, vignette: Float, grain: Float, seed: Int, light: FloatArray?, lightW: Int, lightH: Int, cellSize: Int,
+        from: Int, until: Int, target: IntArray,
     )
 
     /** Applies the look and writes the JPEG file in one go. */
     @JvmStatic external fun encode(
         source: IntArray, srcW: Int, srcH: Int, table: FloatArray, tableSize: Int, frameX: Int, frameY: Int, frameW: Int, frameH: Int,
-        amount: Float, cell: Float, vignette: Float, grain: Float, seed: Int, quality: Int,
+        amount: Float, cell: Float, vignette: Float, grain: Float, seed: Int, light: FloatArray?, lightW: Int, lightH: Int, cellSize: Int,
+        border: Int, borderLevel: Int, quality: Int,
     ): ByteArray
+
+    /** Fills [target] with the middle of a picture turned clockwise by the angle with this cosine and sine. */
+    @JvmStatic external fun slant(source: IntArray, srcW: Int, srcH: Int, cosine: Float, sine: Float, target: IntArray, width: Int, height: Int)
 
     /** How many threads the work may use (0 for all) and whether it stays on the economical cores. Never changes the result. */
     @JvmStatic external fun pace(threads: Int, gentle: Boolean)
