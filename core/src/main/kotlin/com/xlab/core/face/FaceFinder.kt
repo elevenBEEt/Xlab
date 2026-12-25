@@ -74,7 +74,8 @@ object FaceFinder {
             val w = (width / scale).toInt()
             val h = (height / scale).toInt()
             if (w <= WINDOW || h <= WINDOW) break
-            look(shrunk(light, width, height, w, h), w, h, table, if (scale > 2.5f) 1 else 2) { x, y ->
+            // looking at every other place only is for the many small ones: it misses faces that are found just often enough
+            look(shrunk(light, width, height, w, h), w, h, table, if (scale > 2f) 1 else 2) { x, y ->
                 found += Face((x * scale + 0.5f).toInt(), (y * scale + 0.5f).toInt(), (WINDOW * scale + 0.5f).toInt(), 1)
             }
             scale *= GROW

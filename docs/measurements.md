@@ -332,3 +332,16 @@ been measured on the phone yet. The test note says for every photo what was seen
 Whether something moves is seen in two copies of the live picture of 48 by 64 points. In drawn scenes with head and shoulders before a
 wall, a movement of 13 pixels of the photo in 1/10 s was noticed in 127 of 128 pairs, one of 19 pixels always. Of 160 pairs in which
 nothing moved, 156 counted as still, with a hand that shifted the picture by up to 5 pixels in half of them.
+
+## The focus and faces in version 0.27
+
+Sometimes the camera calls the picture sharp with the lens far from where a face has to be. In 37 photos with a face that was sharp enough,
+the lens stood at 0.43 to 1.71 times the nearness that goes with the size of the face, and at 3.2 times in one that was blurred. So when the
+camera itself reports a face in the live picture and the lens is set to more than twice that nearness or less than a third of it, and more
+than a diopter off, it focuses once more on that face. That can take up to 1.5 s, and nothing when the focus fits. It does not help where no
+face is seen.
+
+Xlab's own search looked at every other place only for heads of up to 50 points, in a small copy of 290 by 220 points. These got half as
+many votes as larger ones, in drawn faces 0 to 14 where 7 are needed, and now 18 or more. Where it finds none, the face the camera saw
+is used for the brightness. Whether this phone's camera looks for faces, and whether that costs heat, is not known yet: the test note says
+which face the camera saw and what was done about the focus.
