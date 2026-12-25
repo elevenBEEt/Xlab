@@ -92,6 +92,9 @@ import com.xlab.core.render.Edit
 import com.xlab.core.render.Extras
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.text.TextLayoutResult
+import org.robolectric.annotation.Config
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -132,6 +135,27 @@ class ScreensTest {
         rule.onNodeWithText("Night").assertIsDisplayed()
         rule.onNodeWithContentDescription("Settings").assertIsDisplayed().assertHasClickAction()
     }
+
+    /** With large text "Edit film" no longer fit its button, and only "Edit" was left. */
+    private fun theButtonBesideTheShutterIsWhole() {
+        var tuning by mutableStateOf(false)
+        show("camera-large-text") { CameraScreen(CameraUi(Settings(), looks, looks.first().id, tilt = { 0f }, tuning = tuning), CameraActions(), scene) }
+        for (word in listOf("Edit film", "Done")) {
+            tuning = word == "Done"
+            rule.waitForIdle()
+            val found = ArrayList<TextLayoutResult>()
+            rule.onNodeWithText(word, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(found) }
+            val text = found.single()
+            assertEquals("so much of $word is there", word.length, text.getLineEnd(0, visibleEnd = true))
+            assertTrue("$word is ${text.size.width} wide and needs ${text.multiParagraph.maxIntrinsicWidth}", text.size.width >= text.multiParagraph.maxIntrinsicWidth)
+            val place = rule.onNodeWithText(word, useUnmergedTree = true).getBoundsInRoot()
+            assertTrue("$word ends at ${place.right}", place.right < 393.dp - 8.dp)
+        }
+    }
+
+    @Test @Config(fontScale = 1.3f) fun theButtonIsWholeWithLargeText() = theButtonBesideTheShutterIsWhole()
+
+    @Test @Config(fontScale = 2f) fun theButtonIsWholeWithTheLargestText() = theButtonBesideTheShutterIsWhole()
 
     @Test fun pillsSayAndChangeTheirState() {
         var flash by mutableStateOf("off")

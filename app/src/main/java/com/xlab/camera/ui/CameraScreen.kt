@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -311,7 +312,11 @@ private fun ShutterRow(ui: CameraUi, act: CameraActions) {
             if (ui.busy) CircularProgressIndicator(Modifier.size(80.dp), color = Signal, strokeWidth = 4.dp)
         }
     }
-    val edit = @Composable { Box(Modifier.width(96.dp), Alignment.Center) { if (ui.tuning) FilledAction("Done", onClick = act.tune) else TextAction("Edit film", onClick = act.tune) } }
+    val edit = @Composable { Box(Modifier.width(96.dp), Alignment.Center) {
+        // with large text it is wider than its place, and grows to both sides
+        val whole = Modifier.wrapContentWidth(unbounded = true)
+        if (ui.tuning) FilledAction("Done", whole, onClick = act.tune) else TextAction("Edit film", whole, onClick = act.tune)
+    } }
     val order = when (ui.settings.text(Keys.HAND)) {
         "left" -> listOf(shutter, photos, edit)
         "right" -> listOf(photos, edit, shutter)
