@@ -306,3 +306,25 @@ lifted. Nothing changes by day.
 Tried on the phone the same evening: six scenes, each taken with 0.21 and with the phone's app within two minutes. Average level of the
 whole picture, 0.21 and the phone's app: 88 and 99 in the dimmest room, 112 and 103, 127 and 117 in better lit ones. With lamps in the
 picture 0.21 is still brighter: 111 and 99, 103 and 62, 130 and 83. The lamps make the camera measure a bright place there.
+
+## Less smoothing and more light at night in version 0.25
+
+Brightness was smoothed as strongly as color, which turned skin and wood into mush. Now it is smoothed half as much, except where it is
+dark enough to be mostly noise: there less smoothing brought back three times the grain and no detail. Color is cleaned as before.
+
+Measured in the dark room of 0.19, rebuilt with this sensor's noise. Detail is how much of the true fine contrast is left, grain is what
+was added to it, in levels of 255. "Still" stands for frames of 1/10 s, which Xlab takes when phone and scene hold still:
+
+| | Wooden door, detail | grain | Face, detail | grain | Black shirt, grain |
+|---|---|---|---|---|---|
+| Photo in 0.24, 5 of 1/20 s | 52 % | 2.5 | 85 % | 3.7 | 5.4 |
+| Photo with less smoothing alone | 54 % | 2.9 | 86 % | 4.3 | 5.4 |
+| Photo, still, 4 long frames | 69 % | 3.5 | 91 % | 4.0 | 3.0 |
+| Night in 0.24, 15 of 1/30 s | 50 % | 2.5 | 82 % | 3.4 | 4.7 |
+| Night, still, 15 of 1/10 s | 72 % | 2.6 | 93 % | 2.8 | 1.5 |
+
+Drawn lines two pixels wide, a tenth brighter and darker than a lit surface: 32 % of their contrast before, 62 % now. ARM instructions
+per pixel for develop: 709 before, 711 now.
+
+In the simulation nothing moves and nothing shakes. How calm a hand is, and how much of its shake the lens takes away in 1/10 s, has not
+been measured on the phone yet. The test note says for every photo what was seen and decided.
