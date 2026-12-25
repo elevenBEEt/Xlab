@@ -46,6 +46,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
@@ -75,6 +76,7 @@ import com.xlab.camera.ui.samplePicture
 import com.xlab.core.camera.Heat
 import com.xlab.core.look.Correction
 import com.xlab.core.look.bakeLook
+import com.xlab.core.look.Look
 import com.xlab.core.settings.Keys
 import com.xlab.core.settings.Settings
 import java.io.File
@@ -312,10 +314,41 @@ class ScreensTest {
         assertEquals(true, s.on(Keys.GRID))
     }
 
+    @Test fun aPastedLineBreakDoesNotSpoilTheSearch() {
+        show("settings-pasted") { SettingsScreen(Settings(), looks, SettingsActions()) }
+        rule.onNodeWithContentDescription("Search settings").performTextInput("thirds\n")
+        rule.onNodeWithText("Grid").assertIsDisplayed()
+    }
+
     @Test fun lookEditor() {
         val look = looks.first { it.id == "gold" }
         show("look") { LookScreen(look, null, true, false, false, false, false, LookActions()) }
         rule.onNodeWithText("Contrast").assertIsDisplayed()
+    }
+
+    @Test fun renamingALookKeepsItsOtherChanges() {
+        val saved = mutableListOf<Look>()
+        var look by mutableStateOf(looks.first { it.id == "gold" }.copy(id = "mine", name = "Mine"))
+        show("look-name") { LookScreen(look, null, false, false, false, false, false, LookActions(save = { saved += it; look = it })) }
+        assertEquals("nothing is saved by just looking", 0, saved.size)
+        look = look.copy(contrast = 0.17f)
+        rule.waitForIdle()
+        rule.onNodeWithText("Mine").performTextReplacement("Evening ")
+        rule.waitForIdle()
+        assertEquals("Evening", look.name)
+        assertEquals(0.17f, look.contrast)
+        // an empty name is never saved
+        rule.onNodeWithText("Evening ").performTextReplacement("")
+        rule.waitForIdle()
+        assertEquals("Evening", look.name)
+    }
+
+    @Test fun aLookNameIsOneShortLine() {
+        var look by mutableStateOf(looks.first { it.id == "gold" }.copy(id = "mine", name = "Mine"))
+        show("look-name") { LookScreen(look, null, false, false, false, false, false, LookActions(save = { look = it })) }
+        rule.onNodeWithText("Mine").performTextReplacement("a".repeat(45))
+        rule.waitForIdle()
+        assertEquals("a".repeat(30), look.name)
     }
 
     @Test fun theJumpRowFollowsTheScrollingList() {

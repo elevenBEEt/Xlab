@@ -22,6 +22,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -64,12 +67,18 @@ class SettingsActions(
     val resetAll: () -> Unit = {},
 )
 
+/** A pasted line break becomes a space. SingleLine only draws it as one, and a search would not find anything. */
+val OneLine = InputTransformation {
+    for (i in 0 until length) if (charAt(i) == '\n') replace(i, i + 1, " ")
+}
+
 private const val LOOKS = "Looks"
 private const val APP = "App"
 
 @Composable
 fun SettingsScreen(settings: Settings, looks: List<Look>, act: SettingsActions) {
-    var query by rememberSaveable { mutableStateOf("") }
+    val typed = rememberTextFieldState()
+    val query = typed.text.toString()
     var asking by rememberSaveable { mutableStateOf(false) }
     val sections = specs.map { it.section }.filter { it.isNotEmpty() }.distinct().let { listOf(LOOKS) + it + APP }
     val list = rememberLazyListState()
@@ -78,9 +87,9 @@ fun SettingsScreen(settings: Settings, looks: List<Look>, act: SettingsActions) 
     Column(Modifier.fillMaxSize().imePadding()) {
         ScreenTitle("Settings", act.back)
         BasicTextField(
-            query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).semantics { contentDescription = "Search settings" },
-            singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(color = Bright), cursorBrush = SolidColor(Bright),
-            decorationBox = { field ->
+            typed, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).semantics { contentDescription = "Search settings" },
+            inputTransformation = OneLine, lineLimits = TextFieldLineLimits.SingleLine, textStyle = MaterialTheme.typography.bodyLarge.copy(color = Bright), cursorBrush = SolidColor(Bright),
+            decorator = { field ->
                 Row(Modifier.fillMaxWidth().height(48.dp).clip(CircleShape).background(Raised).padding(horizontal = 16.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                     GlyphIcon(Glyph.SEARCH, color = Quiet)
                     Box(Modifier.weight(1f), Alignment.CenterStart) {
