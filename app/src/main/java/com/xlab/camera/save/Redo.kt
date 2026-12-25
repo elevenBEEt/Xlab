@@ -11,6 +11,8 @@ import com.xlab.core.raw.PackedImage
 import com.xlab.core.render.Frame
 import com.xlab.core.render.argbToPacked
 import com.xlab.core.render.frameFor
+import com.xlab.core.save.kindOf
+import com.xlab.core.save.shotOf
 import com.xlab.core.settings.Keys
 import com.xlab.core.settings.Settings
 
@@ -32,12 +34,16 @@ fun showWith(picture: PackedImage, look: Look, lut: CubeLut): Bitmap =
 /** Saves a new photo from a kept original, with today's look. */
 fun Context.saveAgain(uri: Uri, look: Look, lut: CubeLut, settings: Settings): Uri {
     val picture = loadOriginal(uri)
-    val taken = contentResolver.query(uri, arrayOf(MediaStore.Images.Media.DATE_TAKEN), null, null, null)
-        ?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null } ?: System.currentTimeMillis()
+    val (name, date) = contentResolver.query(uri, arrayOf(MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.DATE_TAKEN), null, null, null)
+        ?.use { if (it.moveToFirst()) it.getString(0) to (if (it.isNull(1)) null else it.getLong(1)) else null } ?: (null to null)
+    val taken = date ?: System.currentTimeMillis()
+    val plain = ShotMeta(taken, 0, note = look.fullName)
+    // the shot comes from the original's name: Android rounds the date to seconds, which would lose the link between them
+    val meta = if (name == null) plain else plain.copy(kind = kindOf(name), shot = shotOf(name) ?: plain.shot)
     val frame = frameFor(picture.width, picture.height, settings.text(Keys.ASPECT))
     val bitmap = renderBitmap(picture, lut, look, frame, settings.number(Keys.SHARPEN), taken.toInt())
     try {
-        return saveJpeg(bitmap, ShotMeta(taken, 0, note = look.fullName), settings.number(Keys.QUALITY).toInt(), suffix = "_" + look.id.take(20))
+        return saveJpeg(bitmap, meta, settings.number(Keys.QUALITY).toInt())
     } finally {
         bitmap.recycle()
     }

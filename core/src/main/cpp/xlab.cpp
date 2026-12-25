@@ -179,6 +179,45 @@ struct Merge {
         parallel(height, 32, [&](int from, int until) {
             for (int y = from; y < until; y++) memcpy(&raw[(size_t)y * width], f.data + (size_t)y * f.stride, (size_t)width * 2);
         });
+        removeStuckPixels();
+    }
+
+    // As in Merge.kt: single pixels far brighter than everything around them are the sensor's fault
+    void removeStuckPixels() {
+        const float range = white - (black[0] + black[1] + black[2] + black[3]) / 4, floor = 6 * std::sqrt(noiseO) * range;
+        std::vector<std::pair<size_t, uint16_t>> found;
+        std::mutex guard;
+        parallel(height, 32, [&](int from, int until) {
+            std::vector<uint16_t> odd(width);
+            std::vector<std::pair<size_t, uint16_t>> mine;
+            for (int y = max(from, 2); y < min(until, height - 2); y++) {
+                const uint16_t* a = &raw[(size_t)y * width];
+                // a quick test for the whole row first; almost nothing passes it
+                uint16_t* __restrict o = odd.data();
+                uint16_t any = 0;
+                const float b0 = black[(y & 1) * 2], b1 = black[(y & 1) * 2 + 1];
+                const int low = (int)min(b0, b1), extra = (int)floor, start = low + extra, shift = low - 2 * (int)std::ceil(max(b0, b1)) + extra;
+                for (int x = 2; x < width - 2; x++) {
+                    int v = a[x], sides = max(a[x - 2], a[x + 2]);
+                    o[x] = (v > 2 * sides + shift) & (v > start);
+                    any |= o[x];
+                }
+                if (!any) continue;
+                for (int x = 2; x < width - 2; x++) {
+                    if (!o[x]) continue;
+                    auto at = [&](int i, int j) { return raw[(size_t)j * width + i] - black[(j & 1) * 2 + (i & 1)]; };
+                    float v = at(x, y), top = max(max(at(x - 2, y), at(x + 2, y)), 0.f);
+                    if (v <= 2 * top + floor) continue;
+                    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) if (i || j) top = max(top, max(at(x + i, y + j), at(x + 2 * i, y + 2 * j)));
+                    if (v <= 2 * top + 6 * std::sqrt(noiseS * range * top + noiseO * range * range)) continue;
+                    mine.emplace_back((size_t)y * width + x, (uint16_t)((a[x - 2] + a[x + 2] + a[x - 2 * width] + a[x + 2 * width] + 2) / 4));
+                }
+            }
+            std::lock_guard<std::mutex> hold(guard);
+            found.insert(found.end(), mine.begin(), mine.end());
+        });
+        // changed only now, so the threads above never read a pixel while it changes
+        for (auto& p : found) raw[p.first] = p.second;
     }
 
     Gray gray() const {
@@ -212,24 +251,29 @@ struct Merge {
         return out;
     }
 
-    static double sharpness(const Gray& g) {
-        double sum = 0;
-        for (int y = 1; y < g.h; y += 2) {
-            float line = 0;
-            const float* a = &g.d[(size_t)y * g.w];
-            for (int x = 1; x < g.w; x++) line += std::fabs(a[x] - a[x - 1]);
-            sum += line;
-        }
-        return sum;
+    int64_t sharpness(const Frame& f) const {
+        std::atomic<int64_t> total{0};
+        parallel(height / 2, 64, [&](int from, int until) {
+            std::vector<uint16_t> rows((size_t)2 * width);
+            std::vector<int> block(width / 2);
+            int64_t sum = 0;
+            for (int y = from + 4; y < until; y += 8) {
+                for (int k = 0; k < 2; k++) memcpy(&rows[(size_t)k * width], f.data + (size_t)(2 * y + k) * f.stride, (size_t)width * 2);
+                const uint16_t *a = rows.data(), *b = a + width;
+                for (int x = 0; x < width / 2; x++) block[x] = a[2 * x] + a[2 * x + 1] + b[2 * x] + b[2 * x + 1];
+                for (int x = 1; x < width / 2; x++) sum += std::abs(block[x] - block[x - 1]);
+            }
+            total += sum;
+        });
+        return total;
     }
 
     void run(const std::vector<Frame>& frames, int reference) {
         raw.resize((size_t)width * height);
         if (reference < 0) {
-            double best = -1;
+            int64_t best = -1;
             for (int i = 0; i < min(3, (int)frames.size()); i++) {
-                load(frames[i]);
-                double s = sharpness(gray());
+                int64_t s = sharpness(frames[i]);
                 if (s > best) {
                     best = s;
                     reference = i;
@@ -346,10 +390,21 @@ static inline float fastExp2(float v) {
 
 static inline float stops(float v) { return fastLog2(max(v, 2.5e-4f)); }
 
-static float displayTone(float x, float white, float contrast) {
-    const float knee = 0.6f;
+static const float KNEE = 0.6f;
+
+static float bendFor(float white) {
+    if (white <= 1.001f) return 0;
+    float low = 1e-4f, high = 1e4f;
+    for (int i = 0; i < 60; i++) {
+        float a = std::sqrt(low * high);
+        ((1 - KNEE) * a < std::log(1 + a * (white - KNEE)) ? low : high) = a;
+    }
+    return low;
+}
+
+static float displayTone(float x, float white, float contrast, float bend) {
     float v = clamp(x, 0, white);
-    float rolled = white <= 1 || v <= knee ? v / min(white, 1.f) : 1 - (1 - knee) * std::pow(1 - (v - knee) / (white - knee), (white - knee) / (1 - knee));
+    float rolled = bend == 0 || v <= KNEE ? min(1.f, v / min(white, 1.f)) : KNEE + (1 - KNEE) * std::log(1 + bend * (v - KNEE)) / std::log(1 + bend * (white - KNEE));
     float s = rolled <= 0.0031308f ? 12.92f * rolled : 1.055f * std::pow(rolled, 1 / 2.4f) - 0.055f;
     return clamp(s + (s * s * (3 - 2 * s) - s) * contrast, 0, 1);
 }
@@ -409,6 +464,11 @@ struct ToneGrid {
     }
 };
 
+static inline float smoothStep(float from, float to, float x) {
+    float t = clamp((x - from) / (to - from), 0, 1);
+    return t * t * (3 - 2 * t);
+}
+
 struct Develop {
     int w, h;
     const float *image, *weights;  // weights may be null
@@ -421,38 +481,94 @@ struct Develop {
     int32_t* out;
 
     static const int STRIP = 64, MARGIN = 12, TONES = 8192;
-    float noiseGain, white;
+    float noiseGain, white, blackPoint = 0;
+
+    static inline float pull(float base, float localTone) {
+        float away = min(-2.47f - base, 4.f);
+        return fastExp2(away * (away > 0 ? 0.45f : 0.3f) * localTone);
+    }
+
+    int first;  // the color that reaches the sensor's limit first, usually green
+    int firstPlanes[2], otherPlanes[3], others;
+
+    void findFirst() {
+        first = min(wb[1], wb[2]) <= min(wb[0], wb[3]) ? 1 : wb[0] <= wb[3] ? 0 : 2;
+        firstPlanes[0] = first == 1 ? 1 : first == 0 ? 0 : 3;
+        firstPlanes[1] = first == 1 ? 2 : firstPlanes[0];
+        others = 0;
+        for (int p = 0; p < 4; p++) if (p != firstPlanes[0] && p != firstPlanes[1]) otherPlanes[others++] = p;
+    }
+
+    void limitRow(const Floats& shade, const int* planes, int n, float* __restrict o) const {
+        for (int i = 0; i < n; i++) {
+            const float *s = &shade[(size_t)planes[i] * w], k = wb[planes[i]];
+            if (i == 0) for (int x = 0; x < w; x++) o[x] = k * s[x];
+            else for (int x = 0; x < w; x++) o[x] = min(o[x], k * s[x]);
+        }
+    }
+
+    /** The brightest value the other two colors can still show, for one row of lens shading. */
+    void fullRow(const Floats& shade, float* o) const { limitRow(shade, otherPlanes, others, o); }
+
+    /** Rebuilds the color that is full first from the two that still see a difference. */
+    template <int FIRST>
+    static void rebuildRow(int w, const float* __restrict limit, float* __restrict L, float* __restrict R, float* __restrict B) {
+        for (int x = 0; x < w; x++) {
+            float g = L[x] - (R[x] + B[x]) / 4, r = R[x] + g, b = B[x] + g;
+            float own = FIRST == 0 ? r : FIRST == 1 ? g : b, rest = (r + g + b - own) / 2;
+            float add = max(0.f, rest - own) * smoothStep(0.9f, 1, own / limit[x]);
+            L[x] += add * (FIRST == 1 ? 0.5f : 0.25f);
+            R[x] += FIRST == 0 ? add : FIRST == 1 ? -add : 0;
+            B[x] += FIRST == 2 ? add : FIRST == 1 ? -add : 0;
+        }
+    }
+
     std::vector<int> mapX;
     Floats mapA, tone;
 
-    /** Lens shading for one row: four planes, each w long. */
-    void shadeRow(int y, Floats& line) const {
+    /** Lens shading of one plane for one row, w long. */
+    void shadePlane(int y, int p, float* __restrict o) const {
         if (!map) {
-            std::fill(line.begin(), line.end(), 1.f);
+            std::fill(o, o + w, 1.f);
             return;
         }
         float v = y / (h - 1.f) * (mapRows - 1);
         int y0 = min((int)v, max(mapRows - 2, 0)), y1 = min(y0 + 1, mapRows - 1);
         float ay = v - y0;
-        for (int p = 0; p < 4; p++) {
-            float* o = &line[(size_t)p * w];
-            for (int x = 0; x < w; x++) {
-                int a = mapX[x], b = min(a + 1, mapColumns - 1);
-                float t = map[(y0 * mapColumns + a) * 4 + p], u = map[(y1 * mapColumns + a) * 4 + p];
-                t += (map[(y0 * mapColumns + b) * 4 + p] - t) * mapA[x];
-                u += (map[(y1 * mapColumns + b) * 4 + p] - u) * mapA[x];
-                o[x] = t + (u - t) * ay;
-            }
+        // blend the two map rows once, then only walk along the row
+        float line[256];
+        const int columns = min(mapColumns, 255);
+        for (int i = 0; i < columns; i++) {
+            float t = map[(y0 * mapColumns + i) * 4 + p], u = map[(y1 * mapColumns + i) * 4 + p];
+            line[i] = t + (u - t) * ay;
         }
+        line[columns] = line[columns - 1];
+        const int* mx = mapX.data();
+        const float* ma = mapA.data();
+        for (int x = 0; x < w; x++) o[x] = line[mx[x]] + (line[mx[x] + 1] - line[mx[x]]) * ma[x];
+    }
+
+    /** All four planes, one after another. */
+    void shadeRow(int y, Floats& line) const {
+        for (int p = 0; p < 4; p++) shadePlane(y, p, &line[(size_t)p * w]);
     }
 
     void run() {
         noiseGain = (wb[0] + wb[1] + wb[2] + wb[3]) / 4;
-        white = max(1.f, gain);
+        findFirst();
+        float peak = 0;
+        for (int i = 0; i < (map ? mapColumns * mapRows : 1); i++) {
+            float low = 1e9f;
+            for (int k = 0; k < others; k++) low = min(low, wb[otherPlanes[k]] * (map ? map[i * 4 + otherPlanes[k]] : 1));
+            peak = max(peak, low);
+        }
+        peak *= gain;
+        white = max(1.f, localTone > 0 ? peak * pull(stops(peak), localTone) : peak);
         tone.resize(TONES);
+        const float bend = bendFor(white);
         for (int i = 0; i < TONES; i++) {
             float q = i / (TONES - 1.f);
-            tone[i] = displayTone(q * q * white, white, contrast);
+            tone[i] = displayTone(q * q * white, white, contrast, bend);
         }
         if (map) {
             mapX.resize(w);
@@ -465,18 +581,27 @@ struct Develop {
         }
         ToneGrid grid(w, h, max(16, max(w, h) / 48));
         if (localTone > 0) {
-            Floats shade((size_t)4 * w);
+            Floats shade((size_t)4 * w), full(w);
+            int dark[68] = {}, left = 0, bin = 0;
             for (int y = 0; y < h - 1; y += 4) {
                 shadeRow(y, shade);
+                fullRow(shade, full.data());
                 for (int x = 0; x < w - 1; x += 4) {
                     float v = 0;
                     for (int k = 0; k < 4; k++) {
                         int p = plane[k];
-                        v += min(1.f, image[(size_t)(y + k / 2) * w + x + k % 2] * wb[p] * shade[(size_t)p * w + x]) * 0.25f;
+                        v += min(full[x], image[(size_t)(y + k / 2) * w + x + k % 2] * wb[p] * shade[(size_t)p * w + x]) * 0.25f;
                     }
-                    grid.add(x, y, stops(v * gain));
+                    float s = stops(v * gain);
+                    grid.add(x, y, s);
+                    dark[min(max((int)((s + 12) * 4), 0), 67)]++;
+                    left++;
                 }
             }
+            left /= 200;
+            while (bin < 67 && left >= dark[bin]) left -= dark[bin++];
+            float s = bin / 4.f - 12;
+            blackPoint = min(0.01f, fastExp2(s) * pull(s, localTone));
             grid.smooth();
         }
         parallel(h, STRIP, [&](int from, int until) { strip(from, until, localTone > 0 ? &grid : nullptr); });
@@ -487,16 +612,19 @@ struct Develop {
         const size_t size = (size_t)w * n;
         // two mirrored pixels on every side keep the color filling free of special cases
         const int pw = w + 4;
-        Floats bayer((size_t)pw * (n + 4)), shade((size_t)4 * w), noise(size);
+        Floats bayer((size_t)pw * (n + 4)), shade((size_t)4 * w), noise(size), fullAll(size), firstAll(size);
         for (int y = 0; y < n; y++) {
             int sy = y + top;
             shadeRow(sy, shade);
+            float* full = &fullAll[(size_t)y * w];
+            fullRow(shade, full);
+            limitRow(shade, firstPlanes, first == 1 ? 2 : 1, &firstAll[(size_t)y * w]);
             const float* in = image + (size_t)sy * w;
             float* o = &bayer[(size_t)(y + 2) * pw + 2];
             for (int k = 0; k < 2; k++) {
                 int p = plane[(sy & 1) * 2 + k];
                 const float* s = &shade[(size_t)p * w];
-                for (int x = k; x < w; x += 2) o[x] = min(1.f, in[x] * wb[p] * s[x]);
+                for (int x = k; x < w; x += 2) o[x] = min(full[x], in[x] * wb[p] * s[x]);
             }
             o[-1] = o[1];
             o[-2] = o[2];
@@ -544,6 +672,9 @@ struct Develop {
                     B[x] = bl - g;
                 }
             }
+            const size_t at = (size_t)y * w;
+            auto rebuild = first == 0 ? rebuildRow<0> : first == 1 ? rebuildRow<1> : rebuildRow<2>;
+            rebuild(w, &firstAll[at], &luma[at], &red[at], &blue[at]);
         }
         Floats clean;
         if (denoise > 0) {
@@ -566,19 +697,22 @@ struct Develop {
                     const int end = min(start + grid->cell, w), x0 = start / grid->cell;
                     for (int x = start; x < end; x++) lift[x] = ToneGrid::base(slice.data(), x0, (x - start) * (1.f / grid->cell), lift[x]);
                 }
-                for (int x = 0; x < w; x++) {
-                    float away = -2.47f - lift[x];
-                    lift[x] = gain * fastExp2(away * (away > 0 ? 0.45f : 0.3f) * localTone);
-                }
+                const float g = gain, strength = localTone;
+                for (int x = 0; x < w; x++) lift[x] = g * pull(lift[x], strength);
             }
-            const float scale = 1 / white;
+            // copies, so the compiler knows they stay the same and can do eight pixels at once
+            const float scale = 1 / white, brightest = white, darkest = blackPoint, *fu = &fullAll[at], *li = lift.data();
             for (int x = 0; x < w; x++) {
-                float g = L[x] - (cr[x] + cb[x]) / 4, r = cr[x] + g, b = cb[x] + g;
+                float top = L[x] - (cr[x] + cb[x]) / 4 + max(max(cr[x], cb[x]), 0.f), limit = 1 / fu[x];
+                float color = 1 - smoothStep(0.85f, 1, top * limit);
+                float g = L[x] - (cr[x] + cb[x]) * color / 4, r = cr[x] * color + g, b = cb[x] * color + g;
                 float lr = c[0] * r + c[1] * g + c[2] * b, lg = c[3] * r + c[4] * g + c[5] * b, lb = c[6] * r + c[7] * g + c[8] * b;
                 // pull out-of-range colors toward grey instead of clipping them to a wrong hue
                 float y = max(0.f, 0.2126f * lr + 0.7152f * lg + 0.0722f * lb), low = min(lr, min(lg, lb));
                 float q = low < 0 ? y / (y - low + 1e-20f) : 1.f;
-                float k = lift[x] * scale;
+                float k = li[x];
+                k *= 1 + max(0.f, brightest * limit / k - 1) * smoothStep(0.9f, 1, L[x] * limit);
+                k *= max(0.f, 1 - darkest / max(y * k, 1e-6f)) * scale;
                 R[x] = std::sqrt(clamp((y + (lr - y) * q) * k, 0, 1)) * (TONES - 1);
                 G[x] = std::sqrt(clamp((y + (lg - y) * q) * k, 0, 1)) * (TONES - 1);
                 B[x] = std::sqrt(clamp((y + (lb - y) * q) * k, 0, 1)) * (TONES - 1);
@@ -614,7 +748,7 @@ struct Develop {
         for (int y = from - top; y < until - top; y++) {
             const size_t at = (size_t)y * w;
             const float *here = &smooth[at], *own = &luma[at];
-            shadeRow(y + top, shade);
+            shadePlane(y + top, 1, &shade[w]);
             for (int x = 0; x < w; x++) {
                 limit[x] = 1 / (3 * denoise * variance(here[x], noise[at + x], noiseGain * shade[(size_t)w + x]) + 1e-12f);
                 sum[x] = own[x];
@@ -656,7 +790,7 @@ struct Develop {
         for (int y = y0; y < y1; y++) {
             const size_t at = (size_t)y * hw;
             const float *lh = &l[at], *rh = &r[at], *bh = &b[at];
-            shadeRow(2 * y + top, shade);
+            shadePlane(2 * y + top, 1, &shade[w]);
             for (int x = 0; x < hw; x++)
                 limit[x] = 1 / (12 * denoise * variance(lh[x], noise[(size_t)2 * y * w + 2 * x], noiseGain * shade[(size_t)w + 2 * x]) + 1e-12f);
             std::fill(sr.begin(), sr.end(), 0.f);
@@ -708,9 +842,11 @@ static inline float hashed(int32_t x, int32_t y, int32_t seed) {
 }
 
 static float grainAt(int x, int y, float cell, int seed) {
-    float fx = x / cell, fy = y / cell;
-    int x0 = (int)fx, y0 = (int)fy;
+    float fx = (0.8f * x + 0.6f * y) / cell, fy = (0.8f * y - 0.6f * x) / cell;
+    int x0 = (int)std::floor(fx), y0 = (int)std::floor(fy);
     float ax = fx - x0, ay = fy - y0;
+    ax *= ax * (3 - 2 * ax);
+    ay *= ay * (3 - 2 * ay);
     float t = hashed(x0, y0, seed) * (1 - ax) + hashed(x0 + 1, y0, seed) * ax;
     float b = hashed(x0, y0 + 1, seed) * (1 - ax) + hashed(x0 + 1, y0 + 1, seed) * ax;
     return t * (1 - ay) + b * ay;

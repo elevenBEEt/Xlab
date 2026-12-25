@@ -1,9 +1,11 @@
 package com.xlab.core.night
 
+import kotlin.math.sqrt
+
 /** @param gain how much brighter the developed photo must be made to match the metered exposure */
 data class HdrPlan(val burst: BurstPlan, val gain: Float)
 
-/** Underexposes by up to two stops, depending on how much of the picture is blown out. */
+/** Underexposes by up to two stops. Even a small blown patch counts, because that is usually the sky. */
 fun planHdrBurst(
     meteredExposureNs: Long,
     meteredIso: Int,
@@ -13,7 +15,7 @@ fun planHdrBurst(
     frames: Int = 6,
     maxExposureNs: Long = 33_333_333L,
 ): HdrPlan {
-    val stops = 2f * ((clippedFraction - 0.002f) / 0.08f).coerceIn(0f, 1f)
+    val stops = 2f * sqrt(((clippedFraction - 0.001f) / 0.06f).coerceIn(0f, 1f))
     val metered = meteredExposureNs.toDouble() * meteredIso
     val target = metered / Math.pow(2.0, stops.toDouble())
     // Low ISO first: it holds more highlight range. Shorten the exposure only once ISO is at its floor.

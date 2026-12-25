@@ -2,8 +2,10 @@ package com.xlab.core.raw
 
 import com.xlab.core.NativeImage
 import com.xlab.core.parallelChunks
+import kotlin.math.ln
 import kotlin.math.log2
 import kotlin.math.pow
+import kotlin.math.sqrt
 
 data class DevelopParams(
     val exposureGain: Float = 1f,
@@ -14,12 +16,24 @@ data class DevelopParams(
 
 private const val KNEE = 0.6f
 
+/** How hard highlights are squeezed so that [white] just fits: the bend that continues the straight part smoothly. */
+private fun bendFor(white: Float): Float {
+    if (white <= 1.001f) return 0f
+    var low = 1e-4f
+    var high = 1e4f
+    repeat(60) {
+        val a = sqrt(low * high)
+        if ((1f - KNEE) * a < ln(1f + a * (white - KNEE))) low = a else high = a
+    }
+    return low
+}
+
 /** Linear light to display value. [white] is the brightest light that still shows detail. */
-fun displayTone(x: Float, white: Float, contrast: Float): Float {
+fun displayTone(x: Float, white: Float, contrast: Float, bend: Float = bendFor(white)): Float {
     val v = x.coerceIn(0f, white)
-    val rolled = if (white <= 1f || v <= KNEE) v / minOf(white, 1f) else {
-        // starts with slope 1 at the knee and reaches 1 at white
-        1f - (1f - KNEE) * (1f - (v - KNEE) / (white - KNEE)).pow((white - KNEE) / (1f - KNEE))
+    val rolled = if (bend == 0f || v <= KNEE) minOf(1f, v / minOf(white, 1f)) else {
+        // logarithmic, so every stop of highlights gets its share
+        KNEE + (1f - KNEE) * ln(1f + bend * (v - KNEE)) / ln(1f + bend * (white - KNEE))
     }
     val s = if (rolled <= 0.0031308f) 12.92f * rolled else 1.055f * rolled.pow(1f / 2.4f) - 0.055f
     return (s + (s * s * (3f - 2f * s) - s) * contrast).coerceIn(0f, 1f)
@@ -91,6 +105,34 @@ private class ToneGrid(private val width: Int, private val height: Int, private 
 
 private const val MIDDLE = -2.47f // middle grey, 0.18, in stops
 
+/** How much local tone changes light whose surroundings measure [base] stops: dark comes up, bright comes down. */
+private fun pull(base: Float, localTone: Float): Float {
+    // anything more than four stops under middle grey is meant to be dark and gets no extra help
+    val away = minOf(MIDDLE - base, 4f)
+    return 2f.pow(away * (if (away > 0f) 0.45f else 0.3f) * localTone)
+}
+
+private fun smooth(from: Float, to: Float, x: Float): Float {
+    val t = ((x - from) / (to - from)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+private val planesOf = arrayOf(intArrayOf(0), intArrayOf(1, 2), intArrayOf(3))
+
+/** The color that reaches the sensor's limit first, usually green. */
+private fun firstFull(wb: FloatArray) = if (minOf(wb[1], wb[2]) <= minOf(wb[0], wb[3])) 1 else if (wb[0] <= wb[3]) 0 else 2
+
+/** The brightest value the other two colors can still show here. Past it nothing is left to rebuild light from. */
+private fun fullAt(m: RawMeta, wb: FloatArray, u: Float, v: Float): Float {
+    val first = planesOf[firstFull(wb)]
+    return (0..3).filter { it !in first }.minOf { wb[it] * (m.shading?.gain(it, u, v) ?: 1f) }
+}
+
+/** Limits that hold for the whole picture. */
+private class Range(val white: Float, val black: Float) {
+    val bend = bendFor(white)
+}
+
 private fun gains(m: RawMeta): FloatArray {
     val low = minOf(m.wbGains[0], m.wbGains[1], minOf(m.wbGains[2], m.wbGains[3])).coerceAtLeast(1e-3f)
     return FloatArray(4) { m.wbGains[it] / low }
@@ -111,22 +153,38 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
         )
         return out
     }
-    val white = maxOf(1f, p.exposureGain)
+    val map = meta.shading
+    val peak = p.exposureGain * if (map == null) fullAt(meta, wb, 0f, 0f) else (0 until map.columns * map.rows).maxOf { i -> (0..3).filter { it !in planesOf[firstFull(wb)] }.minOf { wb[it] * map.gains[i * 4 + it] } }
+    val white = maxOf(1f, if (p.localTone > 0f) peak * pull(stops(peak), p.localTone) else peak)
+    val dark = IntArray(68)
 
     val grid = if (p.localTone <= 0f) null else ToneGrid(w, h, maxOf(16, maxOf(w, h) / 48)).apply {
         for (y in 0 until h - 1 step 4) for (x in 0 until w - 1 step 4) {
             var v = 0f
+            val full = fullAt(meta, wb, x / (w - 1f), y / (h - 1f))
             for (j in 0..1) for (i in 0..1) {
                 val plane = meta.cfa.plane(x + i, y + j)
                 val shade = meta.shading?.gain(plane, x / (w - 1f), y / (h - 1f)) ?: 1f
-                v += minOf(1f, src.data[(y + j) * w + x + i] * wb[plane] * shade) * 0.25f
+                v += minOf(full, src.data[(y + j) * w + x + i] * wb[plane] * shade) * 0.25f
             }
-            add(x, y, stops(v * p.exposureGain))
+            val s = stops(v * p.exposureGain)
+            add(x, y, s)
+            dark[((s + 12f) * 4f).toInt().coerceIn(0, 67)]++
         }
         smooth()
     }
 
-    parallelChunks(h, STRIP) { from, until -> Strip(merged, meta, p, wb, from, until).run(out, grid, white) }
+    // the darkest half percent of the scene becomes black, if it is dark enough to be meant as black
+    var black = 0f
+    if (grid != null) {
+        var left = dark.sum() / 200
+        var bin = 0
+        while (bin < 67 && left >= dark[bin]) left -= dark[bin++]
+        val s = bin / 4f - 12f
+        black = minOf(0.01f, 2f.pow(s) * pull(s, p.localTone))
+    }
+    val range = Range(white, black)
+    parallelChunks(h, STRIP) { from, until -> Strip(merged, meta, p, wb, from, until).run(out, grid, range) }
     return out
 }
 
@@ -151,7 +209,9 @@ private class Strip(
     private val green = (wb[1] + wb[2]) / 2f
     private val noiseGain = (wb[0] + 2f * green + wb[3]) / 4f
 
-    fun run(out: PackedImage, grid: ToneGrid?, white: Float) {
+    private val first = firstFull(wb)
+
+    fun run(out: PackedImage, grid: ToneGrid?, range: Range) {
         val bayer = balanced()
         val luma = FloatArray(w * h)
         val red = FloatArray(w * h)
@@ -159,6 +219,12 @@ private class Strip(
         val px = FloatArray(3)
         for (y in 0 until h) for (x in 0 until w) {
             demosaicPixel(bayer, m.cfa, x, y, px)
+            // the color that is full first is rebuilt from the two that still see a difference
+            val u = x / (w - 1f)
+            val v = (y + top) / (merged.image.height - 1f)
+            val limit = planesOf[first].minOf { wb[it] * (m.shading?.gain(it, u, v) ?: 1f) }
+            val others = (px[0] + px[1] + px[2] - px[first]) / 2f
+            px[first] += maxOf(0f, others - px[first]) * smooth(0.9f, 1f, px[first] / limit)
             val i = y * w + x
             luma[i] = (px[0] + 2f * px[1] + px[2]) / 4f
             red[i] = px[0] - px[1]
@@ -170,19 +236,23 @@ private class Strip(
         val c = m.colorMatrix
         for (row in from until until) for (x in 0 until w) {
             val i = (row - top) * w + x
-            val g = clean[i] - (red[i] + blue[i]) / 4f
-            val r = red[i] + g
-            val b = blue[i] + g
+            val full = fullAt(m, wb, x / (w - 1f), row / (merged.image.height - 1f))
+            // colors reach the sensor's limit one after another, so color has to fade out before the first one does
+            val top = clean[i] - (red[i] + blue[i]) / 4f + maxOf(red[i], blue[i], 0f)
+            val color = 1f - smooth(0.85f, 1f, top / full)
+            val g = clean[i] - (red[i] + blue[i]) * color / 4f
+            val r = red[i] * color + g
+            val b = blue[i] * color + g
             var lr = c[0] * r + c[1] * g + c[2] * b
             var lg = c[3] * r + c[4] * g + c[5] * b
             var lb = c[6] * r + c[7] * g + c[8] * b
             var gain = p.exposureGain
             if (grid != null) {
                 val base = grid.base(x, row, stops(clean[i] * gain))
-                // dark areas come up by up to 60 % of their distance to middle grey, bright ones down by half that
-                val pull = if (base < MIDDLE) 0.45f else 0.3f
-                gain *= 2f.pow((MIDDLE - base) * pull * p.localTone)
+                gain *= pull(base, p.localTone)
             }
+            // where the sensor was full the picture is white, however bright the rest of it is
+            gain *= 1f + maxOf(0f, range.white / (gain * full) - 1f) * smooth(0.9f, 1f, clean[i] / full)
             // pull out-of-range colors toward grey instead of clipping them to a wrong hue
             val y = maxOf(0f, 0.2126f * lr + 0.7152f * lg + 0.0722f * lb)
             val low = minOf(lr, lg, lb)
@@ -192,10 +262,11 @@ private class Strip(
                 lg = y + (lg - y) * k
                 lb = y + (lb - y) * k
             }
+            gain *= maxOf(0f, 1f - range.black / maxOf(y * gain, 1e-6f))
             out.data[row * w + x] = PackedImage.pack(
-                displayTone(lr * gain, white, p.contrast),
-                displayTone(lg * gain, white, p.contrast),
-                displayTone(lb * gain, white, p.contrast),
+                displayTone(lr * gain, range.white, p.contrast, range.bend),
+                displayTone(lg * gain, range.white, p.contrast, range.bend),
+                displayTone(lb * gain, range.white, p.contrast, range.bend),
             )
         }
     }
@@ -204,10 +275,11 @@ private class Strip(
         val out = FloatArray(w * h)
         val total = merged.image.height
         for (y in 0 until h) for (x in 0 until w) {
+            val full = fullAt(m, wb, x / (w - 1f), (y + top) / (total - 1f))
             val plane = m.cfa.plane(x, y + top)
             val shade = m.shading?.gain(plane, x / (w - 1f), (y + top) / (total - 1f)) ?: 1f
-            // everything clips together, so blown highlights stay white
-            out[y * w + x] = minOf(1f, merged.image.data[(y + top) * w + x] * wb[plane] * shade)
+            // the last two colors clip together, so blown highlights stay white
+            out[y * w + x] = minOf(full, merged.image.data[(y + top) * w + x] * wb[plane] * shade)
         }
         return BayerImage(w, h, out)
     }

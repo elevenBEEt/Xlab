@@ -59,4 +59,38 @@ class MergeTest {
             assertEquals(20_000_000.0 * 200, light * p.gain, 20_000_000.0 * 200 * 0.03)
         }
     }
+
+    @Test fun stuckSensorPixelsDisappearButSmallLampsStay() {
+        val stuck = setOf(50 to 40, 101 to 61, 120 to 90)
+        // a lamp as small as a lens can draw it: bright middle, dimmer neighbors
+        fun lamp(x: Int, y: Int) = when (maxOf(kotlin.math.abs(x - 80), kotlin.math.abs(y - 100))) { 0 -> 0.9f; 1 -> 0.5f; else -> 0f }
+        // the hand moves, so the lamp moves over the sensor and the stuck pixels do not
+        val frames = List(5) { n -> raw(192, 144, 20L + n) { x, y -> if (x to y in stuck) 0.7f else 0.02f + lamp(x + 2 * n, y) } }
+        for (native in listOf(false, true)) {
+            val out = mergeBurst(frames.map { com.xlab.core.NativeTest.Direct(it) }, meta(), reference = 0, native = native).image
+            for ((x, y) in stuck) for (n in 0 until 5) {
+                val v = out.data[y * 192 + x - 2 * n + 4]
+                assertTrue("native $native speck near $x,$y: $v", v < 0.05f)
+                assertTrue("native $native speck at $x,$y: ${out.data[y * 192 + x]}", out.data[y * 192 + x] < 0.05f)
+            }
+            assertTrue("native $native lamp ${out.data[100 * 192 + 80]}", out.data[100 * 192 + 80] > 0.7f)
+        }
+    }
+
+    @Test fun buildsOnTheSharpestEarlyFrame() {
+        // stripes, blurred in every frame but the second, which is also shifted so it can be told apart
+        fun stripes(x: Int) = if (x / 8 % 2 == 0) 0.1f else 0.6f
+        val frames = List(3) { n -> raw(256, 192, 30L + n) { x, _ -> if (n == 1) stripes(x + 4) else (-3..3).map { stripes(x + it + 8) }.average().toFloat() } }
+        for (native in listOf(false, true)) {
+            fun merged(r: Int?) = mergeBurst(frames.map { com.xlab.core.NativeTest.Direct(it) }, meta(), r, native).image.data
+            assertTrue("native $native", merged(null).contentEquals(merged(1)))
+        }
+    }
+
+    @Test fun hdrProtectsEvenASmallBlownSky() {
+        assertEquals(20_000_000L, planHdrBurst(20_000_000, 50, 0f, 50, 6400).burst.exposureNs)
+        // a sky blown over two percent of the picture needs at least a stop
+        assertTrue(planHdrBurst(20_000_000, 50, 0.02f, 50, 6400).gain >= 2f)
+        assertTrue(planHdrBurst(20_000_000, 50, 1f, 50, 6400).gain <= 4.01f)
+    }
 }

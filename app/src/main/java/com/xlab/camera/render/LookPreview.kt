@@ -61,9 +61,10 @@ void main() {
     float r = dot(d, d) / 2.0;
     c *= 1.0 - 0.55 * uVignette * r * r;
     if (uGrain > 0.0) {
-        vec2 g = gl_FragCoord.xy / uCell;
+        vec2 g = vec2(dot(gl_FragCoord.xy, vec2(0.8, 0.6)), dot(gl_FragCoord.xy, vec2(-0.6, 0.8))) / uCell;
         ivec2 i = ivec2(floor(g));
         vec2 f = g - floor(g);
+        f = f * f * (3.0 - 2.0 * f);
         float n = mix(mix(hash(i), hash(i + ivec2(1, 0)), f.x), mix(hash(i + ivec2(0, 1)), hash(i + ivec2(1, 1)), f.x), f.y);
         float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
         c += n * $GRAIN * uGrain * sqrt(max(0.0, 4.0 * l * (1.0 - l)));

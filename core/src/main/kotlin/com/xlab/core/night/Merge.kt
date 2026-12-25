@@ -9,9 +9,30 @@ import com.xlab.core.raw.RawMeta
 import com.xlab.core.raw.RawSource
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.sqrt
 
-private fun load(frame: RawSource, into: ShortArray) =
+private fun load(frame: RawSource, into: ShortArray, m: RawMeta) {
     parallelChunks(frame.height, 32) { from, until -> for (y in from until until) frame.row(y, into, y * frame.width) }
+    removeStuckPixels(into, frame.width, frame.height, m)
+}
+
+/** Replaces single pixels far brighter than everything around them. No lens can draw a light that small. */
+private fun removeStuckPixels(raw: ShortArray, w: Int, h: Int, m: RawMeta) {
+    val range = m.white - m.black.average().toFloat()
+    val found = ArrayList<Pair<Int, Short>>()
+    for (y in 2 until h - 2) for (x in 2 until w - 2) {
+        fun at(i: Int, j: Int) = (raw[j * w + i].toInt() and 0xffff) - m.black[(j and 1) * 2 + (i and 1)]
+        val v = at(x, y)
+        val sides = maxOf(at(x - 2, y), at(x + 2, y), 0f)
+        if (v <= 2f * sides + 6f * sqrt(m.noiseO) * range) continue
+        var top = sides
+        for (j in -1..1) for (i in -1..1) if (i != 0 || j != 0) top = maxOf(top, at(x + i, y + j), at(x + 2 * i, y + 2 * j))
+        if (v <= 2f * top + 6f * sqrt(m.noiseS * range * top + m.noiseO * range * range)) continue
+        val i = y * w + x
+        found += i to (((raw[i - 2].toInt() and 0xffff) + (raw[i + 2].toInt() and 0xffff) + (raw[i - 2 * w].toInt() and 0xffff) + (raw[i + 2 * w].toInt() and 0xffff) + 2) / 4).toShort()
+    }
+    for ((i, v) in found) raw[i] = v
+}
 
 /** One brightness value per 2x2 block. */
 private fun gray(raw: ShortArray, width: Int, height: Int, m: RawMeta): GrayImage {
@@ -50,10 +71,16 @@ private fun blur3(g: GrayImage): FloatArray {
     return out
 }
 
-private fun sharpness(g: GrayImage): Double {
-    var sum = 0.0
-    for (y in 1 until g.height step 2) for (x in 1 until g.width) {
-        sum += abs(g.data[y * g.width + x] - g.data[y * g.width + x - 1])
+/** How much neighboring 2x2 blocks differ. Reads only every eighth row of blocks, because camera memory is slow. */
+private fun sharpness(frame: RawSource): Long {
+    val a = ShortArray(frame.width)
+    val b = ShortArray(frame.width)
+    var sum = 0L
+    for (y in 4 until frame.height / 2 step 8) {
+        frame.row(2 * y, a, 0)
+        frame.row(2 * y + 1, b, 0)
+        fun block(x: Int) = (a[2 * x].toInt() and 0xffff) + (a[2 * x + 1].toInt() and 0xffff) + (b[2 * x].toInt() and 0xffff) + (b[2 * x + 1].toInt() and 0xffff)
+        for (x in 1 until frame.width / 2) sum += abs(block(x) - block(x - 1))
     }
     return sum
 }
@@ -80,11 +107,8 @@ fun mergeBurst(
         return MergedRaw(BayerImage(width, height, sum), weight.average().toFloat(), weight)
     }
     val raw = ShortArray(frames[0].width * frames[0].height)
-    val refIndex = reference ?: (0 until minOf(3, frames.size)).maxBy {
-        load(frames[it], raw)
-        sharpness(gray(raw, width, height, meta))
-    }
-    load(frames[refIndex], raw)
+    val refIndex = reference ?: (0 until minOf(3, frames.size)).maxBy { sharpness(frames[it]) }
+    load(frames[refIndex], raw, meta)
     val refGray = gray(raw, width, height, meta)
     val refBlur = blur3(refGray)
     val refPyramid = pyramid(refGray)
@@ -103,7 +127,7 @@ fun mergeBurst(
 
     for ((index, frame) in frames.withIndex()) {
         if (index == refIndex) continue
-        load(frame, raw)
+        load(frame, raw, meta)
         val altGray = gray(raw, width, height, meta)
         val motion = align(refPyramid, pyramid(altGray))
         val altBlur = blur3(altGray)

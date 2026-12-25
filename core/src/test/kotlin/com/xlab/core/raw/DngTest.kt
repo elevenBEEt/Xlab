@@ -30,4 +30,18 @@ class DngTest {
         assertEquals(bytes.size, data + 64 * 48 * 2)
         for (i in 0 until 64 * 48) assertEquals(raw.data[i], b.getShort(data + 2 * i))
     }
+
+    @Test fun smallCopyKeepsColorsLightAndFineSteps() {
+        val light = floatArrayOf(0.1f, 0.4f, 0.0203f, 1f)
+        val merged = MergedRaw(BayerImage(320, 240, FloatArray(320 * 240) { light[(it / 320 % 2) * 2 + it % 2] }), 6f)
+        val (small, m) = smallCopy(merged, meta)
+        assertEquals(80, small.width); assertEquals(60, small.height)
+        for (y in 0 until 60) for (x in 0 until 80) {
+            val i = (y % 2) * 2 + x % 2
+            val v = ((small.data[y * 80 + x].toInt() and 0xffff) - m.black[i]) / (m.white - m.black[i])
+            assertEquals(light[i], v, 2e-5f)
+        }
+        assertEquals(meta.cfa, m.cfa)
+        assertTrue(m.colorMatrix.contentEquals(meta.colorMatrix) && m.wbGains.contentEquals(meta.wbGains))
+    }
 }

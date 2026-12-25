@@ -23,6 +23,14 @@ class SettingsTest {
 
     @Test fun everySpecHasAUsableDefault() = specs.forEach { assertTrue(it.key, it.accepts(it.default)) }
 
+    @Test fun testModeCanBeFoundAndTurnedOff() {
+        assertEquals(listOf(Keys.TEST_MODE), searchSpecs("test mode").map { it.key })
+        assertFalse(Settings().with(Keys.TEST_MODE, "false").on(Keys.TEST_MODE))
+    }
+
+    @Test fun onlyChangedSettingsAreListed() =
+        assertEquals("quality=90 grid=true", Settings().with(Keys.GRID, "true").with(Keys.QUALITY, "90").changes())
+
     @Test fun searchFindsByTitleOrHelp() {
         assertTrue(searchSpecs("grain").isNotEmpty() || searchSpecs("grid").isNotEmpty())
         assertFalse(searchSpecs("zzzz").isNotEmpty())

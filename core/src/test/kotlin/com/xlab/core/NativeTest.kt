@@ -75,9 +75,9 @@ class NativeTest {
 
     @Test fun developMatchesForEverySetting() {
         for (cfa in listOf(Cfa.RGGB, Cfa.GRBG, Cfa.GBRG, Cfa.BGGR)) {
-            val m = shaded(cfa)
-            val merged = mergeBurst(burst(), m, native = false)
-            for (p in listOf(DevelopParams(), DevelopParams(2.5f, 0.5f, 1f, 0.3f), DevelopParams(1f, 0f, 0f, 0f))) {
+            // with and without lens data, and with each color reaching the sensor's limit first
+            for (m in listOf(shaded(cfa), meta(cfa, floatArrayOf(1.9f, 1f, 1.02f, 1.6f)), meta(cfa, floatArrayOf(1f, 1.3f, 1.3f, 2.4f)), meta(cfa, floatArrayOf(1.5f, 1.2f, 1.2f, 1f)))) for (p in listOf(DevelopParams(), DevelopParams(2.5f, 0.5f, 1f, 0.3f), DevelopParams(1f, 0f, 0f, 0f))) {
+                val merged = mergeBurst(burst(), m, native = false)
                 compare("develop $cfa $p", develop(merged, m, p, native = false), develop(merged, m, p, native = true), 1.0, 12)
             }
         }

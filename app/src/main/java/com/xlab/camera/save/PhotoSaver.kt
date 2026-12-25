@@ -16,6 +16,7 @@ import com.xlab.core.raw.RawSource
 import com.xlab.core.raw.writeDng
 import com.xlab.core.render.Frame
 import com.xlab.core.render.renderPhoto
+import com.xlab.core.save.photoName
 import java.io.File
 import java.io.OutputStream
 import java.text.SimpleDateFormat
@@ -33,8 +34,14 @@ data class ShotMeta(
     val aperture: Float? = null,
     val focalLength: Float? = null,
     val note: String = "",
+    /** Technical record for tuning, empty unless test mode is on. */
+    val details: String = "",
+    /** Photo, HDR or Night. */
+    val kind: String = "Photo",
+    /** What every file of one shot has in common. */
+    val shot: String = "XLAB_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date(timeMillis)),
 ) {
-    val name: String get() = "XLAB_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date(timeMillis))
+    val name: String get() = photoName(shot, kind, note)
 }
 
 /** Writes a file that only becomes visible once it is complete; removes it on failure. */
@@ -70,8 +77,11 @@ fun renderBitmap(src: PackedImage, lut: CubeLut, look: Look, frame: Frame, sharp
     return bitmap
 }
 
-fun Context.saveJpeg(bitmap: Bitmap, meta: ShotMeta, quality: Int, folder: String = PHOTOS, suffix: String = ""): Uri {
-    val name = meta.name + suffix + ".jpg"
+/** Photo files take one line of plain letters, and no more than 64 KB of notes. */
+fun forExif(text: String): String = text.trim().replace(Regex("\\s*\\n\\s*"), " | ").replace(Regex("[^\\x20-\\x7E]"), "?").take(30_000)
+
+fun Context.saveJpeg(bitmap: Bitmap, meta: ShotMeta, quality: Int, folder: String = PHOTOS): Uri {
+    val name = meta.name + ".jpg"
     val temp = File(cacheDir, name)
     try {
         temp.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it)) { "Could not write the JPEG" } }
@@ -84,6 +94,7 @@ fun Context.saveJpeg(bitmap: Bitmap, meta: ShotMeta, quality: Int, folder: Strin
             setAttribute(ExifInterface.TAG_MODEL, Build.MODEL)
             setAttribute(ExifInterface.TAG_SOFTWARE, "Xlab")
             if (meta.note.isNotEmpty()) setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, meta.note)
+            if (meta.details.isNotEmpty()) setAttribute(ExifInterface.TAG_USER_COMMENT, forExif(meta.details))
             meta.exposureNs?.let { setAttribute(ExifInterface.TAG_EXPOSURE_TIME, (it / 1e9).toString()) }
             meta.iso?.let { setAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, it.toString()) }
             meta.aperture?.let { setAttribute(ExifInterface.TAG_F_NUMBER, it.toString()) }
@@ -96,9 +107,11 @@ fun Context.saveJpeg(bitmap: Bitmap, meta: ShotMeta, quality: Int, folder: Strin
     }
 }
 
-fun Context.saveDng(name: String, frame: RawSource, raw: RawMeta, meta: ShotMeta): Uri {
+/** [toDownloads] keeps test files out of the photo gallery. */
+fun Context.saveDng(name: String, frame: RawSource, raw: RawMeta, meta: ShotMeta, toDownloads: Boolean = false): Uri {
     val time = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date(meta.timeMillis))
-    return savePicture("$name.dng", "image/x-adobe-dng") { out ->
+    val write = { out: OutputStream ->
         out.buffered(1 shl 16).also { writeDng(it, frame, raw, exifOrientation(meta.rotation), Build.MANUFACTURER, Build.MODEL, time) }.flush()
     }
+    return if (toDownloads) saveDownload("$name.dng", "image/x-adobe-dng", write) else savePicture("$name.dng", "image/x-adobe-dng", write = write)
 }

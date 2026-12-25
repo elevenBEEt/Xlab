@@ -6,6 +6,7 @@ import com.xlab.core.look.Look
 import com.xlab.core.parallelChunks
 import com.xlab.core.raw.PackedImage
 import java.nio.ByteBuffer
+import kotlin.math.floor
 import kotlin.math.sqrt
 
 /** The part of the picture that is saved. */
@@ -41,12 +42,15 @@ private fun hash(x: Int, y: Int, seed: Int): Float {
 
 /** Soft random specks about [cell] pixels wide. */
 private fun grainAt(x: Int, y: Int, cell: Float, seed: Int): Float {
-    val fx = x / cell
-    val fy = y / cell
-    val x0 = fx.toInt()
-    val y0 = fy.toInt()
-    val ax = fx - x0
-    val ay = fy - y0
+    // turned, so the specks never line up with the rows and columns of the picture
+    val fx = (0.8f * x + 0.6f * y) / cell
+    val fy = (0.8f * y - 0.6f * x) / cell
+    val x0 = floor(fx).toInt()
+    val y0 = floor(fy).toInt()
+    var ax = fx - x0
+    var ay = fy - y0
+    ax *= ax * (3f - 2f * ax)
+    ay *= ay * (3f - 2f * ay)
     val top = hash(x0, y0, seed) * (1 - ax) + hash(x0 + 1, y0, seed) * ax
     val bottom = hash(x0, y0 + 1, seed) * (1 - ax) + hash(x0 + 1, y0 + 1, seed) * ax
     return top * (1 - ay) + bottom * ay

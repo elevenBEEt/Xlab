@@ -94,3 +94,25 @@ class PackedImage(val width: Int, val height: Int, val data: IntArray = IntArray
         private fun level(v: Float) = (v * 1023f + 0.5f).toInt().coerceIn(0, 1023)
     }
 }
+
+private const val SMALL_BLACK = 1024f
+private const val SMALL_WHITE = 65535f
+
+/** A sixteenth of the pixels, still laid out like the sensor and in 16 bits: small enough to share, exact enough to develop again. */
+fun smallCopy(merged: MergedRaw, m: RawMeta): Pair<ArrayRaw, RawMeta> {
+    val from = merged.image
+    val w = from.width / 8 * 2
+    val h = from.height / 8 * 2
+    val out = ShortArray(w * h)
+    com.xlab.core.parallelChunks(h, 16) { start, until ->
+        for (y in start until until) for (x in 0 until w) {
+            // the 16 nearest sensor pixels of the same color
+            val top = (y / 2) * 8 + (y and 1)
+            val left = (x / 2) * 8 + (x and 1)
+            var sum = 0f
+            for (j in 0..3) for (i in 0..3) sum += from.data[(top + 2 * j) * from.width + left + 2 * i]
+            out[y * w + x] = (SMALL_BLACK + sum / 16f * (SMALL_WHITE - SMALL_BLACK) + 0.5f).toInt().coerceIn(0, 65535).toShort()
+        }
+    }
+    return ArrayRaw(w, h, out) to RawMeta(m.cfa, FloatArray(4) { SMALL_BLACK }, SMALL_WHITE, m.wbGains, m.colorMatrix, m.shading, m.noiseS, m.noiseO)
+}

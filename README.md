@@ -12,3 +12,8 @@ modes that merge RAW bursts on the phone. It has no internet permission.
 Build and check: `./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleRelease`
 
 Install the release build. Android runs debug builds many times slower.
+
+File names say when, how and with which look: `XLAB_20261225_064056_123_HDR_Fuji-Velvia.jpg`.
+
+Test mode (Settings, Testing) writes how each photo was taken into its EXIF comment. HDR and Night also save the
+merged sensor data at a sixteenth of the size, as `..._TEST.dng` in Download/Xlab.

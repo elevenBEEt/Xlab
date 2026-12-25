@@ -3,21 +3,28 @@ package com.xlab.camera
 import android.graphics.Bitmap
 import androidx.test.core.app.ApplicationProvider
 import androidx.exifinterface.media.ExifInterface
+import com.xlab.camera.camera.testInfo
 import com.xlab.camera.save.LookStore
 import com.xlab.camera.save.SettingsStore
 import com.xlab.camera.save.ShotMeta
+import com.xlab.camera.save.forExif
 import com.xlab.camera.save.renderBitmap
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
+import com.xlab.core.raw.Cfa
 import com.xlab.core.raw.PackedImage
+import com.xlab.core.raw.RawMeta
+import com.xlab.core.raw.ShadingMap
 import com.xlab.core.render.Frame
 import com.xlab.core.settings.Keys
+import com.xlab.core.settings.Settings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowCaptureResult
 
 @RunWith(RobolectricTestRunner::class)
 class StoresTest {
@@ -47,5 +54,23 @@ class StoresTest {
         assertTrue(b.getPixel(5, 1) and 255 < 8)
     }
 
+    @Test fun fileNamesSayModeAndLook() {
+        val name = ShotMeta(1_000, 0, note = "Fuji Velvia", kind = "HDR").name
+        assertTrue(name, name.endsWith("_HDR_Fuji-Velvia"))
+    }
+
     @Test fun fileNamesSortByTime() = assertTrue(ShotMeta(2_000, 0).name > ShotMeta(1_000, 0).name)
+
+    @Test fun testDetailsFitInsideAPhoto() {
+        val raw = RawMeta(
+            Cfa.GRBG, FloatArray(4) { 64f }, 1023f, FloatArray(4) { 1.5f }, FloatArray(9) { 0.123456f },
+            ShadingMap(17, 13, FloatArray(17 * 13 * 4) { 1.23456f }), 1e-4f, 1e-6f,
+        )
+        val text = testInfo("0.5", "HDR", "Mein Café", Settings().with(Keys.GRID, "true"), listOf(ShadowCaptureResult.newCaptureResult()), raw, mapOf("plan" to "two stops"))
+        assertTrue(text, listOf("mode: HDR", "grid=true", "plan: two stops", "lens map 17x13").all { it in text })
+        val file = java.io.File(app.cacheDir, "x.jpg")
+        file.outputStream().use { Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        ExifInterface(file).apply { setAttribute(ExifInterface.TAG_USER_COMMENT, forExif(text)); saveAttributes() }
+        assertEquals(forExif(text), ExifInterface(file).getAttribute(ExifInterface.TAG_USER_COMMENT))
+    }
 }

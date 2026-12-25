@@ -89,4 +89,79 @@ class DevelopTest {
             assertTrue("halo at $x: $v vs $want", abs(v - want) < 0.01f * step + 0.002f)
         }
     }
+
+    private fun quiet() = meta().copy(noiseS = 1e-7f, noiseO = 1e-9f)
+
+    /** Corners twice as dark as the middle, as with a real lens. */
+    private val lens = ShadingMap(3, 3, FloatArray(36) { if (it / 4 == 4) 1f else 2f })
+
+    @Test fun brightCloudsNearTheCornerKeepTheirDetail() {
+        // the sensor recorded 0.6 and 0.9, both far from its limit in the corner
+        val b = BayerImage(256, 192, FloatArray(256 * 192) { if (it % 256 / 8 % 2 == 0) 0.6f else 0.9f })
+        for (native in listOf(false, true)) for (local in listOf(0f, 0.5f)) {
+            val out = develop(MergedRaw(b, 1f), quiet().copy(shading = lens), DevelopParams(1.5f, local, 0f), native)
+            val step = out.rgb(12, 4)[1] - out.rgb(4, 4)[1]
+            assertTrue("native $native, local $local: $step", step > 0.02f)
+        }
+    }
+
+    @Test fun blownSkyIsWhiteNotGreyEverywhere() {
+        val b = BayerImage(512, 384, FloatArray(512 * 384) { if (it / 512 < 192) 1f else 0.02f })
+        val m = meta(gains = floatArrayOf(1.9f, 1f, 1f, 1.6f)).copy(shading = lens, noiseS = 1e-7f, noiseO = 1e-9f)
+        for (native in listOf(false, true)) for (gain in listOf(1f, 2f, 4f)) {
+            val out = develop(MergedRaw(b, 1f), m, DevelopParams(gain, 0.5f, 0f), native)
+            for ((x, y) in listOf(8 to 8, 256 to 100, 256 to 180, 500 to 60)) {
+                val p = out.rgb(x, y)
+                assertTrue("native $native, gain $gain at $x,$y: ${p.joinToString()}", p.min() > 0.975f)
+            }
+        }
+    }
+
+    @Test fun skyFadesToWhiteWithoutAColoredEdge() {
+        // a blue sky getting brighter to the right until every color is past the sensor's limit
+        val sky = floatArrayOf(0.45f, 0.7f, 1f)
+        val wb = floatArrayOf(1.9f, 1f, 1f, 1.6f)
+        val matrix = floatArrayOf(1.7f, -0.5f, -0.2f, -0.25f, 1.6f, -0.35f, 0.05f, -0.6f, 1.55f)
+        val m = RawMeta(Cfa.RGGB, FloatArray(4) { 64f }, 1023f, wb, matrix, null, 1e-7f, 1e-9f)
+        val b = BayerImage(512, 64, FloatArray(512 * 64) {
+            val c = Cfa.RGGB.channel(it % 512, it / 512)
+            minOf(1f, sky[c] * (0.2f + 2.6f * (it % 512) / 512f) / floatArrayOf(1.9f, 1f, 1.6f)[c])
+        })
+        for (native in listOf(false, true)) {
+            val out = develop(MergedRaw(b, 1f), m, DevelopParams(1f, 0.5f, 0f), native)
+            var last = 0f
+            for (x in 8 until 504) {
+                val p = out.rgb(x, 32)
+                assertTrue("native $native, $x turned cyan: ${p.joinToString()}", p[1] <= p[2] + 0.004f)
+                assertTrue("native $native, $x got darker: ${p.joinToString()}", p[1] > last - 0.004f)
+                last = p[1]
+            }
+        }
+    }
+
+    @Test fun hdrKeepsRealBlacks() {
+        // mostly garden and sky, with a few percent of deep shade
+        val b = BayerImage(512, 384, FloatArray(512 * 384) { val x = it % 512; if (x < 40) 0.0012f else if (x < 300) 0.03f else 0.6f })
+        for (native in listOf(false, true)) {
+            val out = develop(MergedRaw(b, 1f), quiet(), DevelopParams(2f, 0.5f, 0f), native)
+            assertTrue("native $native shade ${out.rgb(10, 200)[1]}", out.rgb(10, 200)[1] < 0.03f)
+            assertTrue("native $native garden ${out.rgb(200, 200)[1]}", out.rgb(200, 200)[1] > 0.27f)
+        }
+    }
+
+    @Test fun cloudsSurviveWhereOnlyGreenIsFull() {
+        // white cloud and brighter white cloud: green is at its limit in both, red and blue are not
+        val wb = floatArrayOf(1.9f, 1f, 1f, 1.6f)
+        val m = meta(gains = wb).copy(noiseS = 1e-7f, noiseO = 1e-9f)
+        val b = BayerImage(256, 64, FloatArray(256 * 64) {
+            val light = if (it % 256 < 128) 1.1f else 1.45f
+            minOf(1f, light / wb[Cfa.RGGB.plane(it % 256, it / 256)])
+        })
+        for (native in listOf(false, true)) {
+            val out = develop(MergedRaw(b, 1f), m, DevelopParams(1.5f, 0.5f, 0f), native)
+            val near = out.rgb(40, 32); val far = out.rgb(220, 32)
+            assertTrue("native $native: ${near.joinToString()} ${far.joinToString()}", far[1] - near[1] > 0.02f)
+            for (c in listOf(near, far)) assertTrue("native $native not white: ${c.joinToString()}", c.max() - c.min() < 0.02f)
+        }
+    }
 }

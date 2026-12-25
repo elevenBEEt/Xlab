@@ -3,6 +3,7 @@ package com.xlab.camera.camera
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureResult
 import com.xlab.camera.App
+import com.xlab.camera.BuildConfig
 import com.xlab.camera.Diagnostics
 import com.xlab.camera.save.ORIGINALS
 import com.xlab.camera.save.ShotMeta
@@ -17,7 +18,9 @@ import com.xlab.core.night.planBurst
 import com.xlab.core.night.planHdrBurst
 import com.xlab.core.raw.DevelopParams
 import com.xlab.core.raw.PackedImage
+import com.xlab.core.raw.RawMeta
 import com.xlab.core.raw.develop
+import com.xlab.core.raw.smallCopy
 import com.xlab.core.render.frameFor
 import com.xlab.core.render.yuvToPacked
 import com.xlab.core.save.uprightRotation
@@ -34,19 +37,20 @@ class Shooter(private val app: App, private val camera: CameraController) {
     suspend fun photo(recipe: Recipe) {
         val s = recipe.settings
         val shot = camera.capturePhoto(s.on(Keys.SAVE_RAW), s.text(Keys.PHONE_SHARPEN), s.text(Keys.PHONE_NOISE))
-        val meta = describe(shot.results.first(), recipe)
+        val meta = describe(shot.results.first(), recipe, "Photo")
         enqueue(shot) {
             // a RAW problem must never cost the photo itself
             val rawProblem = shot.raw.firstOrNull()?.let { held ->
-                runCatching { app.saveDng(meta.name, ImageRaw(held.image), rawMeta(camera.characteristics, shot.results.first()), meta) }.exceptionOrNull()
+                runCatching { app.saveDng(meta.copy(note = "RAW").name, ImageRaw(held.image), rawMeta(camera.characteristics, shot.results.first()), meta) }.exceptionOrNull()
             }
             val image = shot.yuv.first().image
             val (y, u, v) = image.planes
             val start = System.nanoTime()
             val packed = yuvToPacked(image.width, image.height, y.buffer, y.rowStride, u.buffer, v.buffer, u.rowStride, u.pixelStride)
             shot.close()
-            Diagnostics.log("Photo: ${packed.width}x${packed.height}, colors ${since(start)} ms")
-            finish(packed, meta, recipe)
+            val took = "${packed.width}x${packed.height}, colors ${since(start)} ms"
+            Diagnostics.log("Photo: $took")
+            finish(packed, meta.withDetails(recipe, shot, null, mapOf("work" to took)), recipe)
             if (rawProblem != null) {
                 Diagnostics.log("RAW was not saved", rawProblem)
                 app.saveError.value = "The photo was saved, but not its RAW file"
@@ -58,16 +62,21 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val s = recipe.settings
         val c = camera.characteristics
         val iso = isoRange()
+        val facts = LinkedHashMap<String, Any?>()
         val plan = camera.captureMeteringRaw().use { m ->
             val r = m.results.first()
             val white = (r.get(CaptureResult.SENSOR_DYNAMIC_WHITE_LEVEL) ?: c.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL) ?: 1023).toFloat()
             val clipped = clippedFraction(ImageRaw(m.raw.first().image), white)
             // the phone brightens its own pictures after the sensor; RAW needs the same help
             planHdrBurst(exposureOf(r), isoOf(r), clipped, iso.first, iso.second, s.number(Keys.HDR_FRAMES).toInt())
-                .also { Diagnostics.log("HDR $it, clipped $clipped") }
+                .also {
+                    Diagnostics.log("HDR $it, clipped $clipped")
+                    facts["measured"] = "${exposureOf(r)} ns, ISO ${isoOf(r)}, blown part $clipped"
+                    facts["plan"] = it
+                }
         }
         val b = plan.burst
-        burst(recipe, b.exposureNs, b.iso, b.frames, plan.gain, s.number(Keys.HDR_STRENGTH), "HDR")
+        burst(recipe, b.exposureNs, b.iso, b.frames, plan.gain, s.number(Keys.HDR_STRENGTH), "HDR", facts)
     }
 
     suspend fun night(recipe: Recipe) {
@@ -79,15 +88,17 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val plan = planBurst(exposureOf(r), isoOf(r), iso.first, iso.second, s.number(Keys.NIGHT_EXPOSURE).toLong() * 1_000_000L, frames, minOf(15, frames * 3 / 2))
         val gain = metered / (plan.exposureNs.toDouble() * plan.iso) * 2.0.pow(s.number(Keys.NIGHT_BRIGHTNESS).toDouble())
         Diagnostics.log("Night $plan, gain $gain")
-        burst(recipe, plan.exposureNs, plan.iso, plan.frames, gain.toFloat().coerceIn(0.5f, 8f), 0.6f * s.number(Keys.HDR_STRENGTH), "Night")
+        burst(recipe, plan.exposureNs, plan.iso, plan.frames, gain.toFloat().coerceIn(0.5f, 8f), 0.6f * s.number(Keys.HDR_STRENGTH), "Night",
+            linkedMapOf("measured" to "${exposureOf(r)} ns, ISO ${isoOf(r)}", "plan" to "$plan, gain $gain"))
     }
 
-    private suspend fun burst(recipe: Recipe, exposureNs: Long, iso: Int, frames: Int, gain: Float, localTone: Float, kind: String) {
+    private suspend fun burst(recipe: Recipe, exposureNs: Long, iso: Int, frames: Int, gain: Float, localTone: Float, kind: String, facts: MutableMap<String, Any?>) {
         val pressed = System.nanoTime()
         val shot = camera.captureBurst(exposureNs, iso, frames)
-        Diagnostics.log("$kind: taking the frames took ${since(pressed)} ms")
+        facts["taking the frames"] = "${since(pressed)} ms"
+        Diagnostics.log("$kind: taking the frames took ${facts["taking the frames"]}")
         val first = shot.results.first()
-        val meta = describe(first, recipe)
+        val meta = describe(first, recipe, kind)
         val s = recipe.settings
         enqueue(shot) {
             val start = System.nanoTime()
@@ -97,8 +108,13 @@ class Shooter(private val app: App, private val camera: CameraController) {
             val between = System.nanoTime()
             val picture = develop(merged, raw, DevelopParams(gain, localTone, s.number(Keys.DENOISE), s.number(Keys.RAW_CONTRAST)))
             val end = System.nanoTime()
-            Diagnostics.log("$kind: ${shot.raw.size} frames, merge ${(between - start) / 1_000_000} ms, develop ${(end - between) / 1_000_000} ms, average kept ${merged.frames}")
-            finish(picture, meta, recipe)
+            facts["work"] = "${shot.raw.size} frames, merge ${(between - start) / 1_000_000} ms, develop ${(end - between) / 1_000_000} ms, average kept ${merged.frames}"
+            Diagnostics.log("$kind: ${facts["work"]}")
+            val test = if (s.on(Keys.TEST_MODE)) smallCopy(merged, raw) else null
+            finish(picture, meta.withDetails(recipe, shot, raw, facts), recipe)
+            // a problem with the test file must never look like a problem with the photo
+            if (test != null) runCatching { app.saveDng(meta.copy(note = "TEST").name, test.first, test.second, meta, toDownloads = true) }
+                .onFailure { Diagnostics.log("The test file was not saved", it) }
         }
     }
 
@@ -141,9 +157,15 @@ class Shooter(private val app: App, private val camera: CameraController) {
         }
     }
 
+    private fun ShotMeta.withDetails(recipe: Recipe, shot: Captured, raw: RawMeta?, facts: Map<String, Any?>): ShotMeta {
+        if (!recipe.settings.on(Keys.TEST_MODE)) return this
+        return runCatching { copy(details = testInfo(BuildConfig.VERSION_NAME, kind, note, recipe.settings, shot.results, raw, facts)) }
+            .onFailure { Diagnostics.log("No test details for this photo", it) }.getOrDefault(this)
+    }
+
     private fun since(start: Long) = (System.nanoTime() - start) / 1_000_000
 
-    private fun describe(r: CaptureResult, recipe: Recipe) = ShotMeta(
+    private fun describe(r: CaptureResult, recipe: Recipe, kind: String) = ShotMeta(
         timeMillis = System.currentTimeMillis(),
         rotation = uprightRotation(camera.sensorOrientation, recipe.deviceDegrees),
         exposureNs = r.get(CaptureResult.SENSOR_EXPOSURE_TIME),
@@ -151,6 +173,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
         aperture = r.get(CaptureResult.LENS_APERTURE),
         focalLength = r.get(CaptureResult.LENS_FOCAL_LENGTH),
         note = recipe.look.fullName,
+        kind = kind,
     )
 
     private fun exposureOf(r: CaptureResult) = checkNotNull(r.get(CaptureResult.SENSOR_EXPOSURE_TIME)) { "The camera gave no exposure reading" }

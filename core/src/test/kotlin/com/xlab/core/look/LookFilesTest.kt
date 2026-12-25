@@ -55,4 +55,31 @@ class LookFilesTest {
 
     @Test fun ordersAreDistinct() =
         assertEquals(files.size, files.map { parseLook("x", it.readText()).order }.distinct().size)
+
+    private fun baked(f: File) = parseLook(f.nameWithoutExtension, f.readText()).let { bakeLook(it, Correction(), table(it)) }
+
+    @Test fun morningSkyDoesNotTurnVioletOrCyan() {
+        val o = FloatArray(3)
+        val wrong = ArrayList<String>()
+        for (f in files.filter { "mono=" !in it.readText() }) {
+            val lut = baked(f)
+            // measured in real photos: open sky, and pale sky beside the sun
+            for (sky in listOf(floatArrayOf(136f, 158f, 201f), floatArrayOf(195f, 212f, 246f), floatArrayOf(226f, 238f, 253f))) {
+                lut.sample(sky[0] / 255f, sky[1] / 255f, sky[2] / 255f, o)
+                val spread = o.max() - o.min()
+                val hue = 240f - 60f * (o[1] - o[0]) / (o[2] - o[0])
+                // a trace of color is too weak to look like any hue
+                if (spread > 0.04f && (o[2] < o.max() - 0.004f || hue !in 195f..221f)) wrong += "${f.nameWithoutExtension} ${sky[0]}: ${o.map { (it * 255).toInt() }} hue ${hue.toInt()}"
+            }
+        }
+        assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
+    }
+
+    @Test fun hasselbladCanBeToldFromNeutral() {
+        val lut = baked(files.first { it.nameWithoutExtension == "hasselblad" })
+        val o = FloatArray(3)
+        val colors = listOf(floatArrayOf(0.8f, 0.6f, 0.5f), floatArrayOf(0.3f, 0.45f, 0.2f), floatArrayOf(0.4f, 0.55f, 0.8f), floatArrayOf(0.15f, 0.15f, 0.15f), floatArrayOf(0.8f, 0.8f, 0.8f))
+        val change = colors.map { c -> lut.sample(c[0], c[1], c[2], o); (0..2).maxOf { kotlin.math.abs(o[it] - c[it]) } }.average()
+        assertTrue("$change", change > 0.035)
+    }
 }

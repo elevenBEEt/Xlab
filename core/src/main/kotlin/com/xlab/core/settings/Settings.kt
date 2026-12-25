@@ -61,6 +61,7 @@ object Keys {
     const val SHOW_MODES = "showModes"
     const val HAND = "hand"
     const val KEEP_AWAKE = "keepAwake"
+    const val TEST_MODE = "testMode"
     const val LAST_LOOK = "lastLook"
     const val DEFAULT_LOOK = "defaultLook"
     const val HIDDEN_LOOKS = "hiddenLooks"
@@ -120,6 +121,11 @@ val specs: List<Spec> = listOf(
     choice(Keys.HAND, "Screen", "Shutter position", "Move it toward your thumb.", "center", "left" to "Left", "center" to "Center", "right" to "Right"),
     toggle(Keys.KEEP_AWAKE, "Screen", "Keep the screen on", "While the camera is open.", true),
 
+    toggle(
+        Keys.TEST_MODE, "Testing", "Test mode",
+        "Writes how each photo was taken into the photo itself. HDR and Night also save a small sensor file in Download/Xlab. Used to tune the app.", true,
+    ),
+
     hidden(Keys.LAST_LOOK, "neutral"),
     hidden(Keys.DEFAULT_LOOK, "neutral"),
     hidden(Keys.HIDDEN_LOOKS, ""),
@@ -144,6 +150,9 @@ data class Settings private constructor(private val changed: Map<String, String>
         if (!spec.accepts(value)) return this
         return Settings(if (value == spec.default) changed - key else changed + (key to value))
     }
+
+    /** What is different from a fresh install, on one line. */
+    fun changes(): String = specs.filter { it.key in changed }.joinToString(" ") { "${it.key}=${text(it.key)}" }
 
     fun toText(): String = specs.joinToString("") { "${it.key}=${text(it.key).replace("\\", "\\\\").replace("\n", " ")}\n" }
 }

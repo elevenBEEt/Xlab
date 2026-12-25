@@ -49,6 +49,29 @@ def undo(rgb, grey):
     return back(low) + (back(high) - back(low)) * share
 
 
+def hue(rgb):
+    r, g, b = np.moveaxis(rgb, -1, 0)
+    high, spread = rgb.max(-1), np.maximum(rgb.max(-1) - rgb.min(-1), 1e-6)
+    h = np.where(high == r, (g - b) / spread, np.where(high == g, (b - r) / spread + 2, (r - g) / spread + 4))
+    return h * 60 % 360
+
+
+def steady_skies(before, after):
+    """Keeps blues within a few degrees of the hue they had, with the strength and light the film gives them.
+
+    Velvia and Classic Neg otherwise turn this phone's morning sky violet, and the pale part by the sun cyan.
+    """
+    was, now = hue(before), hue(after)
+    wanted = np.clip(now, was - 10, was - 2)
+    share = np.clip((was - 185) / 15, 0, 1) * np.clip((255 - was) / 20, 0, 1)
+    h = now + ((wanted - now + 180) % 360 - 180) * share
+    low, high = after.min(-1), after.max(-1)
+    # position of each channel between the weakest and strongest, from the hue
+    k = (np.array([5, 3, 1]) + h[..., None] / 60) % 6
+    turned = high[..., None] - (high - low)[..., None] * np.clip(np.minimum(k, 4 - k), 0, 1)
+    return np.where(share[..., None] > 0, turned, after)
+
+
 source = pathlib.Path(sys.argv[1]) / "cube lut"
 target = pathlib.Path(__file__).parent.parent / "app/src/main/assets/looks"
 provia = read(source / "provia_sRGB.cube")
@@ -59,6 +82,7 @@ b, g, r = np.meshgrid(axis, axis, axis, indexing="ij")
 colors = undo(np.stack([r, g, b], axis=-1), grey)
 for name in NAMES:
     out = np.clip(sample(read(source / f"{name}_sRGB.cube"), colors), 0, 1)
+    out = steady_skies(np.stack([r, g, b], axis=-1), out)
     data = np.array([SIZE], "<u2").tobytes() + np.round(out * 65535).astype("<u2").tobytes()
     (target / (name.replace(" ", "-") + ".table")).write_bytes(data)
     print(name, "greys", np.round(out[range(0, SIZE, 4), range(0, SIZE, 4), range(0, SIZE, 4), 1], 3))
