@@ -237,13 +237,17 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
             val recipe = Recipe(b.look, b.lut, settings.value, degrees(), zoom.value, manual.value)
             val kind = mode.value
             run(when (kind) { "hdr" -> "The HDR photo"; "night" -> "The night photo"; "manual" -> "The manual photo"; else -> "The photo" }) {
-                signalled(::cue) {
-                    when (kind) {
-                        "hdr" -> shooter.hdr(recipe)
-                        "night" -> shooter.night(recipe)
-                        "manual" -> shooter.manual(recipe)
-                        else -> shooter.photo(recipe)
+                try {
+                    signalled(::cue) {
+                        when (kind) {
+                            "hdr" -> shooter.hdr(recipe)
+                            "night" -> shooter.night(recipe)
+                            "manual" -> shooter.manual(recipe)
+                            else -> shooter.photo(recipe)
+                        }
                     }
+                } finally {
+                    camera.photoEnds()
                 }
             }
         }
