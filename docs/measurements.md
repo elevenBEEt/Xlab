@@ -162,3 +162,21 @@ Real film glow is measured nowhere here: its color and width follow published de
 
 Straightening a 12 MP photo takes 145 to 170 ms on the build computer, a quarter turn 20 ms. Stripes of 4 pixels keep their full
 contrast after 3 degrees. Not yet timed on the phone; each saved edit writes its time into the log.
+
+## Windows in HDR and skin tones in version 0.16
+
+Generated room with a view through a window five stops brighter, from `BracketTest`:
+
+| | Short frame as before | Darker frame |
+|---|---|---|
+| Average of the room, of 255 | 109.6 | 109.5 |
+| Average of the view | 250 | 240 |
+| Share of the view that is plain white | 55 % | 3 % |
+
+Noise in the view stays under 3 %. No photo from the phone has shown this yet. The test note says how much of each dark frame was too
+bright and which one was used.
+
+The tone curve of a look used to bend red, green and blue each on their own, which turned light skin toward yellow and dark skin toward
+red. Now the middle color keeps its place between the other two. Largest turn of hue (CIELAB) over ten Monk skin tones and two
+ColorChecker patches, leaving out tones too weak in color to judge: Neutral 6.9 degrees before, 1.9 now. Films stay within 10. Velvia
+makes one pale tone 12 degrees greener, as its table does. In four real photos 95 % of the pixels change by at most 1 of 255.

@@ -21,6 +21,10 @@ Every photo except "Fast 8 MP" is made from one short sensor frame, which keeps 
 which keep the shadows clean (`BracketPlan.kt`, `Merge.kt`). Low memory or the flash switch Photo mode
 to Fast by itself.
 
+HDR also takes one frame that is two stops darker than the short one. It takes the short one's place only when that is too bright for
+the sensor in more than half a percent of the picture and the darker one is not (`leftOut` in `BracketPlan.kt`). Otherwise it is
+dropped before any work is done.
+
 A zoomed photo is cut out of the sensor frames before they are merged (`zoomCrop`), so it holds real pixels only, 3 MP at 2x, and is
 finished sooner. Holding a finger on the picture locks focus and exposure (`Aim.kt`). In Manual mode a chosen shutter time or ISO
 also decides how bright the photo is, and Xlab adds nothing of its own (`Manual.kt`).

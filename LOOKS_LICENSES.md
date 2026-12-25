@@ -17,4 +17,8 @@ software from those companies are used.
 **Sample picture** (`assets/sample.jpg`): a crop of image 23 of the Kodak Lossless True Color Image Suite. The site it
 comes from, [r0k.us](https://r0k.us/graphics/kodak/), understands the suite to be released by Kodak for unrestricted use.
 
+**Skin tones** in `SkinTest.kt`: the [Monk Skin Tone Scale](https://en.wikipedia.org/wiki/Monk_Skin_Tone_Scale) by Ellis Monk and Google,
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), unchanged, and the two skin patches of the
+[ColorChecker](https://en.wikipedia.org/wiki/ColorChecker) chart. They only test the looks and are not part of the app.
+
 The names say what each look follows. None of these companies made or endorsed this app.

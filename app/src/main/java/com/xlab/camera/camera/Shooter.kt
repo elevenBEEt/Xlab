@@ -20,6 +20,8 @@ import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.night.Shot
 import com.xlab.core.night.frameLights
+import com.xlab.core.night.fullShare
+import com.xlab.core.night.leftOut
 import com.xlab.core.night.mergeBurst
 import com.xlab.core.night.planBracket
 import com.xlab.core.night.planBurst
@@ -130,7 +132,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val s = recipe.settings
         val condition = phone.read()
         val frames = s.number(Keys.HDR_FRAMES).toInt()
-        bracket(recipe, camera.metered(), frames, 2.5f, s.number(Keys.HDR_STRENGTH), "HDR", linkedMapOf("phone" to condition.facts))
+        bracket(recipe, camera.metered(), frames, 2.5f, s.number(Keys.HDR_STRENGTH), "HDR", linkedMapOf("phone" to condition.facts), spare = if (camera.hasRoomFor(frames + 1)) 2f else 0f)
     }
 
     suspend fun night(recipe: Recipe) {
@@ -144,14 +146,18 @@ class Shooter(private val app: App, private val camera: CameraController) {
         burst(recipe, r, List(plan.frames) { Shot(plan.exposureNs, plan.iso) }, brighter, 0.6f * s.number(Keys.HDR_STRENGTH), "Night", linkedMapOf("phone" to condition.facts))
     }
 
-    private suspend fun bracket(recipe: Recipe, metered: CaptureResult, frames: Int, stops: Float, localTone: Float, kind: String, facts: MutableMap<String, Any?>) {
+    private suspend fun bracket(recipe: Recipe, metered: CaptureResult, frames: Int, stops: Float, localTone: Float, kind: String, facts: MutableMap<String, Any?>, spare: Float = 0f) {
         val l = camera.limits
-        burst(recipe, metered, planBracket(exposureOf(metered), isoOf(metered), l.minIso, l.maxIso, l.minNs, frames, stops), 1.0, localTone, kind, facts)
+        val plan = planBracket(exposureOf(metered), isoOf(metered), l.minIso, l.maxIso, l.minNs, frames, stops, spare = spare)
+        burst(recipe, metered, plan, 1.0, localTone, kind, facts, hasSpare = plan.size > frames)
     }
 
-    /** @param chosen the exposure set by hand, which the photo has to be exactly as bright as */
+    /**
+     * @param chosen the exposure set by hand, which the photo has to be exactly as bright as
+     * @param hasSpare whether the plan starts with a frame that is only used when the short one after it is not dark enough
+     */
     private suspend fun burst(
-        recipe: Recipe, metered: CaptureResult, plan: List<Shot>, brighter: Double, localTone: Float, kind: String, facts: MutableMap<String, Any?>, chosen: Shot? = null,
+        recipe: Recipe, metered: CaptureResult, plan: List<Shot>, brighter: Double, localTone: Float, kind: String, facts: MutableMap<String, Any?>, chosen: Shot? = null, hasSpare: Boolean = false,
     ) {
         val pressed = System.nanoTime()
         val auto = autoFor(exposureOf(metered), isoOf(metered))
@@ -159,7 +165,8 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val locked = camera.isLocked
         val correction = camera.characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f
         val asked = (metered.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION) ?: 0) * correction + log2(brighter).toFloat()
-        val shot = camera.captureBurst(plan)
+        val all = camera.captureBurst(plan)
+        val shot = if (hasSpare) withoutSpare(all, facts) else all
         facts["measured"] = "${exposureOf(metered)} ns, ISO ${isoOf(metered)}"
         facts["plan"] = plan.groupingBy { it }.eachCount().entries.joinToString(" + ") { (s, n) -> "$n of ${s.exposureNs} ns ISO ${s.iso}" }
         facts["taking the frames"] = "${since(pressed)} ms"
@@ -169,7 +176,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val main = taken.indices.maxBy { taken[it].light }
         // the phone brightens its own pictures after the sensor; RAW needs the same help
         val wanted = chosen?.light ?: (exposureOf(metered).toDouble() * isoOf(metered))
-        val gain = (wanted / taken[darkest].light * brighter).toFloat().coerceIn(0.5f, 8f)
+        val gain = (wanted / taken[darkest].light * brighter).toFloat().coerceIn(0.5f, 32f)
         Diagnostics.log("$kind: ${facts["plan"]}, gain $gain, taking the frames took ${facts["taking the frames"]}, ${facts["phone"]}")
         val meta = describe(shot.results[main], recipe, kind)
         val s = recipe.settings
@@ -199,6 +206,19 @@ class Shooter(private val app: App, private val camera: CameraController) {
             if (test != null) runCatching { app.saveDng(meta.copy(note = "TEST").name, test.first, test.second, meta, test = true) }
                 .onFailure { Diagnostics.log("The test file was not saved", it) }
         }
+    }
+
+    /** Of the two dark frames only the one that is needed stays, so the spare costs neither work nor heat. */
+    private fun withoutSpare(all: Captured, facts: MutableMap<String, Any?>): Captured {
+        val lights = all.results.map { (it.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0).toDouble() * (it.get(CaptureResult.SENSOR_SENSITIVITY) ?: 0) }
+        val seen = sortedMapOf<Int, Float>()
+        val drop = leftOut(lights) { i -> fullShare(ImageRaw(all.raw[i].image), rawMeta(camera.characteristics, all.results[i])).also { seen[i] = it } }
+        facts["too bright for the sensor"] = if (drop == null) "a frame got lost" else
+            seen.entries.joinToString { (i, share) -> "%.2f %% of the frame with %.0f %% light%s".format(java.util.Locale.ROOT, share * 100, 100 * lights[i] / lights.max(), if (i == drop) ", left out" else "") }
+        if (drop == null) return all
+        all.raw[drop].close()
+        fun <T> List<T>.rest() = filterIndexed { i, _ -> i != drop }
+        return Captured(all.results.rest(), all.yuv, all.raw.rest())
     }
 
     private fun cutByThePhone(r: CaptureResult): Boolean {

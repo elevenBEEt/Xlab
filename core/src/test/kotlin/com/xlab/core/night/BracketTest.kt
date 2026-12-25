@@ -351,4 +351,70 @@ class BracketTest {
             assertTrue("native $native", off < 0.005 * all)
         }
     }
+
+    /** A room with a pattern on its wall and a window with a view five stops brighter, as shares of what a metered frame can hold. */
+    private fun room(window: Float) = { x: Int, y: Int ->
+        if (x in 150..221 && y in 40..129) window * (1f + 0.3f * sin(x / 5f) * sin(y / 6f)) else 0.12f + 0.06f * ((x / 10 + y / 10) % 2)
+    }
+
+    private fun shown(window: Float, darkest: Float, seed: Long = 1): FloatArray {
+        val ratio = 1f / darkest
+        val frames = listOf(frame(darkest, seed, room(window))) + List(3) { frame(1f, seed + 1 + it, room(window)) }
+        val merged = merge(frames, listOf(1f, ratio, ratio, ratio), true)
+        val p = develop(merged, m, DevelopParams(ratio, 0.5f, auto = 0.25f), native = true)
+        return FloatArray(w * h) { p.rgb(it % w, it / w)[1] * 255 }
+    }
+
+    private fun FloatArray.over(xs: IntRange, ys: IntRange) = ys.flatMap { y -> xs.map { this[y * w + it] } }
+
+    @Test fun theDarkerFrameShowsWhatIsOutsideTheWindow() {
+        val usual = shown(5.6f, 1 / 5.66f)
+        val saved = shown(5.6f, 1 / 22.6f)
+        val room = 10..130 to 10..180
+        val before = usual.over(room.first, room.second).average()
+        val after = saved.over(room.first, room.second).average()
+        val view = saved.over(156..215, 46..123)
+        val old = usual.over(156..215, 46..123)
+        fun white(a: List<Float>) = a.count { it > 254.5f } / a.size.toFloat()
+        println("room $before -> $after, view ${old.average()} -> ${view.average()}, plain white ${white(old)} -> ${white(view)}")
+        assertEquals(before, after, 5.0)
+        assertTrue("view ${view.average()}", view.average() in 200.0..245.0)
+        assertTrue("plain white ${white(old)} -> ${white(view)}", white(view) < 0.1f * white(old))
+        // the same scene twice differs by its noise alone
+        val again = shown(5.6f, 1 / 22.6f, 50).over(156..215, 46..123)
+        assertTrue(fullShare(frame(1 / 22.6f, 5, room(5.6f)), m) < 0.005f)
+        val noise = sqrt(view.indices.sumOf { ((view[it] - again[it]) * (view[it] - again[it])).toDouble() } / view.size / 2) / view.average()
+        println("noise in the view $noise")
+        assertTrue("noise $noise", noise < 0.03)
+    }
+
+    @Test fun theDarkerFrameIsOnlyUsedWhereItHelps() {
+        fun share(window: Float, light: Float) = fullShare(frame(light, 3, room(window)), m)
+        // 72 by 90 pixels of the picture
+        assertEquals(0.132f, share(50f, 1 / 5.66f), 0.01f)
+        assertTrue(needsDarker(share(5.6f, 1 / 5.66f), share(5.6f, 1 / 22.6f)))
+        // the short frame shows it all
+        assertEquals(false, needsDarker(share(2f, 1 / 5.66f), share(2f, 1 / 22.6f)))
+        // the sun is too bright for either
+        assertEquals(false, needsDarker(share(200f, 1 / 5.66f), share(200f, 1 / 22.6f)))
+    }
+
+    @Test fun aSpareDarkerFrameIsPlannedWhenTheSensorCanTakeIt() {
+        val plan = planBracket(10_000_000, 167, 50, 6400, 100_000L, 4, 2.5f, spare = 2f)
+        val usual = planBracket(10_000_000, 167, 50, 6400, 100_000L, 4, 2.5f)
+        assertEquals(usual, plan.drop(1))
+        assertEquals(4.0, usual[0].light / plan[0].light, 0.05)
+        // already as short as the sensor goes
+        assertEquals(4, planBracket(600_000, 50, 50, 6400, 100_000L, 4, 2.5f, spare = 2f).size)
+    }
+
+    @Test fun oneOfTheTwoDarkFramesIsLeftOut() {
+        // spare, short, and three long ones
+        val lights = listOf(1.0, 4.0, 22.6, 22.6, 22.6)
+        assertEquals(1, leftOut(lights) { if (it == 1) 0.1f else 0f })
+        assertEquals(0, leftOut(lights) { 0f })
+        // the spare got lost on the way, so the short one must stay whatever the long ones look like
+        assertEquals(null, leftOut(lights.drop(1)) { if (it == 0) 0.1f else 0.5f })
+        assertEquals(null, leftOut(listOf(1.0, 4.0)) { 0f })
+    }
 }
