@@ -143,7 +143,7 @@ class NativeTest {
 
     /** How bright a pixel can get differs from place to place under lens shading, and more rows of that are needed than of the picture. */
     @Test fun developMatchesInBrightPlacesTowardsTheCorners() {
-        val m = shaded(Cfa.GRBG)
+        val m = shaded(Cfa.GRBG).copy(shading = ShadingMap(5, 4, FloatArray(80) { 1f + 0.9f * (it / 20) + 0.1f * (it % 4) }))
         val image = raw(200, 330, 6) { x, y -> 0.5f + 0.6f * sin(x * 0.5f) * sin(y * 0.9f) }
         val merged = mergeBurst(listOf(image), m, native = true)
         for (p in listOf(DevelopParams(1f, 0.35f, 0.6f), DevelopParams(3f, 0.35f, 0f))) {
