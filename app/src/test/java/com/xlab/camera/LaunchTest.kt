@@ -19,7 +19,7 @@ class LaunchTest {
 
     @Test fun opensAndEveryPageCanBeReachedAndLeft() {
         rule.onNodeWithContentDescription("Take photo").assertIsDisplayed()
-        rule.onNodeWithText("Settings").performClick()
+        rule.onNodeWithContentDescription("Settings").performClick()
         rule.onNodeWithText("Fuji Velvia").performClick()
         rule.onNodeWithText("Contrast").assertIsDisplayed()
         rule.onNodeWithText("Back").performClick()

@@ -2,6 +2,7 @@ package com.xlab.camera.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,15 +17,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -34,12 +41,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.xlab.core.look.Look
 import com.xlab.core.settings.Keys
 import com.xlab.core.settings.Settings
+import com.xlab.core.settings.Spec
 import com.xlab.core.settings.searchSpecs
 import com.xlab.core.settings.specs
 import kotlinx.coroutines.launch
@@ -71,43 +78,76 @@ fun SettingsScreen(settings: Settings, looks: List<Look>, act: SettingsActions) 
     Column(Modifier.fillMaxSize().imePadding()) {
         ScreenTitle("Settings", act.back)
         BasicTextField(
-            query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp).semantics { contentDescription = "Search settings" },
+            query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).semantics { contentDescription = "Search settings" },
             singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(color = Bright), cursorBrush = SolidColor(Bright),
             decorationBox = { field ->
-                Box(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(12.dp)).background(Raised).padding(horizontal = 16.dp), Alignment.CenterStart) {
-                    if (query.isEmpty()) Text("Search settings", color = Quiet, style = MaterialTheme.typography.bodyLarge)
-                    field()
+                Row(Modifier.fillMaxWidth().height(48.dp).clip(CircleShape).background(Raised).padding(horizontal = 16.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                    GlyphIcon(Glyph.SEARCH, color = Quiet)
+                    Box(Modifier.weight(1f), Alignment.CenterStart) {
+                        if (query.isEmpty()) Text("Search settings", color = Quiet, style = MaterialTheme.typography.bodyLarge)
+                        field()
+                    }
                 }
             },
         )
         if (query.isNotBlank()) {
             val found = searchSpecs(query.trim())
-            LazyColumn(contentPadding = PaddingValues(20.dp)) {
-                if (found.isEmpty()) item { Text("Nothing matches “${query.trim()}”. Try a shorter word.", color = Quiet) }
-                items(found, key = { it.key }) { spec -> SettingRow(spec, settings.text(spec.key)) { act.set(spec.key, it) } }
+            LazyColumn(contentPadding = PaddingValues(16.dp)) {
+                item {
+                    if (found.isEmpty()) Text("Nothing matches “${query.trim()}”. Try a shorter word.", Modifier.padding(horizontal = 16.dp), color = Quiet)
+                    else CardGroup { SettingRows(found, settings, act.set) }
+                }
             }
             return@Column
         }
-        LazyRow(contentPadding = PaddingValues(horizontal = 8.dp)) {
-            items(sections) { name -> TextAction(name) { scope.launch { list.animateScrollToItem(sections.indexOf(name)) } } }
+        // The section being read, or the one just asked for: the last ones are too short to ever reach the top
+        var asked by remember { mutableStateOf<Int?>(null) }
+        val dragged by list.interactionSource.collectIsDraggedAsState()
+        LaunchedEffect(dragged) { if (dragged) asked = null }
+        val reading by remember {
+            derivedStateOf {
+                val info = list.layoutInfo
+                if (!list.canScrollForward && list.canScrollBackward) sections.lastIndex
+                else info.visibleItemsInfo.firstOrNull { it.offset + it.size > (info.viewportEndOffset - info.viewportStartOffset) / 4 }?.index ?: 0
+            }
+        }
+        val active = asked ?: reading
+        val row = rememberLazyListState()
+        LaunchedEffect(active) { row.animateScrollToItem(maxOf(0, active - 1)) }
+        LazyRow(state = row, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            itemsIndexed(sections) { i, name ->
+                ChoicePill(name, i == active) {
+                    asked = i
+                    scope.launch { list.animateScrollToItem(i) }
+                }
+            }
         }
         // one item per section, so the buttons above can jump to it
-        LazyColumn(Modifier.weight(1f), list, contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 48.dp)) {
+        LazyColumn(Modifier.weight(1f).padding(top = 10.dp), list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 48.dp)) {
             items(sections) { name ->
-                Column(Modifier.padding(top = 22.dp)) {
-                    Text(name, Modifier.padding(bottom = 6.dp).semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
+                SectionLabel(name, Modifier.padding(top = 18.dp))
+                CardGroup {
                     when (name) {
-                        LOOKS -> looks.forEach { LookRow(it, settings, act.openLook) }
+                        LOOKS -> looks.forEachIndexed { i, look ->
+                            if (i > 0) RowLine()
+                            LookRow(look, settings, act.openLook)
+                        }
                         APP -> {
-                            ActionRow("Camera report", "What your phone's camera can do.", act.phone)
-                            ActionRow("Compare shots", "Saves the same scene several ways, to judge the processing.", act.compare)
-                            ActionRow("Record a RAW burst", "Raw frames for improving HDR and Night. Goes to Download/Xlab.", act.burst)
-                            ActionRow("Share the log", "What happened when something went wrong.", act.shareLog)
-                            ActionRow("Export settings and looks", "Saves a file you can keep.", act.export)
-                            ActionRow("Import settings and looks", "Replaces your settings with an exported file.", act.import)
+                            ActionRow("Camera report", "What your phone's camera can do.", onClick = act.phone)
+                            RowLine()
+                            ActionRow("Compare shots", "Saves the same scene several ways, to judge the processing.", onClick = act.compare)
+                            RowLine()
+                            ActionRow("Record a RAW burst", "Raw frames for improving HDR and Night. Goes to Download/Xlab.", onClick = act.burst)
+                            RowLine()
+                            ActionRow("Share the log", "What happened when something went wrong.", onClick = act.shareLog)
+                            RowLine()
+                            ActionRow("Export settings and looks", "Saves a file you can keep.", onClick = act.export)
+                            RowLine()
+                            ActionRow("Import settings and looks", "Replaces your settings with an exported file.", onClick = act.import)
+                            RowLine()
                             ActionRow("Reset everything", "Settings and looks. Your photos stay.") { asking = true }
                         }
-                        else -> specs.filter { it.section == name }.forEach { spec -> SettingRow(spec, settings.text(spec.key)) { act.set(spec.key, it) } }
+                        else -> SettingRows(specs.filter { it.section == name }, settings, act.set)
                     }
                 }
             }
@@ -124,9 +164,9 @@ fun SettingsScreen(settings: Settings, looks: List<Look>, act: SettingsActions) 
 
 @Composable
 private fun LookRow(look: Look, settings: Settings, onOpen: (String) -> Unit) = Row(
-    Modifier.fillMaxWidth().clickable(role = Role.Button) { onOpen(look.id) }.padding(vertical = 10.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+    Modifier.fillMaxWidth().clickable(role = Role.Button) { onOpen(look.id) }.padding(horizontal = 16.dp, vertical = 10.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
 ) {
-    PatchStrip(look, Modifier.width(92.dp).height(32.dp).clip(RoundedCornerShape(3.dp)))
+    PatchStrip(look, Modifier.width(84.dp).height(32.dp).clip(RoundedCornerShape(8.dp)))
     Text(look.fullName, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
     val note = listOfNotNull(
         "Starting look".takeIf { look.id == settings.text(Keys.DEFAULT_LOOK) }, "Hidden".takeIf { look.id in settings.hiddenLooks() },
@@ -135,9 +175,11 @@ private fun LookRow(look: Look, settings: Settings, onOpen: (String) -> Unit) = 
 }
 
 @Composable
-private fun ActionRow(title: String, help: String, onClick: () -> Unit) = Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(vertical = 12.dp)) {
-    Text(title, style = MaterialTheme.typography.bodyLarge)
-    Text(help, style = MaterialTheme.typography.bodyMedium, color = Quiet)
+private fun SettingRows(shown: List<Spec>, settings: Settings, set: (String, String) -> Unit) = shown.forEachIndexed { i, spec ->
+    key(spec.key) {
+        if (i > 0) RowLine()
+        SettingRow(spec, settings.text(spec.key)) { set(spec.key, it) }
+    }
 }
 
 fun Settings.hiddenLooks(): Set<String> = text(Keys.HIDDEN_LOOKS).split(",").filter { it.isNotBlank() }.toSet()

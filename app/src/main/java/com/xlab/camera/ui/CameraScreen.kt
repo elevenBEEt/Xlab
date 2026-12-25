@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -111,12 +112,17 @@ class CameraActions(
 fun CameraScreen(ui: CameraUi, act: CameraActions, viewfinder: @Composable (Modifier) -> Unit) {
     val s = ui.settings
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (s.on(Keys.SHOW_FLASH)) TextAction("Flash ${label(Keys.FLASH, ui.flash)}", enabled = ui.mode == "photo", onClick = act.flash)
-            if (s.on(Keys.SHOW_TIMER)) TextAction("Timer ${label(Keys.TIMER, ui.timer)}", onClick = act.timer)
-            if (s.on(Keys.SHOW_ASPECT)) TextAction(s.text(Keys.ASPECT), onClick = act.aspect)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+            val flash = label(Keys.FLASH, ui.flash)
+            if (s.on(Keys.SHOW_FLASH)) StatusPill(
+                flash, "Flash ${flash.lowercase()}", glyph = if (ui.flash == "off") Glyph.FLASH_OFF else Glyph.FLASH_ON,
+                active = ui.flash != "off", enabled = ui.mode == "photo", onClick = act.flash,
+            )
+            val timer = label(Keys.TIMER, ui.timer)
+            if (s.on(Keys.SHOW_TIMER)) StatusPill(timer, "Timer ${timer.lowercase()}", glyph = Glyph.TIMER, active = ui.timer != "0", onClick = act.timer)
+            if (s.on(Keys.SHOW_ASPECT)) StatusPill(s.text(Keys.ASPECT), "Shape ${s.text(Keys.ASPECT)}", onClick = act.aspect)
             Spacer(Modifier.weight(1f))
-            TextAction("Settings", onClick = act.settings)
+            StatusPill(null, "Settings", glyph = Glyph.SETTINGS, onClick = act.settings)
         }
         Box(Modifier.weight(1f, fill = false).aspectRatio(3f / 4f).align(Alignment.CenterHorizontally)) {
             viewfinder(Modifier.fillMaxSize())
@@ -128,23 +134,22 @@ fun CameraScreen(ui: CameraUi, act: CameraActions, viewfinder: @Composable (Modi
                 FilledAction("Try again", Modifier.padding(top = 20.dp), onClick = act.retry)
             }
             if (ui.heat != null && ui.problem == null) Text(
-                ui.heat, Modifier.align(Alignment.TopCenter).padding(12.dp).clip(RoundedCornerShape(8.dp)).background(Ink.copy(alpha = 0.75f)).padding(horizontal = 12.dp, vertical = 6.dp),
+                ui.heat, Modifier.align(Alignment.TopCenter).padding(12.dp).clip(CircleShape).background(Ink.copy(alpha = 0.75f)).padding(horizontal = 14.dp, vertical = 7.dp),
                 style = MaterialTheme.typography.labelLarge, color = Signal,
             )
             if (ui.countdown > 0) Text("${ui.countdown}", Modifier.align(Alignment.Center), fontSize = 120.sp, fontWeight = FontWeight.Light)
             if (s.on(Keys.SHOW_EXPOSURE) && ui.problem == null && ui.message == null && !ui.busy && (ui.focusPoint != null || ui.exposure != 0f)) Row(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Ink.copy(alpha = 0.45f)).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically,
+                Modifier.align(Alignment.BottomCenter).padding(12.dp).fillMaxWidth().clip(CircleShape).background(Ink.copy(alpha = 0.6f)).padding(start = 18.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 ThinSlider("Exposure", ui.exposure, -2f..2f, Modifier.weight(1f)) { act.exposure(if (abs(it) < 0.12f) 0f else it) }
-                Text(
-                    String.format(Locale.US, "%+.1f", ui.exposure).let { if (ui.exposure == 0f) "0.0" else it },
-                    Modifier.width(48.dp).clickable(onClickLabel = "Reset exposure") { act.exposure(0f) },
-                    textAlign = TextAlign.End, style = MaterialTheme.typography.labelLarge,
-                )
+                Box(Modifier.size(52.dp, 48.dp).clip(CircleShape).clickable(onClickLabel = "Reset exposure", role = Role.Button) { act.exposure(0f) }, Alignment.Center) {
+                    Text(String.format(Locale.US, "%+.1f", ui.exposure).let { if (ui.exposure == 0f) "0.0" else it }, style = MaterialTheme.typography.labelLarge)
+                }
             }
             val note = if (ui.busy && ui.mode != "photo" && ui.message == null) "Hold still" else ui.message
             if (note != null && ui.problem == null) Text(
-                note, Modifier.align(Alignment.BottomCenter).padding(16.dp).clip(RoundedCornerShape(8.dp)).background(Ink.copy(alpha = 0.75f)).padding(horizontal = 14.dp, vertical = 8.dp),
+                note, Modifier.align(Alignment.BottomCenter).padding(16.dp).clip(RoundedCornerShape(18.dp)).background(Ink.copy(alpha = 0.75f)).padding(horizontal = 16.dp, vertical = 8.dp),
                 style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
             )
         }
@@ -162,7 +167,7 @@ fun CameraScreen(ui: CameraUi, act: CameraActions, viewfinder: @Composable (Modi
     }
 }
 
-private fun label(key: String, value: String) = optionsOf(key).first { it.first == value }.second.lowercase()
+private fun label(key: String, value: String) = optionsOf(key).first { it.first == value }.second
 
 @Composable
 fun LookStrip(looks: List<Look>, chosen: String, samples: Map<String, Bitmap>, onChoose: (String) -> Unit) {
@@ -173,13 +178,13 @@ fun LookStrip(looks: List<Look>, chosen: String, samples: Map<String, Bitmap>, o
     }
     LazyRow(
         Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp), list,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(looks, key = { it.id }) { look ->
             val on = look.id == chosen
-            Column(Modifier.width(78.dp).selectable(on, role = Role.RadioButton) { onChoose(look.id) }) {
-                Box(Modifier.fillMaxWidth().height(62.dp).border(2.dp, if (on) Bright else Color.Transparent, RoundedCornerShape(8.dp)).padding(4.dp)) {
-                    val inside = Modifier.fillMaxSize().clip(RoundedCornerShape(5.dp))
+            Column(Modifier.width(92.dp).selectable(on, role = Role.RadioButton) { onChoose(look.id) }) {
+                Box(Modifier.fillMaxWidth().height(62.dp).border(1.5.dp, if (on) Bright else Color.Transparent, RoundedCornerShape(10.dp)).padding(3.dp)) {
+                    val inside = Modifier.fillMaxSize().clip(RoundedCornerShape(7.dp))
                     val sample = samples[look.id]
                     if (sample != null) Image(sample.asImageBitmap(), null, inside, contentScale = ContentScale.Crop) else PatchStrip(look, inside)
                 }
@@ -219,7 +224,7 @@ private fun ShutterRow(ui: CameraUi, act: CameraActions) {
             Box(Modifier.size(if (ui.countdown > 0) 28.dp else 64.dp).clip(shape).background(if (enabled || ui.countdown > 0) Bright else Track))
         }
     }
-    val edit = @Composable { Box(Modifier.width(96.dp), Alignment.Center) { TextAction(if (ui.tuning) "Done" else "Edit film", onClick = act.tune) } }
+    val edit = @Composable { Box(Modifier.width(96.dp), Alignment.Center) { if (ui.tuning) FilledAction("Done", onClick = act.tune) else TextAction("Edit film", onClick = act.tune) } }
     val order = when (ui.settings.text(Keys.HAND)) {
         "left" -> listOf(shutter, photos, edit)
         "right" -> listOf(photos, edit, shutter)

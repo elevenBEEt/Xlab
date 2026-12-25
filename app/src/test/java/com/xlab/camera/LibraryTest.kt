@@ -16,6 +16,7 @@ import com.xlab.camera.save.ORIGINALS
 import com.xlab.camera.save.PHOTOS
 import com.xlab.camera.save.ShotMeta
 import com.xlab.camera.save.deletePhoto
+import com.xlab.camera.save.deletePhotos
 import com.xlab.camera.save.hideOldFiles
 import com.xlab.camera.save.loadOriginal
 import com.xlab.camera.save.photos
@@ -77,6 +78,8 @@ class LibraryTest {
     private val shot = "XLAB_20261225_075343_617"
 
     @Before fun library() {
+        // the app tidies up by itself when it starts, which must not happen in the middle of a test
+        Thread.getAllStackTraces().keys.filter { it.name == "hide old files" }.forEach { it.join() }
         media = Robolectric.setupContentProvider(FakeMedia::class.java, MediaStore.AUTHORITY)
     }
 
@@ -144,6 +147,21 @@ class LibraryTest {
         app.hideOldFiles()
         val all = app.photos()
         app.deletePhoto(all.single(), all)
+        assertEquals(listOf("Download/Xlab/${shot}_HDR_TEST.dng.bin"), media.names("downloads"))
+    }
+
+    @Test fun deletingEveryFilmOfAShotDeletesTheOriginalTheyShare() {
+        oldShot()
+        app.hideOldFiles()
+        app.saveAgain(app.photos().single().original!!, Look("gold", "Gold", "Kodak"), CubeLut.identity(2), Settings())
+        val all = app.photos()
+        assertEquals(2, all.size)
+        app.deletePhotos(all.take(1), all)
+        assertEquals(2, media.names("downloads").size)
+        app.saveAgain(app.photos().single().original!!, Look("gold", "Gold", "Kodak"), CubeLut.identity(2), Settings())
+        val both = app.photos()
+        app.deletePhotos(both, both)
+        assertEquals(emptyList<String>(), media.names("images"))
         assertEquals(listOf("Download/Xlab/${shot}_HDR_TEST.dng.bin"), media.names("downloads"))
     }
 

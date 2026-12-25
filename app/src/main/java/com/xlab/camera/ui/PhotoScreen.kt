@@ -2,28 +2,38 @@ package com.xlab.camera.ui
 
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -37,18 +47,26 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
@@ -56,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import com.xlab.camera.save.Photo
 import com.xlab.core.look.Look
 import com.xlab.core.save.labelOf
+import kotlin.math.sign
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -71,16 +90,104 @@ private fun load(key: Any, read: () -> Bitmap?): Bitmap? =
 /** A small label on the photo itself, readable on bright and dark pictures alike. */
 @Composable
 private fun PhotoLabel(text: String, modifier: Modifier) = Text(
-    text, modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 2.dp),
+    text, modifier.background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(horizontal = 8.dp, vertical = 2.dp),
     color = Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1,
 )
 
 private fun savingNote(saving: Int) = if (saving == 1) "1 photo is still being finished" else "$saving photos are still being finished"
 
-/** Every photo, newest first. */
+/** One finger going over the photos: where it began, what was chosen before, and whether it adds or takes away. */
+private class Sweep(val from: Int, val before: Set<Uri>, val adding: Boolean, val start: Offset)
+
+private val EDGE = 64.dp
+private val BAR = 68.dp
+
+/**
+ * Every photo, newest first. Holding one starts choosing several, and moving on without letting go chooses all on the way.
+ *
+ * @param deleteSelected gets the chosen photos once the person has confirmed
+ */
 @Composable
-fun PhotoGrid(photos: List<Photo>, saving: Int, source: PictureSource, back: () -> Unit, open: (Int) -> Unit) = Column(Modifier.fillMaxSize()) {
-    ScreenTitle("Photos", back)
+fun PhotoGrid(
+    photos: List<Photo>, saving: Int, source: PictureSource, back: () -> Unit, open: (Int) -> Unit, deleteSelected: (List<Photo>) -> Unit = {},
+) = Column(Modifier.fillMaxSize()) {
+    val grid = rememberLazyGridState()
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val slop = LocalViewConfiguration.current.touchSlop
+    var selecting by remember { mutableStateOf(false) }
+    var selection by remember { mutableStateOf(emptySet<Uri>()) }
+    var asking by remember { mutableStateOf(false) }
+    var sweep by remember { mutableStateOf<Sweep?>(null) }
+    var finger by remember { mutableStateOf(Offset.Zero) }
+    // pixels a second, below zero is up
+    var speed by remember { mutableFloatStateOf(0f) }
+    // a photo that was finished or deleted meanwhile changes the list, and a gesture on the old one ends
+    LaunchedEffect(photos) {
+        sweep = null
+        speed = 0f
+    }
+    val chosen = photos.filter { it.uri in selection }
+    fun leave() {
+        selecting = false
+        selection = emptySet()
+        sweep = null
+        speed = 0f
+    }
+    fun toggle(photo: Photo) {
+        selection = if (photo.uri in selection) selection - photo.uri else selection + photo.uri
+    }
+    /** The photo under a point, or with [nearest] the closest one, as a finger also passes gaps and leaves the grid. */
+    fun photoAt(point: Offset, nearest: Boolean): Int? {
+        val info = grid.layoutInfo
+        val y = point.y + info.viewportStartOffset
+        fun away(item: LazyGridItemInfo): Float {
+            val dx = maxOf(item.offset.x - point.x, point.x - item.offset.x - item.size.width, 0f)
+            val dy = maxOf(item.offset.y - y, y - item.offset.y - item.size.height, 0f)
+            return dx * dx + dy * dy
+        }
+        return info.visibleItemsInfo.minByOrNull(::away)?.takeIf { nearest || away(it) == 0f }?.index
+    }
+    fun reach(point: Offset) {
+        val s = sweep ?: return
+        val now = photoAt(point, nearest = true) ?: return
+        val passed = (minOf(s.from, now)..maxOf(s.from, now)).mapNotNull { photos.getOrNull(it)?.uri }
+        selection = if (s.adding) s.before + passed else s.before - passed.toSet()
+    }
+    /** Faster the closer to the edge. Nothing moves before the finger does, so holding a photo near the edge is safe. */
+    fun speedAt(point: Offset): Float {
+        val s = sweep ?: return 0f
+        if ((point - s.start).getDistance() <= slop) return 0f
+        val info = grid.layoutInfo
+        val zone = with(density) { EDGE.toPx() }
+        val bottom = info.viewportSize.height - info.afterContentPadding
+        val part = when {
+            point.y < zone -> -(zone - point.y) / zone
+            point.y > bottom - zone -> (point.y - bottom + zone) / zone
+            else -> 0f
+        }
+        return part.coerceIn(-1f, 1f) * zone * 16
+    }
+    val direction = sign(speed)
+    LaunchedEffect(direction) {
+        if (direction == 0f) return@LaunchedEffect
+        var before = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            val moved = grid.scrollBy(speed * ((now - before) / 1e9f).coerceAtMost(0.05f))
+            before = now
+            reach(finger)
+            if (moved == 0f && !(if (direction > 0) grid.canScrollForward else grid.canScrollBackward)) break
+        }
+    }
+    BackHandler(enabled = selecting) { leave() }
+
+    if (selecting) Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        val all = chosen.size == photos.size
+        TextAction("Cancel", onClick = ::leave)
+        Text("${chosen.size} selected", Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+        TextAction(if (all) "None" else "All") { selection = if (all) emptySet() else photos.map { it.uri }.toSet() }
+    } else ScreenTitle("Photos", back)
     if (saving > 0) Text(savingNote(saving), Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = Quiet, style = MaterialTheme.typography.bodyMedium)
     if (photos.isEmpty()) {
         Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
@@ -89,13 +196,91 @@ fun PhotoGrid(photos: List<Photo>, saving: Int, source: PictureSource, back: () 
         }
         return@Column
     }
-    LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        itemsIndexed(photos, key = { _, p -> p.uri.toString() }) { i, p ->
-            val picture = load(p.uri) { source.small(p.uri) }
-            Box(Modifier.aspectRatio(1f).background(Raised).clickable(role = Role.Button) { open(i) }.semantics { contentDescription = "Photo ${i + 1}" }) {
-                if (picture != null) Image(picture.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                labelOf(p.name)?.let { (kind) -> PhotoLabel(kind, Modifier.align(Alignment.BottomStart).padding(6.dp)) }
+    Box(Modifier.weight(1f).fillMaxWidth()) {
+        LazyVerticalGrid(
+            GridCells.Fixed(3),
+            Modifier.fillMaxSize().padding(horizontal = 4.dp).pointerInput(photos) {
+                fun finish() {
+                    sweep = null
+                    speed = 0f
+                }
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { point ->
+                        val i = photoAt(point, nearest = false)
+                        if (i != null && i in photos.indices) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val before = if (selecting) selection else emptySet()
+                            selecting = true
+                            finger = point
+                            sweep = Sweep(i, before, photos[i].uri !in before, point)
+                            reach(point)
+                        }
+                    },
+                    onDragEnd = ::finish, onDragCancel = ::finish,
+                    onDrag = { change, _ ->
+                        finger = change.position
+                        reach(finger)
+                        speed = speedAt(finger)
+                    },
+                )
+            },
+            grid,
+            // the bar lies over the last row instead of pushing the photos away under the finger
+            contentPadding = PaddingValues(bottom = if (selecting) BAR + 8.dp else 0.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+            userScrollEnabled = sweep == null,
+        ) {
+            itemsIndexed(photos, key = { _, p -> p.uri.toString() }) { i, p ->
+                PhotoTile(p, i, source, selecting, p.uri in selection, { selecting = true; selection = selection + p.uri }) {
+                    // letting go after holding also counts as a tap here, but it only ends the gesture
+                    if (sweep != null) Unit else if (selecting) toggle(p) else open(i)
+                }
             }
+        }
+        if (selecting) Row(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(BAR).background(CardSurface).padding(start = 20.dp, end = 12.dp),
+            Arrangement.SpaceBetween, Alignment.CenterVertically,
+        ) {
+            Text("${chosen.size} selected", style = MaterialTheme.typography.bodyLarge, color = Quiet)
+            FilledAction("Delete (${chosen.size})", enabled = chosen.isNotEmpty()) { asking = true }
+        }
+    }
+    if (asking) AlertDialog(
+        onDismissRequest = { asking = false }, containerColor = Raised,
+        title = { Text(if (chosen.size == 1) "Delete 1 photo?" else "Delete ${chosen.size} photos?") },
+        text = { Text(if (chosen.size == 1) "It is removed from your phone for good, with its original." else "They are removed from your phone for good, with their originals.", color = Quiet) },
+        confirmButton = {
+            FilledAction("Delete") {
+                asking = false
+                deleteSelected(chosen)
+                leave()
+            }
+        },
+        dismissButton = { TextAction("Keep") { asking = false } },
+    )
+}
+
+@Composable
+private fun PhotoTile(photo: Photo, index: Int, source: PictureSource, selecting: Boolean, chosen: Boolean, choose: () -> Unit, tap: () -> Unit) {
+    val picture = load(photo.uri) { source.small(photo.uri) }
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        Modifier.aspectRatio(1f).clip(shape).background(Raised).clickable(role = if (selecting) Role.Checkbox else Role.Button, onClick = tap).semantics {
+            contentDescription = "Photo ${index + 1}"
+            if (selecting) selected = chosen
+            // for screen readers, which cannot hold and drag
+            else onLongClick("Select") { choose(); true }
+        },
+    ) {
+        if (picture != null) Image(picture.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        labelOf(photo.name)?.let { (kind) -> PhotoLabel(kind, Modifier.align(Alignment.BottomStart).padding(6.dp)) }
+        if (selecting) {
+            if (chosen) Box(Modifier.fillMaxSize().background(Ink.copy(alpha = 0.45f)).border(2.dp, Bright, shape))
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(7.dp).size(24.dp).clip(CircleShape)
+                    .background(if (chosen) Bright else Ink.copy(alpha = 0.35f)).border(1.5.dp, Bright, CircleShape),
+                Alignment.Center,
+            ) { if (chosen) GlyphIcon(Glyph.CHECK, Modifier.size(16.dp), Ink) }
         }
     }
 }
@@ -116,8 +301,8 @@ fun PhotoViewer(photos: List<Photo>, at: Int, saving: Int, source: PictureSource
     var asking by remember { mutableStateOf(false) }
     LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect(act.moved) }
     val photo = photos[pager.currentPage.coerceIn(0, photos.size - 1)]
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextAction("Back", onClick = act.back)
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextAction("Back", glyph = Glyph.BACK, tone = Color.Transparent, onClick = act.back)
         Spacer(Modifier.weight(1f))
         TextAction("All photos", onClick = act.all)
     }
@@ -125,7 +310,7 @@ fun PhotoViewer(photos: List<Photo>, at: Int, saving: Int, source: PictureSource
     HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), key = { photos[it].uri.toString() }, pageSpacing = 16.dp) { page ->
         ZoomPicture(photos[page], "Photo ${page + 1} of ${photos.size}", source)
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         TextAction("Share") { act.share(photo) }
         FilledAction("Change film", enabled = photo.original != null) { act.film(photo) }
         TextAction("Delete") { asking = true }
@@ -189,7 +374,7 @@ class FilmActions(val cancel: () -> Unit = {}, val look: (String) -> Unit = {}, 
 /** Gives a photo another film, from its original. */
 @Composable
 fun ChangeFilm(picture: Bitmap?, looks: List<Look>, lookId: String, samples: Map<String, Bitmap>, problem: String?, working: Boolean, act: FilmActions) = Column(Modifier.fillMaxSize()) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         TextAction("Cancel", enabled = !working, onClick = act.cancel)
         Text(looks.find { it.id == lookId }?.fullName.orEmpty(), Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium, maxLines = 1)
         FilledAction(if (working) "Saving" else "Save", enabled = !working && picture != null, onClick = act.save)

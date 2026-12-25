@@ -2,7 +2,10 @@ package com.xlab.camera.ui
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
@@ -39,26 +43,44 @@ class LookActions(
 @Composable
 fun LookScreen(look: Look, sample: Bitmap?, builtIn: Boolean, changed: Boolean, hidden: Boolean, isStart: Boolean, act: LookActions) {
     Column(Modifier.fillMaxSize().imePadding()) {
-        ScreenTitle(look.fullName, act.back)
+        // For a look someone made, resetting means deleting it. That stays at the bottom, where nobody hits it by accident.
+        ScreenTitle(look.fullName, act.back) { if (builtIn && changed) TextAction("Reset", onClick = act.reset) }
         // stays in view while the sliders scroll under it
-        if (sample != null) Image(sample.asImageBitmap(), "Your last photo with this look", Modifier.fillMaxWidth().height(240.dp).padding(vertical = 8.dp))
-        PatchStrip(look, Modifier.fillMaxWidth().height(if (sample == null) 96.dp else 40.dp).padding(horizontal = 20.dp).clip(RoundedCornerShape(4.dp)))
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp)) {
+        if (sample != null) Box(Modifier.fillMaxWidth().height(248.dp).padding(horizontal = 16.dp, vertical = 8.dp), Alignment.Center) {
+            Image(
+                sample.asImageBitmap(), "Your last photo with this look",
+                Modifier.aspectRatio(sample.width.toFloat() / sample.height, matchHeightConstraintsFirst = true).clip(RoundedCornerShape(16.dp)),
+            )
+        }
+        PatchStrip(look, Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(if (sample == null) 96.dp else 40.dp).clip(RoundedCornerShape(8.dp)))
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.spacedBy(12.dp)) {
             if (!builtIn) {
                 var name by remember(look.id) { mutableStateOf(look.name) }
                 OutlinedTextField(
-                    name, { name = it.take(30); if (name.isNotBlank()) act.save(look.copy(name = name.trim())) }, Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    label = { Text("Name") }, singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    name, { name = it.take(30); if (name.isNotBlank()) act.save(look.copy(name = name.trim())) }, Modifier.fillMaxWidth(),
+                    label = { Text("Name") }, singleLine = true, shape = RoundedCornerShape(16.dp), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 )
             }
-            controls.forEach { c -> SliderRow(c.name, c.help, c.get(look), c.range) { act.save(c.set(look, it)) } }
-            ToggleRow("Show in the camera", "", !hidden) { act.hide(!it) }
-            TextAction(if (isStart) "This is your starting look" else "Make this the starting look", enabled = !isStart, onClick = act.start)
-            TextAction("Move earlier") { act.move(-1) }
-            TextAction("Move later") { act.move(1) }
-            TextAction("Make a copy", onClick = act.duplicate)
-            if (!builtIn) TextAction("Delete this look", onClick = act.reset)
-            else TextAction("Undo my changes to this look", enabled = changed, onClick = act.reset)
+            CardGroup {
+                controls.forEachIndexed { i, c ->
+                    if (i > 0) RowLine()
+                    SliderRow(c.name, c.help, c.get(look), c.range) { act.save(c.set(look, it)) }
+                }
+            }
+            CardGroup {
+                ToggleRow("Show in the camera", "", !hidden) { act.hide(!it) }
+                RowLine()
+                ActionRow(if (isStart) "This is your starting look" else "Make this the starting look", enabled = !isStart, onClick = act.start)
+                RowLine()
+                ActionRow("Move earlier") { act.move(-1) }
+                RowLine()
+                ActionRow("Move later") { act.move(1) }
+                RowLine()
+                ActionRow("Make a copy", onClick = act.duplicate)
+                RowLine()
+                if (!builtIn) ActionRow("Delete this look", onClick = act.reset)
+                else ActionRow("Undo my changes to this look", enabled = changed, onClick = act.reset)
+            }
         }
     }
 }

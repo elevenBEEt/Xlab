@@ -3,6 +3,9 @@ package com.xlab.camera
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.net.Uri
+import androidx.activity.OnBackPressedDispatcherOwner
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,15 +17,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -30,10 +43,12 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.xlab.camera.save.Photo
@@ -63,6 +78,7 @@ import com.xlab.core.settings.Keys
 import com.xlab.core.settings.Settings
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -101,7 +117,24 @@ class ScreensTest {
         rule.onNodeWithText("Velvia").performClick()
         assertEquals("velvia", look)
         rule.onNodeWithText("Night").assertIsDisplayed()
-        rule.onNodeWithText("Settings").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Settings").assertIsDisplayed().assertHasClickAction()
+    }
+
+    @Test fun pillsSayAndChangeTheirState() {
+        var flash by mutableStateOf("off")
+        var exposure by mutableStateOf(0.7f)
+        show("camera-pills") {
+            CameraScreen(
+                CameraUi(Settings().with(Keys.HAND, "left"), looks, "neutral", flash = flash, timer = "3", exposure = exposure, tilt = { 0f }),
+                CameraActions(flash = { flash = "auto" }, exposure = { exposure = it }), scene,
+            )
+        }
+        rule.onNodeWithContentDescription("Flash off").assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithContentDescription("Flash auto").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Settings").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        picture("camera-pills")
+        rule.onNodeWithText("+0.7").performClick()
+        assertEquals(0f, exposure)
     }
 
     @Test fun nightWhileBusyInWideShape() {
@@ -146,8 +179,12 @@ class ScreensTest {
     @Test fun settingsSearchFindsAndChanges() {
         var s by mutableStateOf(Settings())
         show("settings") { SettingsScreen(s, looks, SettingsActions(set = { k, v -> s = s.with(k, v) })) }
+        rule.onNodeWithText("Looks").assertIsSelected()
         rule.onNodeWithText("Processing").performClick()
         rule.waitForIdle()
+        rule.onNodeWithText("Processing").assertIsSelected()
+        rule.onNodeWithText("Looks").assertIsNotSelected()
+        rule.onNodeWithText("PROCESSING").assertIsDisplayed()
         picture("settings-processing")
         rule.onNodeWithContentDescription("Search settings").performTextInput("thirds")
         rule.onNodeWithText("Grid").performClick()
@@ -158,6 +195,28 @@ class ScreensTest {
         val look = looks.first { it.id == "gold" }
         show("look") { LookScreen(look, null, true, false, false, false, LookActions()) }
         rule.onNodeWithText("Contrast").assertIsDisplayed()
+    }
+
+    @Test fun theJumpRowFollowsTheScrollingList() {
+        show("settings-top") { SettingsScreen(Settings(), looks, SettingsActions()) }
+        repeat(20) { rule.onAllNodes(hasScrollToIndexAction())[1].performTouchInput { swipeUp() } }
+        rule.waitForIdle()
+        rule.onNodeWithText("App").assertIsSelected()
+        rule.onNodeWithText("Reset everything").assertIsDisplayed()
+        picture("settings-end")
+    }
+
+    @Test fun aChangedLookCanBeResetFromTheTop() {
+        var resets = 0
+        var changed by mutableStateOf(false)
+        val look = looks.first { it.id == "gold" }
+        show("look-photo") { LookScreen(look, tone(3), true, changed, false, false, LookActions(reset = { resets++ })) }
+        rule.onNodeWithText("Reset").assertDoesNotExist()
+        changed = true
+        rule.waitForIdle()
+        picture("look-photo")
+        rule.onNodeWithText("Reset").performClick()
+        assertEquals(1, resets)
     }
 
     private fun samples() = app.samplePicture().let { p -> looks.associate { it.id to lookSample(p, bakeLook(it, Correction(), app.looks.table(it), 17)) } }
@@ -174,7 +233,7 @@ class ScreensTest {
         val samples = samples()
         show("camera-films") {
             CameraScreen(
-                CameraUi(Settings(), shown, "classic-chrome", samples = samples, tuning = tuning, focusPoint = 0.5f to 0.4f),
+                CameraUi(Settings(), shown, "classic-chrome", samples = samples, tuning = tuning, focusPoint = 0.5f to 0.4f, lookChanged = shown != looks),
                 CameraActions(tune = { tuning = !tuning }, changeLook = { l -> shown = shown.map { if (it.id == l.id) l else it } }), scene,
             )
         }
@@ -182,8 +241,13 @@ class ScreensTest {
         rule.waitForIdle()
         picture("camera-tuning")
         rule.onNodeWithText("Fuji Classic Chrome").assertIsDisplayed()
+        rule.onNodeWithText("Undo changes").assertDoesNotExist()
         rule.onNodeWithContentDescription("Grain amount").performSemanticsAction(SemanticsActions.SetProgress) { it(0.8f) }
         assertEquals(0.8f, shown.first { it.id == "classic-chrome" }.grain, 0.01f)
+        rule.onNodeWithText("Undo changes").assertIsDisplayed()
+        rule.onNodeWithText("Warmth").performScrollTo().performClick()
+        rule.waitForIdle()
+        picture("camera-warmth")
         rule.onNodeWithText("Done").performClick()
         rule.onNodeWithText("Night").assertIsDisplayed()
     }
@@ -204,6 +268,135 @@ class ScreensTest {
         assertEquals(4, rule.onAllNodesWithText("HDR", useUnmergedTree = true).fetchSemanticsNodes().size)
         rule.onNodeWithContentDescription("Photo 5").performClick()
         assertEquals(4, opened)
+    }
+
+    private fun manyPhotos(n: Int) = List(n) { Photo(Uri.parse("content://photos/$it"), "XLAB_20261225_070000_%03d_Photo_Neutral.jpg".format(it), null) }
+    private fun tile(n: Int) = rule.onNodeWithContentDescription("Photo $n")
+    private fun chosen() = rule.onAllNodes(isSelected()).fetchSemanticsNodes().map { it.config[SemanticsProperties.ContentDescription].single().removePrefix("Photo ").toInt() }
+
+    /** Holds the middle of one photo, then moves over the others, all without letting go. */
+    private fun hold(from: Int, vararg over: Int, release: Boolean = true) {
+        val stops = (listOf(from) + over.toList()).map { tile(it).fetchSemanticsNode().boundsInRoot.center }
+        rule.onRoot().performTouchInput {
+            down(stops[0])
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            move()
+            for ((a, b) in stops.zipWithNext()) for (step in 1..5) moveTo(a + (b - a) * (step / 5f))
+            if (release) up()
+        }
+        rule.waitForIdle()
+    }
+
+    @Test fun holdingAPhotoStartsChoosingAndTapsToggle() {
+        var opened = -1
+        show("photos-choosing") { PhotoGrid(album, 0, source, {}, { opened = it }) }
+        rule.onNodeWithText("Select").assertDoesNotExist()
+        hold(2)
+        assertEquals(listOf(2), chosen())
+        rule.onNodeWithText("Photos").assertDoesNotExist()
+        tile(5).performClick()
+        tile(6).performClick()
+        tile(2).performClick()
+        assertEquals(listOf(5, 6), chosen())
+        picture("photos-choosing")
+        rule.onNodeWithText("All").performClick()
+        assertEquals((1..8).toList(), chosen())
+        rule.onNodeWithText("None").performClick()
+        assertEquals(emptyList<Int>(), chosen())
+        rule.onNodeWithText("Delete (0)").assertIsNotEnabled()
+        assertEquals(-1, opened)
+        rule.onNodeWithText("Cancel").performClick()
+        rule.onNodeWithText("Photos").assertIsDisplayed()
+        tile(3).performClick()
+        assertEquals(2, opened)
+    }
+
+    @Test fun draggingChoosesEverythingOnTheWay() {
+        show("photos-drag") { PhotoGrid(album, 0, source, {}, {}) }
+        hold(2, 6)
+        assertEquals(listOf(2, 3, 4, 5, 6), chosen())
+        // back over the start: only what lies between the start and the finger counts
+        hold(8, 4, 7)
+        assertEquals((2..8).toList(), chosen())
+        // starting on a chosen photo takes away
+        hold(3, 5)
+        assertEquals(listOf(2, 6, 7, 8), chosen())
+        hold(3, 7, 3)
+        assertEquals(listOf(2, 3, 6, 7, 8), chosen())
+    }
+
+    @Test fun draggingToTheEdgeScrollsOn() {
+        show("photos-many") { PhotoGrid(manyPhotos(90), 0, PictureSource({ null }, { _, _ -> null }), {}, {}) }
+        val bottom = rule.onRoot().fetchSemanticsNode().boundsInRoot.bottom
+        hold(5, release = false)
+        rule.onRoot().performTouchInput { for (step in 1..10) moveTo(Offset(centerX, centerY + (bottom - centerY) * step / 10f)) }
+        rule.waitForIdle()
+        tile(90).assertIsDisplayed()
+        rule.onRoot().performTouchInput { up() }
+        rule.waitForIdle()
+        // the finger ended in the middle column of the last row
+        rule.onNodeWithText("Delete (85)").assertIsEnabled()
+        // and above the bar, not under it
+        assertTrue(tile(90).fetchSemanticsNode().boundsInRoot.bottom <= rule.onNodeWithText("Delete (85)").fetchSemanticsNode().boundsInRoot.top)
+    }
+
+    @Test fun holdingStillNearTheEdgeDoesNotScroll() {
+        show("photos-still") { PhotoGrid(manyPhotos(90), 0, PictureSource({ null }, { _, _ -> null }), {}, {}) }
+        val low = rule.onAllNodes(hasContentDescription("Photo ", substring = true)).fetchSemanticsNodes().maxOf { it.config[SemanticsProperties.ContentDescription].single().removePrefix("Photo ").toInt() }
+        hold(low)
+        assertEquals(listOf(low), chosen())
+        tile(1).assertIsDisplayed()
+    }
+
+    @Test fun backEndsChoosingAndStaysOnThePage() {
+        var left = 0
+        lateinit var owner: OnBackPressedDispatcherOwner
+        show("photos-back") {
+            owner = LocalOnBackPressedDispatcherOwner.current!!
+            BackHandler { left++ }
+            PhotoGrid(album, 0, source, {}, {})
+        }
+        hold(1, 3)
+        rule.runOnUiThread { owner.onBackPressedDispatcher.onBackPressed() }
+        rule.onNodeWithText("Photos").assertIsDisplayed()
+        assertEquals(0, left)
+        // nothing is left over from last time
+        hold(4)
+        assertEquals(listOf(4), chosen())
+        rule.onNodeWithText("Cancel").performClick()
+        rule.waitForIdle()
+        rule.runOnUiThread { owner.onBackPressedDispatcher.onBackPressed() }
+        assertEquals(1, left)
+    }
+
+    @Test fun severalPhotosAreDeletedOnlyAfterAsking() {
+        var photos by mutableStateOf(album)
+        val gone = mutableListOf<List<Photo>>()
+        show("photos-delete") { PhotoGrid(photos, 0, source, {}, {}, { gone += it; photos = photos - it.toSet() }) }
+        hold(2, 4)
+        rule.onNodeWithText("Delete (3)").performClick()
+        rule.onNodeWithText("Delete 3 photos?").assertIsDisplayed()
+        picture("photos-delete")
+        rule.onNodeWithText("Keep").performClick()
+        assertEquals(0, gone.size)
+        assertEquals(listOf(2, 3, 4), chosen())
+        rule.onNodeWithText("Delete (3)").performClick()
+        rule.onNodeWithText("Delete").performClick()
+        assertEquals(listOf(album.subList(1, 4)), gone)
+        rule.onNodeWithText("Photos").assertIsDisplayed()
+        tile(5).assertIsDisplayed()
+        tile(6).assertDoesNotExist()
+    }
+
+    @Test fun aNewPhotoWhileChoosingKeepsTheChoice() {
+        var photos by mutableStateOf(album.drop(1))
+        show("photos-new") { PhotoGrid(photos, 1, source, {}, {}) }
+        hold(1, 2)
+        photos = album
+        rule.waitForIdle()
+        assertEquals(listOf(2, 3), chosen())
+        hold(5)
+        assertEquals(listOf(2, 3, 5), chosen())
     }
 
     @Test fun viewerSwipesAndAsksBeforeDeleting() {

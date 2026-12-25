@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xlab.camera.Diagnostics
 import com.xlab.camera.save.Photo
 import com.xlab.camera.save.deletePhoto
+import com.xlab.camera.save.deletePhotos
 import com.xlab.camera.save.loadOriginal
 import com.xlab.camera.save.photos
 import com.xlab.camera.save.saveAgain
@@ -76,11 +77,24 @@ fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, leave:
                 model.showLatest()
             }
         }
-        grid || all.isEmpty() -> PhotoGrid(all, saving, source, leave) {
-            at = it
-            viaGrid = true
-            grid = false
-        }
+        grid || all.isEmpty() -> PhotoGrid(
+            all, saving, source, leave,
+            open = {
+                at = it
+                viaGrid = true
+                grid = false
+            },
+            deleteSelected = { chosen ->
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        context.deletePhotos(chosen, all)
+                        // also when this page was left in the meantime
+                        model.showLatest()
+                    }
+                    changes++
+                }
+            },
+        )
         else -> PhotoViewer(
             all, at, saving, source,
             ViewerActions(
