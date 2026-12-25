@@ -3,6 +3,7 @@ package com.xlab.camera.camera
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureResult
 import android.os.Build
+import android.util.Size
 import com.xlab.camera.App
 import com.xlab.camera.BuildConfig
 import com.xlab.camera.Diagnostics
@@ -215,6 +216,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
         facts["measured"] = "${metered.exposureNs} ns, ISO ${metered.iso}"
         facts["plan"] = plan.groupingBy { it }.eachCount().entries.joinToString(" + ") { (s, n) -> "$n of ${s.exposureNs} ns ISO ${s.iso}" }
         facts["taking the frames"] = "${since(pressed)} ms"
+        shot.raw.firstOrNull()?.image?.let { facts["the camera's own pace"] = rawPace(camera.characteristics, Size(it.width, it.height)) }
         // what the camera really did, which is not always what it was asked
         val taken = shot.results.mapIndexed { i, r -> Shot(r.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: plan[minOf(i, plan.lastIndex)].exposureNs, r.get(CaptureResult.SENSOR_SENSITIVITY) ?: plan[minOf(i, plan.lastIndex)].iso) }
         val darkest = taken.indices.minBy { taken[it].light }
