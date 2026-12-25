@@ -531,6 +531,10 @@ private fun stops(v: Float) = log2(maxOf(v, 2.5e-4f))
 /** Noise above a quarter of the light leaves nothing worth keeping: 4 x 4, as variance is squared. */
 private const val MOSTLY_NOISE = 16f
 
+/** From a noise of half the light on, a wider area counts, and from 0.87 of the light on nothing else. As variances. */
+private const val SOME_NOISE = 0.25f
+private const val MUCH_NOISE = 0.75f
+
 private const val STRIP = 64
 
 /** How much faster color comes back than light where haze was taken out. */
@@ -577,8 +581,9 @@ private class Strip(
             red[i] = px[0] - px[1]
             blue[i] = px[2] - px[1]
         }
-        val clean = if (p.denoise > 0f) cleanLuma(luma) else luma
-        if (blotches != null) cleanColor(luma, red, blue, blotches)
+        val calm = if (p.denoise > 0f) Calm(luma) else null
+        val clean = if (calm != null) cleanLuma(luma, calm) else luma
+        if (blotches != null && calm != null) cleanColor(red, blue, blotches, calm)
 
         val around = if (grid != null && range.crisp > 0f) surroundings(luma, p.exposureGain) else null
 
@@ -674,8 +679,72 @@ private class Strip(
         return (m.noiseS * maxOf(signal, 0f) * k + m.noiseO * k * k) / frames
     }
 
+    /** The mean of every block of 2x2 pixels. */
+    private fun halved(a: FloatArray) = FloatArray(w / 2 * (h / 2)).also { o ->
+        for (y in 0 until h / 2) for (x in 0 until w / 2) {
+            val i = 2 * y * w + 2 * x
+            o[y * (w / 2) + x] = (a[i] + a[i + 1] + a[i + w] + a[i + w + 1]) / 4f
+        }
+    }
+
+    /** What lies at pixel [x] and [y] between the blocks of [a]. */
+    private fun widened(a: FloatArray, x: Int, y: Int): Float {
+        val hw = w / 2
+        val fx = ((x - 0.5f) / 2f).coerceIn(0f, hw - 1f)
+        val fy = ((y - 0.5f) / 2f).coerceIn(0f, h / 2 - 1f)
+        val x0 = fx.toInt()
+        val x1 = minOf(x0 + 1, hw - 1)
+        val up = fy.toInt() * hw
+        val down = minOf(fy.toInt() + 1, h / 2 - 1) * hw
+        val t = a[up + x0] + (a[up + x1] - a[up + x0]) * (fx - x0)
+        val u = a[down + x0] + (a[down + x1] - a[down + x0]) * (fx - x0)
+        return t + (u - t) * (fy - fy.toInt())
+    }
+
+    /**
+     * Where there is hardly more light than noise, averaging 7x7 pixels leaves grain, which brightening the dark makes plain to see.
+     * There brightness comes from 18x18 pixels. What is compared are smoothed blocks of 2x2 pixels, so that a hair still stands out.
+     */
+    private inner class Calm(luma: FloatArray) {
+        val l = halved(luma)
+
+        /** How much of each block is mostly noise, and its brightness times that. */
+        val share = FloatArray(l.size)
+        val light = FloatArray(l.size)
+
+        init {
+            val hw = w / 2
+            val hh = h / 2
+            val guide = FloatArray(l.size)
+            for (y in 0 until hh) for (x in 0 until hw) {
+                fun line(j: Int) = j.coerceIn(0, hh - 1).let { l[it * hw + maxOf(0, x - 1)] + 2f * l[it * hw + x] + l[it * hw + minOf(hw - 1, x + 1)] }
+                guide[y * hw + x] = (line(y - 1) + 2f * line(y) + line(y + 1)) / 16f
+            }
+            val radius = 4
+            for (y in 0 until hh) for (x in 0 until hw) {
+                val at = y * hw + x
+                val here = guide[at]
+                val noise = variance(l[at], 2 * x, 2 * y)
+                share[at] = ((noise / (here * here + 1e-12f) - SOME_NOISE) / (MUCH_NOISE - SOME_NOISE)).coerceIn(0f, 1f)
+                if (share[at] == 0f) continue
+                val limit = 1f / (0.7f * p.denoise * noise + 1e-12f)
+                var sum = 0f
+                var weights = 0f
+                for (j in maxOf(0, y - radius)..minOf(hh - 1, y + radius)) for (i in maxOf(0, x - radius)..minOf(hw - 1, x + radius)) {
+                    val d = guide[j * hw + i] - here
+                    val t = 1f - d * d * limit
+                    if (t > 0f) {
+                        sum += l[j * hw + i] * t
+                        weights += t
+                    }
+                }
+                light[at] = sum / weights * share[at]
+            }
+        }
+    }
+
     /** Averages nearby pixels whose surroundings look the same within the expected noise. */
-    private fun cleanLuma(luma: FloatArray): FloatArray {
+    private fun cleanLuma(luma: FloatArray, calm: Calm): FloatArray {
         val smooth = FloatArray(luma.size)
         for (y in 0 until h) for (x in 0 until w) {
             var s = 0f
@@ -702,25 +771,19 @@ private class Strip(
             }
             // some of the untouched pixel stays for texture, except where it is dark enough to be mostly noise
             val mix = minOf(1f, 0.3f + 0.7f * p.denoise)
-            out[at] = luma[at] + (sum / weights - luma[at]) * (mix + (1f - mix) * minOf(1f, MOSTLY_NOISE * expected / (here * here + 1e-12f)))
+            val clean = luma[at] + (sum / weights - luma[at]) * (mix + (1f - mix) * minOf(1f, MOSTLY_NOISE * expected / (here * here + 1e-12f)))
+            out[at] = clean + widened(calm.light, x, y) - clean * widened(calm.share, x, y)
         }
         return out
     }
 
     /** Color noise is uglier than brightness noise and color detail matters less, so this reaches further. */
-    private fun cleanColor(luma: FloatArray, red: FloatArray, blue: FloatArray, blotches: Blotches) {
+    private fun cleanColor(red: FloatArray, blue: FloatArray, blotches: Blotches, calm: Calm) {
         val hw = w / 2
         val hh = h / 2
-        val l = FloatArray(hw * hh)
-        val r = FloatArray(hw * hh)
-        val b = FloatArray(hw * hh)
-        for (y in 0 until hh) for (x in 0 until hw) {
-            val i = 2 * y * w + 2 * x
-            val o = y * hw + x
-            l[o] = (luma[i] + luma[i + 1] + luma[i + w] + luma[i + w + 1]) / 4f
-            r[o] = (red[i] + red[i + 1] + red[i + w] + red[i + w + 1]) / 4f
-            b[o] = (blue[i] + blue[i + 1] + blue[i + w] + blue[i + w + 1]) / 4f
-        }
+        val l = calm.l
+        val r = halved(red)
+        val b = halved(blue)
         val r2 = FloatArray(hw * hh)
         val b2 = FloatArray(hw * hh)
         val radius = 4
@@ -745,25 +808,13 @@ private class Strip(
             }
             r2[at] = sr / weights
             b2[at] = sb / weights
-            blotches.settle(x, y + top / 2, noise, r2, b2, at)
+            // what is mostly noise has hardly any color of its own
+            blotches.settle(x, y + top / 2, noise * (1f + 4f * calm.share[at]), r2, b2, at)
         }
         borrow(l, r, b, hw, hh, r2, b2)
         for (y in from - top until until - top) for (x in 0 until w) {
-            val fx = ((x - 0.5f) / 2f).coerceIn(0f, hw - 1f)
-            val fy = ((y - 0.5f) / 2f).coerceIn(0f, hh - 1f)
-            val x0 = fx.toInt()
-            val y0 = fy.toInt()
-            val x1 = minOf(x0 + 1, hw - 1)
-            val y1 = minOf(y0 + 1, hh - 1)
-            val ax = fx - x0
-            val ay = fy - y0
-            fun mix(a: FloatArray): Float {
-                val t = a[y0 * hw + x0] + (a[y0 * hw + x1] - a[y0 * hw + x0]) * ax
-                val u = a[y1 * hw + x0] + (a[y1 * hw + x1] - a[y1 * hw + x0]) * ax
-                return t + (u - t) * ay
-            }
-            red[y * w + x] = mix(r2)
-            blue[y * w + x] = mix(b2)
+            red[y * w + x] = widened(r2, x, y)
+            blue[y * w + x] = widened(b2, x, y)
         }
     }
 

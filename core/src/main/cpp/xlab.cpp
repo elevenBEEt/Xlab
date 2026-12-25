@@ -1625,6 +1625,7 @@ class Averager {
     typedef Half V8 __attribute__((vector_size(16)));
     HALF void fillHalf(int plane, int y, const float* from) { fillAs<Half>(plane, y, from); }
     HALF void lumaHalf(int y, const float* limit, float* const* change) { whole<Half, V8, false, 3>(y, limit, change); }
+    HALF void wideHalf(int y, const float* limit, float* const* change) { whole<Half, V8, false, 4>(y, limit, change); }
     HALF void colorHalf(int y, const float* limit, float* const* change) { whole<Half, V8, true, 4>(y, limit, change); }
 #endif
 
@@ -1650,6 +1651,14 @@ public:
         if (half) return lumaHalf(y, limit, change);
 #endif
         whole<float, V4, false, 3>(y, limit, change);
+    }
+
+    /** As luma, reaching as far as color. */
+    void wide(int y, const float* limit, float* const* change) {
+#ifdef __aarch64__
+        if (half) return wideHalf(y, limit, change);
+#endif
+        whole<float, V4, false, 4>(y, limit, change);
     }
 
     void color(int y, const float* limit, float* const* change) {
@@ -2241,10 +2250,11 @@ struct Develop {
         const int x0, w, hw, pw, first;      // what it works on; a few mirrored pixels on every side keep filling colors simple
         const bool clean, texture;
         const Ramp ramp;
-        Rows bayer, limits, greens, luma, red, blue, smooth, around, halfL, halfR, halfB, cleanR, cleanB;
-        Averager likeLuma, likeColor;
-        Work shade, full, noise, expected, likely, limit, change, change2, faint, coarseR, coarseB, detail, lift, veil, own, line, cr, cb, slice, sum, count, column, share;
+        Rows bayer, limits, greens, luma, red, blue, smooth, around, halfL, halfR, halfB, cleanR, cleanB, guide, calm, share;
+        Averager likeLuma, likeColor, likeCalm;
+        Work calmer, shares, shade, full, noise, expected, likely, limit, change, change2, faint, coarseR, coarseB, detail, lift, veil, own, line, cr, cb, slice, sum, count, column, each;
         std::vector<uint16_t, Reuse<uint16_t>> index;
+        int lastDark = -9;  // the last row at half size with anything in it that is mostly noise
         int shared = 0;  // how many rows are in the sums of [surroundings], 0 before the first
 
         static constexpr int PAD = 4;
@@ -2254,10 +2264,10 @@ struct Develop {
               first(max(0, from - MARGIN)), clean(d.denoise > 0), texture(grid && d.crisp > 0), ramp(d, x0, w, 1), bayer(pw, SLAB + 6, max(0, first - 3)), limits(w, SLAB + 3, bayer.end), greens(pw, SLAB + 2, max(0, first - 1)),
               luma(w, SLAB + MARGIN + 1, first), red(w, clean ? SLAB : SLAB + MARGIN, first), blue(w, red.count, first), smooth(w, clean ? SLAB + 3 : 0, max(0, from - 3)), around(w, texture ? SLAB + 2 * AROUND : 0, max(0, from - AROUND)),
               halfL(hw, clean ? SLAB / 2 + 7 : 0, first / 2), halfR(hw, halfL.count, first / 2), halfB(hw, halfL.count, first / 2),
-              cleanR(hw, clean ? SLAB / 2 + 2 : 0, max(0, from / 2 - 1)), cleanB(hw, cleanR.count, cleanR.end),
-              likeLuma(w, clean ? SLAB + 6 : 0, 2, d.h - 1), likeColor(hw, clean ? SLAB / 2 + 9 : 0, 3, d.h / 2 - 1),
+              cleanR(hw, clean ? SLAB / 2 + 2 : 0, max(0, from / 2 - 1)), cleanB(hw, cleanR.count, cleanR.end), guide(hw, clean ? SLAB / 2 + 5 : 0, max(0, from / 2 - 5)), calm(hw, cleanR.count, cleanR.end), share(hw, cleanR.count, cleanR.end),
+              likeLuma(w, clean ? SLAB + 6 : 0, 2, d.h - 1), likeColor(hw, clean ? SLAB / 2 + 9 : 0, 3, d.h / 2 - 1), likeCalm(hw, clean ? SLAB / 2 + 9 : 0, 2, d.h / 2 - 1), calmer(w), shares(w),
               shade((size_t)4 * w), full(w), noise(w), expected(w), likely(w + 4), limit(w), change(w), change2(w), faint(hw), coarseR(w + 8), coarseB(w + 8), detail(w, 0.f), lift(w, d.gain), veil(w, 0.f), own(w), line(w), cr(w), cb(w), sum(w), count(w),
-              column((size_t)2 * (w + 2 * AROUND + 4)), share(w), index((size_t)3 * w) {}
+              column((size_t)2 * (w + 2 * AROUND + 4)), each(w), index((size_t)3 * w) {}
 
         void run() {
             // the first rows need some above them, which are made a few at a time as well
@@ -2418,6 +2428,36 @@ struct Develop {
                 likeColor.fill(k, y, t);
             }
             for (Rows* r : out) r->end = max(r->end, end);
+            // what brightness is compared by where it is mostly noise, see Calm in Develop.kt
+            for (; guide.end < (end < d.h / 2 ? end - 1 : end); guide.end++) {
+                const float *up = halfL[max(guide.end - 1, 0)], *here = halfL[guide.end], *down = halfL[min(guide.end + 1, d.h / 2 - 1)];
+                float *__restrict t = change.data() + 1, *__restrict o = guide[guide.end];  // hw + 2 numbers fit, as w is at least 4
+                for (int x = 0; x < hw; x++) t[x] = (up[x] + 2 * here[x] + down[x]) * (1 / 16.f);
+                t[-1] = t[0];
+                t[hw] = t[hw - 1];
+                for (int x = 0; x < hw; x++) o[x] = t[x - 1] + 2 * t[x] + t[x + 1];
+                likeCalm.fill(0, guide.end, o);
+                likeCalm.fill(1, guide.end, here);
+            }
+        }
+
+        /**
+         * As Calm in Develop.kt: how much of row [y] at half size is mostly noise, and its brightness averaged over a wider area, times that.
+         * [noise] is the variance of a pixel, times what the noise reduction is set to.
+         */
+        void calmRow(int y, const float* __restrict noise) {
+            const float *l = halfL[y], *seen = guide[y], known = 1 / d.denoise;
+            float *__restrict part = share[y], *__restrict o = calm[y], most = 0;
+            for (int x = 0; x < hw; x++) most = max(most, part[x] = clamp((noise[x] * known / (seen[x] * seen[x] + 1e-12f) - 0.25f) * 2, 0, 1));
+            if (most == 0) {
+                std::fill(o, o + hw, 0.f);
+                return;
+            }
+            lastDark = y;
+            float *few = limit.data(), *to[] = {change.data()};
+            for (int x = 0; x < hw; x++) few[x] = 1 / (0.7f * noise[x] + 1e-12f);
+            likeCalm.wide(y, few, to);
+            for (int x = 0; x < hw; x++) o[x] = (l[x] + to[0][x]) * part[x];
         }
 
         void cleanColor(int end) {
@@ -2428,18 +2468,20 @@ struct Develop {
                 noiseRow(2 * y, green, noise.data());
                 float* __restrict faint = this->faint.data();
                 for (int x = 0; x < hw; x++) faint[x] = denoise * variance(l[x], noise[2 * x], gain * green[2 * x]);
+                calmRow(y, faint);
+                const float* dark = share[y];
                 for (int x = 0; x < hw; x++) few[x] = 1 / (12 * faint[x] + 1e-12f);
                 likeColor.color(y, few, to);
                 float *__restrict cr = cleanR[y], *__restrict cb = cleanB[y];
                 for (int x = 0; x < hw; x++) {
                     cr[x] = (r[x] + to[0][x]) * (1 / LESS);
                     cb[x] = (b[x] + to[1][x]) * (1 / LESS);
-                    faint[x] *= 1.4f;
+                    faint[x] *= 1.4f + 5.6f * dark[x];
                 }
                 settle(d.cells->between(d.cells->red, x0 / 2, y, hw, line.data(), coarseR.data()), d.cells->between(d.cells->blue, x0 / 2, y, hw, line.data(), coarseB.data()), hw, faint, cr, cb);
                 borrow(y, green, cr, cb);
             }
-            cleanR.end = cleanB.end = max(cleanR.end, end);
+            cleanR.end = cleanB.end = calm.end = share.end = max(cleanR.end, end);
         }
 
         /** As borrow() in Develop.kt: at an edge beside something nearly white, color comes from all the light around. */
@@ -2514,12 +2556,12 @@ struct Develop {
                 }
                 if (shared != j1 - j0 + 1) {
                     shared = j1 - j0 + 1;
-                    for (int x = 0; x < w; x++) share[x] = d.gain / (float)(shared * (min(w - 1, x + AROUND) - max(0, x - AROUND) + 1));
+                    for (int x = 0; x < w; x++) each[x] = d.gain / (float)(shared * (min(w - 1, x + AROUND) - max(0, x - AROUND) + 1));
                 }
                 // thirteen columns are three times four and one more
                 for (int x = 0; x < n; x++) four[x] = sums[x] + sums[x + 1] + sums[x + 2] + sums[x + 3];
                 float* __restrict o = around[y];
-                for (int x = 0; x < w; x++) o[x] = stops((four[x] + four[x + 4] + four[x + 8] + sums[x + 12]) * share[x]);
+                for (int x = 0; x < w; x++) o[x] = stops((four[x] + four[x + 4] + four[x + 8] + sums[x + 12]) * each[x]);
             }
             around.end = max(around.end, end);
         }
@@ -2534,6 +2576,9 @@ struct Develop {
             likeLuma.luma(row, limit.data(), to);
             // where it is dark enough to be mostly noise, nothing of the untouched pixel stays: see MOSTLY_NOISE in Develop.kt
             for (int x = 0; x < w; x++) o[x] = luma[x] + change[x] * (mix + (1 - mix) * min(1.f, 16 * expected[x] / (here[x] * here[x] + 1e-12f)));
+            if (lastDark < (row - 1) / 2) return;
+            const float *__restrict calmer = this->calmer.data(), *__restrict shares = this->shares.data();
+            for (int x = 0; x < w; x++) o[x] += calmer[x] - o[x] * shares[x];
         }
 
         /** Local tone: how much to brighten every pixel of a row. */
@@ -2588,6 +2633,10 @@ struct Develop {
             if (clean) {
                 widen(cleanR, row, cr.data());
                 widen(cleanB, row, cb.data());
+                if (lastDark >= (row - 1) / 2) {
+                    widen(calm, row, calmer.data());
+                    widen(share, row, shares.data());
+                }
                 cleanLuma(row, line.data());
             } else {
                 Cr = red[row];

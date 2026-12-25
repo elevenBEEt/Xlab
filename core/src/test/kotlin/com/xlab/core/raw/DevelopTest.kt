@@ -533,6 +533,44 @@ class DevelopTest {
         }
     }
 
+    /** Black cloth, where the strip without any light at the right keeps noise from moving the black point. */
+    private fun cloth(light: (Int) -> Float) = { x: Int, _: Int -> (if (x >= 496) 0f else light(x)).let { floatArrayOf(0.0022f * it, 0.002f * it, 0.0021f * it) } }
+
+    @Test fun blackClothInADarkRoomIsCalm() {
+        // folds a third darker, 24 pixels wide
+        val scene = cloth { x -> if (x / 24 % 2 == 0) 1f else 0.67f }
+        for (native in listOf(false, true)) {
+            fun shown(noise: Boolean): Pair<Double, Double> {
+                val (merged, m) = darkRoom(noise, scene = scene)
+                val p = develop(merged, m, DevelopParams(4.7f, 0.35f, if (noise) 0.6f else 0f, auto = 0.5f), native)
+                val folds = (1..16).map { n -> (24 * n + 6 until 24 * n + 18).flatMap { x -> (24 until 360).map { y -> p.rgb(x, y).let { 255.0 * (it[0] + 2 * it[1] + it[2]) / 4 } } } }
+                val grain = sqrt(folds.sumOf { f -> f.average().let { mean -> f.sumOf { (it - mean).pow(2) } } } / folds.sumOf { it.size })
+                return grain to folds.withIndex().sumOf { (i, f) -> f.average() * if (i % 2 == 0) -1 else 1 } / 8
+            }
+            val (grain, depth) = shown(true)
+            val kept = depth / shown(false).second
+            println("CLOTH native $native: grain $grain, folds kept $kept")
+            assertTrue("native $native: grain of $grain levels", grain < 3.5)
+            assertTrue("native $native: folds kept $kept", kept > 0.8)
+        }
+    }
+
+    @Test fun fineBrightThingsInTheDarkStay() {
+        // hairs that catch the light, two pixels wide, four times as bright as the dark behind them
+        val scene = cloth { x -> if (x % 16 < 2) 4f else 1f }
+        for (native in listOf(false, true)) {
+            fun shown(noise: Boolean): Double {
+                val (merged, m) = darkRoom(noise, scene = scene)
+                val p = develop(merged, m, DevelopParams(4.7f, 0.35f, if (noise) 0.6f else 0f, auto = 0.5f), native)
+                fun mean(at: Int) = (2 until 30).flatMap { n -> (24 until 360).map { y -> p.rgb(16 * n + at, y)[1] * 255.0 } }.average()
+                return (mean(0) + mean(1) - mean(8) - mean(9)) / 2
+            }
+            val kept = shown(true) / shown(false)
+            println("HAIRS native $native kept $kept")
+            assertTrue("native $native: hairs kept $kept", kept > 0.7)
+        }
+    }
+
     @Test fun smallColoredThingsInADarkRoomKeepTheirColor() {
         // spines of books, 16 and 8 pixels wide
         val books = listOf(floatArrayOf(0.03f, 0.008f, 0.008f), floatArrayOf(0.008f, 0.012f, 0.03f), floatArrayOf(0.03f, 0.024f, 0.006f), floatArrayOf(0.007f, 0.02f, 0.01f))
