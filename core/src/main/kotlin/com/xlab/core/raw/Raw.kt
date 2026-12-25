@@ -107,7 +107,7 @@ class RawMeta(
     val noiseS: Float,
     val noiseO: Float,
 ) {
-    fun copy(shading: ShadingMap? = this.shading, noiseS: Float = this.noiseS, noiseO: Float = this.noiseO) =
+    fun copy(shading: ShadingMap? = this.shading, noiseS: Float = this.noiseS, noiseO: Float = this.noiseO, wbGains: FloatArray = this.wbGains) =
         RawMeta(cfa, black, white, wbGains, colorMatrix, shading, noiseS, noiseO)
 }
 

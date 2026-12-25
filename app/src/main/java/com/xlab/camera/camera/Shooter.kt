@@ -42,6 +42,7 @@ import com.xlab.core.raw.Spot
 import com.xlab.core.raw.autoFor
 import com.xlab.core.raw.develop
 import com.xlab.core.raw.dimFor
+import com.xlab.core.raw.keepWarm
 import com.xlab.core.raw.part
 import com.xlab.core.raw.smallCopy
 import com.xlab.core.render.Frame
@@ -231,7 +232,11 @@ class Shooter(private val app: App, private val camera: CameraController) {
             // the phone may have cut these frames itself, although it is asked not to
             val cut = if (cutByThePhone(shot.results[main])) whole else zoomCrop(whole.width, whole.height, recipe.zoom)
             facts["zoom"] = "${recipe.zoom}, ${cut.width}x${cut.height} of ${whole.width}x${whole.height}${if (locked) ", locked" else ""}"
-            val raw = metas[main].copy(metas[main].shading?.part(cut, whole.width, whole.height), metas[darkest].noiseS, metas[darkest].noiseO)
+            // a white balance chosen by hand is meant as it is
+            val byItself = shot.results[main].get(CaptureResult.CONTROL_AWB_MODE) == CaptureResult.CONTROL_AWB_MODE_AUTO
+            val white = metas[main].wbGains.let { if (s.on(Keys.WARM) && byItself) keepWarm(it) else it }
+            if (!white.contentEquals(metas[main].wbGains)) facts["warmth kept"] = "red %.2f, blue %.2f".format(java.util.Locale.ROOT, white[0], white[3])
+            val raw = metas[main].copy(metas[main].shading?.part(cut, whole.width, whole.height), metas[darkest].noiseS, metas[darkest].noiseO, white)
             val lights = frameLights(taken) { metas[it].noiseS to metas[it].noiseO }.takeIf { l -> l.any { it.ratio > 1.02f } }
             // looked for while the frames are put together, so it takes no extra time
             val seeing = if (s.on(Keys.FACES) && chosen == null) faceIn(frames[main].part(cut), raw, meta.rotation) else null

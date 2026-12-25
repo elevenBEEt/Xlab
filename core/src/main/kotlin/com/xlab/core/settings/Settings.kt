@@ -38,6 +38,7 @@ object Keys {
     const val DENOISE = "denoise"
     const val RAW_CONTRAST = "rawContrast"
     const val FACES = "faces"
+    const val WARM = "warm"
     const val HDR_STRENGTH = "hdrStrength"
     const val HDR_FRAMES = "hdrBurst"
     const val DETAIL = "photoDetail"
@@ -106,6 +107,7 @@ val specs: List<Spec> = listOf(
     slider(Keys.DENOISE, "Processing", "Xlab noise reduction", "For everything but Fast 8 MP photos. Too much looks like plastic.", 0.6f, 0f, 1f),
     slider(Keys.RAW_CONTRAST, "Processing", "Xlab contrast", "Contrast before the look is applied, for everything but Fast 8 MP photos.", 0.3f, 0f, 1f),
     toggle(Keys.FACES, "Processing", "Light faces well", "Finds faces in a photo and keeps them from coming out black or white. Only where they are, never who, and nothing leaves the phone.", true),
+    toggle(Keys.WARM, "Processing", "Keep warm light warm", "Leaves some of the golden color of lamps in a photo. Off makes white walls white in any light. Fast 8 MP photos and the live picture stay as the phone makes them.", true),
 
     slider(Keys.HDR_STRENGTH, "HDR and Night", "HDR strength", "How far dark areas are lifted. High values look unnatural.", 0.5f, 0f, 1f),
     slider(Keys.HDR_FRAMES, "HDR and Night", "HDR frames", "One short frame keeps the sky, the others clean the shadows. More frames mean more heat and a longer wait.", 4f, 3f, 8f, whole = true),
