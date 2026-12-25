@@ -65,6 +65,7 @@ import com.xlab.core.settings.Keys
 import com.xlab.core.settings.Settings
 import java.util.Locale
 import kotlin.math.abs
+import kotlinx.coroutines.delay
 
 data class CameraUi(
     val settings: Settings,
@@ -100,6 +101,9 @@ data class CameraUi(
     val manual: Manual = Manual(),
     val reach: ManualReach = ManualReach(),
 )
+
+/** How long the screen says that a photo is taken. */
+private const val TAKEN_MS = 1_200L
 
 /** An HDR or Night burst fills hundreds of megabytes, so it waits until earlier photos are done. */
 fun savingLimit(mode: String) = if (mode == "photo" || mode == "manual") 3 else 1
@@ -154,12 +158,21 @@ fun CameraScreen(ui: CameraUi, act: CameraActions, viewfinder: @Composable (Modi
                 Text(ui.problem, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
                 FilledAction("Try again", Modifier.padding(top = 20.dp), onClick = act.retry)
             }
+            var taken by remember { mutableStateOf(false) }
+            var wasBusy by remember { mutableStateOf(false) }
+            LaunchedEffect(ui.busy) {
+                taken = wasBusy && !ui.busy && ui.message == null
+                wasBusy = ui.busy
+                delay(TAKEN_MS)
+                taken = false
+            }
             if (ui.problem == null) Column(Modifier.align(Alignment.TopCenter).padding(12.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
+                if (ui.busy && ui.message == null) Sign("Hold still", big = true) else if (taken) Sign("Done, you can move", big = true)
                 ui.heat?.let { Sign(it) }
                 if (ui.locked) Sign("Focus and brightness locked", Glyph.LOCK)
             }
             if (ui.countdown > 0) Text("${ui.countdown}", Modifier.align(Alignment.Center), fontSize = 120.sp, fontWeight = FontWeight.Light)
-            val note = if (ui.busy && ui.mode != "photo" && ui.message == null) "Hold still" else ui.message
+            val note = ui.message
             val byHand = ui.mode == "manual"
             if (ui.problem == null) Column(Modifier.align(Alignment.BottomCenter).padding(12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
             if (s.on(Keys.SHOW_ZOOM) && ui.maxZoom >= 2f) ZoomButtons(ui.zoom, act.zoom)
@@ -197,11 +210,11 @@ fun CameraScreen(ui: CameraUi, act: CameraActions, viewfinder: @Composable (Modi
 
 /** A short message over the live picture. */
 @Composable
-private fun Sign(text: String, glyph: Glyph? = null) = Row(
+private fun Sign(text: String, glyph: Glyph? = null, big: Boolean = false) = Row(
     Modifier.clip(CircleShape).background(Ink.copy(alpha = 0.75f)).padding(horizontal = 14.dp, vertical = 7.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
 ) {
     if (glyph != null) GlyphIcon(glyph, Modifier.size(15.dp), Signal)
-    Text(text, style = MaterialTheme.typography.labelLarge, color = Signal)
+    Text(text, style = if (big) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.labelLarge, color = Signal)
 }
 
 /** One step is chosen, and shows how far a pinch has moved away from it. */
@@ -295,6 +308,7 @@ private fun ShutterRow(ui: CameraUi, act: CameraActions) {
         ) {
             val shape = if (ui.countdown > 0) RoundedCornerShape(6.dp) else CircleShape
             Box(Modifier.size(if (ui.countdown > 0) 28.dp else 64.dp).clip(shape).background(if (enabled || ui.countdown > 0) Bright else Track))
+            if (ui.busy) CircularProgressIndicator(Modifier.size(80.dp), color = Signal, strokeWidth = 4.dp)
         }
     }
     val edit = @Composable { Box(Modifier.width(96.dp), Alignment.Center) { if (ui.tuning) FilledAction("Done", onClick = act.tune) else TextAction("Edit film", onClick = act.tune) } }

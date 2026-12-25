@@ -183,7 +183,7 @@ private fun CameraPage(
     val ready = state == CameraState.Ready
     fun shoot() {
         if (!ready || model.app.pending.value >= savingLimit(mode)) return
-        model.shutter(input.degrees) { if (settings.on(Keys.HAPTIC)) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
+        model.shutter(input.degrees) { cue -> if (settings.on(Keys.HAPTIC)) cue.vibration()?.let(view::performHapticFeedback) }
     }
     DisposableEffect(settings, ready) {
         input.onVolumeKey = { up ->

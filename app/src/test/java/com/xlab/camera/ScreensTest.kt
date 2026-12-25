@@ -155,6 +155,29 @@ class ScreensTest {
         rule.onNodeWithContentDescription("Take photo").assertIsNotEnabled()
     }
 
+    @Test fun everyModeSaysWhenToHoldStillAndWhenToMove() {
+        var busy by mutableStateOf(true)
+        var message by mutableStateOf<String?>(null)
+        rule.mainClock.autoAdvance = false
+        show("camera-hold") { CameraScreen(CameraUi(Settings(), looks, "neutral", busy = busy, message = message), CameraActions(), scene) }
+        rule.onNodeWithText("Hold still").assertIsDisplayed()
+        busy = false
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithText("Done, you can move").assertIsDisplayed()
+        picture("camera-done")
+        rule.mainClock.advanceTimeBy(2_000)
+        rule.onAllNodesWithText("Done, you can move").assertCountEquals(0)
+        // one that failed is not done
+        busy = true
+        rule.mainClock.advanceTimeBy(300)
+        message = "The photo failed"
+        busy = false
+        rule.mainClock.advanceTimeBy(300)
+        rule.onAllNodesWithText("Done, you can move").assertCountEquals(0)
+        rule.mainClock.autoAdvance = true
+        rule.onNodeWithText("The photo failed").assertIsDisplayed()
+    }
+
     @Test fun nightWaitsForEarlierPhotosButPhotoDoesNot() {
         var mode by mutableStateOf("photo")
         show("camera-saving") { CameraScreen(CameraUi(Settings(), looks, "neutral", mode = mode, saving = 1), CameraActions(), scene) }

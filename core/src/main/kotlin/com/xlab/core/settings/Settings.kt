@@ -127,8 +127,8 @@ val specs: List<Spec> = listOf(
     toggle(Keys.GRID, "Shooting", "Grid", "Thirds lines over the picture.", false),
     toggle(Keys.LEVEL, "Shooting", "Level", "A line that turns yellow when the phone is straight.", true),
     choice(Keys.VOLUME, "Shooting", "Volume buttons", "What they do while the camera is open.", "shutter", "shutter" to "Shutter", "exposure" to "Exposure", "volume" to "Volume"),
-    toggle(Keys.SOUND, "Shooting", "Shutter sound", "Plays a click.", false),
-    toggle(Keys.HAPTIC, "Shooting", "Shutter vibration", "A short tap when the photo is taken.", true),
+    toggle(Keys.SOUND, "Shooting", "Shutter sounds", "A beep to hold still, then a click once the photo is taken and you can move. The timer beeps too.", true),
+    toggle(Keys.HAPTIC, "Shooting", "Shutter vibration", "One tap to hold still, another once you can move.", true),
     toggle(Keys.REMEMBER_LOOK, "Shooting", "Remember the last look", "Otherwise the camera opens with your starting look.", true),
     toggle(Keys.REMEMBER_MODE, "Shooting", "Remember mode, flash and timer", "Otherwise the camera opens in Photo with both off.", false),
 
