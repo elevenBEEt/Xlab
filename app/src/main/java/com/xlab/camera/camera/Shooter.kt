@@ -29,6 +29,7 @@ import com.xlab.core.night.fullShare
 import com.xlab.core.night.isDim
 import com.xlab.core.night.leftOut
 import com.xlab.core.night.mergeBurst
+import com.xlab.core.night.nightWantsMore
 import com.xlab.core.night.planBracket
 import com.xlab.core.night.planBurst
 import com.xlab.core.night.planNight
@@ -36,6 +37,7 @@ import com.xlab.core.raw.DevelopParams
 import com.xlab.core.raw.PackedImage
 import com.xlab.core.raw.RawMeta
 import com.xlab.core.raw.RawSource
+import com.xlab.core.raw.Spot
 import com.xlab.core.raw.autoFor
 import com.xlab.core.raw.develop
 import com.xlab.core.raw.dimFor
@@ -100,10 +102,19 @@ class Shooter(private val app: App, private val camera: CameraController) {
         ordinary(recipe, "Photo", facts)
     }
 
+    /** What the camera measured, and where. They belong together: a tap ends by itself, maybe before the frames are taken. */
+    private class Reading(val result: CaptureResult, val spot: Spot?, val before: Shot?, val locked: Boolean) {
+        val exposureNs = checkNotNull(result.get(CaptureResult.SENSOR_EXPOSURE_TIME)) { "The camera gave no exposure reading" }
+        val iso = checkNotNull(result.get(CaptureResult.SENSOR_SENSITIVITY)) { "The camera gave no ISO reading" } * (result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100) / 100
+        val shot get() = Shot(exposureNs, iso)
+    }
+
+    private suspend fun meter() = camera.metered().let { Reading(it, camera.spot, camera.readingBefore, camera.isLocked) }
+
     private suspend fun ordinary(recipe: Recipe, kind: String, facts: MutableMap<String, Any?>) {
-        val m = camera.metered()
+        val m = meter()
         // in the dark two more frames are needed to stay clean
-        val frames = PHOTO_FRAMES + if (isoOf(m) >= 800) DARK_FRAMES else 0
+        val frames = PHOTO_FRAMES + if (m.iso >= 800) DARK_FRAMES else 0
         bracket(recipe, m, frames, 2f, PHOTO_TONE, kind, facts)
     }
 
@@ -112,8 +123,8 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val m = recipe.manual
         val facts = linkedMapOf<String, Any?>("phone" to phone.read().facts, "set by hand" to m)
         if (!m.fixesBrightness) return ordinary(recipe, "Manual", facts)
-        val r = camera.metered()
-        val plan = planManual(m, exposureOf(r), isoOf(r), camera.limits)
+        val r = meter()
+        val plan = planManual(m, r.exposureNs, r.iso, camera.limits)
         burst(recipe, r, plan, 1.0, PHOTO_TONE, "Manual", facts, chosen = plan.maxBy { it.light })
     }
 
@@ -149,19 +160,19 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val s = recipe.settings
         val condition = phone.read()
         val frames = s.number(Keys.HDR_FRAMES).toInt()
-        bracket(recipe, camera.metered(), frames, 2.5f, s.number(Keys.HDR_STRENGTH), "HDR", linkedMapOf("phone" to condition.facts), spare = if (camera.hasRoomFor(frames + 1)) 2f else 0f)
+        bracket(recipe, meter(), frames, 2.5f, s.number(Keys.HDR_STRENGTH), "HDR", linkedMapOf("phone" to condition.facts), spare = if (camera.hasRoomFor(frames + 1)) 2f else 0f)
     }
 
     suspend fun night(recipe: Recipe) {
         val s = recipe.settings
         val condition = phone.read()
-        val r = camera.metered()
+        val r = meter()
         val limits = camera.limits
         val frames = s.number(Keys.NIGHT_FRAMES).toInt()
         val facts = linkedMapOf<String, Any?>("phone" to condition.facts)
         val chosen = s.text(Keys.NIGHT_EXPOSURE).toLongOrNull()
-        val plan = if (chosen != null) planBurst(exposureOf(r), isoOf(r), limits.minIso, limits.maxIso, chosen * 1_000_000L, frames, minOf(15, frames * 3 / 2))
-        else planNight(exposureOf(r), isoOf(r), limits, frames, holdsStill(NIGHT_WAIT_MS, facts))
+        val plan = if (chosen != null) planBurst(r.exposureNs, r.iso, limits.minIso, limits.maxIso, chosen * 1_000_000L, frames, minOf(15, frames * 3 / 2))
+        else planNight(r.exposureNs, r.iso, limits, frames, if (nightWantsMore(r.shot.light)) holdsStill(NIGHT_WAIT_MS, facts) else Stillness(null, null))
         val brighter = 2.0.pow(s.number(Keys.NIGHT_BRIGHTNESS).toDouble())
         burst(recipe, r, List(plan.frames) { Shot(plan.exposureNs, plan.iso) }, brighter, 0.6f * s.number(Keys.HDR_STRENGTH), "Night", facts)
     }
@@ -170,15 +181,15 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val start = System.nanoTime()
         val look = peek
         return (if (look == null) Stillness(null, null) else withGyroscope(app) { shake -> stillness(waitMs, shake, look) }).also {
-            facts["held still"] = "${if (it.propped) "propped up" else if (it.still) "yes" else "no"}, shake ${it.shake} rad/s, moving ${it.moved?.let { m -> m * 100 }} % of the picture, looked for ${since(start)} ms"
+            facts["held still"] = "${if (it.propped) "propped up" else if (it.still) "yes" else "no"}, shake ${it.shake} rad/s, fastest movement ${it.moved} pixels/s, looked for ${since(start)} ms"
         }
     }
 
-    private suspend fun bracket(recipe: Recipe, metered: CaptureResult, frames: Int, stops: Float, localTone: Float, kind: String, facts: MutableMap<String, Any?>, spare: Float = 0f) {
+    private suspend fun bracket(recipe: Recipe, metered: Reading, frames: Int, stops: Float, localTone: Float, kind: String, facts: MutableMap<String, Any?>, spare: Float = 0f) {
         val l = camera.limits
         // only where a longer shutter would help, so other photos start at once
-        val still = isDim(exposureOf(metered).toDouble() * isoOf(metered)) && holdsStill(PHOTO_WAIT_MS, facts).still
-        val plan = planBracket(exposureOf(metered), isoOf(metered), l.minIso, l.maxIso, l.minNs, frames, stops, spare = spare, still = still)
+        val still = isDim(metered.shot.light) && holdsStill(PHOTO_WAIT_MS, facts).still
+        val plan = planBracket(metered.exposureNs, metered.iso, l.minIso, l.maxIso, l.minNs, frames, stops, spare = spare, still = still)
         burst(recipe, metered, plan, 1.0, localTone, kind, facts, hasSpare = plan.size > frames)
     }
 
@@ -187,18 +198,18 @@ class Shooter(private val app: App, private val camera: CameraController) {
      * @param hasSpare whether the plan starts with a frame that is only used when the short one after it is not dark enough
      */
     private suspend fun burst(
-        recipe: Recipe, metered: CaptureResult, plan: List<Shot>, brighter: Double, localTone: Float, kind: String, facts: MutableMap<String, Any?>, chosen: Shot? = null, hasSpare: Boolean = false,
+        recipe: Recipe, metered: Reading, plan: List<Shot>, brighter: Double, localTone: Float, kind: String, facts: MutableMap<String, Any?>, chosen: Shot? = null, hasSpare: Boolean = false,
     ) {
         val pressed = System.nanoTime()
-        val now = Shot(exposureOf(metered), isoOf(metered))
-        val before = camera.readingBefore
-        val tapped = camera.spot
-        val locked = camera.isLocked
+        val now = metered.shot
+        val before = metered.before
+        val tapped = metered.spot
+        val locked = metered.locked
         val correction = camera.characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f
-        val asked = (metered.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION) ?: 0) * correction + log2(brighter).toFloat()
+        val asked = (metered.result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION) ?: 0) * correction + log2(brighter).toFloat()
         val all = camera.captureBurst(plan)
         val shot = if (hasSpare) withoutSpare(all, facts) else all
-        facts["measured"] = "${exposureOf(metered)} ns, ISO ${isoOf(metered)}"
+        facts["measured"] = "${metered.exposureNs} ns, ISO ${metered.iso}"
         facts["plan"] = plan.groupingBy { it }.eachCount().entries.joinToString(" + ") { (s, n) -> "$n of ${s.exposureNs} ns ISO ${s.iso}" }
         facts["taking the frames"] = "${since(pressed)} ms"
         // what the camera really did, which is not always what it was asked
@@ -332,11 +343,4 @@ class Shooter(private val app: App, private val camera: CameraController) {
         note = recipe.look.fullName,
         kind = kind,
     )
-
-    private fun exposureOf(r: CaptureResult) = checkNotNull(r.get(CaptureResult.SENSOR_EXPOSURE_TIME)) { "The camera gave no exposure reading" }
-
-    private fun isoOf(r: CaptureResult): Int {
-        val boost = r.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100
-        return checkNotNull(r.get(CaptureResult.SENSOR_SENSITIVITY)) { "The camera gave no ISO reading" } * boost / 100
-    }
 }

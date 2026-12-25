@@ -307,7 +307,7 @@ Tried on the phone the same evening: six scenes, each taken with 0.21 and with t
 whole picture, 0.21 and the phone's app: 88 and 99 in the dimmest room, 112 and 103, 127 and 117 in better lit ones. With lamps in the
 picture 0.21 is still brighter: 111 and 99, 103 and 62, 130 and 83. The lamps make the camera measure a bright place there.
 
-## Less smoothing and more light at night in version 0.25
+## Less smoothing and more light at night in version 0.26
 
 Brightness was smoothed as strongly as color, which turned skin and wood into mush. Now it is smoothed half as much, except where it is
 dark enough to be mostly noise: there less smoothing brought back three times the grain and no detail. Color is cleaned as before.
@@ -328,3 +328,7 @@ per pixel for develop: 709 before, 711 now.
 
 In the simulation nothing moves and nothing shakes. How calm a hand is, and how much of its shake the lens takes away in 1/10 s, has not
 been measured on the phone yet. The test note says for every photo what was seen and decided.
+
+Whether something moves is seen in two copies of the live picture of 48 by 64 points. In drawn scenes with head and shoulders before a
+wall, a movement of 13 pixels of the photo in 1/10 s was noticed in 127 of 128 pairs, one of 19 pixels always. Of 160 pairs in which
+nothing moved, 156 counted as still, with a hand that shifted the picture by up to 5 pixels in half of them.

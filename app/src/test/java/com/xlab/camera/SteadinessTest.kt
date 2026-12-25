@@ -28,7 +28,7 @@ class SteadinessTest {
     @Test fun someoneWhoMovesIsNotWaitedForForever() = runBlocking {
         val start = System.nanoTime()
         val s = stillness(300, { 0.01f }) { picture(5 + 6 * (peeks++ % 5)) }
-        assertTrue("$s", !s.still && s.moved!! > 0.01f)
+        assertTrue("$s", !s.still && s.moved!! > 100f)
         assertTrue(System.nanoTime() - start < 1_500_000_000L)
     }
 

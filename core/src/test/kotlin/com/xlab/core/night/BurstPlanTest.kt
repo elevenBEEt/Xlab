@@ -31,6 +31,13 @@ class BurstPlanTest {
         assertEquals(BurstPlan(5_000_000, 100, 10), planNight(5_000_000, 100, limits, 10, propped))
     }
 
+    @Test fun nightOnlyLooksForStillnessWhereItHelps() {
+        for (iso in listOf(50, 100, 300, 500, 590, 610, 1000, 6400)) {
+            val helps = planNight(33_333_333, iso, limits, 10, byHand) != planNight(33_333_333, iso, limits, 10, moving)
+            assertEquals("ISO $iso", helps, nightWantsMore(33_333_333.0 * iso))
+        }
+    }
+
     @Test fun nightNeverTakesLongerThanThreeSeconds() {
         for (light in listOf(16700, 60_000, 200_000)) for (s in listOf(moving, byHand, propped)) for (frames in 4..15) {
             val p = planNight(69_998_000, light, limits, frames, s)

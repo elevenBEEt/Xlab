@@ -160,6 +160,8 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
         if (event != AimEvent.Leave) camera.focus(next?.let { it.x to it.y }, lock = next?.locked == true)
         if (next != null && !next.locked) aiming = viewModelScope.launch {
             delay(5_000)
+            // the lens would start to move right before the frames, or during them
+            busy.first { !it }
             aim(AimEvent.Timeout)
         }
     }

@@ -43,7 +43,8 @@ suspend fun stillness(waitMs: Long, shake: () -> Float?, peek: suspend () -> Sma
         while (true) {
             delay(APART_MS)
             val after = peek() ?: return@withTimeoutOrNull
-            last = Stillness(shake(), movement(before, after))
+            val turning = shake()
+            last = Stillness(turning, movement(before, after, turning ?: 0f))
             if (last.still) return@withTimeoutOrNull
             before = after
         }

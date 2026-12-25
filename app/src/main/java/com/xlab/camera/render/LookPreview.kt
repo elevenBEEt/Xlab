@@ -224,7 +224,7 @@ class LookPreview(
         }
         draw(look, lut.size, Random((t.timestamp / 1_000_000).toInt()))
         // drawn again for another reason, it is still the picture from before
-        if (t.timestamp != lastTime) asked.getAndSet(null)?.let { it.complete(runCatching(::drawSmall).onFailure { e -> Diagnostics.log("No small picture", e) }.getOrNull()) }
+        if (t.timestamp != lastTime) asked.getAndSet(null)?.let { lastTime = t.timestamp; it.complete(runCatching(::drawSmall).onFailure { e -> Diagnostics.log("No small picture", e) }.getOrNull()) }
         lastTime = t.timestamp
     }
 
@@ -262,7 +262,7 @@ class LookPreview(
         }
         val light = FloatArray(SMALL_SHORT * SMALL_LONG)
         for (y in 0 until h) for (x in 0 until w) light[y / FINER * SMALL_SHORT + x / FINER] += (pixels.get((y * w + x) * 4).toInt() and 255) / (255f * FINER * FINER)
-        return SmallPicture(SMALL_SHORT, SMALL_LONG, light)
+        return SmallPicture(SMALL_SHORT, SMALL_LONG, light, lastTime)
     }
 
     private fun draw(l: Look, tableSize: Int, random: Random) {

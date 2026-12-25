@@ -708,7 +708,7 @@ class DevelopTest {
             fun grain(denoise: Float) = green(plain, denoise).let { v -> val a = v.average(); sqrt(v.sumOf { (it - a) * (it - a) } / v.size) }
             val (kept, left) = depth(0.6f) / depth(0f) to grain(0.6f) / grain(0f)
             println("TEXTURE native $native: lines kept $kept, grain left $left")
-            assertTrue("native $native lines $kept", kept > 0.5)
+            assertTrue("native $native lines $kept", kept > 0.56)
             assertTrue("native $native grain $left", left < 0.55)
         }
     }

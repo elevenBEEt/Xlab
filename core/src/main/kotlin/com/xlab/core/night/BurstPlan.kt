@@ -44,6 +44,9 @@ fun planNight(meteredNs: Long, meteredIso: Int, limits: Limits, frames: Int, sti
     return plan.copy(frames = minOf(plan.frames, (NIGHT_NS / (plan.exposureNs + BETWEEN_NS)).toInt()))
 }
 
+/** Whether Night could use more [light], time times ISO, than the usual shutter collects. */
+fun nightWantsMore(light: Double) = light / DIM_NS >= CLEAN_ISO
+
 private const val CLEAN_ISO = 400
 private const val NIGHT_NS = 3_000_000_000L
 
