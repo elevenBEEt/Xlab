@@ -313,6 +313,36 @@ class DevelopTest {
         }
     }
 
+    /** Someone in the middle of a picture, before a wall: skin and the wall in light, 0 to 1, and a dark coat below. */
+    private fun portrait(skin: Float, wall: Float) = BayerImage(512, 384, FloatArray(512 * 384) {
+        val x = it % 512
+        val y = it / 512
+        if (x in 180 until 330 && y in 80 until 250) skin else if (x in 100 until 410 && y >= 250) 0.02f * wall else wall
+    })
+
+    @Test fun aFaceIsLitWellAgainstTheLightAndInIt() {
+        val face = com.xlab.core.face.Area(0.4f, 0.3f, 0.6f, 0.6f)
+        fun shown(skin: Float, wall: Float, face: com.xlab.core.face.Area?, native: Boolean, auto: Float = 0.6f) =
+            develop(MergedRaw(portrait(skin, wall), 1f), quiet(), DevelopParams(1f, 0.35f, 0f, auto = auto, face = face), native).let { it.rgb(255, 170)[1] to it.rgb(50, 170)[1] }
+        for (native in listOf(false, true)) {
+            // against a window or a lit wall a face came out nearly black
+            val (dark, before) = shown(0.045f, 0.4f, null, native)
+            val (lit, after) = shown(0.045f, 0.4f, face, native)
+            println("FACE $native $dark->$lit wall $before->$after")
+            assertTrue("native $native against the light: $dark -> $lit", dark < 0.4f && lit in 0.42f..0.56f)
+            assertTrue("native $native wall: $before -> $after", after in before - 0.01f..0.9f)
+            // and in the light of a window, in a dark room, white like paper
+            val (white, _) = shown(0.45f, 0.03f, null, native)
+            val (skin, room) = shown(0.45f, 0.03f, face, native)
+            println("FACE $native $white->$skin room $room")
+            assertTrue("native $native in the light: $white -> $skin", white > 0.72f && skin in 0.6f..0.69f)
+            assertTrue("native $native room: $room", room > 0.15f)
+            // one that is fine stays as it is
+            val (fine, _) = shown(0.17f, 0.3f, null, native)
+            assertEquals("native $native", fine, shown(0.17f, 0.3f, face, native).first, 0.02f)
+        }
+    }
+
     @Test fun theExposureSliderKeepsItsFullEffect() {
         for (native in listOf(false, true)) for (scene in listOf(hall(0.5f), roof(0.5f))) {
             // the camera's reading already holds what was asked for, so the gain changes along with it

@@ -16,6 +16,8 @@ import com.xlab.core.camera.Crop
 import com.xlab.core.camera.Manual
 import com.xlab.core.camera.planManual
 import com.xlab.core.camera.zoomCrop
+import com.xlab.core.face.Area
+import com.xlab.core.face.FaceFinder
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.night.Shot
@@ -28,6 +30,7 @@ import com.xlab.core.night.planBurst
 import com.xlab.core.raw.DevelopParams
 import com.xlab.core.raw.PackedImage
 import com.xlab.core.raw.RawMeta
+import com.xlab.core.raw.RawSource
 import com.xlab.core.raw.autoFor
 import com.xlab.core.raw.develop
 import com.xlab.core.raw.part
@@ -40,6 +43,8 @@ import com.xlab.core.render.yuvToPacked
 import com.xlab.core.save.uprightRotation
 import com.xlab.core.settings.Keys
 import com.xlab.core.settings.Settings
+import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
 import kotlin.math.log2
 import kotlin.math.pow
 
@@ -190,15 +195,24 @@ class Shooter(private val app: App, private val camera: CameraController) {
             facts["zoom"] = "${recipe.zoom}, ${cut.width}x${cut.height} of ${whole.width}x${whole.height}${if (locked) ", locked" else ""}"
             val raw = metas[main].copy(metas[main].shading?.part(cut, whole.width, whole.height), metas[darkest].noiseS, metas[darkest].noiseO)
             val light = frameLights(taken) { metas[it].noiseS to metas[it].noiseO }.takeIf { l -> l.any { it.ratio > 1.02f } }
-            val merged = mergeBurst(frames.map { it.part(cut) }, raw, light = light)
+            // looked for while the frames are put together, so it takes no extra time
+            val seeing = if (s.on(Keys.FACES) && chosen == null && spot == null) faceIn(frames[main].part(cut), raw, meta.rotation) else null
+            var face: Pair<Area?, Long>? = null
+            val merged = try {
+                mergeBurst(frames.map { it.part(cut) }, raw, light = light)
+            } finally {
+                // it reads a frame too, so the frames may only be given back once it is done
+                face = seeing?.get()
+            }
             val between = System.nanoTime()
             val merging = steps()
             val rawProblem = if (kind == "Photo" && s.on(Keys.SAVE_RAW)) saveRaw(shot.raw[main], metas[main], meta) else null
             shot.close()
             val developing = System.nanoTime()
-            val picture = develop(merged, raw, DevelopParams(gain, maxOf(localTone, LEAST_TONE), s.number(Keys.DENOISE), s.number(Keys.RAW_CONTRAST), auto, asked, spot, fixed = chosen != null))
+            val picture = develop(merged, raw, DevelopParams(gain, maxOf(localTone, LEAST_TONE), s.number(Keys.DENOISE), s.number(Keys.RAW_CONTRAST), auto, asked, spot, fixed = chosen != null, face = face?.first))
             facts["work"] = "${shot.raw.size} frames, merge ${(between - start) / 1_000_000} ms$merging, develop ${since(developing)} ms${steps()}, average kept ${merged.frames}, gain $gain, own exposure $auto, asked $asked stops, tapped ${spot?.let { "%.2f %.2f".format(java.util.Locale.ROOT, it.x, it.y) } ?: "nowhere"}"
-            Diagnostics.log("$kind: ${facts["work"]}")
+            if (face != null) facts["face"] = (face.first?.let { "%.2f %.2f to %.2f %.2f".format(java.util.Locale.ROOT, it.left, it.top, it.right, it.bottom) } ?: "none") + ", ${face.second} ms"
+            Diagnostics.log("$kind: ${facts["work"]}, face ${facts["face"]}")
             val test = if (s.on(Keys.TEST_MODE) && kind != "Photo") smallCopy(merged, raw) else null
             finish(picture, meta, recipe, facts) { withDetails(recipe, shot, raw, facts) }
             tell(rawProblem)
@@ -207,6 +221,13 @@ class Shooter(private val app: App, private val camera: CameraController) {
                 .onFailure { Diagnostics.log("The test file was not saved", it) }
         }
     }
+
+    /** Looks for a face in the background and tells how long it took. The photo never depends on it. */
+    private fun faceIn(frame: RawSource, raw: RawMeta, rotation: Int): Future<Pair<Area?, Long>> = FutureTask {
+        val start = System.nanoTime()
+        val found = runCatching { FaceFinder.skinIn(frame, raw, rotation) }.onFailure { Diagnostics.log("Looking for a face failed", it) }.getOrNull()
+        found to since(start)
+    }.also { Thread(it, "faces").start() }
 
     /** Of the two dark frames only the one that is needed stays, so the spare costs neither work nor heat. */
     private fun withoutSpare(all: Captured, facts: MutableMap<String, Any?>): Captured {

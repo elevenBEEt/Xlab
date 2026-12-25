@@ -1578,6 +1578,7 @@ struct Develop {
     int mapColumns = 0, mapRows = 0;
     const float* map = nullptr;
     float gain, localTone, denoise, contrast, automatic, asked, spotX = -1, spotY = -1;
+    float face[4] = {0, 0, 0, 0};  // left, top, right and bottom, 0 to 1. Empty when there is none
     bool fixed = false;  // the exposure was set by hand and stays as it is
     int32_t* out;
 
@@ -1758,6 +1759,29 @@ struct Develop {
             if (count) {
                 const float shown = spot - asked + std::log2(pull(spot, lift, squeeze) * boost);
                 boost *= std::exp2(clamp(clamp(shown, -2.8f, -0.9f) - shown, -0.7f, 1));
+            }
+            double skin = 0;
+            int seenSkin = 0;
+            if (face[2] > face[0] && !count && !fixed) for (int row = 0; row < rows; row++) for (int c = 0; c < columns; c++) {
+                if (4 * c < face[0] * w || 4 * c >= face[2] * w || 4 * row < face[1] * h || 4 * row >= face[3] * h) continue;
+                skin += levels[(size_t)row * columns + c];
+                seenSkin++;
+            }
+            if (seenSkin) {
+                // as light() in Develop.kt
+                const float base = (float)(skin / seenSkin), shown = base - asked + std::log2(pull(base, lift, squeeze) * boost);
+                const float missing = clamp(clamp(shown, -2.4f, -1.7f) - shown, -0.9f, 1.6f), away = min(MIDDLE - base, 4.f), left = max(std::log2(0.7f / (now * boost)), 0.f);
+                float done = 0;
+                if (missing > 0 && away > 0.3f) {
+                    const float more = min(max(0.8f - lift, 0.f), (missing - min(missing / 2, left)) / away);
+                    lift += more;
+                    done = more * away;
+                } else if (missing < 0 && away < -0.3f) {
+                    const float more = min(max(0.8f - squeeze, 0.f), missing / 2 / away);
+                    squeeze += more;
+                    done = more * away;
+                }
+                boost *= std::exp2(clamp(missing - done, -0.9f, left + 0.5f));
             }
             if (fixed) boost = 1;
             float s = level(0.005f);
@@ -2785,6 +2809,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_develop(
         d.spotY = pr.p[7];
         d.asked = pr.p[5];
         d.fixed = pr.p[8] > 0;
+        for (int i = 0; i < 4; i++) d.face[i] = pr.p[9 + i];
         d.out = o.p;
         d.run();
     } catch (...) {

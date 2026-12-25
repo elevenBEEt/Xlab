@@ -28,6 +28,7 @@ import com.xlab.core.camera.Limits
 import com.xlab.core.camera.Manual
 import com.xlab.core.camera.brighter
 import com.xlab.core.camera.previewShot
+import com.xlab.core.camera.settled
 import com.xlab.core.night.Shot
 import com.xlab.core.raw.Spot
 import com.xlab.core.render.viewToSensor
@@ -41,6 +42,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -195,6 +197,13 @@ class CameraController(context: Context) {
     private var zoom = 1f
     private var manual: Manual? = null
     private var held: Held? = null
+        set(value) {
+            field = value
+            isHolding.value = value != null
+        }
+
+    /** Whether a lock has really taken hold, which needs a moment. */
+    val isHolding = MutableStateFlow(false)
     private var holding: Job? = null
 
     /** The latest preview metadata, used to meter a manual burst. */
@@ -315,20 +324,19 @@ class CameraController(context: Context) {
      * a little and starts from wherever the last photo left the exposure, so two photos would not be sure to match.
      */
     private suspend fun hold() {
-        val start = frames.value + 4
-        withTimeoutOrNull(1_500) {
-            frames.first { now ->
-                val r = lastResult
-                val sharp = r?.get(CaptureResult.CONTROL_AF_STATE)
-                val lit = r?.get(CaptureResult.CONTROL_AE_STATE)
-                now >= start && lit != CaptureResult.CONTROL_AE_STATE_SEARCHING &&
+        val light = ArrayList<Double>()
+        val done = withTimeoutOrNull(2_500) {
+            frames.drop(1).first {
+                val sharp = lastResult?.get(CaptureResult.CONTROL_AF_STATE)
+                reading()?.let { light += it.light }
+                settled(light) && lastResult?.get(CaptureResult.CONTROL_AE_STATE) != CaptureResult.CONTROL_AE_STATE_SEARCHING &&
                     sharp != CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN && sharp != CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN
             }
         }
         val r = lastResult ?: return
         val shot = Shot(r.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: return, r.get(CaptureResult.SENSOR_SENSITIVITY) ?: return)
         held = Held(shot, r.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST), exposureStops)
-        Diagnostics.log("Locked at ${shot.exposureNs} ns, ISO ${shot.iso}")
+        Diagnostics.log("Locked at ${shot.exposureNs} ns, ISO ${shot.iso}, ${if (done == null) "not settled" else "settled"} after ${light.size} pictures, light ${light.firstOrNull()?.toLong()} to ${light.lastOrNull()?.toLong()}")
         refresh()
     }
 

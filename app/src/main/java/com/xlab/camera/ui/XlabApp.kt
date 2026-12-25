@@ -122,6 +122,7 @@ private fun CameraPage(
     val store = model.app.looks
     if (tuning) BackHandler { tuning = false }
     val aim by model.aim.collectAsStateWithLifecycle()
+    val holding by model.camera.isHolding.collectAsStateWithLifecycle()
     val zoom by model.zoom.collectAsStateWithLifecycle()
     val manual by model.manual.collectAsStateWithLifecycle()
     var preview by remember { mutableStateOf<LookPreview?>(null) }
@@ -202,7 +203,7 @@ private fun CameraPage(
                 is CameraState.Error -> s.message
                 else -> null
             },
-            heat = heatSign(condition.heat, condition.batteryC), thumbnail = last?.thumbnail, focusPoint = aim?.let { it.x to it.y }, locked = aim?.locked == true, tilt = input.lean, turned = input.degrees,
+            heat = heatSign(condition.heat, condition.batteryC), thumbnail = last?.thumbnail, focusPoint = aim?.let { it.x to it.y }, locked = holding && aim?.locked == true, tilt = input.lean, turned = input.degrees,
             samples = samples, tuning = tuning, lookChanged = store.isChanged(lookId),
             zoom = zoom, maxZoom = if (ready) model.camera.maxZoom else 1f, manual = manual,
             reach = if (ready) ManualReach(model.camera.limits, model.camera.whiteBalances, model.camera.nearest, model.camera.knowsDistance, model.camera::reading) else ManualReach(),
