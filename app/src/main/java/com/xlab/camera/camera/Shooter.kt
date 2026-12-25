@@ -181,8 +181,11 @@ class Shooter(private val app: App, private val camera: CameraController) {
     private suspend fun holdsStill(waitMs: Long, facts: MutableMap<String, Any?>): Stillness {
         val start = System.nanoTime()
         val look = peek
-        return (if (look == null) Stillness(null, null) else withGyroscope(app) { shake -> stillness(waitMs, shake, look) }).also {
+        val looks = ArrayList<String>()
+        fun tell(s: Stillness) { looks += "${since(start)} ms: ${s.shake} rad/s, ${s.moved} pixels/s" }
+        return (if (look == null) Stillness(null, null) else withGyroscope(app) { shake -> stillness(waitMs, shake, ::tell, look) }).also {
             facts["held still"] = "${if (it.propped) "propped up" else if (it.still) "yes" else "no"}, shake ${it.shake} rad/s, fastest movement ${it.moved} pixels/s, looked for ${since(start)} ms"
+            facts["each look"] = looks.joinToString("; ").ifEmpty { "none in time" }
         }
     }
 

@@ -34,9 +34,9 @@ private const val APART_MS = 80L
 
 /**
  * Looks whether phone and scene are still, up to [waitMs] for the hand to calm down after pressing the button. [peek] gives a tiny copy
- * of the next live picture, or null.
+ * of the next live picture, or null. [seen] hears about every look.
  */
-suspend fun stillness(waitMs: Long, shake: () -> Float?, peek: suspend () -> SmallPicture?): Stillness {
+suspend fun stillness(waitMs: Long, shake: () -> Float?, seen: (Stillness) -> Unit = {}, peek: suspend () -> SmallPicture?): Stillness {
     var last = Stillness(null, null)
     withTimeoutOrNull(waitMs) {
         var before = peek() ?: return@withTimeoutOrNull
@@ -45,6 +45,7 @@ suspend fun stillness(waitMs: Long, shake: () -> Float?, peek: suspend () -> Sma
             val after = peek() ?: return@withTimeoutOrNull
             val turning = shake()
             last = Stillness(turning, movement(before, after, turning ?: 0f))
+            seen(last)
             if (last.still) return@withTimeoutOrNull
             before = after
         }
