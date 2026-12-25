@@ -35,8 +35,6 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
-import com.xlab.camera.render.SAMPLE_HEIGHT
-import com.xlab.camera.render.SAMPLE_WIDTH
 import com.xlab.camera.save.Photo
 import com.xlab.camera.ui.CameraActions
 import com.xlab.camera.ui.CameraScreen
@@ -54,6 +52,7 @@ import com.xlab.camera.ui.SettingsScreen
 import com.xlab.camera.ui.ViewerActions
 import com.xlab.camera.ui.XlabTheme
 import com.xlab.camera.ui.lookSample
+import com.xlab.camera.ui.samplePicture
 import com.xlab.core.look.Correction
 import com.xlab.core.look.bakeLook
 import com.xlab.core.settings.Keys
@@ -91,7 +90,7 @@ class ScreensTest {
         var shots = 0
         var look by mutableStateOf("neutral")
         show("camera") {
-            CameraScreen(CameraUi(Settings().with(Keys.GRID, "true"), looks, look, tilt = 0f), CameraActions(shutter = { shots++ }, look = { look = it }), scene)
+            CameraScreen(CameraUi(Settings().with(Keys.GRID, "true"), looks, look, tilt = { 0f }), CameraActions(shutter = { shots++ }, look = { look = it }), scene)
         }
         rule.onNodeWithContentDescription("Take photo").assertIsDisplayed().performClick()
         assertEquals(1, shots)
@@ -103,7 +102,7 @@ class ScreensTest {
 
     @Test fun nightWhileBusyInWideShape() {
         val s = Settings().with(Keys.ASPECT, "16:9").with(Keys.HAND, "right")
-        show("camera-night") { CameraScreen(CameraUi(s, looks, "leica", mode = "night", busy = true, saving = 1, tilt = 4f), CameraActions(), scene) }
+        show("camera-night") { CameraScreen(CameraUi(s, looks, "leica", mode = "night", busy = true, saving = 1, tilt = { 4f }), CameraActions(), scene) }
         rule.onNodeWithText("Hold still").assertIsDisplayed()
         rule.onNodeWithContentDescription("Take photo").assertIsNotEnabled()
     }
@@ -142,20 +141,12 @@ class ScreensTest {
         rule.onNodeWithText("Contrast").assertIsDisplayed()
     }
 
-    /** A small scene with sky, skin, leaves and red, in every look. */
-    private fun samples() = looks.associate { look ->
-        val pixels = IntArray(SAMPLE_WIDTH * SAMPLE_HEIGHT) {
-            val x = it % SAMPLE_WIDTH
-            val y = it / SAMPLE_WIDTH
-            val c = when {
-                y < 55 -> intArrayOf(120 + y, 160 + y, 215)
-                (x - 48) * (x - 48) + (y - 70) * (y - 70) < 300 -> intArrayOf(206, 152, 122)
-                x in 30..66 -> intArrayOf(190, 48, 44)
-                else -> intArrayOf(70 + x / 3, 105 + y / 4, 48)
-            }
-            (0xff shl 24) or (c[0] shl 16) or (c[1] shl 8) or c[2]
-        }
-        look.id to lookSample(pixels, bakeLook(look, Correction(), app.looks.table(look), 17))
+    private fun samples() = app.samplePicture().let { p -> looks.associate { it.id to lookSample(p, bakeLook(it, Correction(), app.looks.table(it), 17)) } }
+
+    @Test fun samplePictureFillsTheTilesAndTellsLooksApart() {
+        val all = samples()
+        assertEquals(looks.size, all.size)
+        assertEquals(looks.size, all.values.map { b -> List(200) { b.getPixel(it * 37 % b.width, it * 11 % b.height) } }.distinct().size)
     }
 
     @Test fun filmIsChangedOnTheLivePicture() {

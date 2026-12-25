@@ -28,15 +28,29 @@ private fun bendFor(white: Float): Float {
     return low
 }
 
+/** The squeezed part of the curve: logarithmic, so every stop of highlights gets its share. */
+private fun roll(v: Float, white: Float, bend: Float) = KNEE + (1f - KNEE) * ln(1f + bend * (v - KNEE)) / ln(1f + bend * (white - KNEE))
+
 /** Linear light to display value. [white] is the brightest light that still shows detail. */
 fun displayTone(x: Float, white: Float, contrast: Float, bend: Float = bendFor(white)): Float {
     val v = x.coerceIn(0f, white)
-    val rolled = if (bend == 0f || v <= KNEE) minOf(1f, v / minOf(white, 1f)) else {
-        // logarithmic, so every stop of highlights gets its share
-        KNEE + (1f - KNEE) * ln(1f + bend * (v - KNEE)) / ln(1f + bend * (white - KNEE))
-    }
+    val rolled = if (bend == 0f || v <= KNEE) minOf(1f, v / minOf(white, 1f)) else roll(v, white, bend)
     val s = if (rolled <= 0.0031308f) 12.92f * rolled else 1.055f * rolled.pow(1f / 2.4f) - 0.055f
     return (s + (s * s * (3f - 2f * s) - s) * contrast).coerceIn(0f, 1f)
+}
+
+/** How much of the bright colors keeps its hue. The rest washes out toward white, as very bright light does to the eye. */
+private const val KEEP = 0.7f
+
+/** Turns linear light into display values, in place. */
+private fun displayColor(c: FloatArray, white: Float, contrast: Float, bend: Float) {
+    val top = minOf(white, maxOf(c[0], c[1], c[2]))
+    // squeezing each color alone would pull them together and turn a bright blue sky white
+    val k = if (bend == 0f || top <= KNEE) 0f else roll(top, white, bend) / top
+    for (i in 0..2) {
+        val alone = displayTone(c[i], white, contrast, bend)
+        c[i] = if (k == 0f) alone else alone + (displayTone(c[i] * k, 1f, contrast, 0f) - alone) * KEEP
+    }
 }
 
 /** Average brightness around a point, counting only neighbors of similar brightness, in stops. */
@@ -105,12 +119,18 @@ private class ToneGrid(private val width: Int, private val height: Int, private 
 
 private const val MIDDLE = -2.47f // middle grey, 0.18, in stops
 
-/** How much local tone changes light whose surroundings measure [base] stops: dark comes up, bright comes down. */
-private fun pull(base: Float, localTone: Float): Float {
+/** How much local tone changes light whose surroundings measure [base] stops: dark comes up by [lift] per stop, bright comes down by [squeeze]. */
+private fun pull(base: Float, lift: Float, squeeze: Float): Float {
     // anything more than four stops under middle grey is meant to be dark and gets no extra help
     val away = minOf(MIDDLE - base, 4f)
-    return 2f.pow(away * (if (away > 0f) 0.45f else 0.3f) * localTone)
+    return 2f.pow(away * (if (away > 0f) lift else squeeze))
 }
+
+private const val BRIGHT = -0.515f // 0.7, in stops: where the brightest large areas should end up
+
+/** The brighter the bright areas of the scene, the more they have to come down to keep their color and detail. */
+private fun squeezeFor(bright: Float, localTone: Float) =
+    minOf(0.8f, 2f * localTone * (1f - (BRIGHT - MIDDLE) / maxOf(bright - MIDDLE, 1e-3f)).coerceIn(0.15f, 0.55f))
 
 private fun smooth(from: Float, to: Float, x: Float): Float {
     val t = ((x - from) / (to - from)).coerceIn(0f, 1f)
@@ -129,7 +149,7 @@ private fun fullAt(m: RawMeta, wb: FloatArray, u: Float, v: Float): Float {
 }
 
 /** Limits that hold for the whole picture. */
-private class Range(val white: Float, val black: Float) {
+private class Range(val white: Float, val black: Float, val lift: Float, val squeeze: Float) {
     val bend = bendFor(white)
 }
 
@@ -155,7 +175,6 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
     }
     val map = meta.shading
     val peak = p.exposureGain * if (map == null) fullAt(meta, wb, 0f, 0f) else (0 until map.columns * map.rows).maxOf { i -> (0..3).filter { it !in planesOf[firstFull(wb)] }.minOf { wb[it] * map.gains[i * 4 + it] } }
-    val white = maxOf(1f, if (p.localTone > 0f) peak * pull(stops(peak), p.localTone) else peak)
     val dark = IntArray(68)
 
     val grid = if (p.localTone <= 0f) null else ToneGrid(w, h, maxOf(16, maxOf(w, h) / 48)).apply {
@@ -176,14 +195,22 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
 
     // the darkest half percent of the scene becomes black, if it is dark enough to be meant as black
     var black = 0f
+    var white = peak
+    val lift = 0.45f * p.localTone
+    var squeeze = 0f
     if (grid != null) {
-        var left = dark.sum() / 200
-        var bin = 0
-        while (bin < 67 && left >= dark[bin]) left -= dark[bin++]
-        val s = bin / 4f - 12f
-        black = minOf(0.01f, 2f.pow(s) * pull(s, p.localTone))
+        fun level(share: Float): Float {
+            var left = (dark.sum() * share).toInt()
+            var bin = 0
+            while (bin < 67 && left >= dark[bin]) left -= dark[bin++]
+            return bin / 4f - 12f
+        }
+        squeeze = squeezeFor(level(0.95f), p.localTone)
+        val s = level(0.005f)
+        black = minOf(0.015f, 2f.pow(s) * pull(s, lift, squeeze))
+        white = peak * pull(stops(peak), lift, squeeze)
     }
-    val range = Range(white, black)
+    val range = Range(maxOf(1f, white), black, lift, squeeze)
     parallelChunks(h, STRIP) { from, until -> Strip(merged, meta, p, wb, from, until).run(out, grid, range) }
     return out
 }
@@ -249,7 +276,7 @@ private class Strip(
             var gain = p.exposureGain
             if (grid != null) {
                 val base = grid.base(x, row, stops(clean[i] * gain))
-                gain *= pull(base, p.localTone)
+                gain *= pull(base, range.lift, range.squeeze)
             }
             // where the sensor was full the picture is white, however bright the rest of it is
             gain *= 1f + maxOf(0f, range.white / (gain * full) - 1f) * smooth(0.9f, 1f, clean[i] / full)
@@ -263,11 +290,11 @@ private class Strip(
                 lb = y + (lb - y) * k
             }
             gain *= maxOf(0f, 1f - range.black / maxOf(y * gain, 1e-6f))
-            out.data[row * w + x] = PackedImage.pack(
-                displayTone(lr * gain, range.white, p.contrast, range.bend),
-                displayTone(lg * gain, range.white, p.contrast, range.bend),
-                displayTone(lb * gain, range.white, p.contrast, range.bend),
-            )
+            px[0] = lr * gain
+            px[1] = lg * gain
+            px[2] = lb * gain
+            displayColor(px, range.white, p.contrast, range.bend)
+            out.data[row * w + x] = PackedImage.pack(px[0], px[1], px[2])
         }
     }
 

@@ -164,4 +164,15 @@ class DevelopTest {
             for (c in listOf(near, far)) assertTrue("native $native not white: ${c.joinToString()}", c.max() - c.min() < 0.02f)
         }
     }
+
+    @Test fun brightSkyBehindADarkPorchStaysBlue() {
+        // a clear sky far over white once the porch is made readable: without help all three colors land within 0.015 of each other
+        val sky = floatArrayOf(0.42f, 0.6f, 0.95f)
+        val b = BayerImage(512, 384, FloatArray(512 * 384) { if (it / 512 < 190) sky[Cfa.RGGB.channel(it % 512, it / 512)] else 0.02f })
+        for (native in listOf(false, true)) {
+            val p = develop(MergedRaw(b, 1f), quiet(), DevelopParams(4f, 0.5f, 0f), native).rgb(256, 60)
+            assertTrue("native $native washed out: ${p.joinToString()}", p[2] - p[0] > 0.05f)
+            assertTrue("native $native too dark: ${p.joinToString()}", p[1] > 0.6f)
+        }
+    }
 }

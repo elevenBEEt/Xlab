@@ -8,7 +8,12 @@ matching profiles Adobe offers for an X-Trans IV camera. Changes: Provia's grey 
 are held near their original hue so skies stay blue, and the tables are resampled, see `tools/make_fuji_looks.py`. The adapted tables carry the same license: credit the source, share
 alike, and do not sell them.
 
-**Kodak, Leica, Hasselblad, Canon**: original recipes written for this app, tuned by eye. No color tables, profiles or
+**Kodak, Leica, Hasselblad, Canon**: original recipes written for this app, tuned by eye. Reds, oranges and yellows of
+the last three were then adjusted by comparing the picture each camera makes with a neutral development of the same raw
+file, for 13 public domain (CC0) photos from [raw.pixls.us](https://raw.pixls.us). The photos are not in this repository. No color tables, profiles or
 software from those companies are used.
+
+**Sample picture** (`assets/sample.jpg`): a crop of image 23 of the Kodak Lossless True Color Image Suite. The site it
+comes from, [r0k.us](https://r0k.us/graphics/kodak/), understands the suite to be released by Kodak for unrestricted use.
 
 The names say what each look follows. None of these companies made or endorsed this app.

@@ -45,10 +45,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** What the phone's sensors and buttons tell the interface. */
-class PhoneInput(val degrees: () -> Int, var onVolumeKey: ((up: Boolean) -> Unit)? = null)
+class PhoneInput(val degrees: () -> Int, val lean: () -> Float?, var onVolumeKey: ((up: Boolean) -> Unit)? = null)
 
 @Composable
-fun XlabApp(model: CameraModel, input: PhoneInput, tilt: Float?) {
+fun XlabApp(model: CameraModel, input: PhoneInput) {
     var page by rememberSaveable { mutableStateOf("camera") }
     var editing by rememberSaveable { mutableStateOf("neutral") }
     var backTo by rememberSaveable { mutableStateOf("camera") }
@@ -64,7 +64,7 @@ fun XlabApp(model: CameraModel, input: PhoneInput, tilt: Float?) {
 
     if (page != "camera" && page != "photos") BackHandler { page = if (page == "look") backTo else if (page == "phone") "settings" else "camera" }
     CompositionLocalProvider(LocalTables provides model.app.looks::table) { when (page) {
-        "camera" -> CameraPage(model, input, tilt, settings, visibleLooks(looks, settings, model.lookId.collectAsStateWithLifecycle().value), { page = it }) {
+        "camera" -> CameraPage(model, input, settings, visibleLooks(looks, settings, model.lookId.collectAsStateWithLifecycle().value), { page = it }) {
             openLook(it, "camera")
         }
         "settings" -> SettingsPage(model, settings, looks, input, { page = it }) { openLook(it, "settings") }
@@ -82,7 +82,7 @@ internal fun visibleLooks(looks: List<Look>, settings: Settings, chosen: String)
 
 @Composable
 private fun CameraPage(
-    model: CameraModel, input: PhoneInput, tilt: Float?, settings: Settings, looks: List<Look>, go: (String) -> Unit, editLook: (String) -> Unit,
+    model: CameraModel, input: PhoneInput, settings: Settings, looks: List<Look>, go: (String) -> Unit, editLook: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -175,7 +175,7 @@ private fun CameraPage(
                 is CameraState.Error -> s.message
                 else -> null
             },
-            thumbnail = last?.thumbnail, focusPoint = focus, tilt = tilt, turned = input.degrees(),
+            thumbnail = last?.thumbnail, focusPoint = focus, tilt = input.lean, turned = input.degrees,
             samples = samples, tuning = tuning, lookChanged = store.isChanged(lookId),
         ),
         CameraActions(
@@ -188,7 +188,7 @@ private fun CameraPage(
         ),
     ) { modifier ->
         AndroidView(
-            factory = { LookPreview(it, { model.camera.previewSize }, { s -> surface = s }, model::sampled).also { v -> preview = v } },
+            factory = { LookPreview(it, { model.camera.previewSize }, { s -> surface = s }).also { v -> preview = v } },
             modifier = modifier,
             onRelease = { it.release() },
             update = { v -> baked?.let { v.setLook(it.look, it.lut) } },

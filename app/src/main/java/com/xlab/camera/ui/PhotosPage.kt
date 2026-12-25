@@ -18,8 +18,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xlab.camera.Diagnostics
-import com.xlab.camera.render.SAMPLE_HEIGHT
-import com.xlab.camera.render.SAMPLE_WIDTH
 import com.xlab.camera.save.Photo
 import com.xlab.camera.save.deletePhoto
 import com.xlab.camera.save.loadOriginal
@@ -125,10 +123,12 @@ private fun ChangeFilmPage(model: CameraModel, settings: Settings, looks: List<L
             }
         val whole = picture ?: return@LaunchedEffect
         samples = withContext(Dispatchers.Default) {
-            val small = IntArray(SAMPLE_WIDTH * SAMPLE_HEIGHT) {
-                val v = whole.data[(it / SAMPLE_WIDTH * whole.height / SAMPLE_HEIGHT) * whole.width + it % SAMPLE_WIDTH * whole.width / SAMPLE_WIDTH]
+            val w = 96
+            val h = 128
+            val small = Bitmap.createBitmap(IntArray(w * h) {
+                val v = whole.data[(it / w * whole.height / h) * whole.width + it % w * whole.width / w]
                 (0xff shl 24) or ((v shr 22 and 255) shl 16) or ((v shr 12 and 255) shl 8) or (v shr 2 and 255)
-            }
+            }, w, h, Bitmap.Config.ARGB_8888)
             looks.associate { it.id to lookSample(small, bakeLook(it, settings.correction(), tables.table(it), 17)) }
         }
     }

@@ -30,7 +30,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private val model by viewModels<CameraModel>()
     private val tilt = PhoneTilt()
     private var lean by mutableStateOf<Float?>(null)
-    private val input = PhoneInput({ tilt.degrees })
+    private val input = PhoneInput({ tilt.degrees }, { lean })
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,7 +38,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         setContent {
             XlabTheme {
                 Surface(Modifier.fillMaxSize()) {
-                    Box(Modifier.safeDrawingPadding()) { XlabApp(model, input, lean) }
+                    Box(Modifier.safeDrawingPadding()) { XlabApp(model, input) }
                 }
             }
         }
@@ -57,8 +57,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     override fun onSensorChanged(event: SensorEvent) {
         tilt.update(event.values[0], event.values[1], event.values[2])
-        // whole tenths, so the screen is not redrawn for nothing
-        lean = tilt.lean?.let { Math.round(it * 5f) / 5f }
+        // in steps too small to see, so the line is not redrawn for nothing
+        lean = tilt.lean?.let { Math.round(it * 3f) / 3f }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit

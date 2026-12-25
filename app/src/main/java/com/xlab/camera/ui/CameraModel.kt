@@ -1,7 +1,9 @@
 package com.xlab.camera.ui
 
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaActionSound
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,8 +16,6 @@ import com.xlab.camera.camera.CameraState
 import com.xlab.camera.camera.Recipe
 import com.xlab.camera.camera.Shooter
 import com.xlab.camera.camera.StillCapture
-import com.xlab.camera.render.SAMPLE_HEIGHT
-import com.xlab.camera.render.SAMPLE_WIDTH
 import com.xlab.camera.save.photos
 import com.xlab.camera.save.thumbnailOf
 import com.xlab.core.look.Correction
@@ -48,14 +48,19 @@ fun Settings.correction() = Correction(
     number(Keys.TUNE_RED), number(Keys.TUNE_GREEN), number(Keys.TUNE_BLUE), number(Keys.TUNE_BRIGHTNESS), number(Keys.TUNE_SATURATION),
 )
 
-fun lookSample(pixels: IntArray, table: CubeLut): Bitmap {
+/** The picture that shows what each look does. It is always the same one, so looks are easy to compare. */
+fun Context.samplePicture(): Bitmap = assets.open("sample.jpg").use { checkNotNull(BitmapFactory.decodeStream(it)) }
+
+fun lookSample(picture: Bitmap, table: CubeLut): Bitmap {
+    val pixels = IntArray(picture.width * picture.height)
+    picture.getPixels(pixels, 0, picture.width, 0, 0, picture.width, picture.height)
     val c = FloatArray(3)
     val out = IntArray(pixels.size) {
         val v = pixels[it]
         table.sample((v shr 16 and 255) / 255f, (v shr 8 and 255) / 255f, (v and 255) / 255f, c)
         (0xff shl 24) or ((c[0] * 255f + 0.5f).toInt() shl 16) or ((c[1] * 255f + 0.5f).toInt() shl 8) or (c[2] * 255f + 0.5f).toInt()
     }
-    return Bitmap.createBitmap(out, SAMPLE_WIDTH, SAMPLE_HEIGHT, Bitmap.Config.ARGB_8888)
+    return Bitmap.createBitmap(out, picture.width, picture.height, Bitmap.Config.ARGB_8888)
 }
 
 class CameraModel(application: Application) : AndroidViewModel(application) {
@@ -88,28 +93,25 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    private val sample = MutableStateFlow<IntArray?>(null)
-
-    fun sampled(pixels: IntArray) {
-        sample.value = pixels
-    }
-
-    private val smallTables = HashMap<String, Pair<Any, CubeLut>>()
-
-    /** The live picture in every look, so choosing a film is choosing a picture. */
-    val samples = combine(sample, looks, settings) { pixels, all, s -> Triple(pixels, all, s.correction()) }
+    /** The sample picture in every look. Each is made once, and again only when that look or the color tuning changes. */
+    val samples = combine(looks, settings) { all, s -> all to s.correction() }
+        .distinctUntilChanged()
         .conflate()
-        .map { (pixels, all, correction) ->
-            if (pixels == null) emptyMap() else all.associate { look ->
+        .map { (all, correction) ->
+            val picture = samplePicture
+            all.associate { look ->
                 // the size of the grain does not show in something this small
                 val made = look.copy(grain = 0f, name = "") to correction
-                val table = smallTables[look.id]?.takeIf { it.first == made }?.second
-                    ?: bakeLook(look, correction, app.looks.table(look), 17).also { smallTables[look.id] = made to it }
-                look.id to lookSample(pixels, table)
+                val small = finished[look.id]?.takeIf { it.first == made }?.second
+                    ?: lookSample(picture, bakeLook(look, correction, app.looks.table(look), 17)).also { finished[look.id] = made to it }
+                look.id to small
             }
         }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(1_000), emptyMap())
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyMap())
+
+    private val samplePicture by lazy { app.samplePicture() }
+    private val finished = HashMap<String, Pair<Any, Bitmap>>()
 
     init {
         camera.setFlash(flash.value)

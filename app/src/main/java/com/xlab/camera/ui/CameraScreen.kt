@@ -74,10 +74,10 @@ data class CameraUi(
     val thumbnail: Bitmap? = null,
     val focusPoint: Pair<Float, Float>? = null,
     /** How far the phone leans from straight, in degrees, or null when lying flat. */
-    val tilt: Float? = null,
-    /** Which way up the phone is held, in quarter turns. */
-    val turned: Int = 0,
-    /** What the camera sees now, in each look. */
+    val tilt: () -> Float? = { null },
+    /** Which way up the phone is held, in degrees. */
+    val turned: () -> Int = { 0 },
+    /** One fixed picture in each look. */
     val samples: Map<String, Bitmap> = emptyMap(),
     val tuning: Boolean = false,
     val lookChanged: Boolean = false,
@@ -244,9 +244,11 @@ private fun Overlay(ui: CameraUi, onFocus: (Float, Float) -> Unit) {
             drawLine(line, Offset(left + w * i / 3, top), Offset(left + w * i / 3, top + h), 1.dp.toPx())
             drawLine(line, Offset(left, top + h * i / 3), Offset(left + w, top + h * i / 3), 1.dp.toPx())
         }
-        if (s.on(Keys.LEVEL) && ui.tilt != null) {
-            val straight = abs(ui.tilt) < 0.7f
-            rotate(-ui.tilt - ui.turned) {
+        // read here and nowhere earlier: a moving phone then only redraws this line, not the whole screen
+        val tilt = if (s.on(Keys.LEVEL)) ui.tilt() else null
+        if (tilt != null) {
+            val straight = abs(tilt) < 0.7f
+            rotate(-tilt - ui.turned()) {
                 drawLine(
                     if (straight) Signal else Bright.copy(alpha = 0.6f), center - Offset(44.dp.toPx(), 0f), center + Offset(44.dp.toPx(), 0f), 1.5.dp.toPx(),
                 )
