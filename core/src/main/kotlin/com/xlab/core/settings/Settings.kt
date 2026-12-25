@@ -110,7 +110,7 @@ val specs: List<Spec> = listOf(
     slider(Keys.HDR_STRENGTH, "HDR and Night", "HDR strength", "How far dark areas are lifted. High values look unnatural.", 0.5f, 0f, 1f),
     slider(Keys.HDR_FRAMES, "HDR and Night", "HDR frames", "One short frame keeps the sky, the others clean the shadows. More frames mean more heat and a longer wait.", 4f, 3f, 8f, whole = true),
     slider(Keys.NIGHT_FRAMES, "HDR and Night", "Night frames", "More frames mean less noise and a longer wait.", 10f, 4f, 15f, whole = true),
-    choice(Keys.NIGHT_EXPOSURE, "HDR and Night", "Longest night frame", "Longer is cleaner but blurs if your hands or the subject move.", "33", "17" to "1/60", "33" to "1/30", "67" to "1/15", "125" to "1/8"),
+    choice(Keys.NIGHT_EXPOSURE, "HDR and Night", "Longest night frame", "By itself takes long frames only while you and the phone hold still. Longer is cleaner but blurs what moves.", "auto", "auto" to "By itself", "17" to "1/60", "33" to "1/30", "67" to "1/15", "125" to "1/8"),
     slider(Keys.NIGHT_BRIGHTNESS, "HDR and Night", "Night brightness", "In stops, compared with what the phone measures.", 0.3f, -1f, 2f),
 
     slider(Keys.GLOW, "Film extras", "Film glow", "The red glow around lamps and bright windows that real film has. How much depends on the film. It shows in the finished photo, not on the live picture.", 1f, 0f, 1.5f),

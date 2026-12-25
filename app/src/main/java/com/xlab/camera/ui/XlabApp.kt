@@ -224,9 +224,9 @@ private fun CameraPage(
         ),
     ) { modifier ->
         AndroidView(
-            factory = { LookPreview(it, { model.camera.previewSize }, { s -> surface = s }).also { v -> preview = v } },
+            factory = { LookPreview(it, { model.camera.previewSize }, { s -> surface = s }).also { v -> preview = v; model.peekAt(v) } },
             modifier = modifier,
-            onRelease = { it.release() },
+            onRelease = { model.stopPeekingAt(it); it.release() },
             update = { v -> baked?.let { v.setLook(it.look, it.lut) } },
         )
     }

@@ -563,6 +563,10 @@ class CameraController(context: Context) {
                 else -> CaptureRequest.CONTROL_AE_MODE_ON
             },
         )
+        // the lens moves against the shake of the hand, which long frames depend on
+        if (characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)?.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON) == true) {
+            b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
+        }
         val point = focusAt
         if (point == null) {
             b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)

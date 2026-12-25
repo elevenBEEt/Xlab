@@ -22,12 +22,16 @@ import com.xlab.core.face.FaceFinder
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.night.Shot
+import com.xlab.core.night.SmallPicture
+import com.xlab.core.night.Stillness
 import com.xlab.core.night.frameLights
 import com.xlab.core.night.fullShare
+import com.xlab.core.night.isDim
 import com.xlab.core.night.leftOut
 import com.xlab.core.night.mergeBurst
 import com.xlab.core.night.planBracket
 import com.xlab.core.night.planBurst
+import com.xlab.core.night.planNight
 import com.xlab.core.raw.DevelopParams
 import com.xlab.core.raw.PackedImage
 import com.xlab.core.raw.RawMeta
@@ -53,6 +57,10 @@ import kotlin.math.pow
 private const val PHOTO_FRAMES = 3
 private const val DARK_FRAMES = 2
 
+/** How long to look whether everything is still, at most. A photo is for the moment, Night for what can wait. */
+private const val PHOTO_WAIT_MS = 250L
+private const val NIGHT_WAIT_MS = 700L
+
 /** A normal photo lifts its shadows less than HDR does. */
 private const val PHOTO_TONE = 0.35f
 
@@ -68,6 +76,8 @@ data class Recipe(
 
 /** Takes a photo, then hands the slow part to the queue. */
 class Shooter(private val app: App, private val camera: CameraController) {
+    /** Gives a tiny copy of the next live picture while there is one. */
+    @Volatile var peek: (suspend () -> SmallPicture?)? = null
 
     private val phone = app.phone
 
@@ -148,14 +158,27 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val r = camera.metered()
         val limits = camera.limits
         val frames = s.number(Keys.NIGHT_FRAMES).toInt()
-        val plan = planBurst(exposureOf(r), isoOf(r), limits.minIso, limits.maxIso, s.number(Keys.NIGHT_EXPOSURE).toLong() * 1_000_000L, frames, minOf(15, frames * 3 / 2))
+        val facts = linkedMapOf<String, Any?>("phone" to condition.facts)
+        val chosen = s.text(Keys.NIGHT_EXPOSURE).toLongOrNull()
+        val plan = if (chosen != null) planBurst(exposureOf(r), isoOf(r), limits.minIso, limits.maxIso, chosen * 1_000_000L, frames, minOf(15, frames * 3 / 2))
+        else planNight(exposureOf(r), isoOf(r), limits, frames, holdsStill(NIGHT_WAIT_MS, facts))
         val brighter = 2.0.pow(s.number(Keys.NIGHT_BRIGHTNESS).toDouble())
-        burst(recipe, r, List(plan.frames) { Shot(plan.exposureNs, plan.iso) }, brighter, 0.6f * s.number(Keys.HDR_STRENGTH), "Night", linkedMapOf("phone" to condition.facts))
+        burst(recipe, r, List(plan.frames) { Shot(plan.exposureNs, plan.iso) }, brighter, 0.6f * s.number(Keys.HDR_STRENGTH), "Night", facts)
+    }
+
+    private suspend fun holdsStill(waitMs: Long, facts: MutableMap<String, Any?>): Stillness {
+        val start = System.nanoTime()
+        val look = peek
+        return (if (look == null) Stillness(null, null) else withGyroscope(app) { shake -> stillness(waitMs, shake, look) }).also {
+            facts["held still"] = "${if (it.propped) "propped up" else if (it.still) "yes" else "no"}, shake ${it.shake} rad/s, moving ${it.moved?.let { m -> m * 100 }} % of the picture, looked for ${since(start)} ms"
+        }
     }
 
     private suspend fun bracket(recipe: Recipe, metered: CaptureResult, frames: Int, stops: Float, localTone: Float, kind: String, facts: MutableMap<String, Any?>, spare: Float = 0f) {
         val l = camera.limits
-        val plan = planBracket(exposureOf(metered), isoOf(metered), l.minIso, l.maxIso, l.minNs, frames, stops, spare = spare)
+        // only where a longer shutter would help, so other photos start at once
+        val still = isDim(exposureOf(metered).toDouble() * isoOf(metered)) && holdsStill(PHOTO_WAIT_MS, facts).still
+        val plan = planBracket(exposureOf(metered), isoOf(metered), l.minIso, l.maxIso, l.minNs, frames, stops, spare = spare, still = still)
         burst(recipe, metered, plan, 1.0, localTone, kind, facts, hasSpare = plan.size > frames)
     }
 

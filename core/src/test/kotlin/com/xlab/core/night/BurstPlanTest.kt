@@ -1,6 +1,8 @@
 package com.xlab.core.night
 
+import com.xlab.core.camera.Limits
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BurstPlanTest {
@@ -12,4 +14,27 @@ class BurstPlanTest {
 
     @Test fun veryDarkClampsIsoAndTakesMoreFrames() =
         assertEquals(BurstPlan(33_333_333, 6400, 15), planBurst(500_000_000, 3200, 50, 6400))
+
+    private val limits = Limits(50, 6400, 100_000L, 32_000_000_000L)
+    private val moving = Stillness(0.1f, 0f)
+    private val byHand = Stillness(0.012f, 0f)
+    private val propped = Stillness(0.001f, 0f)
+
+    @Test fun nightCollectsLightFromWhatHoldsStill() {
+        // a room with one lamp
+        assertEquals(BurstPlan(50_000_000, 6400, 15), planNight(69_998_000, 16700, limits, 10, moving))
+        assertEquals(BurstPlan(100_000_000, 6400, 15), planNight(69_998_000, 16700, limits, 10, byHand))
+        assertEquals(BurstPlan(200_000_000, 5845, 13), planNight(69_998_000, 16700, limits, 10, propped))
+        // a well lit room: longer frames than ISO 400 needs only blur
+        assertEquals(BurstPlan(33_333_333, 1000, 10), planNight(33_333_333, 1000, limits, 10, moving))
+        assertEquals(BurstPlan(50_000_000, 667, 10), planNight(33_333_333, 1000, limits, 10, byHand))
+        assertEquals(BurstPlan(5_000_000, 100, 10), planNight(5_000_000, 100, limits, 10, propped))
+    }
+
+    @Test fun nightNeverTakesLongerThanThreeSeconds() {
+        for (light in listOf(16700, 60_000, 200_000)) for (s in listOf(moving, byHand, propped)) for (frames in 4..15) {
+            val p = planNight(69_998_000, light, limits, frames, s)
+            assertTrue("$light $s $frames: $p", p.frames * (p.exposureNs + 20_000_000) <= 3_000_000_000L && p.frames >= 4)
+        }
+    }
 }

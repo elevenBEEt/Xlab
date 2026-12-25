@@ -16,6 +16,7 @@ import com.xlab.camera.camera.CameraState
 import com.xlab.camera.camera.Recipe
 import com.xlab.camera.camera.Shooter
 import com.xlab.camera.camera.StillCapture
+import com.xlab.camera.render.LookPreview
 import com.xlab.camera.save.photos
 import com.xlab.camera.save.thumbnailOf
 import com.xlab.core.camera.Aim
@@ -72,6 +73,21 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
     val app = application as App
     val camera = CameraController(app)
     private val shooter = Shooter(app, camera)
+
+    private var peeking: LookPreview? = null
+
+    /** Lets the shooter look at the live picture while there is one. */
+    fun peekAt(preview: LookPreview) {
+        peeking = preview
+        shooter.peek = preview::small
+    }
+
+    /** A new view may be there before the old one is gone. */
+    fun stopPeekingAt(preview: LookPreview) {
+        if (peeking !== preview) return
+        peeking = null
+        shooter.peek = null
+    }
     private val stills = StillCapture(app, camera)
     private val bursts = BurstCapture(app, camera)
     private val sound = MediaActionSound().apply { Cue.entries.forEach { load(it.sound) } }
