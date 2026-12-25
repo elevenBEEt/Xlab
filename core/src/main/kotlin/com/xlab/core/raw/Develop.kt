@@ -251,6 +251,9 @@ private const val MOSTLY_NOISE = 16f
 private const val STRIP = 64
 private const val MARGIN = 12
 
+/** Twice this must fit in [MARGIN]. */
+private const val AROUND = 6
+
 /** A band of the picture with enough rows around it for every filter. */
 private class Strip(
     private val merged: MergedRaw,
@@ -291,6 +294,8 @@ private class Strip(
         val clean = if (p.denoise > 0f) cleanLuma(luma) else luma
         if (p.denoise > 0f) cleanColor(luma, red, blue)
 
+        val around = if (grid != null && range.crisp > 0f) surroundings(luma, p.exposureGain) else null
+
         val c = m.colorMatrix
         for (row in from until until) for (x in 0 until w) {
             val i = (row - top) * w + x
@@ -310,7 +315,7 @@ private class Strip(
                 val base = grid.base(x, row, own)
                 val change = pull(base, range.lift, range.squeeze) * range.boost
                 val crisp = range.crisp * smooth(-1f, range.whiteStops, base + log2(change))
-                gain *= change * 2f.pow(crisp * (own - base).coerceIn(-1.5f, 1f))
+                gain *= change * 2f.pow(crisp * (if (around == null) 0f else texture(around, x, i / w, own)).coerceIn(-1.5f, 1f))
             }
             // where the sensor was full the picture is white, however bright the rest of it is
             gain *= 1f + maxOf(0f, range.white / (gain * full) - 1f) * smooth(0.9f, 1f, clean[i] / full)
@@ -330,6 +335,33 @@ private class Strip(
             displayColor(px, range.white, p.contrast, range.bend)
             out.data[row * w + x] = PackedImage.pack(px[0], px[1], px[2])
         }
+    }
+
+    /** Average brightness in stops of the 13x13 pixels around each one, for the rows this strip looks at. */
+    private fun surroundings(luma: FloatArray, gain: Float): FloatArray {
+        val out = FloatArray(w * h)
+        for (y in maxOf(0, from - top - AROUND)..minOf(h - 1, until - top - 1 + AROUND)) for (x in 0 until w) {
+            val rows = maxOf(0, y - AROUND)..minOf(h - 1, y + AROUND)
+            val columns = maxOf(0, x - AROUND)..minOf(w - 1, x + AROUND)
+            var sum = 0f
+            for (j in rows) for (i in columns) sum += luma[j * w + i]
+            out[y * w + x] = stops(sum / ((rows.last - rows.first + 1) * (columns.last - columns.first + 1)) * gain)
+        }
+        return out
+    }
+
+    /**
+     * How far a pixel stands out from all four areas that touch it with a corner. In gravel that is most of its difference.
+     * Beside an edge one of the four lies on the pixel's own side, so nothing stands out and no halo can grow.
+     */
+    private fun texture(around: FloatArray, x: Int, y: Int, own: Float): Float {
+        val left = maxOf(0, x - AROUND)
+        val right = minOf(w - 1, x + AROUND)
+        val up = maxOf(0, y - AROUND) * w
+        val down = minOf(h - 1, y + AROUND) * w
+        val low = minOf(minOf(around[up + left], around[up + right]), minOf(around[down + left], around[down + right]))
+        val high = maxOf(maxOf(around[up + left], around[up + right]), maxOf(around[down + left], around[down + right]))
+        return maxOf(0f, own - high) + minOf(0f, own - low)
     }
 
     private fun balanced(): BayerImage {

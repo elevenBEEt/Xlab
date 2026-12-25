@@ -121,6 +121,22 @@ class DevelopTest {
         }
     }
 
+    @Test fun flatSurfacesStayFlatBesideAnEdge() {
+        // two smooth bright surfaces that meet, as a wall against the sky. The size matters: halos grow with the picture
+        val w = 1024
+        val h = 768
+        for ((dark, bright) in listOf(0.35f to 0.7f, 0.2f to 0.7f, 0.5f to 0.7f)) {
+            val b = BayerImage(w, h, FloatArray(w * h) { if (it / w !in 192 until 576 || it % w !in 256 until 768) 0.02f else if (it % w < 512) dark else bright })
+            for (native in listOf(false, true)) {
+                val out = develop(MergedRaw(b, 1f), meta(), DevelopParams(4f, 0.5f, 0f), native)
+                for (side in listOf(-1, 1)) {
+                    val line = (3..120).map { out.rgb(512 + side * it, 384)[1] * 255f }
+                    assertTrue("native $native, $dark beside $bright, side $side: ${line.min()} to ${line.max()}", line.max() - line.min() < 16f) // 14 from the local brightening itself. Texture measured against the coarse grid made it 30
+                }
+            }
+        }
+    }
+
     @Test fun blownSkyIsWhiteNotGreyEverywhere() {
         val b = BayerImage(512, 384, FloatArray(512 * 384) { if (it / 512 < 192) 1f else 0.02f })
         val m = meta(gains = floatArrayOf(1.9f, 1f, 1f, 1.6f)).copy(shading = lens, noiseS = 1e-7f, noiseO = 1e-9f)

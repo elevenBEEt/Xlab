@@ -862,7 +862,7 @@ struct Develop {
     float gain, localTone, denoise, contrast;
     int32_t* out;
 
-    static const int STRIP = 64, MARGIN = 12, TONES = 8192;
+    static constexpr int STRIP = 64, MARGIN = 12, TONES = 8192, AROUND = 6;
     float noiseGain, white, blackPoint = 0;
 
     float lift = 0, squeeze = 0, boost = 1, crisp = 0, whiteStops = 0;
@@ -1089,6 +1089,9 @@ struct Develop {
             clean = luma;
         }
 
+        Work around, detail(w, 0.f);
+        const bool texture = grid && crisp > 0;
+        if (texture) around = surroundings(luma, from - top, until - top, n);
         const float* c = matrix;
         Work lift(w, gain), own(w), slice, rgb((size_t)3 * w);
         float *R = &rgb[0], *G = &rgb[w], *B = &rgb[(size_t)2 * w];
@@ -1102,11 +1105,22 @@ struct Develop {
                     const int end = min(start + grid->cell, w), x0 = start / grid->cell;
                     for (int x = start; x < end; x++) lift[x] = ToneGrid::base(slice.data(), x0, (x - start) * (1.f / grid->cell), lift[x]);
                 }
+                if (texture) {
+                    // as texture() in Develop.kt
+                    const float *up = &around[(size_t)max(0, row - top - AROUND) * w], *down = &around[(size_t)min(n - 1, row - top + AROUND) * w];
+                    auto stand = [&](int x, int left, int right) {
+                        float low = min(min(up[left], up[right]), min(down[left], down[right])), high = max(max(up[left], up[right]), max(down[left], down[right]));
+                        detail[x] = clamp(max(0.f, own[x] - high) + min(0.f, own[x] - low), -1.5f, 1);
+                    };
+                    for (int x = 0; x < min(AROUND, w); x++) stand(x, 0, min(w - 1, x + AROUND));
+                    for (int x = AROUND; x < w - AROUND; x++) stand(x, x - AROUND, x + AROUND);
+                    for (int x = max(AROUND, w - AROUND); x < w; x++) stand(x, x - AROUND, w - 1);
+                }
                 const float more = fastLog2(boost), up = this->lift, down = squeeze, most = crisp, range = 1 / (whiteStops + 1);
                 for (int x = 0; x < w; x++) {
                     float base = lift[x], away = min(MIDDLE - base, 4.f), change = away * (away > 0 ? up : down) + more;
                     float t = clamp((base + change + 1) * range, 0, 1);
-                    lift[x] = gain * fastExp2(change + most * t * t * (3 - 2 * t) * clamp(own[x] - base, -1.5f, 1));
+                    lift[x] = gain * fastExp2(change + most * t * t * (3 - 2 * t) * detail[x]);
                 }
             }
             // copies, so the compiler knows they stay the same and can do eight pixels at once
@@ -1148,6 +1162,32 @@ struct Develop {
 
     // noise[] holds k/frames; the variance of a signal s is (S*s + O*k) * k/frames
     float variance(float signal, float perFrame, float k) const { return (noiseS * max(signal, 0.f) + noiseO * k) * perFrame; }
+
+    /** As surroundings() in Develop.kt. */
+    Work surroundings(const Work& luma, int from, int until, int n) const {
+        Work result((size_t)w * n), column(w);
+        const int y0 = max(0, from - AROUND), y1 = min(n - 1, until - 1 + AROUND);
+        for (int y = y0; y <= y1; y++) {
+            const int j0 = max(0, y - AROUND), j1 = min(n - 1, y + AROUND);
+            if (y == y0) {
+                std::fill(column.begin(), column.end(), 0.f);
+                for (int j = j0; j <= j1; j++) for (int x = 0; x < w; x++) column[x] += luma[(size_t)j * w + x];
+            } else {
+                if (y + AROUND < n) for (int x = 0; x < w; x++) column[x] += luma[(size_t)j1 * w + x];
+                if (y - AROUND > 0) for (int x = 0; x < w; x++) column[x] -= luma[(size_t)(j0 - 1) * w + x];
+            }
+            float* o = &result[(size_t)y * w];
+            float sum = 0;
+            for (int x = 0; x < min(AROUND, w); x++) sum += column[x];
+            for (int x = 0; x < w; x++) {
+                if (x + AROUND < w) sum += column[x + AROUND];
+                if (x - AROUND > 0) sum -= column[x - AROUND - 1];
+                o[x] = sum / (float)((j1 - j0 + 1) * (min(w - 1, x + AROUND) - max(0, x - AROUND) + 1));
+            }
+            for (int x = 0; x < w; x++) o[x] = stops(o[x] * gain);
+        }
+        return result;
+    }
 
     Work cleanLuma(const Work& luma, const Work& noise, Work& shade, int top, int from, int until, int n) const {
         Work smooth(luma.size()), s(w), limit(w), expected(w);

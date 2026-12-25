@@ -18,7 +18,7 @@ Install the release build. Android runs debug builds many times slower.
 File names say when, how and with which look: `XLAB_20261225_064056_123_HDR_Fuji-Velvia.jpg`.
 
 Every photo except "Fast 8 MP" is made from one short sensor frame, which keeps the highlights, and two or more long ones,
-which keep the shadows clean (`BracketPlan.kt`, `Merge.kt`). A warm phone, low memory, the flash or waiting photos switch
+which keep the shadows clean (`BracketPlan.kt`, `Merge.kt`). A warm phone, low memory or the flash switch
 Photo mode to Fast by itself (`Effort.kt`, `PhoneState.kt`).
 
 Test mode (Settings, Testing) writes how each photo was taken into its EXIF comment. HDR and Night also save the
