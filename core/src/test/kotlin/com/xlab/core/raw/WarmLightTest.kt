@@ -48,6 +48,26 @@ class WarmLightTest {
         assertEquals("and as bright", wall[1], warmWall[1], 0.03f)
     }
 
+    /** With the color matrix this phone gives under its warmest lamps, which makes the warmth stronger than the one of the test camera. */
+    @Test fun thePhonesOwnColorsStayBelievable() {
+        val matrix = floatArrayOf(745f, -279f, 46f, -186f, 576f, 122f, -18f, -704f, 1234f).map { it / 512 }.toFloatArray()
+        // white and skin, as the sensor sees them once its white is white
+        for ((name, seen) in listOf("wall" to floatArrayOf(0.2f, 0.2f, 0.2f), "skin" to floatArrayOf(0.15f, 0.112f, 0.096f))) for (lamp in listOf(floatArrayOf(1.54f, 1f, 1f, 2.42f), floatArrayOf(1.34f, 1f, 1f, 2.63f))) {
+            fun shown(gains: FloatArray): List<Int> {
+                val m = meta(Cfa.GRBG, gains).let { RawMeta(it.cfa, it.black, it.white, gains, matrix, null, it.noiseS, it.noiseO) }
+                val image = BayerImage(96, 96, FloatArray(96 * 96) { i -> seen[m.cfa.channel(i % 96, i / 96)] / lamp[m.cfa.plane(i % 96, i / 96)] })
+                return develop(MergedRaw(image, 5f), m, DevelopParams(2f, 0.35f, 0f, 0.3f), native = false).rgb(48, 48).map { (it * 255).toInt() }
+            }
+            val (cold, warm) = shown(lamp) to shown(keepWarm(lamp))
+            val all = "$name lamp ${lamp.toList()}: $cold -> $warm"
+            println("WARM $all")
+            assertTrue("$all: warmer", warm[0] - warm[2] > cold[0] - cold[2] + 20)
+            // white under a very warm lamp is peach. Any more would be orange
+            assertTrue("$all: too much", warm[0] - warm[2] < cold[0] - cold[2] + 70)
+            assertEquals("$all: as bright", cold[1].toFloat(), warm[1].toFloat(), 16f)
+        }
+    }
+
     /** Two photos in nearly the same light must not differ. */
     @Test fun nothingJumps() {
         var last = Float.NaN

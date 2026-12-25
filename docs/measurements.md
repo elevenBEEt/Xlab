@@ -381,3 +381,10 @@ in levels of 255:
 | wall | 167 | 166 | 166 |
 
 What is black but shines right under a lamp stays grey there.
+
+## Lamps in the live picture in version 0.31
+
+Before a long frame Xlab looks whether anything moves in the live picture. A lamp there is white however long the camera exposes. When the
+exposure changed by 5 to 10 % in between, everything else changed and the lamp did not, which was taken for movement: in drawn pictures 0
+of 8 pairs counted as still, and now all 8. What is white in both pictures no longer counts. Things that move or appear are noticed as
+before, also while the exposure changes.

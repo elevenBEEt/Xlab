@@ -68,6 +68,45 @@ class StillnessTest {
         }
     }
 
+    /** A plain wall with a [lamp] so many times as bright as white, [wide] points across, and a [size] points wide thing at [at]. */
+    private fun wall(lamp: Float, seed: Long, light: Float = 1f, at: Int? = null, size: Int = 2, wide: Float = 10f): SmallPicture {
+        val r = Random(seed)
+        return SmallPicture(48, 64, FloatArray(48 * 64) { i ->
+            val x = i % 48
+            val y = i / 48
+            // a point of the small picture is the average of many of the live one, each of which can only be white
+            val lit = (0 until 64).count { hypot(x + it % 8 / 8f - 36.5f, y + it / 8 / 8f - 16.5f) < wide / 2 } / 64f
+            val there = when {
+                at != null && x in at until at + size && y in 40 until 40 + size -> 0.1f
+                x < 12 -> 0.2f
+                else -> 0.4f
+            }
+            lit * min(1f, light * lamp) + (1 - lit) * light * there + 0.002f * r.nextGaussian().toFloat()
+        }, seed * 100_000_000)
+    }
+
+    @Test fun aLampInThePictureIsNoMovementWhenTheCameraChangesItsExposure() {
+        for (lamp in listOf(0.9f, 1.2f, 4f)) for (light in listOf(0.95f, 1.05f, 0.9f, 0.8f, 0.7f)) for (wide in listOf(4.5f, 10f, 17f, 30f)) {
+            // one that is only just white gets darker as well
+            if (light < 0.9f && lamp < 4f) continue
+            val n = (0L until 8L).count { Stillness(0.01f, movement(wall(lamp, 2 * it, wide = wide), wall(lamp, 2 * it + 1, light, wide = wide), 0.01f)).still }
+            assertTrue("lamp $lamp light $light wide $wide: still in $n of 8", n >= 7) // was 0 for lamps that are as white as can be
+        }
+    }
+
+    @Test fun aLampThatGoesOutIsNoticed() {
+        for (wide in listOf(4.5f, 10f, 17f)) assertTrue("$wide wide", (0L until 8L).none { Stillness(0.01f, movement(wall(4f, 2 * it, wide = wide), wall(0.3f, 2 * it + 1, wide = wide), 0.01f)).still })
+    }
+
+    /** Also while the exposure changes. What appears all at once fits no shift. */
+    @Test fun whatAppearsOrMovesIsNoticed() {
+        for ((lamp, wide) in listOf(0.4f to 10f, 4f to 10f, 4f to 30f)) for (light in listOf(1f, 0.95f, 0.85f)) for (size in listOf(3, 5, 8, 14)) {
+            val comes = (0L until 8L).count { Stillness(0.01f, movement(wall(lamp, 2 * it, wide = wide), wall(lamp, 2 * it + 1, light, 14, size, wide), 0.01f)).still }
+            val moves = (0L until 8L).count { Stillness(0.01f, movement(wall(lamp, 2 * it, 1f, 14, size, wide), wall(lamp, 2 * it + 1, light, 15, size, wide), 0.01f)).still }
+            assertTrue("lamp $lamp, $wide wide, light $light size $size: still in $comes and $moves of 8", comes == 0 && moves == 0)
+        }
+    }
+
     @Test fun onlyWhatIsKnownToBeStillCounts() {
         assertFalse(Stillness(null, 0f).still)
         assertFalse(Stillness(0.01f, null).still)
