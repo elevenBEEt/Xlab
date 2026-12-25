@@ -10,11 +10,13 @@ import android.util.Log
 import com.xlab.camera.save.LookStore
 import com.xlab.camera.save.SaveService
 import com.xlab.camera.save.SettingsStore
+import com.xlab.camera.save.hideOldFiles
 import com.xlab.core.NativeImage
 import com.xlab.core.diag.appendTrimmed
 import com.xlab.core.job.ProcessingQueue
 import java.io.File
 import java.time.LocalDateTime
+import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** A log kept on the phone, so problems can be shared from a device we cannot see. */
@@ -58,6 +60,9 @@ class App : Application() {
     val pending = MutableStateFlow(0)
     val lastPhoto = MutableStateFlow<SavedPhoto?>(null)
 
+    /** Counts up when old originals changed place, so an open photo list looks again. */
+    val filesMoved = MutableStateFlow(0)
+
     /** Problems that happened after the shutter, shown on the camera screen. */
     val saveError = MutableStateFlow<String?>(null)
 
@@ -81,6 +86,14 @@ class App : Application() {
         NativeImage.problem?.let { Diagnostics.log("The fast image code is missing, photos will be slow", it) }
         settings = SettingsStore(this)
         looks = LookStore(this)
+        thread(name = "hide old files", priority = Thread.MIN_PRIORITY) {
+            runCatching { hideOldFiles() }.onFailure { Diagnostics.log("Could not hide old files", it) }.onSuccess { count ->
+                if (count > 0) {
+                    Diagnostics.log("Moved $count originals and test files out of the gallery")
+                    filesMoved.value++
+                }
+            }
+        }
     }
 
     fun enqueue(job: () -> Unit): Boolean = queue.offer(job).also { if (it) SaveService.start(this) }

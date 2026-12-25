@@ -24,6 +24,14 @@ class PhotoNamesTest {
         assertEquals(40, photoName(shot, "Photo", "x".repeat(300)).substringAfter("Photo_").length)
     }
 
+    @Test fun labelComesFromTheName() {
+        assertEquals("HDR" to "Fuji Classic Neg", labelOf("${shot}_HDR_Fuji-Classic-Neg.jpg"))
+        assertEquals("Night" to "Neutral", labelOf("${shot}_Night_Neutral (1).jpg"))
+        // older photos do not say, and a wrong label is worse than none
+        assertNull(labelOf("$shot.jpg"))
+        assertNull(labelOf("${shot}_velvia.jpg"))
+    }
+
     @Test fun copiesRememberHowThePhotoWasTaken() {
         assertEquals("Night", kindOf("${shot}_Night_Original.jpg"))
         // photos from before version 0.5 do not say

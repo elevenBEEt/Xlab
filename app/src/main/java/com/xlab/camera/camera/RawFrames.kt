@@ -7,6 +7,7 @@ import com.xlab.core.raw.Cfa
 import com.xlab.core.raw.DirectRaw
 import com.xlab.core.raw.RawMeta
 import com.xlab.core.raw.ShadingMap
+import com.xlab.core.raw.noiseFor
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -37,7 +38,8 @@ fun rawMeta(c: CameraCharacteristics, r: CaptureResult): RawMeta {
         ShadingMap(m.columnCount, m.rowCount, FloatArray(m.gainFactorCount).also { m.copyGainFactors(it, 0) })
     }
     val iso = r.get(CaptureResult.SENSOR_SENSITIVITY) ?: 400
-    val noise = r.get(CaptureResult.SENSOR_NOISE_PROFILE)?.takeIf { it.isNotEmpty() }
+    val claimed = r.get(CaptureResult.SENSOR_NOISE_PROFILE)?.takeIf { it.isNotEmpty() }
+    val noise = noiseFor(iso, claimed?.map { it.first }?.average()?.toFloat() ?: 0f, claimed?.map { it.second }?.average()?.toFloat() ?: 0f)
     return RawMeta(
         cfa = cfa,
         black = black,
@@ -46,7 +48,7 @@ fun rawMeta(c: CameraCharacteristics, r: CaptureResult): RawMeta {
         colorMatrix = matrix?.let { m -> FloatArray(9) { m.getElement(it % 3, it / 3).toFloat() } }
             ?: floatArrayOf(1.6f, -0.5f, -0.1f, -0.2f, 1.5f, -0.3f, 0f, -0.6f, 1.6f),
         shading = shading,
-        noiseS = noise?.map { it.first }?.average()?.toFloat() ?: (1e-6f * iso),
-        noiseO = noise?.map { it.second }?.average()?.toFloat() ?: (2e-11f * iso * iso),
+        noiseS = noise.first,
+        noiseO = noise.second,
     )
 }

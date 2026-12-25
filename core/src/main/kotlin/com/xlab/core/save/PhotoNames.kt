@@ -13,5 +13,13 @@ fun photoName(shot: String, kind: String, label: String): String {
     return "${shot}_${kind}_${words.ifEmpty { "Look" }}"
 }
 
+private fun writtenKind(fileName: String): String? = described.find(fileName)?.groupValues?.get(1)
+
 /** Photo, HDR or Night, read back from a file name. */
-fun kindOf(fileName: String): String = described.find(fileName)?.groupValues?.get(1) ?: "Photo"
+fun kindOf(fileName: String): String = writtenKind(fileName) ?: "Photo"
+
+/** What the gallery writes on a photo, such as HDR and Fuji Velvia. Null for photos from before their names said it. */
+fun labelOf(fileName: String): Pair<String, String>? = writtenKind(fileName)?.let { kind ->
+    val look = fileName.replace(described, "").substringBeforeLast('.').replace(Regex(" \\(\\d+\\)$"), "")
+    kind to look.replace('-', ' ')
+}

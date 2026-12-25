@@ -15,6 +15,8 @@ import com.xlab.core.save.kindOf
 import com.xlab.core.save.shotOf
 import com.xlab.core.settings.Keys
 import com.xlab.core.settings.Settings
+import java.text.SimpleDateFormat
+import java.util.Locale
 
 /** Reads a kept original, already turned upright, no larger than [longSide]. */
 fun Context.loadOriginal(uri: Uri, longSide: Int = Int.MAX_VALUE): PackedImage {
@@ -31,14 +33,18 @@ fun Context.loadOriginal(uri: Uri, longSide: Int = Int.MAX_VALUE): PackedImage {
 fun showWith(picture: PackedImage, look: Look, lut: CubeLut): Bitmap =
     renderBitmap(picture, lut, look, Frame(0, 0, picture.width, picture.height), 0f, 1)
 
+/** When a photo was taken, from its name: Android knows no date for a file it does not see as a picture. */
+fun timeOf(fileName: String): Long? = shotOf(fileName)?.let {
+    runCatching { SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).parse(it.removePrefix("XLAB_"))?.time }.getOrNull()
+}
+
 /** Saves a new photo from a kept original, with today's look. */
 fun Context.saveAgain(uri: Uri, look: Look, lut: CubeLut, settings: Settings): Uri {
     val picture = loadOriginal(uri)
-    val (name, date) = contentResolver.query(uri, arrayOf(MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.DATE_TAKEN), null, null, null)
-        ?.use { if (it.moveToFirst()) it.getString(0) to (if (it.isNull(1)) null else it.getLong(1)) else null } ?: (null to null)
-    val taken = date ?: System.currentTimeMillis()
+    val name = contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+    val taken = name?.let(::timeOf) ?: System.currentTimeMillis()
     val plain = ShotMeta(taken, 0, note = look.fullName)
-    // the shot comes from the original's name: Android rounds the date to seconds, which would lose the link between them
+    // the same shot in the name links the copy to its original
     val meta = if (name == null) plain else plain.copy(kind = kindOf(name), shot = shotOf(name) ?: plain.shot)
     val frame = frameFor(picture.width, picture.height, settings.text(Keys.ASPECT))
     val bitmap = renderBitmap(picture, lut, look, frame, settings.number(Keys.SHARPEN), taken.toInt())

@@ -52,9 +52,10 @@ fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, leave:
     var viaGrid by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Photo?>(null) }
     val saving by model.app.pending.collectAsStateWithLifecycle()
+    val moved by model.app.filesMoved.collectAsStateWithLifecycle()
     val source = remember { PictureSource(context::thumbnailOf, context::openPicture) }
 
-    LaunchedEffect(saving, changes) {
+    LaunchedEffect(saving, changes, moved) {
         list = withContext(Dispatchers.IO) { runCatching { context.photos() }.onFailure { Diagnostics.log("Could not list photos", it) }.getOrDefault(emptyList()) }
     }
     fun back() = when {

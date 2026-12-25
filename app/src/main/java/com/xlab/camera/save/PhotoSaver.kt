@@ -24,7 +24,14 @@ import java.util.Date
 import java.util.Locale
 
 const val PHOTOS = "Pictures/Xlab"
-const val ORIGINALS = "Pictures/Xlab/Originals"
+const val DOWNLOADS = "Download/Xlab"
+
+/** Galleries show every picture file in every folder. With this ending a file is no picture to them, though nothing inside it changes. */
+const val HIDDEN = ".bin"
+const val HIDDEN_TYPE = "application/octet-stream"
+
+/** Untouched originals, needed to change the film later. */
+const val ORIGINALS = "$DOWNLOADS/Originals"
 
 data class ShotMeta(
     val timeMillis: Long,
@@ -66,8 +73,8 @@ private fun Context.publish(collection: Uri, folder: String, name: String, mime:
 fun Context.savePicture(name: String, mime: String, folder: String = PHOTOS, write: (OutputStream) -> Unit): Uri =
     publish(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, folder, name, mime, write)
 
-fun Context.saveDownload(name: String, mime: String, write: (OutputStream) -> Unit): Uri =
-    publish(MediaStore.Downloads.EXTERNAL_CONTENT_URI, "Download/Xlab", name, mime, write)
+fun Context.saveDownload(name: String, mime: String, folder: String = DOWNLOADS, write: (OutputStream) -> Unit): Uri =
+    publish(MediaStore.Downloads.EXTERNAL_CONTENT_URI, folder, name, mime, write)
 
 fun renderBitmap(src: PackedImage, lut: CubeLut, look: Look, frame: Frame, sharpen: Float, seed: Int): Bitmap {
     val bitmap = Bitmap.createBitmap(frame.width, frame.height, Bitmap.Config.ARGB_8888)
@@ -80,7 +87,8 @@ fun renderBitmap(src: PackedImage, lut: CubeLut, look: Look, frame: Frame, sharp
 /** Photo files take one line of plain letters, and no more than 64 KB of notes. */
 fun forExif(text: String): String = text.trim().replace(Regex("\\s*\\n\\s*"), " | ").replace(Regex("[^\\x20-\\x7E]"), "?").take(30_000)
 
-fun Context.saveJpeg(bitmap: Bitmap, meta: ShotMeta, quality: Int, folder: String = PHOTOS): Uri {
+/** An [original] stays out of the gallery. */
+fun Context.saveJpeg(bitmap: Bitmap, meta: ShotMeta, quality: Int, original: Boolean = false): Uri {
     val name = meta.name + ".jpg"
     val temp = File(cacheDir, name)
     try {
@@ -101,17 +109,18 @@ fun Context.saveJpeg(bitmap: Bitmap, meta: ShotMeta, quality: Int, folder: Strin
             meta.focalLength?.let { setAttribute(ExifInterface.TAG_FOCAL_LENGTH, "${(it * 1000).toInt()}/1000") }
             saveAttributes()
         }
-        return savePicture(name, "image/jpeg", folder) { out -> temp.inputStream().use { it.copyTo(out) } }
+        val write = { out: OutputStream -> temp.inputStream().use { it.copyTo(out) }; Unit }
+        return if (original) saveDownload(name + HIDDEN, HIDDEN_TYPE, ORIGINALS, write) else savePicture(name, "image/jpeg", write = write)
     } finally {
         temp.delete()
     }
 }
 
-/** [toDownloads] keeps test files out of the photo gallery. */
-fun Context.saveDng(name: String, frame: RawSource, raw: RawMeta, meta: ShotMeta, toDownloads: Boolean = false): Uri {
+/** A [test] file stays out of the gallery. */
+fun Context.saveDng(name: String, frame: RawSource, raw: RawMeta, meta: ShotMeta, test: Boolean = false): Uri {
     val time = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date(meta.timeMillis))
     val write = { out: OutputStream ->
         out.buffered(1 shl 16).also { writeDng(it, frame, raw, exifOrientation(meta.rotation), Build.MANUFACTURER, Build.MODEL, time) }.flush()
     }
-    return if (toDownloads) saveDownload("$name.dng", "image/x-adobe-dng", write) else savePicture("$name.dng", "image/x-adobe-dng", write = write)
+    return if (test) saveDownload("$name.dng$HIDDEN", HIDDEN_TYPE, write = write) else savePicture("$name.dng", "image/x-adobe-dng", write = write)
 }

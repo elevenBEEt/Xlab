@@ -132,6 +132,15 @@ private const val BRIGHT = -0.515f // 0.7, in stops: where the brightest large a
 private fun squeezeFor(bright: Float, localTone: Float) =
     minOf(0.8f, 2f * localTone * (1f - (BRIGHT - MIDDLE) / maxOf(bright - MIDDLE, 1e-3f)).coerceIn(0.15f, 0.55f))
 
+/**
+ * Brings the whole picture up until its bright areas look like white paint in daylight and its middle is not murky.
+ * Squeezing and lifting alone leave a shaded room grey.
+ */
+private fun brighten(bright: Float, middle: Float, lift: Float, squeeze: Float): Float {
+    fun wish(aim: Float, now: Float, most: Float) = (aim / (2f.pow(now) * pull(now, lift, squeeze))).coerceIn(1f, most)
+    return maxOf(wish(0.74f, bright, 1.5f), wish(0.36f, middle, 1.6f))
+}
+
 private fun smooth(from: Float, to: Float, x: Float): Float {
     val t = ((x - from) / (to - from)).coerceIn(0f, 1f)
     return t * t * (3f - 2f * t)
@@ -149,7 +158,7 @@ private fun fullAt(m: RawMeta, wb: FloatArray, u: Float, v: Float): Float {
 }
 
 /** Limits that hold for the whole picture. */
-private class Range(val white: Float, val black: Float, val lift: Float, val squeeze: Float) {
+private class Range(val white: Float, val black: Float, val lift: Float, val squeeze: Float, val boost: Float) {
     val bend = bendFor(white)
 }
 
@@ -198,6 +207,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
     var white = peak
     val lift = 0.45f * p.localTone
     var squeeze = 0f
+    var boost = 1f
     if (grid != null) {
         fun level(share: Float): Float {
             var left = (dark.sum() * share).toInt()
@@ -205,17 +215,22 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
             while (bin < 67 && left >= dark[bin]) left -= dark[bin++]
             return bin / 4f - 12f
         }
-        squeeze = squeezeFor(level(0.95f), p.localTone)
+        val bright = level(0.95f)
+        squeeze = squeezeFor(bright, p.localTone)
+        boost = brighten(bright, level(0.5f), lift, squeeze)
         val s = level(0.005f)
-        black = minOf(0.015f, 2f.pow(s) * pull(s, lift, squeeze))
-        white = peak * pull(stops(peak), lift, squeeze)
+        black = minOf(0.015f, 2f.pow(s) * pull(s, lift, squeeze) * boost)
+        white = peak * pull(stops(peak), lift, squeeze) * boost
     }
-    val range = Range(maxOf(1f, white), black, lift, squeeze)
+    val range = Range(maxOf(1f, white), black, lift, squeeze, boost)
     parallelChunks(h, STRIP) { from, until -> Strip(merged, meta, p, wb, from, until).run(out, grid, range) }
     return out
 }
 
 private fun stops(v: Float) = log2(maxOf(v, 2.5e-4f))
+
+/** Noise above a quarter of the light leaves nothing worth keeping: 4 x 4, as variance is squared. */
+private const val MOSTLY_NOISE = 16f
 
 private const val STRIP = 64
 private const val MARGIN = 12
@@ -276,7 +291,7 @@ private class Strip(
             var gain = p.exposureGain
             if (grid != null) {
                 val base = grid.base(x, row, stops(clean[i] * gain))
-                gain *= pull(base, range.lift, range.squeeze)
+                gain *= pull(base, range.lift, range.squeeze) * range.boost
             }
             // where the sensor was full the picture is white, however bright the rest of it is
             gain *= 1f + maxOf(0f, range.white / (gain * full) - 1f) * smooth(0.9f, 1f, clean[i] / full)
@@ -331,7 +346,8 @@ private class Strip(
         for (y in from - top until until - top) for (x in 0 until w) {
             val at = y * w + x
             val here = smooth[at]
-            val limit = 1f / (3f * p.denoise * variance(here, x, y) + 1e-12f)
+            val expected = variance(here, x, y)
+            val limit = 1f / (3f * p.denoise * expected + 1e-12f)
             var sum = luma[at]
             var weights = 1f
             for (j in maxOf(0, y - radius)..minOf(h - 1, y + radius)) for (i in maxOf(0, x - radius)..minOf(w - 1, x + radius)) {
@@ -343,7 +359,9 @@ private class Strip(
                     weights += t
                 }
             }
-            out[at] = luma[at] + (sum / weights - luma[at]) * minOf(1f, 0.3f + 0.7f * p.denoise)
+            // some of the untouched pixel stays for texture, except where it is dark enough to be mostly noise
+            val mix = minOf(1f, 0.3f + 0.7f * p.denoise)
+            out[at] = luma[at] + (sum / weights - luma[at]) * (mix + (1f - mix) * minOf(1f, MOSTLY_NOISE * expected / (here * here + 1e-12f)))
         }
         return out
     }

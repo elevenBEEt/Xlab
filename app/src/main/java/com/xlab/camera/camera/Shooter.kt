@@ -5,7 +5,6 @@ import android.hardware.camera2.CaptureResult
 import com.xlab.camera.App
 import com.xlab.camera.BuildConfig
 import com.xlab.camera.Diagnostics
-import com.xlab.camera.save.ORIGINALS
 import com.xlab.camera.save.ShotMeta
 import com.xlab.camera.save.renderBitmap
 import com.xlab.camera.save.saveDng
@@ -113,7 +112,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
             val test = if (s.on(Keys.TEST_MODE)) smallCopy(merged, raw) else null
             finish(picture, meta.withDetails(recipe, shot, raw, facts), recipe)
             // a problem with the test file must never look like a problem with the photo
-            if (test != null) runCatching { app.saveDng(meta.copy(note = "TEST").name, test.first, test.second, meta, toDownloads = true) }
+            if (test != null) runCatching { app.saveDng(meta.copy(note = "TEST").name, test.first, test.second, meta, test = true) }
                 .onFailure { Diagnostics.log("The test file was not saved", it) }
         }
     }
@@ -150,7 +149,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
             val whole = frameFor(picture.width, picture.height, "4:3")
             val plain = renderBitmap(picture, CubeLut.identity(2), Look("original", "Original"), whole, 0f, seed)
             try {
-                app.saveJpeg(plain, meta.copy(note = "Original"), 97, ORIGINALS)
+                app.saveJpeg(plain, meta.copy(note = "Original"), 97, original = true)
             } finally {
                 plain.recycle()
             }

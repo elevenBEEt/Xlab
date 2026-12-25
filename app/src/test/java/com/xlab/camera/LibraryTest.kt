@@ -1,0 +1,133 @@
+package com.xlab.camera
+
+import android.content.ContentProvider
+import android.content.ContentUris
+import android.content.ContentValues
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
+import androidx.test.core.app.ApplicationProvider
+import com.xlab.camera.save.ORIGINALS
+import com.xlab.camera.save.PHOTOS
+import com.xlab.camera.save.ShotMeta
+import com.xlab.camera.save.deletePhoto
+import com.xlab.camera.save.hideOldFiles
+import com.xlab.camera.save.loadOriginal
+import com.xlab.camera.save.photos
+import com.xlab.camera.save.saveAgain
+import com.xlab.camera.save.saveDownload
+import com.xlab.camera.save.saveJpeg
+import com.xlab.camera.save.savePicture
+import com.xlab.camera.save.timeOf
+import com.xlab.core.look.CubeLut
+import com.xlab.core.look.Look
+import com.xlab.core.settings.Settings
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+
+/** Stands in for Android's media library: real rows, real files, one table for each collection. */
+class FakeMedia : ContentProvider() {
+    private val db = SQLiteDatabase.create(null)
+    var failCopies = false
+
+    override fun onCreate(): Boolean {
+        for (t in listOf("images", "downloads")) db.execSQL("CREATE TABLE $t (_id INTEGER PRIMARY KEY, _display_name TEXT, mime_type TEXT, relative_path TEXT, is_pending INTEGER)")
+        return true
+    }
+
+    private fun table(uri: Uri) = if ("images" in uri.pathSegments) "images" else "downloads"
+    private fun one(uri: Uri) = uri.lastPathSegment?.toLongOrNull()?.let { "_id = $it" }
+    private fun file(uri: Uri) = File(context!!.cacheDir, "${table(uri)}-${uri.lastPathSegment}")
+    override fun insert(uri: Uri, values: ContentValues?): Uri {
+        val row = ContentValues(values).apply { put("relative_path", getAsString("relative_path") + "/") }
+        return ContentUris.withAppendedId(uri, db.insertOrThrow(table(uri), null, row)).also { file(it).writeBytes(ByteArray(0)) }
+    }
+    override fun query(uri: Uri, columns: Array<String>?, where: String?, args: Array<String>?, order: String?): Cursor =
+        db.query(table(uri), columns, where ?: one(uri), args, null, null, order)
+    override fun update(uri: Uri, values: ContentValues?, where: String?, args: Array<String>?) = db.update(table(uri), values, one(uri), null)
+    override fun delete(uri: Uri, where: String?, args: Array<String>?): Int = db.delete(table(uri), one(uri), null).also { file(uri).delete() }
+    override fun getType(uri: Uri): String? = query(uri, arrayOf("mime_type"), null, null, null).use { if (it.moveToFirst()) it.getString(0) else null }
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        if (failCopies && "w" in mode) error("storage is full")
+        return ParcelFileDescriptor.open(file(uri), ParcelFileDescriptor.parseMode(mode))
+    }
+
+    fun names(collection: String): List<String> =
+        db.query(collection, arrayOf("relative_path || _display_name"), null, null, null, null, "1").use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+}
+
+@RunWith(RobolectricTestRunner::class)
+class LibraryTest {
+    private val app get() = ApplicationProvider.getApplicationContext<App>()
+    private lateinit var media: FakeMedia
+    private val shot = "XLAB_20261225_075343_617"
+
+    @Before fun library() {
+        media = Robolectric.setupContentProvider(FakeMedia::class.java, MediaStore.AUTHORITY)
+    }
+
+    private fun picture() = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff336699.toInt()) }
+    private fun jpeg() = java.io.ByteArrayOutputStream().also { picture().compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+
+    /** What version 0.6 left behind for one HDR shot. */
+    private fun oldShot() {
+        app.savePicture("${shot}_HDR_Neutral.jpg", "image/jpeg") { it.write(jpeg()) }
+        app.savePicture("${shot}_HDR_Original.jpg", "image/jpeg", "Pictures/Xlab/Originals") { it.write(jpeg()) }
+        app.saveDownload("${shot}_HDR_TEST.dng", "image/x-adobe-dng") { it.write(ByteArray(5000) { 7 }) }
+    }
+
+    @Test fun newOriginalsAreNoPicturesToAGallery() {
+        val meta = ShotMeta(1_000, 0, note = "Neutral", kind = "HDR")
+        app.saveJpeg(picture(), meta, 90)
+        val original = app.saveJpeg(picture(), meta.copy(note = "Original"), 90, original = true)
+        assertEquals(listOf("$PHOTOS/${meta.name}.jpg"), media.names("images"))
+        assertEquals("application/octet-stream", media.getType(original))
+        assertEquals(original, app.photos().single().original)
+    }
+
+    @Test fun oldFilesLeaveTheGalleryAndTheFilmCanStillBeChanged() {
+        oldShot()
+        assertEquals(2, app.hideOldFiles())
+        assertEquals(listOf("$PHOTOS/${shot}_HDR_Neutral.jpg"), media.names("images"))
+        assertEquals(listOf("$ORIGINALS/${shot}_HDR_Original.jpg.bin", "Download/Xlab/${shot}_HDR_TEST.dng.bin").sorted(), media.names("downloads").sorted())
+        val photo = app.photos().single()
+        assertEquals(64, app.loadOriginal(photo.original!!).width)
+        app.saveAgain(photo.original!!, Look("gold", "Gold", "Kodak"), CubeLut.identity(2), Settings())
+        assertTrue(media.names("images").toString(), "$PHOTOS/${shot}_HDR_Kodak-Gold.jpg" in media.names("images"))
+        assertEquals(0, app.hideOldFiles())
+    }
+
+    @Test fun nothingIsLostWhenACopyFails() {
+        oldShot()
+        media.failCopies = true
+        assertEquals(0, app.hideOldFiles())
+        assertEquals(2, media.names("images").size)
+        assertNotNull(app.photos().single().original)
+        media.failCopies = false
+        assertEquals(2, app.hideOldFiles())
+    }
+
+    @Test fun deletingAPhotoDeletesItsHiddenOriginal() {
+        oldShot()
+        app.hideOldFiles()
+        val all = app.photos()
+        app.deletePhoto(all.single(), all)
+        assertEquals(listOf("Download/Xlab/${shot}_HDR_TEST.dng.bin"), media.names("downloads"))
+    }
+
+    @Test fun timeComesFromTheName() {
+        assertEquals("${shot}_Photo_X", ShotMeta(timeOf("${shot}_HDR_Original.jpg.bin")!!, 0, note = "X").name)
+        assertNull(timeOf("holiday.jpg"))
+    }
+}

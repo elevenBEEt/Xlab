@@ -95,6 +95,14 @@ class PackedImage(val width: Int, val height: Int, val data: IntArray = IntArray
     }
 }
 
+/**
+ * The noise model [s] and [o] to use: variance = s * signal + o for one frame.
+ * This phone reports no noise at all in the dark (o = 0) and up to sixty times too much in daylight, so night photos kept
+ * their speckle and HDR photos lost their texture. The numbers here were measured on its own frames from ISO 50 to 6400.
+ */
+fun noiseFor(iso: Int, s: Float, o: Float): Pair<Float, Float> =
+    if (o > 0f) s to o else 2.5e-7f * iso to 5e-7f + 5e-13f * iso * iso
+
 private const val SMALL_BLACK = 1024f
 private const val SMALL_WHITE = 65535f
 

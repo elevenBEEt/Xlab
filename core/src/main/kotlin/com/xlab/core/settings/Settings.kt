@@ -84,7 +84,7 @@ private fun hidden(key: String, default: String) = Spec(key, "", "", "", default
 val specs: List<Spec> = listOf(
     choice(Keys.ASPECT, "Photo", "Shape", "4:3 uses the whole sensor. Other shapes crop it.", "4:3", "4:3" to "4:3", "3:2" to "3:2", "16:9" to "16:9", "1:1" to "1:1"),
     slider(Keys.QUALITY, "Photo", "JPEG quality", "Higher keeps more detail and makes bigger files.", 97f, 70f, 100f, whole = true),
-    toggle(Keys.KEEP_ORIGINAL, "Photo", "Keep the original", "Saves a copy without the look, so you can change it later.", true),
+    toggle(Keys.KEEP_ORIGINAL, "Photo", "Keep the original", "Keeps a copy without the look in Download/Xlab/Originals, so you can change the film later. It does not show up in your gallery.", true),
     toggle(Keys.SAVE_RAW, "Photo", "Save RAW too", "Adds a DNG file of about 25 MB to each normal photo.", false),
 
     choice(Keys.PHONE_SHARPEN, "Processing", "Phone sharpening", "What the camera chip does before Xlab sees a normal photo. Off avoids crunchy leaves.", "off", "off" to "Off", "fast" to "Light", "hq" to "Strong"),
@@ -123,7 +123,7 @@ val specs: List<Spec> = listOf(
 
     toggle(
         Keys.TEST_MODE, "Testing", "Test mode",
-        "Writes how each photo was taken into the photo itself. HDR and Night also save a small sensor file in Download/Xlab. Used to tune the app.", true,
+        "Writes how each photo was taken into the photo itself. HDR and Night also save a small sensor file in Download/Xlab, ending in _TEST.dng.bin. It does not show up in your gallery. Used to tune the app.", true,
     ),
 
     hidden(Keys.LAST_LOOK, "neutral"),

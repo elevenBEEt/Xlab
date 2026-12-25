@@ -16,4 +16,7 @@ Install the release build. Android runs debug builds many times slower.
 File names say when, how and with which look: `XLAB_20261225_064056_123_HDR_Fuji-Velvia.jpg`.
 
 Test mode (Settings, Testing) writes how each photo was taken into its EXIF comment. HDR and Night also save the
-merged sensor data at a sixteenth of the size, as `..._TEST.dng` in Download/Xlab.
+merged sensor data at a sixteenth of the size, as `..._TEST.dng.bin` in Download/Xlab.
+
+Originals are kept in Download/Xlab/Originals as `..._Original.jpg.bin`. Galleries show picture files from every folder,
+so these two kinds end in `.bin`. Remove that ending to open them.

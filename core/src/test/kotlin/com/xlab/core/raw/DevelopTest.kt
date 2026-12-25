@@ -175,4 +175,39 @@ class DevelopTest {
             assertTrue("native $native too dark: ${p.joinToString()}", p[1] > 0.6f)
         }
     }
+
+    @Test fun whiteWallInShadeLooksWhiteNotGrey() {
+        // a room without any direct light: the white wall is the brightest thing in it
+        val b = BayerImage(512, 384, FloatArray(512 * 384) { if (it % 512 < 300) 0.3f else 0.06f })
+        for (native in listOf(false, true)) {
+            val out = develop(MergedRaw(b, 1f), quiet(), DevelopParams(1f, 0.5f, 0f), native)
+            assertTrue("native $native wall: ${out.rgb(150, 200)[1]}", out.rgb(150, 200)[1] > 0.67f) // was 0.56. Aiming higher bleaches skies in real photos
+        }
+    }
+
+    @Test fun darkCornersOfANightBurstComeOutClean() {
+        val real = noiseFor(6400, 2.87e-3f, 0f)
+        val frames = List(15) { n ->
+            val rnd = java.util.Random(n.toLong())
+            ArrayRaw(256, 128, ShortArray(256 * 128) {
+                (64f + (0.002f + rnd.nextGaussian().toFloat() * sqrt(real.first * 0.002f + real.second)) * 959f + 0.5f).toInt().coerceIn(0, 1023).toShort()
+            })
+        }
+        fun speckle(s: Float, o: Float): Float {
+            val m = meta().copy(noiseS = s, noiseO = o)
+            return grain(develop(mergeBurst(frames, m), m, DevelopParams(8f, 0f, 0.6f)), 20, 236)
+        }
+        val left = speckle(real.first, real.second)
+        assertTrue("$left", left < 0.008f) // was 0.023
+    }
+
+    @Test fun aPhoneThatClaimsNoNoiseInTheDarkIsNotBelieved() {
+        val (s, o) = noiseFor(6400, 2.87e-3f, 0f)
+        // measured on real frames: three to six of 959 steps in the dark, and grain that grows with light
+        assertTrue("dark $o", sqrt(o) * 959f in 3f..6f)
+        assertTrue("light $s", s in 1e-3f..2.5e-3f)
+        val (day, _) = noiseFor(50, 8.36e-4f, 0f)
+        assertTrue("daylight $day", day < 5e-5f)
+        assertEquals(1e-4f to 1e-6f, noiseFor(400, 1e-4f, 1e-6f))
+    }
 }

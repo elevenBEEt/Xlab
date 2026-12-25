@@ -644,7 +644,7 @@ struct Develop {
     static const int STRIP = 64, MARGIN = 12, TONES = 8192;
     float noiseGain, white, blackPoint = 0;
 
-    float lift = 0, squeeze = 0;
+    float lift = 0, squeeze = 0, boost = 1;
 
     static inline float pull(float base, float lift, float squeeze) {
         float away = min(MIDDLE - base, 4.f);
@@ -762,9 +762,12 @@ struct Develop {
             };
             lift = 0.45f * localTone;
             squeeze = min(0.8f, 2 * localTone * clamp(1 - (BRIGHT - MIDDLE) / max(level(0.95f) - MIDDLE, 1e-3f), 0.15f, 0.55f));
+            // as brighten() in Develop.kt
+            auto wish = [&](float aim, float now, float most) { return clamp(aim / (fastExp2(now) * pull(now, lift, squeeze)), 1, most); };
+            boost = max(wish(0.74f, level(0.95f), 1.5f), wish(0.36f, level(0.5f), 1.6f));
             float s = level(0.005f);
-            blackPoint = min(0.015f, fastExp2(s) * pull(s, lift, squeeze));
-            white = peak * pull(stops(peak), lift, squeeze);
+            blackPoint = min(0.015f, fastExp2(s) * pull(s, lift, squeeze) * boost);
+            white = peak * pull(stops(peak), lift, squeeze) * boost;
             grid.smooth();
         }
         white = max(1.f, white);
@@ -870,7 +873,7 @@ struct Develop {
                     const int end = min(start + grid->cell, w), x0 = start / grid->cell;
                     for (int x = start; x < end; x++) lift[x] = ToneGrid::base(slice.data(), x0, (x - start) * (1.f / grid->cell), lift[x]);
                 }
-                const float g = gain, up = this->lift, down = squeeze;
+                const float g = gain * boost, up = this->lift, down = squeeze;
                 for (int x = 0; x < w; x++) lift[x] = g * pull(lift[x], up, down);
             }
             // copies, so the compiler knows they stay the same and can do eight pixels at once
@@ -914,7 +917,7 @@ struct Develop {
     float variance(float signal, float perFrame, float k) const { return (noiseS * max(signal, 0.f) + noiseO * k) * perFrame; }
 
     Floats cleanLuma(const Floats& luma, const Floats& noise, Floats& shade, int top, int from, int until, int n) const {
-        Floats smooth(luma.size()), s(w), limit(w);
+        Floats smooth(luma.size()), s(w), limit(w), expected(w);
         for (int y = 0; y < n; y++) {
             int y0 = max(0, y - 1), y1 = min(n - 1, y + 1);
             std::fill(s.begin(), s.end(), 0.f);
@@ -936,11 +939,14 @@ struct Develop {
         for (int y = from - top; y < until - top; y++) {
             const size_t at = (size_t)y * w;
             shadePlane(y + top, 1, &shade[w]);
-            for (int x = 0; x < w; x++) limit[x] = 1 / (3 * denoise * variance(smooth[at + x], noise[at + x], noiseGain * shade[(size_t)w + x]) + 1e-12f);
+            for (int x = 0; x < w; x++) expected[x] = variance(smooth[at + x], noise[at + x], noiseGain * shade[(size_t)w + x]);
+            for (int x = 0; x < w; x++) limit[x] = 1 / (3 * denoise * expected[x] + 1e-12f);
             float* change[] = {s.data()};
             average.luma(y, radius, limit.data(), change);
             float* o = &result[at];
-            for (int x = 0; x < w; x++) o[x] += s[x] * mix;
+            const float* here = &smooth[at];
+            // where it is dark enough to be mostly noise, nothing of the untouched pixel stays: see MOSTLY_NOISE in Develop.kt
+            for (int x = 0; x < w; x++) o[x] += s[x] * (mix + (1 - mix) * min(1.f, 16 * expected[x] / (here[x] * here[x] + 1e-12f)));
         }
         return result;
     }

@@ -25,6 +25,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -170,7 +171,7 @@ class ScreensTest {
     }
 
     private fun tone(i: Int) = Bitmap.createBitmap(300, 400, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.HSVToColor(floatArrayOf(i * 47f % 360, 0.35f, 0.7f))) }
-    private val album = List(8) { Photo(Uri.parse("content://photos/$it"), "$it.jpg", if (it == 1) null else Uri.parse("content://originals/$it")) }
+    private val album = List(8) { Photo(Uri.parse("content://photos/$it"), "XLAB_20261225_07000${it}_000_${if (it % 2 == 0) "HDR" else "Night"}_Fuji-Velvia.jpg", if (it == 1) null else Uri.parse("content://originals/$it")) }
     private val source = PictureSource({ tone(it.lastPathSegment!!.toInt()) }, { uri, _ -> tone(uri.lastPathSegment!!.toInt()) })
 
     @Test fun noPhotosYet() {
@@ -182,6 +183,7 @@ class ScreensTest {
         var opened = -1
         show("photos-grid") { PhotoGrid(album, 1, source, {}, { opened = it }) }
         rule.onNodeWithText("1 photo is still being finished").assertIsDisplayed()
+        assertEquals(4, rule.onAllNodesWithText("HDR", useUnmergedTree = true).fetchSemanticsNodes().size)
         rule.onNodeWithContentDescription("Photo 5").performClick()
         assertEquals(4, opened)
     }
@@ -192,13 +194,14 @@ class ScreensTest {
         rule.onNodeWithText("Change film").assertIsEnabled()
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Photo 1 of 8").fetchSemanticsNodes().isNotEmpty() }
         picture("photo")
+        rule.onNodeWithText("HDR · Fuji Velvia").assertIsDisplayed()
         rule.onNodeWithContentDescription("Photo 1 of 8").performTouchInput { swipeLeft() }
         rule.waitForIdle()
         rule.onNodeWithText("Change film").assertIsNotEnabled()
         rule.onNodeWithText("Delete").performClick()
         assertEquals(null, deleted)
         rule.onNodeWithText("Delete photo").performClick()
-        assertEquals("1.jpg", deleted?.name)
+        assertEquals(album[1], deleted)
     }
 
     @Test fun zoomedPhotoMovesInsteadOfSwiping() {

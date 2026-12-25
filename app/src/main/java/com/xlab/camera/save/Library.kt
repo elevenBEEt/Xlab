@@ -13,11 +13,16 @@ import com.xlab.core.save.shotOf
 /** A finished photo, with the untouched original it came from if that was kept. */
 data class Photo(val uri: Uri, val name: String, val original: Uri?)
 
-private fun Context.jpegsIn(folder: String): List<Pair<Uri, String>> {
-    val base = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+private val pictures: Uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+private val downloads: Uri = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+
+/** Where originals were kept up to version 0.6, in plain sight of every gallery. */
+private const val OLD_ORIGINALS = "Pictures/Xlab/Originals"
+
+private fun Context.filesIn(base: Uri, folder: String, ending: String): List<Pair<Uri, String>> {
     contentResolver.query(
         base, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
-        "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.MIME_TYPE} = ?", arrayOf("$folder/", "image/jpeg"),
+        "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?", arrayOf("$folder/", "%$ending"),
         "${MediaStore.MediaColumns.DISPLAY_NAME} DESC",
     )?.use { c -> return buildList { while (c.moveToNext()) add(ContentUris.withAppendedId(base, c.getLong(0)) to c.getString(1)) } }
     return emptyList()
@@ -25,9 +30,37 @@ private fun Context.jpegsIn(folder: String): List<Pair<Uri, String>> {
 
 /** Every photo this app took, newest first. Needs no permission because the app made them. */
 fun Context.photos(): List<Photo> {
-    val originals = jpegsIn(ORIGINALS).mapNotNull { (uri, name) -> shotOf(name)?.let { it to uri } }.toMap()
-    return jpegsIn(PHOTOS).map { (uri, name) -> Photo(uri, name, shotOf(name)?.let(originals::get)) }
+    val originals = (filesIn(pictures, OLD_ORIGINALS, ".jpg") + filesIn(downloads, ORIGINALS, HIDDEN))
+        .mapNotNull { (uri, name) -> shotOf(name)?.let { it to uri } }.toMap()
+    return filesIn(pictures, PHOTOS, ".jpg").map { (uri, name) -> Photo(uri, name, shotOf(name)?.let(originals::get)) }
 }
+
+/**
+ * Moves originals and test files of earlier versions out of the gallery and returns how many it moved.
+ * Android cannot move a file from Pictures to Download, so each is copied, checked and only then deleted.
+ */
+fun Context.hideOldFiles(): Int {
+    val old = filesIn(pictures, OLD_ORIGINALS, ".jpg").map { it to ORIGINALS } + filesIn(downloads, DOWNLOADS, "_TEST.dng").map { it to DOWNLOADS }
+    if (old.isEmpty()) return 0
+    val there = listOf(ORIGINALS, DOWNLOADS).associateWith { folder -> filesIn(downloads, folder, HIDDEN).associate { (uri, name) -> name to uri } }
+    var moved = 0
+    for ((file, folder) in old) runCatching {
+        val (uri, name) = file
+        val size = sizeOf(uri)
+        check(size > 0) { "$name is empty or unreadable" }
+        // a copy may be left from a run that was cut short
+        val before = there.getValue(folder)[name + HIDDEN]?.takeIf { sizeOf(it) == size }
+        val copy = before ?: saveDownload(name + HIDDEN, HIDDEN_TYPE, folder) { out ->
+            checkNotNull(contentResolver.openInputStream(uri)) { "Could not read $name" }.use { it.copyTo(out) }
+        }
+        check(sizeOf(copy) == size) { "The copy of $name is incomplete" }
+        contentResolver.delete(uri, null, null)
+        moved++
+    }.onFailure { Diagnostics.log("Could not hide an old file", it) }
+    return moved
+}
+
+private fun Context.sizeOf(uri: Uri): Long = contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1
 
 /** Deletes a photo, and its original too unless another copy still uses it. */
 fun Context.deletePhoto(photo: Photo, all: List<Photo>) {

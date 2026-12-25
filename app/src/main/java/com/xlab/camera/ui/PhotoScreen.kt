@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -53,6 +55,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.xlab.camera.save.Photo
 import com.xlab.core.look.Look
+import com.xlab.core.save.labelOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -64,6 +67,13 @@ private const val FIT = 2200
 @Composable
 private fun load(key: Any, read: () -> Bitmap?): Bitmap? =
     produceState<Bitmap?>(null, key) { value = withContext(Dispatchers.IO) { read() } }.value
+
+/** A small label on the photo itself, readable on bright and dark pictures alike. */
+@Composable
+private fun PhotoLabel(text: String, modifier: Modifier) = Text(
+    text, modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 2.dp),
+    color = Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1,
+)
 
 private fun savingNote(saving: Int) = if (saving == 1) "1 photo is still being finished" else "$saving photos are still being finished"
 
@@ -84,6 +94,7 @@ fun PhotoGrid(photos: List<Photo>, saving: Int, source: PictureSource, back: () 
             val picture = load(p.uri) { source.small(p.uri) }
             Box(Modifier.aspectRatio(1f).background(Raised).clickable(role = Role.Button) { open(i) }.semantics { contentDescription = "Photo ${i + 1}" }) {
                 if (picture != null) Image(picture.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                labelOf(p.name)?.let { (kind) -> PhotoLabel(kind, Modifier.align(Alignment.BottomStart).padding(6.dp)) }
             }
         }
     }
@@ -112,7 +123,7 @@ fun PhotoViewer(photos: List<Photo>, at: Int, saving: Int, source: PictureSource
     }
     if (saving > 0) Text(savingNote(saving), Modifier.fillMaxWidth(), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
     HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), key = { photos[it].uri.toString() }, pageSpacing = 16.dp) { page ->
-        ZoomPicture(photos[page].uri, "Photo ${page + 1} of ${photos.size}", source)
+        ZoomPicture(photos[page], "Photo ${page + 1} of ${photos.size}", source)
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         TextAction("Share") { act.share(photo) }
@@ -129,7 +140,8 @@ fun PhotoViewer(photos: List<Photo>, at: Int, saving: Int, source: PictureSource
 }
 
 @Composable
-private fun ZoomPicture(uri: Uri, name: String, source: PictureSource) {
+private fun ZoomPicture(photo: Photo, name: String, source: PictureSource) {
+    val uri = photo.uri
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     val fit = load(uri) { source.large(uri, FIT) }
@@ -163,7 +175,11 @@ private fun ZoomPicture(uri: Uri, name: String, source: PictureSource) {
         Alignment.Center,
     ) {
         (full ?: fit)?.let {
-            Image(it.asImageBitmap(), name, Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y })
+            Box(Modifier.aspectRatio(it.width.toFloat() / it.height)) {
+                Image(it.asImageBitmap(), name, Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y })
+                // out of the way while looking closely
+                if (scale == 1f) labelOf(photo.name)?.let { (kind, look) -> PhotoLabel("$kind · $look", Modifier.align(Alignment.BottomStart).padding(12.dp)) }
+            }
         }
     }
 }
