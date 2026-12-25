@@ -310,8 +310,10 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         fun average(of: (Float) -> Float) = dark.indices.sumOf { (of(((it + 0.5f) / 4f - 12f - asked).coerceIn(-8f, 0f)) * dark[it]).toDouble() }.toFloat() / dark.sum()
         val seen = average { it }
         shade = shadeFor(seen)
+        // someone in the light of a window has more light than the room behind: that is the picture, and its shade may stay shade
+        val lit = if (person == null) 0f else smooth(0.5f, 2f, person.light - asked - seen)
         // the darker the scene is for its bright parts, the more its shadows need
-        lift = if (fixed) 0f else minOf(0.6f, localTone * (0.45f + 1.3f * auto * ((-2.4f - seen) / 1.5f).coerceIn(0f, 1f)))
+        lift = if (fixed) 0f else minOf(0.6f, localTone * (0.45f + 1.3f * auto * ((-2.4f - seen) / 1.5f).coerceIn(0f, 1f))) * (1f - LEAVE * lit)
         val aim = seen + auto * (-1.9f + (seen + 2.3f) / 3f - seen) + asked
         val wish = aim - average { it + asked + log2(pull(it + asked, lift, squeeze, shade)) }
         // the bright areas have to end up light enough to look like white paint, but not past white
@@ -320,10 +322,14 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         val scene = maxOf(minOf(2f.pow(wish.coerceIn(-0.75f, if (spot == null) 1.15f else 3f)), maxOf(1f, 1.7f / now)), minOf(0.41f / now, 1.5f))
         // the tapped place has to end up between a dark coat and a light wall. Most already do, as people tap to focus
         val shown = if (spot == null) -2f else spot - asked + log2(pull(spot, lift, squeeze, shade) * scene)
-        boost = if (fixed) 1f else scene * 2f.pow((shown.coerceIn(-2.8f, -0.9f) - shown).coerceIn(-0.7f, 1f))
-        // Only skin is changed for the sake of a face: black hair beside a bright wall and a black shirt are often just as light.
+        val aimed = if (fixed) 1f else scene * 2f.pow((shown.coerceIn(-2.8f, -0.9f) - shown).coerceIn(-0.7f, 1f))
+        // Only skin is brightened for the sake of a face: black hair beside a bright wall and a black shirt are often just as light.
         // The more of its light was haze, the less can be made of what is left
-        more = if (person == null) 0f else (person.light - asked + log2(pull(person.light, lift, squeeze, shade) * boost)).let { (it.coerceIn(FACE_LEAST, FACE_MOST) - it).coerceIn(-0.9f, 1.2f - 0.6f * person.hazy) }
+        val wanted = if (person == null) 0f else (person.light - asked + log2(pull(person.light, lift, squeeze, shade) * aimed)).let { (it.coerceIn(FACE_LEAST, FACE_MOST) - it).coerceIn(-0.9f - lit, 1.2f - 0.6f * person.hazy) }
+        // a face that is too light because the dim room around it was brightened means that the whole picture is
+        val all = minOf(0f, wanted) * lit
+        boost = aimed * 2f.pow(all)
+        more = wanted - all
     }
 
     /** By how many stops to change what is [stops] light and belongs to a lit person by [skin]. */
@@ -392,6 +398,9 @@ private class Person(face: Area, private val samples: FloatArray, private val re
         return maxOf(place, color) * smooth(this.light - 3.5f, this.light - 2f, stops)
     }
 }
+
+/** How much of the help for shadows is left out when the face has far more light than the rest. */
+private const val LEAVE = 0.65f
 
 /** Between these many stops a face looks well lit, be it dark or light. */
 private const val FACE_LEAST = -2.4f
@@ -735,6 +744,7 @@ private class Strip(
             r2[at] = sr / weights
             b2[at] = sb / weights
         }
+        borrow(l, r, b, hw, hh, r2, b2)
         for (y in from - top until until - top) for (x in 0 until w) {
             val fx = ((x - 0.5f) / 2f).coerceIn(0f, hw - 1f)
             val fy = ((y - 0.5f) / 2f).coerceIn(0f, hh - 1f)
@@ -751,6 +761,40 @@ private class Strip(
             }
             red[y * w + x] = mix(r2)
             blue[y * w + x] = mix(b2)
+        }
+    }
+
+    /**
+     * A thin hair or a net before a bright window is a mix of both, and as each color comes from another place it turns green or purple.
+     * Such an edge has no color to tell: it gets that of all the light around, so white beside a window and blue beside the sky.
+     * [l], [r] and [b] are blocks of four pixels before their noise was taken out, [red] and [blue] after it.
+     */
+    private fun borrow(l: FloatArray, r: FloatArray, b: FloatArray, hw: Int, hh: Int, red: FloatArray, blue: FloatArray) {
+        for (y in 0 until hh) for (x in 0 until hw) {
+            var high = 0f
+            var dark = Float.MAX_VALUE
+            for (j in maxOf(0, y - 1)..minOf(hh - 1, y + 1)) for (i in maxOf(0, x - 1)..minOf(hw - 1, x + 1)) {
+                high = maxOf(high, l[j * hw + i])
+                dark = minOf(dark, l[j * hw + i])
+            }
+            val edge = smooth(0.3f, 0.6f, (high - dark) / (high + dark + 1e-6f)) * smooth(0.5f, 1.2f, high * p.exposureGain)
+            if (edge == 0f) continue
+            var all = 0f
+            var allRed = 0f
+            var allBlue = 0f
+            for (j in -2..2) for (i in -2..2) {
+                val k = (y + j).coerceIn(0, hh - 1) * hw + (x + i).coerceIn(0, hw - 1)
+                all += l[k]
+                allRed += r[k]
+                allBlue += b[k]
+            }
+            // what comes close to the sensor's limit has lost its color, green first
+            val full = wb[1] * (m.shading?.gain(1, 2 * x / (w - 1f), (2 * y + top) / (merged.image.height - 1f)) ?: 1f)
+            val at = y * hw + x
+            val share = (1f - smooth(0.4f, 0.8f, high / full)) * l[at] / (all + 1e-6f)
+            // this may take color away but never adds any
+            red[at] += ((allRed * share).coerceIn(-abs(red[at]), abs(red[at])) - red[at]) * edge
+            blue[at] += ((allBlue * share).coerceIn(-abs(blue[at]), abs(blue[at])) - blue[at]) * edge
         }
     }
 }

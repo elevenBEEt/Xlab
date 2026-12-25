@@ -31,6 +31,28 @@ class SkinTest {
         return Triple(116f * y - 16f, hypot(a, b), (atan2(b, a) * 180 / PI).toFloat())
     }
 
+    @Test fun neutralLeavesSkinNoMoreColorfulThanItIs() {
+        val lut = bakeLook(parseLook("neutral", File("../app/src/main/assets/looks/neutral.properties").readText()), Correction(), null)
+        val wrong = ArrayList<String>()
+        // as the camera sees it: under a window, a white lamp and warm lamps, already with the contrast of a photo
+        for (tone in tones.drop(4) + listOf(0xa16a5c, 0xb07860, 0xb8744c, 0x9a5a3c)) {
+            val c = FloatArray(3) { (tone shr 16 - 8 * it and 255) / 255f }
+            val before = lch(c)
+            lut.sample(c[0], c[1], c[2], c)
+            val after = lch(c)
+            if (before.second < 8f) continue
+            val more = after.second / before.second
+            if (more !in 0.78f..1.1f) wrong += "%06x: %.2f times as colorful".format(tone, more)
+        }
+        // skin by a window came out pink
+        val c = floatArrayOf(0.63f, 0.42f, 0.385f)
+        val before = lch(c)
+        lut.sample(c[0], c[1], c[2], c)
+        val turn = lch(c).third - before.third
+        if (turn !in 1.5f..6f) wrong += "pink skin turns by %+.1f".format(turn)
+        assertTrue(wrong.joinToString("\n", "\n"), wrong.isEmpty())
+    }
+
     @Test fun skinKeepsItsHue() {
         val wrong = ArrayList<String>()
         for (file in files) {

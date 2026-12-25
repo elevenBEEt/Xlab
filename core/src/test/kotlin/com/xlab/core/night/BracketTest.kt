@@ -306,6 +306,63 @@ class BracketTest {
         }
     }
 
+    /** Light behind something dark: 1 where the dark covers everything, 0 where it leaves all light through, softened by a lens. */
+    private fun hair(x: Float, y: Float): Float {
+        var open = 1f
+        for (n in 0 until 14) {
+            val lean = ((n * 5) % 7 - 3) * 0.17f
+            val away = abs(x - (30f + n * 14f + lean * y)) / sqrt(1f + lean * lean)
+            open *= 1f - 1f / (1f + exp((away - 0.8f - (n % 4) * 0.4f) / 0.45f))
+        }
+        return 1f - open
+    }
+
+    private fun net(x: Float, y: Float): Float {
+        val u = ((x + 3f * kotlin.math.floor(y / 9f)) % 7f + 7f) % 7f - 3.5f
+        val v = (y % 9f + 9f) % 9f - 4.5f
+        return 1f - 1f / (1f + exp((hypot(u / 1.1f, v / 2.2f) - 1f) * 3f))
+    }
+
+    @Test fun thinThingsBeforeABrightWindowTakeNoColor() {
+        val phone = RawMeta(Cfa.GRBG, FloatArray(4) { 64f }, 1023f, floatArrayOf(2.17f, 1f, 1f, 1.73f), floatArrayOf(1.63f, -0.68f, 0.05f, -0.19f, 1.15f, 0.04f, 0.12f, -1.14f, 2.02f), null, m.noiseS, m.noiseO)
+        for ((name, cover) in listOf<Pair<String, (Float, Float) -> Float>>("hair" to ::hair, "net" to ::net)) for (window in listOf(0.5f, 1.2f, 3f, 8f)) {
+            fun scene(dx: Float, dy: Float) = { x: Int, y: Int -> cover(x + dx, y + dy).let { it * 0.03f + (1f - it) * window } / phone.wbGains[phone.cfa.plane(x, y)] }
+            val frames = listOf(frame(1f, 1, scene(0f, 0f)), frame(4f, 2, scene(0.4f, -0.3f)), frame(4f, 3, scene(-1.6f, 0.7f)))
+            for (native in listOf(false, true)) {
+                val merged = mergeBurst(frames.map { Direct(it) }, phone, 1, native, listOf(1f, 4f, 4f).map { FrameLight(it, m.noiseS, m.noiseO) })
+                val picture = develop(merged, phone, DevelopParams(4f, 0.35f, 0.6f), native)
+                val colored = (0 until w * h).count { i -> picture.rgb(i % w, i / w).let { it.max() - it.min() > 0.16f } }
+                // up to 4075 for hair and 29471 for the net before
+                assertTrue("$name before a window of $window, native $native: $colored colored pixels", colored < 700)
+            }
+        }
+    }
+
+    @Test fun colorsBesideABrightWindowStay() {
+        // an orange door and green leaves before a white window, dark branches before a blue sky
+        val phone = RawMeta(Cfa.GRBG, FloatArray(4) { 64f }, 1023f, floatArrayOf(2f, 1f, 1f, 1.7f), floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f), null, m.noiseS, m.noiseO)
+        val door = floatArrayOf(0.12f, 0.045f, 0.045f, 0.02f)
+        val leaves = floatArrayOf(0.05f, 0.1f, 0.1f, 0.03f)
+        val sky = floatArrayOf(0.1f, 0.16f, 0.16f, 0.3f)
+        val scene = { x: Int, y: Int ->
+            val k = phone.cfa.plane(x, y)
+            when {
+                x < 60 -> door[k]
+                x in 100 until 130 -> leaves[k]
+                x < 170 -> 1.2f
+                (x - 170) % 12 < 3 -> 0.01f
+                else -> sky[k]
+            } / phone.wbGains[k]
+        }
+        for (native in listOf(false, true)) {
+            val p = develop(MergedRaw(com.xlab.core.raw.BayerImage(w, h, FloatArray(w * h) { minOf(1f, scene(it % w, it / w)) }), 3f), phone, DevelopParams(4f, 0.35f, 0.6f), native)
+            fun of(x: Int) = p.rgb(x, 96)
+            for (x in listOf(30, 52)) assertTrue("native $native door at $x: ${of(x).toList()}", of(x)[0] > of(x)[2] + 0.3f)
+            for (x in listOf(108, 115)) assertTrue("native $native leaves at $x: ${of(x).toList()}", of(x)[1] > of(x)[2] + 0.2f)
+            for (x in listOf(178, 190, 202)) assertTrue("native $native sky at $x: ${of(x).toList()}", of(x)[2] > of(x)[0] + 0.15f)
+        }
+    }
+
     @Test fun nativeMatches() {
         val scene = { x: Int, y: Int -> 0.02f + 0.3f * ((x / 20 + y / 14) % 3) + if ((x / 40 + y / 40) % 5 == 0) 1.8f else 0f }
         val frames = List(4) { n -> frame(if (n == 0) 0.25f else 1f, 5L + n) { x, y -> scene(x + 2 * n + 60, y + 2 * (n % 2) + 60) } }

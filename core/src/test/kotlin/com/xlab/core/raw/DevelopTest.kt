@@ -427,6 +427,31 @@ class DevelopTest {
         }
     }
 
+    @Test fun aFaceInTheLightOfAWindowLeavesTheRoomBehindItDim() {
+        // the light falls on the face from behind the camera and reaches hair and shirt too. The numbers are those of a real photo
+        val area = com.xlab.core.face.Area(0.42f, 0.4f, 0.58f, 0.6f)
+        fun isSkin(x: Int, y: Int) = x in 200 until 312 && y in 130 until 260
+        fun there(x: Int, y: Int) = when {
+            isSkin(x, y) -> 0.37f
+            x in 200 until 312 && y in 70 until 130 -> 0.036f
+            x in 100 until 412 && y >= 260 -> 0.065f
+            x < 180 && y > 130 -> 0.02f
+            x > 500 && y > 370 -> 0.0005f
+            else -> 0.115f
+        }
+        val tint = floatArrayOf(1.45f, 0.87f, 0.87f, 0.81f)
+        val scene = BayerImage(512, 384, FloatArray(512 * 384) { val x = it % 512; val y = it / 512; there(x, y) * if (isSkin(x, y)) tint[Cfa.RGGB.plane(x, y)] else 1f })
+        for (native in listOf(false, true)) {
+            val p = develop(MergedRaw(scene, 1f), quiet(), DevelopParams(1f, 0.35f, 0f, auto = 0.7f, face = area), native)
+            fun at(x: Int, y: Int) = p.rgb(x, y)[1]
+            val all = "native $native face ${at(256, 190)} hair ${at(256, 95)} shirt ${at(256, 320)} furniture ${at(80, 250)} wall ${at(420, 100)}"
+            assertTrue("$all: the face must be well lit", at(256, 190) in 0.5f..0.72f)
+            assertTrue("$all: black hair must be black", at(256, 95) < 0.19f)
+            assertTrue("$all: the shirt must be black", at(256, 320) < 0.29f)
+            assertTrue("$all: the wall must be there, but dimmer than the face", at(420, 100) in 0.3f..0.47f)
+        }
+    }
+
     @Test fun theExposureSliderKeepsItsFullEffect() {
         for (native in listOf(false, true)) for (scene in listOf(hall(0.5f), roof(0.5f))) {
             // the camera's reading already holds what was asked for, so the gain changes along with it

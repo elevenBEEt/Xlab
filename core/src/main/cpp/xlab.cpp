@@ -1931,7 +1931,9 @@ struct Develop {
             };
             const float seen = average([](float v) { return v; });
             shade = clamp(MIDDLE - seen + 1.5f, 2.4f, 4.5f);
-            lift = fixed ? 0 : min(0.6f, localTone * (0.45f + 1.3f * automatic * clamp((-2.4f - seen) / 1.5f, 0, 1)));
+            // as lit in Develop.kt
+            const float t = lit ? clamp((person - asked - seen - 0.5f) / 1.5f, 0, 1) : 0, window = t * t * (3 - 2 * t);
+            lift = fixed ? 0 : min(0.6f, localTone * (0.45f + 1.3f * automatic * clamp((-2.4f - seen) / 1.5f, 0, 1))) * (1 - 0.65f * window);
             const float aim = seen + automatic * (-1.9f + (seen + 2.3f) / 3 - seen) + asked;
             const float wish = aim - average([&](float v) { return v + asked + std::log2(pull(v + asked, lift, squeeze, shade)); });
             const float now = std::exp2(bright - asked) * pull(bright, lift, squeeze, shade);
@@ -1951,12 +1953,15 @@ struct Develop {
             }
             if (fixed) boost = 1;
             // only skin changes for the sake of a face, see Exposure in Develop.kt
-            const float moved = std::log2(boost);
+            float moved = std::log2(boost);
             auto change = [&](float s) {
                 const float away = MIDDLE - s;
                 return (away > 0 ? helped(away, shade) * lift : away * squeeze) + moved;
             };
-            const float shown = person - asked + change(person), more = lit ? clamp(clamp(shown, -2.4f, -1.7f) - shown, -0.9f, 1.2f - 0.6f * hazy) : 0;
+            const float shown = person - asked + change(person), wanted = lit ? clamp(clamp(shown, -2.4f, -1.7f) - shown, -0.9f - window, 1.2f - 0.6f * hazy) : 0;
+            const float down = min(0.f, wanted) * window, more = wanted - down;
+            moved += down;
+            boost *= std::exp2(down);
             float s = level(0.005f);
             blackPoint = min(0.025f, fastExp2(s + change(s)));
             // room for the brightest light that is really there, see Develop.kt
@@ -2020,7 +2025,7 @@ struct Develop {
         const Ramp ramp;
         Rows bayer, limits, greens, luma, red, blue, smooth, around, halfL, halfR, halfB, cleanR, cleanB;
         Averager likeLuma, likeColor;
-        Work shade, full, noise, expected, limit, change, change2, detail, lift, veil, own, line, cr, cb, slice, sum, count, column, share;
+        Work shade, full, noise, expected, likely, limit, change, change2, detail, lift, veil, own, line, cr, cb, slice, sum, count, column, share;
         std::vector<uint16_t, Reuse<uint16_t>> index;
 
         // color differences count for less than brightness, so they are stored smaller by this
@@ -2034,7 +2039,7 @@ struct Develop {
               halfL(hw, clean ? HELD / 2 : 0, first / 2), halfR(hw, clean ? HELD / 2 : 0, first / 2), halfB(hw, clean ? HELD / 2 : 0, first / 2),
               cleanR(hw, clean ? HELD / 2 : 0, max(0, from / 2 - 1)), cleanB(hw, clean ? HELD / 2 : 0, cleanR.top),
               likeLuma(w, clean ? HELD : 0, 2, smooth.top, d.h - 1), likeColor(hw, clean ? HELD / 2 : 0, 3, first / 2, d.h / 2 - 1),
-              shade((size_t)4 * w), full(w), noise(w), expected(w), limit(w), change(w), change2(w), detail(w, 0.f), lift(w, d.gain), veil(w, 0.f), own(w), line(w), cr(w), cb(w), sum(w), count(w),
+              shade((size_t)4 * w), full(w), noise(w), expected(w), likely(w + 4), limit(w), change(w), change2(w), detail(w, 0.f), lift(w, d.gain), veil(w, 0.f), own(w), line(w), cr(w), cb(w), sum(w), count(w),
               column((size_t)2 * (w + 2 * AROUND + 4)), share(w), index((size_t)3 * w) {}
 
         void run() {
@@ -2215,8 +2220,45 @@ struct Develop {
                     cr[x] = (r[x] + to[0][x]) * (1 / LESS);
                     cb[x] = (b[x] + to[1][x]) * (1 / LESS);
                 }
+                borrow(y, green, cr, cb);
             }
             cleanR.end = cleanB.end = max(cleanR.end, end);
+        }
+
+        /** As borrow() in Develop.kt: at an edge beside something nearly white, color comes from all the light around. */
+        void borrow(int y, const float* green, float* __restrict cr, float* __restrict cb) {
+            const float *l[5], *r[5], *b[5];
+            for (int k = 0; k < 5; k++) {
+                const int j = clamp(y + k - 2, 0, d.h / 2 - 1);
+                l[k] = halfL[j];
+                r[k] = halfR[j];
+                b[k] = halfB[j];
+            }
+            // first five above each other, with two places more on both sides
+            float *top = full.data() + 2, *low = expected.data() + 2, *all = likely.data() + 2, *allR = change.data() + 2, *allB = change2.data() + 2;
+            for (int x = 0; x < hw; x++) {
+                top[x] = max(max(l[1][x], l[2][x]), l[3][x]);
+                low[x] = min(min(l[1][x], l[2][x]), l[3][x]);
+                all[x] = l[0][x] + l[1][x] + l[2][x] + l[3][x] + l[4][x];
+                allR[x] = r[0][x] + r[1][x] + r[2][x] + r[3][x] + r[4][x];
+                allB[x] = b[0][x] + b[1][x] + b[2][x] + b[3][x] + b[4][x];
+            }
+            for (float* t : {top, low, all, allR, allB}) {
+                t[-1] = t[-2] = t[0];
+                t[hw] = t[hw + 1] = t[hw - 1];
+            }
+            const float light = d.gain, *own = l[2];
+            for (int x = 0; x < hw; x++) {
+                const float high = max(max(top[x - 1], top[x]), top[x + 1]), dark = min(min(low[x - 1], low[x]), low[x + 1]);
+                const float c = clamp(((high - dark) / (high + dark + 1e-6f) - 0.3f) * (1 / 0.3f), 0, 1), w = clamp((high * light - 0.5f) * (1 / 0.7f), 0, 1);
+                // what comes close to the sensor's limit has lost its color, green first
+                const float f = clamp((high / (d.wb[1] * green[2 * x]) - 0.4f) * (1 / 0.4f), 0, 1), known = 1 - f * f * (3 - 2 * f);
+                const float edge = c * c * (3 - 2 * c) * w * w * (3 - 2 * w), share = known * own[x] / ((all[x - 2] + all[x - 1] + all[x] + all[x + 1] + all[x + 2]) * LESS + 1e-6f);
+                // which may take color away but never add any
+                const float red = cr[x], blue = cb[x], mostR = std::fabs(red), mostB = std::fabs(blue);
+                cr[x] = red + (clamp((allR[x - 2] + allR[x - 1] + allR[x] + allR[x + 1] + allR[x + 2]) * share, -mostR, mostR) - red) * edge;
+                cb[x] = blue + (clamp((allB[x - 2] + allB[x - 1] + allB[x] + allB[x + 1] + allB[x + 2]) * share, -mostB, mostB) - blue) * edge;
+            }
         }
 
         /** Colors back at full size: every pixel lies a quarter of the way from its own block to the next. */

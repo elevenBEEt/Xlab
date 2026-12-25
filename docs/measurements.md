@@ -204,3 +204,34 @@ before and none now at a soft one.
 
 ARM instructions per pixel (`tools/arm/bench.inc`): merge 241 before and 252 now, develop 646 and 664. Finding the face comes on top and
 is written into the log. Photos were judged on scenes rebuilt from finished JPEGs, not on raw data.
+
+## Faces, skin and thin edges in version 0.18
+
+**Dim room, light of a window on the face.** The room was made half a stop brighter and its shadows lifted as far as they go, then only
+the skin was made darker again. So hair and cloth stayed grey. Now light on a face counts as the picture, and the room behind may stay dim.
+Drawn from the light levels of a real photo: hair .27 of white before and at most .19 now, dark shirt .35 and at most .29.
+
+**Skin in Neutral.** The look alone made skin 1.3 to 1.5 times as colorful as it is, now 0.78 to 1.1 times. Mean strength of color
+(CIELAB) in six scenes, rebuilt from finished JPEGs, beside photos of the same places from the phone's own camera app:
+
+| | Phone | 0.17 | 0.18 |
+|---|---|---|---|
+| Window beside | 26 | 36 | 27 |
+| Window, dim room | 18 | 24 | 20 |
+| Room, light from one side | 28 | 56 | 40 |
+| Wall lamps behind | 16 | 30 | 23 |
+| Ceiling lamp behind | 22 | 29 | 22 |
+| Living room | 31 | 38 | 30 |
+
+**Thin things before a bright window.** A hair is thinner than the distance between two pixels of one color, so it turned green or purple.
+Such an edge now takes its color from all the light around it, and none from what is close to the sensor's limit. Color can only be taken
+away there, never added. Drawn scenes of 256 by 192 pixels, three frames up to 1.7 pixels apart, pixels with a clearly wrong color:
+
+| Window, 1 is white | Hair before | Hair now | Net before | Net now |
+|---|---|---|---|---|
+| 0.5 | 71 | 0 | 252 | 186 |
+| 1.2 | 2271 | 12 | 13186 | 157 |
+| 3 | 4075 | 450 | 29471 | 48 |
+| 8 | 1871 | 645 | 20280 | 77 |
+
+ARM instructions per pixel: develop 664 before and 679 now, merge unchanged. None of this has been tried on the phone yet.
