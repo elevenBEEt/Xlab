@@ -2526,14 +2526,16 @@ struct Develop {
 
         /** One row without its noise. The shading of this row must be in [shade]. */
         void cleanLuma(int row, float* __restrict o) {
-            const float *luma = this->luma[row], *here = smooth[row], *green = &shade[w], denoise = d.denoise, gain = d.noiseGain, mix = min(1.f, 0.3f + 0.7f * denoise);
+            const float *luma = this->luma[row], *here = smooth[row], *green = &shade[w], denoise = d.denoise, gain = d.noiseGain, mix = 0.3f + 0.35f * denoise;
+            float* __restrict lost = change2.data();
             noiseRow(row, green, noise.data());
             for (int x = 0; x < w; x++) expected[x] = variance(here[x], noise[x], gain * green[x]);
-            for (int x = 0; x < w; x++) limit[x] = 1 / (3 * denoise * expected[x] + 1e-12f);
+            // where it is dark enough to be mostly noise, nothing of the untouched pixel stays: see MOSTLY_NOISE and GENTLE in Develop.kt
+            for (int x = 0; x < w; x++) lost[x] = min(1.f, 16 * expected[x] / (here[x] * here[x] + 1e-12f));
+            for (int x = 0; x < w; x++) limit[x] = 1 / (1.5f * (1 + lost[x] * lost[x] * lost[x] * lost[x]) * denoise * expected[x] + 1e-12f);
             float* to[] = {change.data()};
             likeLuma.luma(row, limit.data(), to);
-            // where it is dark enough to be mostly noise, nothing of the untouched pixel stays: see MOSTLY_NOISE in Develop.kt
-            for (int x = 0; x < w; x++) o[x] = luma[x] + change[x] * (mix + (1 - mix) * min(1.f, 16 * expected[x] / (here[x] * here[x] + 1e-12f)));
+            for (int x = 0; x < w; x++) o[x] = luma[x] + change[x] * (mix + (1 - mix) * lost[x]);
         }
 
         /** Local tone: how much to brighten every pixel of a row. */

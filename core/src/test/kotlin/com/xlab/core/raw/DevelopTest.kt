@@ -690,6 +690,29 @@ class DevelopTest {
         }
     }
 
+    @Test fun skinAndWoodKeepTheirFineTextureAtNight() {
+        val real = noiseFor(6400, 0f, 0f)
+        val m = meta().copy(noiseS = real.first, noiseO = real.second)
+        // a lit surface with lines a tenth brighter and darker, two pixels wide, in five frames
+        fun surface(depth: Float) = mergeBurst(List(5) { n ->
+            val rnd = java.util.Random(n + 3L)
+            ArrayRaw(256, 128, ShortArray(256 * 128) {
+                val v = 0.05f * if (it % 256 / 2 % 2 == 0) 1f - depth else 1f + depth
+                (64f + (v + rnd.nextGaussian().toFloat() * sqrt(real.first * v + real.second)) * 959f + 0.5f).toInt().coerceIn(0, 1023).toShort()
+            })
+        }, m)
+        val (lined, plain) = surface(0.1f) to surface(0f)
+        for (native in listOf(false, true)) {
+            fun green(merged: MergedRaw, denoise: Float) = develop(merged, m, DevelopParams(4f, 0f, denoise), native).let { p -> List(224 * 108) { p.rgb(16 + it % 224, 10 + it / 224)[1].toDouble() } }
+            fun depth(denoise: Float) = green(lined, denoise).withIndex().groupBy({ (it.index % 224) / 2 % 2 }, { it.value }).let { it.getValue(1).average() - it.getValue(0).average() }
+            fun grain(denoise: Float) = green(plain, denoise).let { v -> val a = v.average(); sqrt(v.sumOf { (it - a) * (it - a) } / v.size) }
+            val (kept, left) = depth(0.6f) / depth(0f) to grain(0.6f) / grain(0f)
+            println("TEXTURE native $native: lines kept $kept, grain left $left")
+            assertTrue("native $native lines $kept", kept > 0.5)
+            assertTrue("native $native grain $left", left < 0.55)
+        }
+    }
+
     @Test fun faintTextureInTheDarkSurvivesNoiseReduction() {
         val real = noiseFor(6400, 0f, 0f)
         val m = meta().copy(noiseS = real.first, noiseO = real.second)

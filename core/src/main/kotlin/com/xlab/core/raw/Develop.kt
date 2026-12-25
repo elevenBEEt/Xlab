@@ -543,6 +543,9 @@ private fun stops(v: Float) = log2(maxOf(v, 2.5e-4f))
 /** Noise above a quarter of the light leaves nothing worth keeping: 4 x 4, as variance is squared. */
 private const val MOSTLY_NOISE = 16f
 
+/** How different the surroundings may be to count as alike, in the noise expected there. Twice as much where [MOSTLY_NOISE] is reached. */
+private const val GENTLE = 1.5f
+
 private const val STRIP = 64
 
 /** How much faster color comes back than light where haze was taken out. */
@@ -700,7 +703,9 @@ private class Strip(
             val at = y * w + x
             val here = smooth[at]
             val expected = variance(here, x, y)
-            val limit = 1f / (3f * p.denoise * expected + 1e-12f)
+            // dark enough to be mostly noise: there is nothing to keep
+            val lost = minOf(1f, MOSTLY_NOISE * expected / (here * here + 1e-12f))
+            val limit = 1f / (GENTLE * (1f + lost * lost * lost * lost) * p.denoise * expected + 1e-12f)
             var sum = luma[at]
             var weights = 1f
             for (j in maxOf(0, y - radius)..minOf(h - 1, y + radius)) for (i in maxOf(0, x - radius)..minOf(w - 1, x + radius)) {
@@ -712,9 +717,9 @@ private class Strip(
                     weights += t
                 }
             }
-            // some of the untouched pixel stays for texture, except where it is dark enough to be mostly noise
-            val mix = minOf(1f, 0.3f + 0.7f * p.denoise)
-            out[at] = luma[at] + (sum / weights - luma[at]) * (mix + (1f - mix) * minOf(1f, MOSTLY_NOISE * expected / (here * here + 1e-12f)))
+            // half of the untouched pixel stays: fine grain looks better than skin and wood without texture
+            val mix = 0.3f + 0.35f * p.denoise
+            out[at] = luma[at] + (sum / weights - luma[at]) * (mix + (1f - mix) * lost)
         }
         return out
     }
