@@ -1,5 +1,10 @@
 package com.xlab.core.camera
 
+import com.xlab.core.face.Area
+import com.xlab.core.night.Shot
+import com.xlab.core.raw.Spot
+import kotlin.math.abs
+
 /** The place on the upright picture, 0 to 1 each, that focus and brightness are taken from. Null stands for the whole picture. */
 data class Aim(val x: Float, val y: Float, val locked: Boolean)
 
@@ -35,3 +40,31 @@ fun settled(light: List<Double>): Boolean {
 
 /** So many pictures in a row have to agree. */
 private const val STEADY = 6
+
+/** How much [light] the photo is to be made for, and the place that has to come out well lit, if any. */
+data class Metering(val light: Shot, val spot: Spot?)
+
+/**
+ * After a tap the camera reads that one place and takes skin for grey, which washes out a face and the room around it. Xlab knows
+ * how light a face has to be, so a tap on one only focuses: the reading from [before] it counts, not the one of [now].
+ */
+fun meteringFor(now: Shot, before: Shot?, spot: Spot?, face: Area?): Metering =
+    if (spot != null && face != null && spot.isOn(face)) Metering(before ?: now, null) else Metering(now, spot)
+
+/** [face] is only the skin in the middle. Forehead, ears and chin belong to it too, and a finger is not that exact. */
+private fun Spot.isOn(face: Area): Boolean {
+    val across = (face.right - face.left) / 3 + 0.02f
+    val along = (face.bottom - face.top) / 3 + 0.02f
+    return x in face.left - across..face.right + across && y in face.top - along..face.bottom + along
+}
+
+/**
+ * Whether to believe where the lens stopped after a tap. All distances are in diopters, one divided by meters: [before] the tap, and
+ * in an [earlier] try. In a dim room the camera sometimes stops far too near and calls that sharp.
+ */
+fun trusted(failed: Boolean, distance: Float?, before: Float?, earlier: Float?): Boolean = when {
+    failed -> false
+    distance == null || before == null -> true
+    abs(distance - before) <= 1f -> true
+    else -> earlier != null && abs(distance - earlier) <= 0.5f
+}

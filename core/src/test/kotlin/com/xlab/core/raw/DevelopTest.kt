@@ -485,6 +485,24 @@ class DevelopTest {
         }
     }
 
+    @Test fun aTapOnAFaceInADimRoomDoesNotWashItOut() {
+        val area = com.xlab.core.face.Area(0.42f, 0.4f, 0.58f, 0.6f)
+        val tap = Spot(0.5f, 0.5f)
+        // the camera reads only the face and asks for four times the light
+        val (now, before) = com.xlab.core.night.Shot(50_000_000, 6400) to com.xlab.core.night.Shot(50_000_000, 1600)
+        for (native in listOf(false, true)) {
+            fun shown(light: com.xlab.core.night.Shot, spot: Spot?) = develop(
+                MergedRaw(oneLamp(0.05f), 1f), quiet(),
+                DevelopParams((light.light / before.light).toFloat(), 0.35f, 0f, auto = autoFor(light.exposureNs, light.iso), spot = spot, face = area, dim = dimFor(light.exposureNs, light.iso)), native,
+            ).let { p -> listOf(256 to 190, 450 to 60, 256 to 320).map { (x, y) -> p.rgb(x, y)[1] * 255 } }
+            val alone = shown(before, null)
+            val m = com.xlab.core.camera.meteringFor(now, before, tap, area)
+            println("TAP native $native: face, wall, shirt alone $alone, as it was ${shown(now, tap)}, tapped ${shown(m.light, m.spot)}, without the reading from before ${shown(now, null)}")
+            assertEquals("native $native", alone, shown(m.light, m.spot))
+            assertTrue("the case is a real one: ${shown(now, tap)}", shown(now, tap)[1] > alone[1] + 15f)
+        }
+    }
+
     @Test fun bothWaysAgreeOnFacesInADimRoom() {
         val area = com.xlab.core.face.Area(0.42f, 0.4f, 0.58f, 0.6f)
         // from a face in the dark to one right under the lamp
