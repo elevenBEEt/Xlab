@@ -460,17 +460,33 @@ struct Merge {
     template <class At>
     std::pair<float, float> around(int x, int y, At at) const {
         const float own = whiteLight[(y & 1) * 2 + (x & 1)];
-        float average = 0, most = 0, lit = 0;
+        float average = 0, most = 0, lit = 0, next = 0;
         for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) if (i || j) {
             const float far = at(x + 2 * i, y + 2 * j), away = (at(x + 3 * i, y + 3 * j) + at(x - 3 * i, y - 3 * j)) / 2;
             average += far * 0.125f;
             most = max(most, far);
-            lit = max(lit, (at(x + i, y + j) - away) * own / whiteLight[((y + j) & 1) * 2 + ((x + i) & 1)]);
+            const float beside = (at(x + i, y + j) - away) * own / whiteLight[((y + j) & 1) * 2 + ((x + i) & 1)];
+            if (beside > lit) { next = lit; lit = beside; } else next = max(next, beside);
         }
+        if (next < lit * 0.25f) lit = next;  // a lamp shines on more than one of them
         return {average, max(most, average + lit)};
     }
 
-    // As in Merge.kt: single pixels far brighter than everything around them are the sensor's fault
+    static int inside(int i, int size) { return i < 0 ? i + 6 : i >= size ? i - 6 : i; }
+
+    /** Goes through the three outermost rows and columns, where some of the pixels around are missing. */
+    template <class Use>
+    void alongTheEdge(Use use) const {
+        for (int y = 0; y < height; y++) {
+            const bool whole = y < 3 || y >= height - 3;
+            for (int x = 0; x < width; x++) {
+                if (!whole && x == 3) x = width - 3;
+                use(x, y);
+            }
+        }
+    }
+
+    // As in Merge.kt: one or two pixels far brighter than everything around them are the sensor's fault
     void findStuck(const Numbers& raw, int from, int until, float noiseS, float noiseO, std::vector<uint16_t>& odd, std::vector<std::pair<size_t, uint16_t>>& found) const {
         const float range = white - (black[0] + black[1] + black[2] + black[3]) / 4, floor = 6 * std::sqrt(noiseO) * range;
         for (int y = max(from, 3); y < min(until, height - 3); y++) {
@@ -1401,6 +1417,14 @@ struct Merge {
             }
             std::lock_guard<std::mutex> hold(guard);
             found.insert(found.end(), mine.begin(), mine.end());
+        });
+        auto at = [&](int i, int j) { return sum[(size_t)inside(j, height) * width + inside(i, width)]; };
+        alongTheEdge([&](int x, int y) {
+            const float v = at(x, y);
+            if (v <= max(2 * max(at(x - 2, y), at(x + 2, y)), least)) return;
+            const auto near = around(x, y, at);
+            const float same = near.first;
+            if (v > 2 * near.second && v > 2 * same + 4 * std::sqrt((noiseS * max(same, 0.f) + noiseO) * each)) found.emplace_back((size_t)y * width + x, same);
         });
         for (auto& p : found) sum[p.first] = p.second;
         watch.lap("mend");

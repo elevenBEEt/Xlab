@@ -1,6 +1,7 @@
 package com.xlab.core.night
 
 import kotlin.math.abs
+import kotlin.math.exp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -50,7 +51,7 @@ class MergeTest {
     }
 
     @Test fun stuckSensorPixelsDisappearButSmallLampsStay() {
-        val stuck = setOf(50 to 40, 101 to 61, 120 to 90)
+        val stuck = setOf(50 to 40, 101 to 61, 120 to 90, 189 to 30, 100 to 1, 60 to 142)
         // a lamp as small as a lens can draw it: bright middle, dimmer neighbors
         fun lamp(x: Int, y: Int) = when (maxOf(kotlin.math.abs(x - 80), kotlin.math.abs(y - 100))) { 0 -> 0.9f; 1 -> 0.5f; else -> 0f }
         // the hand moves, so the lamp moves over the sensor and the stuck pixels do not
@@ -63,6 +64,59 @@ class MergeTest {
                 assertTrue("native $native speck at $x,$y: ${out.data[y * 192 + x]}", out.data[y * 192 + x] < 0.05f)
             }
             assertTrue("native $native lamp ${out.data[100 * 192 + 80]}", out.data[100 * 192 + 80] > 0.7f)
+        }
+    }
+
+    /** Two faulty pixels side by side were taken for a lamp, and the outermost rows were never looked at. */
+    @Test fun stuckPairsAndStuckPixelsAtTheEdgeDisappear() {
+        val w = 190
+        val h = 142
+        val pairs = listOf(1 to 0, 0 to 1, 1 to 1, -1 to 1).flatMapIndexed { k, (dx, dy) ->
+            (0 until 8).flatMap { n -> (20 + 20 * n + k % 2 to 20 + 25 * k + n % 2).let { (x, y) -> listOf(x to y, x + dx to y + dy) } }
+        }
+        val edges = (0..5).flatMap { d -> listOf(d to 12 + 15 * d, w - 1 - d to 15 + 15 * d, 13 + 20 * d to d, 16 + 20 * d to h - 1 - d) } +
+            listOf(0 to 0, w - 1 to 0, 1 to h - 1, w - 2 to h - 2, 0 to 124, 1 to 124, 150 to 0, 150 to 1, 1 to 130, 2 to 130, 2 to 118, 3 to 118, 160 to 1, 160 to 2)
+        for (extra in listOf(0.7f, 0.12f)) {
+            val all = (pairs + edges).withIndex().associate { (i, at) -> at to extra * (1f + i % 3 * 0.15f) }
+            val frames = List(5) { n -> raw(w, h, 20L + n) { x, y -> 0.02f + (all[x to y] ?: 0f) } }
+            for (native in listOf(false, true)) {
+                val out = mergeBurst(frames.map { com.xlab.core.NativeTest.Direct(it) }, meta(), reference = 0, native = native).image
+                val left = all.keys.filter { (x, y) -> out.data[y * w + x] > 0.05f }
+                assertTrue("native $native, $extra: ${left.size} of ${all.size} left: $left", left.isEmpty())
+            }
+        }
+    }
+
+    /** In a shaking hand every frame lies elsewhere, so faulty pixels at its edge come to lie further inside. */
+    @Test fun stuckPixelsAtTheEdgeLeaveNoTraceFurtherInside() {
+        val t = texture(400, 300)
+        val stuck = (0 until 30).associate { (it % 3 to 8 + 9 * it) to 0.9f } + (0 until 30).associate { (255 - it % 3 to 10 + 9 * it) to 0.9f }
+        fun frames(faulty: Boolean) = List(5) { n -> raw(256, 288, 70L + n) { x, y ->
+            val dx = 4 * n - 8
+            0.03f + 0.1f * t.data[(y / 2 + 5) * 400 + (x + dx) / 2 + 30] + (if (faulty) stuck[x to y] ?: 0f else 0f)
+        } }
+        for (native in listOf(false, true)) {
+            fun merged(faulty: Boolean) = mergeBurst(frames(faulty).map { com.xlab.core.NativeTest.Direct(it) }, meta(), reference = 2, native = native).image.data
+            val clean = merged(false)
+            val faulty = merged(true)
+            val traces = faulty.indices.count { faulty[it] - clean[it] > 0.03f }
+            assertEquals("native $native", 0, traces)
+        }
+    }
+
+    /** A star is drawn by the lens, so it is never a single pixel, wherever it falls between them. */
+    @Test fun starsStay() {
+        for (soft in listOf(0.7f, 0.9f, 1.2f)) for (light in listOf(0.8f, 0.25f)) {
+            val stars = List(40) { k -> 14f + 20f * (k % 8) + 0.13f * (k % 7) + k % 2 to 14f + 22f * (k / 8) + 0.17f * (k % 5) + k / 3 % 2 }
+            fun scene(x: Int, y: Int): Float = 0.01f + stars.sumOf { (sx, sy) -> val d = (x - sx) * (x - sx) + (y - sy) * (y - sy); if (d > 30f) 0.0 else light * exp(-d / (2.0 * soft * soft)) }.toFloat()
+            val frames = List(5) { n -> raw(192, 144, 30L + n, scene = ::scene) }
+            for (native in listOf(false, true)) {
+                val out = mergeBurst(frames.map { com.xlab.core.NativeTest.Direct(it) }, meta(), reference = 0, native = native).image
+                val lost = stars.count { (sx, sy) -> val x = (sx + 0.5f).toInt(); val y = (sy + 0.5f).toInt(); out.data[y * 192 + x] < 0.7f * scene(x, y) }
+                println("STARS native $native soft $soft light $light: $lost of 40 lost")
+                // the sharpest ones, that fall right on a pixel, look like a faulty one
+                assertTrue("native $native, soft $soft, light $light: $lost lost", lost <= if (soft < 0.75f) 3 else 0)
+            }
         }
     }
 
