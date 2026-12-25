@@ -74,7 +74,7 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
     private val shooter = Shooter(app, camera)
     private val stills = StillCapture(app, camera)
     private val bursts = BurstCapture(app, camera)
-    private val sound = MediaActionSound().apply { load(MediaActionSound.SHUTTER_CLICK) }
+    private val sound = MediaActionSound().apply { Cue.entries.forEach { load(it.sound) } }
 
     val settings = app.settings.settings
     val looks = app.looks.looks
@@ -201,16 +201,22 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
         camera.setExposure(exposure.value)
     }
 
-    fun shutter(degrees: () -> Int, onTaken: () -> Unit) {
+    /** [feel] is told what to vibrate for. */
+    fun shutter(degrees: () -> Int, feel: (Cue) -> Unit) {
         if (countdown.value > 0) {
             waiting?.cancel()
             countdown.value = 0
             return
         }
         if (busy.value) return
+        fun cue(it: Cue) {
+            if (settings.value.on(Keys.SOUND)) sound.play(it.sound)
+            feel(it)
+        }
         waiting = viewModelScope.launch {
             for (left in timer.value.toInt() downTo 1) {
                 countdown.value = left
+                cue(Cue.COUNT)
                 delay(1_000)
             }
             countdown.value = 0
@@ -218,13 +224,13 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
             val recipe = Recipe(b.look, b.lut, settings.value, degrees(), zoom.value, manual.value)
             val kind = mode.value
             run(when (kind) { "hdr" -> "The HDR photo"; "night" -> "The night photo"; "manual" -> "The manual photo"; else -> "The photo" }) {
-                if (settings.value.on(Keys.SOUND)) sound.play(MediaActionSound.SHUTTER_CLICK)
-                onTaken()
-                when (kind) {
-                    "hdr" -> shooter.hdr(recipe)
-                    "night" -> shooter.night(recipe)
-                    "manual" -> shooter.manual(recipe)
-                    else -> shooter.photo(recipe)
+                signalled(::cue) {
+                    when (kind) {
+                        "hdr" -> shooter.hdr(recipe)
+                        "night" -> shooter.night(recipe)
+                        "manual" -> shooter.manual(recipe)
+                        else -> shooter.photo(recipe)
+                    }
                 }
             }
         }
