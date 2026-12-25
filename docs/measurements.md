@@ -388,3 +388,10 @@ Before a long frame Xlab looks whether anything moves in the live picture. A lam
 exposure changed by 5 to 10 % in between, everything else changed and the lamp did not, which was taken for movement: in drawn pictures 0
 of 8 pairs counted as still, and now all 8. What is white in both pictures no longer counts. Things that move or appear are noticed as
 before, also while the exposure changes.
+
+## Pace of the sensor frames, version 0.37
+
+Notes of 55 photos from version 0.25: with 20 to 33 ms of exposure a frame came every 58 to 67 ms, with 50 ms every 67 to 96 ms.
+All were asked for with the best sharpening and noise reduction, which sensor frames should not use and which Android says may slow
+the camera down. Now they ask for the fast ones, which may not. Whether the camera gets faster has not been tried on the phone:
+the notes now also hold the pace the camera itself claims for sensor frames ("the camera's own pace").

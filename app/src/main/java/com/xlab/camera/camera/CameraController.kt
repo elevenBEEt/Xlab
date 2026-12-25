@@ -522,6 +522,7 @@ class CameraController(context: Context) {
         capture(shots.size, wantYuv = false, wantRaw = true, extraMs = shots.sumOf { it.exposureNs } / 500_000) { i ->
             val (exposureNs, iso) = shots[i]
             applyControls(this, allowFlash = false)
+            quickly(characteristics).forEach { (key, mode) -> set(key, mode) }
             // a camera that zooms on the sensor itself would otherwise cut these frames before Xlab does it again
             zoomTo(this, 1f)
             set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
