@@ -281,3 +281,28 @@ narrower parts overlap more. On a computer with 2 MB for each core that makes it
 been measured yet. For that the test note now says how many cores were busy during each step, and what caches the phone reports.
 
 The picture is the same: 0.5 % of all color values differ, by 1 of 1023, because of the smaller tables. Without them it is the same bit for bit.
+
+## Dim rooms stay dim in version 0.21
+
+At night photos came out far brighter than those of the phone's own app, and what was lifted was mostly noise. Two scenes were taken with
+both apps within minutes. Average levels of 255, with the photos of 0.20 turned back into raw light and developed again:
+
+| | Phone's app | 0.20 | 0.21 |
+|---|---|---|---|
+| First room, whole picture | 84 | 125 | 94 |
+| Lit wall | 180 | 230 | 193 |
+| Wall in the shade | 124 | 193 | 141 |
+| Black shirt | 14 | 67 | 31 |
+| Second room, whole picture | 73 | 127 | 94 |
+
+The cause was the exposure Xlab chooses itself: it lifted shade as in a room by day. Now the light the camera measured tells how dim a
+place is, from 0 in a room with its lamps on (150 seconds times ISO) to 1 with a single lamp (900). There shade is lifted less, the whole
+picture comes out up to 1.6 stops darker, and only a face is held up. Average level of the face before and after: 141 and 130 in the first
+room, 122 and 104 with two lamps right behind the person. Of 15 night photos, those in well lit rooms change by at most 12 levels.
+
+Grain on black cloth, in a dark room rebuilt with the sensor's own noise, falls from 8.0 to 3.4 (lightness, spread), as it is no longer
+lifted. Nothing changes by day.
+
+Tried on the phone the same evening: six scenes, each taken with 0.21 and with the phone's app within two minutes. Average level of the
+whole picture, 0.21 and the phone's app: 88 and 99 in the dimmest room, 112 and 103, 127 and 117 in better lit ones. With lamps in the
+picture 0.21 is still brighter: 111 and 99, 103 and 62, 130 and 83. The lamps make the camera measure a bright place there.

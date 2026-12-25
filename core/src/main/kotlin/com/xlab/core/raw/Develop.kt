@@ -25,6 +25,8 @@ data class DevelopParams(
     val fixed: Boolean = false,
     /** Where someone's face is, which has to come out neither black nor white. What was tapped counts more. */
     val face: Area? = null,
+    /** How dim the place is, 0 to 1, see [dimFor]. */
+    val dim: Float = 0f,
 )
 
 /** A place on the picture as the sensor sees it, each from 0 to 1. */
@@ -42,6 +44,12 @@ fun autoFor(exposureNs: Long, iso: Int): Float {
     val dark = log2(exposureNs * 1e-9 * iso / 16) / log2(106.0 / 16)
     return 1f - 0.5f * dark.toFloat().coerceIn(0f, 1f)
 }
+
+/**
+ * How dim a place is, from a room with its lamps on, 0, to one with a single lamp, 1. There the picture may be dark: lifting the
+ * background shows mostly noise and turns black grey. Whoever is in the picture comes first.
+ */
+fun dimFor(exposureNs: Long, iso: Int): Float = (log2(exposureNs * 1e-9 * iso / 150) / log2(900.0 / 150)).toFloat().coerceIn(0f, 1f)
 
 private const val KNEE = 0.6f
 
@@ -298,7 +306,9 @@ private fun squeezeFor(bright: Float, localTone: Float) =
  * A camera's reading aims at grey, so it makes a pale hall glare and leaves what stands before a bright sky black. A third of
  * how much a scene differs from an ordinary one stays, or snow and night would both turn grey.
  */
-private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Float, asked: Float, spot: Float?, private val person: Person?, fixed: Boolean) {
+private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Float, asked: Float, spot: Float?, private val person: Person?, fixed: Boolean, dim: Float) {
+    /** An exposure set by hand is as dark as it was meant to be. */
+    private val dim = if (fixed) 0f else dim
     private val lift: Float
     private val squeeze = squeezeFor(bright, localTone)
     private val boost: Float
@@ -312,20 +322,21 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         shade = shadeFor(seen)
         // someone in the light of a window has more light than the room behind: that is the picture, and its shade may stay shade
         val lit = if (person == null) 0f else smooth(0.5f, 2f, person.light - asked - seen)
-        // the darker the scene is for its bright parts, the more its shadows need
-        lift = if (fixed) 0f else minOf(0.6f, localTone * (0.45f + 1.3f * auto * ((-2.4f - seen) / 1.5f).coerceIn(0f, 1f))) * (1f - LEAVE * lit)
-        val aim = seen + auto * (-1.9f + (seen + 2.3f) / 3f - seen) + asked
+        // the darker the scene is for its bright parts, the more its shadows need. But in a dim room that shows their noise
+        lift = if (fixed) 0f else (1f - 0.7f * dim) * minOf(0.6f, localTone * (0.45f + 1.3f * auto * ((-2.4f - seen) / 1.5f).coerceIn(0f, 1f))) * (1f - LEAVE * lit)
+        val aim = seen + auto * (-1.9f + (seen + 2.3f) / 3f - seen) + asked - 1.6f * dim
         val wish = aim - average { it + asked + log2(pull(it + asked, lift, squeeze, shade)) }
         // the bright areas have to end up light enough to look like white paint, but not past white
         val now = 2f.pow(bright - asked) * pull(bright, lift, squeeze, shade)
         // a tap makes the camera read that one place, which may be further from what the whole scene needs
-        val scene = maxOf(minOf(2f.pow(wish.coerceIn(-0.75f, if (spot == null) 1.15f else 3f)), maxOf(1f, 1.7f / now)), minOf(0.41f / now, 1.5f))
+        val scene = maxOf(minOf(2f.pow(wish.coerceIn(-0.75f - dim, if (spot == null) 1.15f else 3f)), maxOf(1f, 1.7f / now)), minOf((0.41f - 0.05f * dim) / now, 1.5f))
         // the tapped place has to end up between a dark coat and a light wall. Most already do, as people tap to focus
         val shown = if (spot == null) -2f else spot - asked + log2(pull(spot, lift, squeeze, shade) * scene)
         val aimed = if (fixed) 1f else scene * 2f.pow((shown.coerceIn(-2.8f, -0.9f) - shown).coerceIn(-0.7f, 1f))
         // Only skin is brightened for the sake of a face: black hair beside a bright wall and a black shirt are often just as light.
-        // The more of its light was haze, the less can be made of what is left
-        val wanted = if (person == null) 0f else (person.light - asked + log2(pull(person.light, lift, squeeze, shade) * aimed)).let { (it.coerceIn(FACE_LEAST, FACE_MOST) - it).coerceIn(-0.9f - lit, 1.2f - 0.6f * person.hazy) }
+        // The more of its light was haze, the less can be made of what is left.
+        // A dim room makes the picture darker, but not whoever is in it
+        val wanted = if (person == null) 0f else (person.light - asked + log2(pull(person.light, lift, squeeze, shade) * aimed)).let { (it.coerceIn(FACE_LEAST + 0.1f * dim, FACE_MOST - 0.4f * dim) - it).coerceIn(-0.9f - lit, 1.2f - 0.6f * person.hazy + 1.4f * dim) }
         // a face that is too light because the dim room around it was brightened means that the whole picture is
         val all = minOf(0f, wanted) * lit
         boost = aimed * 2f.pow(all)
@@ -334,7 +345,8 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
 
     /** By how many stops to change what is [stops] light and belongs to a lit person by [skin]. */
     fun change(stops: Float, skin: Float = 0f): Float {
-        val all = log2(pull(stops, lift, squeeze, shade) * boost)
+        // black cloth and hair reflect a little light, which in a dim room is hardly more than noise
+        val all = log2(pull(stops, lift, squeeze, shade) * boost) - 0.2f * dim * maxOf(0f, MIDDLE - 1f - stops)
         if (person == null || skin == 0f) return all
         // the side of a face that is right already, by a window, changes half as much
         val beyond = if (more > 0f) stops - person.light else person.light - stops
@@ -456,7 +468,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
         NativeImage.develop(
             src.data, w, h, merged.frames, merged.weights, IntArray(4) { meta.cfa.channel(it % 2, it / 2) }, IntArray(4) { meta.cfa.plane(it % 2, it / 2) }, wb,
             meta.colorMatrix, meta.noiseS, meta.noiseO, meta.shading?.columns ?: 0, meta.shading?.rows ?: 0, meta.shading?.gains,
-            floatArrayOf(p.exposureGain, p.localTone, p.denoise, p.contrast, p.auto, p.asked, p.spot?.x ?: -1f, p.spot?.y ?: -1f, if (p.fixed) 1f else 0f, p.face?.left ?: 0f, p.face?.top ?: 0f, p.face?.right ?: 0f, p.face?.bottom ?: 0f), out.data,
+            floatArrayOf(p.exposureGain, p.localTone, p.denoise, p.contrast, p.auto, p.asked, p.spot?.x ?: -1f, p.spot?.y ?: -1f, if (p.fixed) 1f else 0f, p.face?.left ?: 0f, p.face?.top ?: 0f, p.face?.right ?: 0f, p.face?.bottom ?: 0f, p.dim), out.data,
         )
         return out
     }
@@ -511,7 +523,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
             while (bin < 67 && left >= dark[bin]) left -= dark[bin++]
             return bin / 4f - 12f
         }
-        val e = Exposure(dark, level(0.95f), p.localTone, p.auto, p.asked, if (spotCount > 0) (spotSum / spotCount).toFloat() else null, person, p.fixed)
+        val e = Exposure(dark, level(0.95f), p.localTone, p.auto, p.asked, if (spotCount > 0) (spotSum / spotCount).toFloat() else null, person, p.fixed, p.dim)
         grid.decide(e::change)
         val s = level(0.005f)
         black = minOf(0.025f, 2f.pow(s + e.change(s)))
