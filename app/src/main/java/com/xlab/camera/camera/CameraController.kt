@@ -29,12 +29,14 @@ import com.xlab.core.camera.Manual
 import com.xlab.core.camera.brighter
 import com.xlab.core.camera.previewShot
 import com.xlab.core.camera.settled
+import com.xlab.core.camera.trusted
 import com.xlab.core.night.Shot
 import com.xlab.core.raw.Spot
 import com.xlab.core.render.viewToSensor
 import java.util.concurrent.Executor
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.pow
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +46,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -194,6 +197,12 @@ class CameraController(context: Context) {
     private var flash = "off"
     private var calm = false
     private var focusAt: MeteringRectangle? = null
+    /** The exposure of the whole picture just before a tap, and when that was. */
+    private var before: Held? = null
+    private var beforeAt = 0L
+    /** Looks for the tapped place, and [roaming] once that has failed: then the camera goes on focusing by itself. */
+    private var focusing: Job? = null
+    @Volatile private var roaming = false
     private var zoom = 1f
     private var manual: Manual? = null
     private var held: Held? = null
@@ -257,6 +266,9 @@ class CameraController(context: Context) {
         return focusAt?.let { Spot(it.rect.exactCenterX() / array.width(), it.rect.exactCenterY() / array.height()) }
     }
 
+    /** What the camera read before the tap, for the brightness asked for now. */
+    val readingBefore: Shot? get() = before?.takeIf { focusAt != null }?.let { Shot((it.shot.exposureNs * 2.0.pow((exposureStops - it.stops).toDouble())).toLong(), it.shot.iso) }
+
     fun setExposure(stops: Float) {
         exposureStops = stops
         refresh()
@@ -298,7 +310,15 @@ class CameraController(context: Context) {
     /** Focuses and meters at a point on the upright picture (0..1), or everywhere for null. With [lock] both then stay as they are. */
     fun focus(point: Pair<Float, Float>?, lock: Boolean = false) {
         holding?.cancel()
+        focusing?.cancel()
+        // a second tap follows the reading of the first, which is of one place only. After a while nothing is known any more
+        if (focusAt == null) {
+            before = lastResult?.let(::readingOf)
+            beforeAt = System.nanoTime()
+        } else if (System.nanoTime() - beforeAt > 10_000_000_000L) before = null
+        val sharpAt = lastResult?.takeIf { focusAt == null }?.get(CaptureResult.LENS_FOCUS_DISTANCE)
         held = null
+        roaming = false
         val array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
         focusAt = if (point == null || array == null) null else {
             val (sx, sy) = viewToSensor(point.first, point.second, sensorOrientation)
@@ -310,14 +330,52 @@ class CameraController(context: Context) {
             )
         }
         refresh()
+        if (focusAt == null) return trigger(CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
+        val looking = scope.launch { focusOnSpot(sharpAt) }
+        focusing = looking
+        if (lock) holding = scope.launch { looking.join(); hold() }
+    }
+
+    private fun readingOf(r: CaptureResult): Held? {
+        val ns = r.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: return null
+        val iso = r.get(CaptureResult.SENSOR_SENSITIVITY) ?: return null
+        return Held(Shot(ns, iso * (r.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100) / 100), null, exposureStops)
+    }
+
+    private fun trigger(kind: Int, done: (Long) -> Unit = {}) {
         val camera = device ?: return
         val current = session ?: return
         runCatching {
-            val trigger = if (focusAt != null) CaptureRequest.CONTROL_AF_TRIGGER_START else CaptureRequest.CONTROL_AF_TRIGGER_CANCEL
-            current.capture(previewRequest(camera).apply { set(CaptureRequest.CONTROL_AF_TRIGGER, trigger) }.build(), null, handler)
+            current.capture(previewRequest(camera).apply { set(CaptureRequest.CONTROL_AF_TRIGGER, kind) }.build(), object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) = done(result.frameNumber)
+            }, handler)
         }.onFailure { Diagnostics.log("Focus failed", it) }
-        if (lock && focusAt != null) holding = scope.launch { hold() }
     }
+
+    /** Focuses on the tapped place, once more when the answer is not to be believed, see [trusted]. [before] is where the lens stood. */
+    private suspend fun focusOnSpot(before: Float?) {
+        if (manual?.focus != null) return trigger(CaptureRequest.CONTROL_AF_TRIGGER_START)
+        var earlier: Float? = null
+        repeat(2) {
+            val since = MutableStateFlow(Long.MAX_VALUE)
+            trigger(CaptureRequest.CONTROL_AF_TRIGGER_START) { since.value = it }
+            // the first pictures after it may still tell of the focus from before
+            val r = withTimeoutOrNull(1_500) {
+                frames.map { lastResult }.first { r -> r != null && since.value != Long.MAX_VALUE && r.frameNumber > since.value + 2 && r.get(CaptureResult.CONTROL_AF_STATE) in ended }
+            }
+            val distance = r?.get(CaptureResult.LENS_FOCUS_DISTANCE)
+            val failed = r?.get(CaptureResult.CONTROL_AF_STATE) == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED
+            Diagnostics.log("Focus after a tap: ${if (r == null) "no answer" else if (failed) "not sharp" else "sharp"} at $distance, before $before, first try $earlier")
+            if (r == null || trusted(failed, distance, before, earlier)) return
+            earlier = distance
+        }
+        // better sharp by itself than locked where it is not
+        roaming = true
+        trigger(CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
+        refresh()
+    }
+
+    private val ended = setOf(CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED, CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED)
 
     /**
      * Waits for focus and brightness to settle, then keeps the exposure as fixed numbers. Android's own lock may still move
@@ -458,6 +516,8 @@ class CameraController(context: Context) {
     }
 
     private suspend fun settleFocus() {
+        // right after a tap the lens is still on its way
+        focusing?.let { withTimeoutOrNull(1_000) { it.join() } }
         withTimeoutOrNull(700) {
             frames.first {
                 when (lastResult?.get(CaptureResult.CONTROL_AF_STATE)) {
@@ -504,7 +564,7 @@ class CameraController(context: Context) {
         if (point == null) {
             b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
         } else {
-            b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
+            b.set(CaptureRequest.CONTROL_AF_MODE, if (roaming) CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE else CaptureRequest.CONTROL_AF_MODE_AUTO)
             if ((characteristics.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0) > 0) b.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(point))
             if ((characteristics.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0) > 0) b.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(point))
         }
@@ -673,6 +733,10 @@ class CameraController(context: Context) {
         rawReader = null
         lastResult = null
         focusAt = null
+        before = null
+        roaming = false
+        focusing?.cancel()
+        focusing = null
         holding?.cancel()
         held = null
     }

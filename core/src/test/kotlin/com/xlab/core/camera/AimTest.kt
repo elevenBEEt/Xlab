@@ -1,5 +1,8 @@
 package com.xlab.core.camera
 
+import com.xlab.core.face.Area
+import com.xlab.core.night.Shot
+import com.xlab.core.raw.Spot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -43,4 +46,34 @@ class AimTest {
     }
 
     @Test fun aLockOnABrightnessThatWasRightIsNotKeptWaitingForever() = assertTrue(settled(frames(30, 0, 0)))
+
+    private val face = Area(0.4f, 0.4f, 0.52f, 0.56f)
+    private val room = Shot(50_000_000, 3200)
+    private val onSkin = Shot(50_000_000, 6400)
+
+    @Test fun aTapOnAFaceIsLitAsIfNobodyHadTapped() {
+        for ((x, y) in listOf(0.46f to 0.48f, 0.41f to 0.55f, 0.37f to 0.36f)) // cheek, jaw and hairline
+            assertEquals("$x $y", Metering(room, null), meteringFor(onSkin, room, Spot(x, y), face))
+        // nothing is known from before, right after the app was opened
+        assertEquals(Metering(onSkin, null), meteringFor(onSkin, null, Spot(0.46f, 0.48f), face))
+    }
+
+    @Test fun aTapOnAnythingElseCountsAsBefore() {
+        for (s in listOf(Spot(0.46f, 0.75f), Spot(0.9f, 0.48f), Spot(0.46f, 0.1f))) assertEquals("$s", Metering(onSkin, s), meteringFor(onSkin, room, s, face))
+        assertEquals(Metering(onSkin, Spot(0.46f, 0.48f)), meteringFor(onSkin, room, Spot(0.46f, 0.48f), null))
+        // without a tap the reading is that of now, whatever there was before
+        assertEquals(Metering(onSkin, null), meteringFor(onSkin, room, null, face))
+    }
+
+    @Test fun aFocusThatFailedOrSurprisesIsTriedAgain() {
+        assertTrue(trusted(failed = false, distance = 1.9f, before = 1.6f, earlier = null))
+        assertTrue("nothing to compare with", trusted(failed = false, distance = 3.8f, before = null, earlier = null))
+        assertFalse("the camera says itself that it is not sharp", trusted(failed = true, distance = 1.6f, before = 1.6f, earlier = null))
+        assertFalse("and again", trusted(failed = true, distance = 1.6f, before = 1.6f, earlier = 1.6f))
+        // a face half a meter away was once locked at 26 cm
+        assertFalse(trusted(failed = false, distance = 3.8f, before = 1.7f, earlier = null))
+        assertFalse(trusted(failed = false, distance = 1.7f, before = 5f, earlier = 3.8f))
+        assertTrue("a flower close by gives the same answer twice", trusted(failed = false, distance = 3.7f, before = 1.7f, earlier = 3.8f))
+        assertTrue("the second try found what was sharp before", trusted(failed = false, distance = 1.8f, before = 1.7f, earlier = 3.8f))
+    }
 }
