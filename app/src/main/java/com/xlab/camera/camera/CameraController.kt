@@ -29,7 +29,6 @@ import com.xlab.core.camera.Manual
 import com.xlab.core.camera.brighter
 import com.xlab.core.camera.previewShot
 import com.xlab.core.camera.settled
-import com.xlab.core.camera.trusted
 import com.xlab.core.night.Shot
 import com.xlab.core.raw.Spot
 import com.xlab.core.render.viewToSensor
@@ -203,6 +202,8 @@ class CameraController(context: Context) {
     /** Looks for the tapped place, and [roaming] once that has failed: then the camera goes on focusing by itself. */
     private var focusing: Job? = null
     @Volatile private var roaming = false
+    /** A photo was asked for since the last tap, so the lens must not start again. */
+    @Volatile private var photoWaits = false
     private var zoom = 1f
     private var manual: Manual? = null
     private var held: Held? = null
@@ -319,6 +320,7 @@ class CameraController(context: Context) {
         val sharpAt = lastResult?.takeIf { focusAt == null }?.get(CaptureResult.LENS_FOCUS_DISTANCE)
         held = null
         roaming = false
+        photoWaits = false
         val array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
         focusAt = if (point == null || array == null) null else {
             val (sx, sy) = viewToSensor(point.first, point.second, sensorOrientation)
@@ -352,23 +354,21 @@ class CameraController(context: Context) {
         }.onFailure { Diagnostics.log("Focus failed", it) }
     }
 
-    /** Focuses on the tapped place, once more when the answer is not to be believed, see [trusted]. [before] is where the lens stood. */
+    /** Focuses on the tapped place, once more when the answer is not to be believed, see [focusOnce]. [before] is where the lens stood. */
     private suspend fun focusOnSpot(before: Float?) {
         if (manual?.focus != null) return trigger(CaptureRequest.CONTROL_AF_TRIGGER_START)
-        var earlier: Float? = null
-        repeat(2) {
+        val sharp = focusOnce(before, { photoWaits }) {
             val since = MutableStateFlow(Long.MAX_VALUE)
             trigger(CaptureRequest.CONTROL_AF_TRIGGER_START) { since.value = it }
             // the first pictures after it may still tell of the focus from before
             val r = withTimeoutOrNull(1_500) {
                 frames.map { lastResult }.first { r -> r != null && since.value != Long.MAX_VALUE && r.frameNumber > since.value + 2 && r.get(CaptureResult.CONTROL_AF_STATE) in ended }
             }
-            val distance = r?.get(CaptureResult.LENS_FOCUS_DISTANCE)
-            val failed = r?.get(CaptureResult.CONTROL_AF_STATE) == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED
-            Diagnostics.log("Focus after a tap: ${if (r == null) "no answer" else if (failed) "not sharp" else "sharp"} at $distance, before $before, first try $earlier")
-            if (r == null || trusted(failed, distance, before, earlier)) return
-            earlier = distance
+            val answer = r?.let { Sharpness(it.get(CaptureResult.CONTROL_AF_STATE) == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED, it.get(CaptureResult.LENS_FOCUS_DISTANCE)) }
+            Diagnostics.log("Focus after a tap: ${answer ?: "no answer"}, before $before${if (photoWaits) ", a photo waits" else ""}")
+            answer
         }
+        if (sharp) return
         // better sharp by itself than locked where it is not
         roaming = true
         trigger(CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
@@ -516,13 +516,16 @@ class CameraController(context: Context) {
     }
 
     private suspend fun settleFocus() {
-        // right after a tap the lens is still on its way
-        focusing?.let { withTimeoutOrNull(1_000) { it.join() } }
-        withTimeoutOrNull(700) {
-            frames.first {
-                when (lastResult?.get(CaptureResult.CONTROL_AF_STATE)) {
-                    CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN, CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN -> false
-                    else -> true
+        photoWaits = true
+        withTimeoutOrNull(1_500) {
+            // right after a tap the lens is still on its way
+            focusing?.join()
+            withTimeoutOrNull(700) {
+                frames.first {
+                    when (lastResult?.get(CaptureResult.CONTROL_AF_STATE)) {
+                        CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN, CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN -> false
+                        else -> true
+                    }
                 }
             }
         }
