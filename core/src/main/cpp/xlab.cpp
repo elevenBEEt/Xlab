@@ -827,7 +827,7 @@ struct Merge {
         const int x0 = max(max(left, 0), -mx), n = min(min(left + TILE, w), w - mx) - x0;
         if (n <= 0) return 1;
         uint32_t r[4] = {0, 0, 0, 0}, o[4] = {0, 0, 0, 0}, count = 0;
-        for (int y = max(top + 4, 0); y < min(top + TILE, h); y += 8) {
+        for (int y = top < 0 ? top + 12 : top + 4; y < min(top + TILE, h); y += 8) {  // the same rows as in Merge.kt
             if (y + my < 0 || y + my >= h) continue;
             const uint16_t *rb = &ref.blur[(size_t)y * w] + x0, *ab = &l.blur[(size_t)(y + my) * w] + mx + x0;
             const uint16_t *a = &ref.raw[(size_t)2 * y * width] + 2 * x0, *b = a + width, *c = &l.raw[(size_t)2 * (y + my) * width] + 2 * (mx + x0), *d = c + width;

@@ -36,6 +36,8 @@ class AimTest {
         for (n in 1..10) assertFalse("on its way, $n", settled(frames(5, n, 0)))
         assertFalse(settled(frames(5, 10, 3)))
         assertTrue(settled(frames(5, 10, 6)))
+        // a short rest right after it began to move is not the end of it
+        for (n in 6..9) assertFalse("rests after a jump, $n", settled(frames(2, 0, n)))
         // the last bit of flicker does not matter
         assertTrue(settled(frames(5, 10, 0) + listOf(35.9, 36.2, 35.7, 35.9, 36.1, 35.8)))
     }
