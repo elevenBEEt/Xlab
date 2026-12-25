@@ -31,7 +31,7 @@ fun pyramid(g: GrayImage, levels: Int = 4): List<GrayImage> {
 }
 
 /** Mean difference over a rectangle, giving up once it exceeds [limit]. */
-private fun difference(
+internal fun difference(
     ref: GrayImage, alt: GrayImage, x0: Int, y0: Int, x1: Int, y1: Int, dx: Int, dy: Int, step: Int, limit: Float,
 ): Float {
     // only the part both images contain is compared

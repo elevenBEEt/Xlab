@@ -126,7 +126,8 @@ class Shooter(private val app: App, private val camera: CameraController) {
 
     private suspend fun burst(recipe: Recipe, metered: CaptureResult, plan: List<Shot>, brighter: Double, localTone: Float, kind: String, facts: MutableMap<String, Any?>) {
         val pressed = System.nanoTime()
-        val auto = autoFor(exposureOf(metered), isoOf(metered), camera.metersAtPoint)
+        val auto = autoFor(exposureOf(metered), isoOf(metered))
+        val spot = camera.spot
         val correction = camera.characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f
         val asked = (metered.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION) ?: 0) * correction + log2(brighter).toFloat()
         val shot = camera.captureBurst(plan)
@@ -153,8 +154,8 @@ class Shooter(private val app: App, private val camera: CameraController) {
             val rawProblem = if (kind == "Photo" && s.on(Keys.SAVE_RAW)) saveRaw(shot.raw[main], metas[main], meta) else null
             shot.close()
             val developing = System.nanoTime()
-            val picture = develop(merged, raw, DevelopParams(gain, maxOf(localTone, LEAST_TONE), s.number(Keys.DENOISE), s.number(Keys.RAW_CONTRAST), auto, asked))
-            facts["work"] = "${shot.raw.size} frames, merge ${(between - start) / 1_000_000} ms$merging, develop ${since(developing)} ms${steps()}, average kept ${merged.frames}, gain $gain, own exposure $auto, asked $asked stops"
+            val picture = develop(merged, raw, DevelopParams(gain, maxOf(localTone, LEAST_TONE), s.number(Keys.DENOISE), s.number(Keys.RAW_CONTRAST), auto, asked, spot))
+            facts["work"] = "${shot.raw.size} frames, merge ${(between - start) / 1_000_000} ms$merging, develop ${since(developing)} ms${steps()}, average kept ${merged.frames}, gain $gain, own exposure $auto, asked $asked stops, tapped ${spot?.let { "%.2f %.2f".format(java.util.Locale.ROOT, it.x, it.y) } ?: "nowhere"}"
             Diagnostics.log("$kind: ${facts["work"]}")
             val test = if (s.on(Keys.TEST_MODE) && kind != "Photo") smallCopy(merged, raw) else null
             finish(picture, meta, recipe, facts) { withDetails(recipe, shot, raw, facts) }

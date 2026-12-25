@@ -24,6 +24,7 @@ import android.util.Size
 import android.view.Surface
 import com.xlab.camera.Diagnostics
 import com.xlab.core.night.Shot
+import com.xlab.core.raw.Spot
 import com.xlab.core.render.viewToSensor
 import java.util.concurrent.Executor
 import kotlin.coroutines.resume
@@ -214,8 +215,11 @@ class CameraController(context: Context) {
         scope.launch { lock.withLock { closeNow() } }
     }
 
-    /** True while the brightness is measured where the person tapped. */
-    val metersAtPoint get() = focusAt != null
+    /** Where the person tapped, on the picture as the sensor sees it, while focus and brightness are taken from there. */
+    val spot: Spot? get() {
+        val array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return null
+        return focusAt?.let { Spot(it.rect.exactCenterX() / array.width(), it.rect.exactCenterY() / array.height()) }
+    }
 
     fun setExposure(stops: Float) {
         exposureStops = stops

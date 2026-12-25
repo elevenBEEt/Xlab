@@ -182,6 +182,54 @@ class BracketTest {
         }
     }
 
+    /** Bright panes with bars between them, [soft] pixels from dark to bright, seen by a camera that has moved by ([dx], [dy]). */
+    private fun panes(soft: Float, dx: Float, dy: Float) = { x: Int, y: Int ->
+        fun rise(v: Float) = (v / soft + 0.5f).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+        fun beside(v: Float, size: Float) = ((v % size + size) % size).let { minOf(it, size - it) }
+        val across = x + dx
+        val down = y + dy
+        val open = rise(beside(across + 0.06f * down, 88f) - 8f - soft / 2f) * rise(beside(down - 0.05f * across, 70f) - 7f - soft / 2f)
+        0.04f + 0.015f * sin(across / 5f) * sin(down / 7f) + (3f - 0.04f) * open
+    }
+
+    /** The largest step between the result and the truth, as a share, averaged over strips along the edges so that noise does not count. */
+    private fun worstStrip(out: MergedRaw, truth: (Int, Int) -> Float): Float {
+        var worst = 0f
+        for (x in 16 until w - 16) for (top in 16 until h - 32 step 16) {
+            var a = 0f
+            var b = 0f
+            for (y in top until top + 16) {
+                a += out.image.data[y * w + x]
+                b += minOf(truth(x, y) / 4f, 1f)
+            }
+            worst = maxOf(worst, abs(a / b - 1f))
+        }
+        return worst
+    }
+
+    @Test fun noOutlineWhereTheShortFrameTakesOver() {
+        val truth = panes(24f, 0f, 0f)
+        for (native in listOf(false, true)) for ((dx, dy) in listOf(3f to -2f, 5f to 1f, 9.4f to 6.7f, -2.6f to 3.3f)) {
+            val out = merge(listOf(frame(0.25f, 1, panes(24f, dx, dy)), frame(1f, 2, truth), frame(1f, 3, panes(24f, 1.4f, 0.7f))), listOf(1f, 4f, 4f), native)
+            val worst = worstStrip(out, truth)
+            assertTrue("native $native, moved $dx,$dy: $worst", worst < 0.07f)
+        }
+    }
+
+    @Test fun sharpEdgesBeforeABrightSkyStayInPlace() {
+        val truth = panes(1.6f, 0f, 0f)
+        for (native in listOf(false, true)) for ((dx, dy) in listOf(3f to -2f, 5f to 1f, 9.4f to 6.7f, -2.6f to 3.3f)) {
+            val out = merge(listOf(frame(0.25f, 1, panes(1.6f, dx, dy)), frame(1f, 2, truth), frame(1f, 3, panes(1.6f, 1.4f, 0.7f))), listOf(1f, 4f, 4f), native)
+            // more than twice too bright or too dark counts as wrong
+            var wrong = 0
+            for (y in 16 until h - 16) for (x in 16 until w - 16) {
+                val t = truth(x, y) / 4f
+                if (out.image.data[y * w + x] !in t / 2f - 0.01f..2f * t + 0.01f) wrong++
+            }
+            assertTrue("native $native, moved $dx,$dy: $wrong", wrong < 20)
+        }
+    }
+
     @Test fun nativeMatches() {
         val scene = { x: Int, y: Int -> 0.02f + 0.3f * ((x / 20 + y / 14) % 3) + if ((x / 40 + y / 40) % 5 == 0) 1.8f else 0f }
         val frames = List(4) { n -> frame(if (n == 0) 0.25f else 1f, 5L + n) { x, y -> scene(x + 2 * n + 60, y + 2 * (n % 2) + 60) } }

@@ -24,6 +24,44 @@ class DevelopTest {
         }
     }
 
+    /** How far off the colors are, and the brightness, over a picture of [scene] taken through the sensor's color pattern. */
+    private fun misses(cfa: Cfa, scene: (Int, Int) -> FloatArray): Pair<Double, Double> {
+        val w = 160
+        val h = 120
+        val b = BayerImage(w, h, FloatArray(w * h) { scene(it % w, it / w)[cfa.channel(it % w, it / w)] })
+        val p = FloatArray(3)
+        var tint = 0.0
+        var light = 0.0
+        // compared as the eye would, on a scale of square roots
+        for (y in 4 until h - 4) for (x in 4 until w - 4) {
+            demosaicPixel(b, cfa, x, y, p)
+            val d = scene(x, y).let { t -> FloatArray(3) { sqrt(p[it].coerceIn(0f, 1f)) - sqrt(t[it].coerceIn(0f, 1f)) } }
+            light += abs(d.average())
+            tint += d.max() - d.min()
+        }
+        val n = (w - 8) * (h - 8)
+        return tint / n to light / n
+    }
+
+    /** How much of a pixel lies beyond a tilted edge. */
+    private fun beyond(x: Int, y: Int, slope: Float) = (x - 60f - slope * y).let { minOf(it, 40f - it) + 0.5f }.coerceIn(0f, 1f)
+
+    @Test fun darkBeamsBeforeABrightSkyGetNoColoredDots() {
+        for (cfa in Cfa.entries) for (slope in listOf(0.05f, 0.35f, -0.6f)) for (upright in listOf(true, false)) {
+            val (tint, light) = misses(cfa) { x, y -> (0.05f + 2.95f * (if (upright) beyond(x, y, slope) else beyond(y, x - 50, slope))).let { floatArrayOf(it, it, it) } }
+            assertTrue("$cfa, slope $slope, upright $upright: tint $tint, light $light", tint < 0.0035 && light < 0.002)
+        }
+    }
+
+    @Test fun strongColorsKeepTheirEdges() {
+        val leaf = floatArrayOf(0.08f, 0.3f, 0.04f)
+        val red = floatArrayOf(0.6f, 0.06f, 0.08f)
+        for (slope in listOf(0.05f, 0.35f, -0.6f)) {
+            val (tint, light) = misses(Cfa.GRBG) { x, y -> beyond(x, y, slope).let { a -> FloatArray(3) { leaf[it] + (red[it] - leaf[it]) * a } } }
+            assertTrue("slope $slope: tint $tint, light $light", tint < 0.006 && light < 0.002)
+        }
+    }
+
     @Test fun toneCurveKeepsEndsAndLiftsShadows() {
         assertEquals(0f, displayTone(0f, 1f, 0.3f), 1e-5f); assertEquals(1f, displayTone(1f, 1f, 0.3f), 1e-4f)
         assertTrue(displayTone(0.05f, 1f, 0.3f) > 0.05f)
@@ -251,13 +289,26 @@ class DevelopTest {
         }
     }
 
-    @Test fun aTapAndTheDarkLeaveMoreToTheCamerasReading() {
-        assertEquals(1f, autoFor(2_000_000, 50, false), 0f)
-        assertEquals(1f, autoFor(20_000_000, 457, false), 0f) // a room by day
-        assertEquals(0.5f, autoFor(33_333_333, 6400, false), 1e-6f)
-        assertTrue(autoFor(33_333_333, 1600, false) in 0.6f..0.9f)
-        // whoever taps a dark face wants that face right, whatever happens to the rest
-        for (iso in listOf(50, 6400)) assertEquals(0.25f, autoFor(33_333_333, iso, true), 0f)
+    @Test fun theDarkLeavesMoreToTheCamerasReading() {
+        assertEquals(1f, autoFor(2_000_000, 50), 0f)
+        assertEquals(1f, autoFor(20_000_000, 457), 0f) // a room by day
+        assertEquals(0.5f, autoFor(33_333_333, 6400), 1e-6f)
+        assertTrue(autoFor(33_333_333, 1600) in 0.6f..0.9f)
+    }
+
+    @Test fun aTapOnlyChangesWhatIsBadlyLit() {
+        fun shown(scene: BayerImage, gain: Float, spot: Spot?, native: Boolean, x: Int) = develop(MergedRaw(scene, 1f), quiet(), DevelopParams(gain, 0.35f, 0f, spot = spot), native).rgb(x, 200)[1]
+        for (native in listOf(false, true)) {
+            // most people tap to focus. On something that is well lit already nothing may change
+            assertEquals("native $native", shown(hall(1f), 1f, null, native, 200), shown(hall(1f), 1f, Spot(0.4f, 0.5f), native, 200), 0.03f)
+            // tapping the sky makes the camera read the whole scene three stops darker, which must not leave the shade black
+            val shade = shown(roof(1f), 0.125f, Spot(0.93f, 0.5f), native, 150)
+            assertTrue("native $native shade $shade", shade > 0.15f)
+            // what was tapped in deep shade comes up further than it would by itself
+            val alone = shown(roof(0.4f), 1f, null, native, 150)
+            val tapped = shown(roof(0.4f), 1f, Spot(0.3f, 0.5f), native, 150)
+            assertTrue("native $native $alone -> $tapped", tapped > alone + 0.05f)
+        }
     }
 
     @Test fun theExposureSliderKeepsItsFullEffect() {
@@ -289,8 +340,8 @@ class DevelopTest {
     @Test fun faintTextureInTheDarkSurvivesNoiseReduction() {
         val real = noiseFor(6400, 0f, 0f)
         val m = meta().copy(noiseS = real.first, noiseO = real.second)
-        // kept now: 0.45, 0.63 and 0.80. Without the extra cleaning of near black 0.59, 0.73 and 0.84, with 1.6 times the speckle
-        for ((width, least) in listOf(3 to 0.42, 4 to 0.60, 6 to 0.77)) {
+        // kept now: 0.41, 0.62 and 0.81. Until 0.11 the narrowest kept 0.45, but of stripes that were shown a quarter too strong
+        for ((width, least) in listOf(3 to 0.39, 4 to 0.59, 6 to 0.77)) {
             // stripes a quarter brighter and darker than a very dark surface, buried in the noise of a single frame
             val frames = List(15) { n ->
                 val rnd = java.util.Random(n + 9L)

@@ -2,6 +2,7 @@ package com.xlab.core.raw
 
 import com.xlab.core.NativeImage
 import com.xlab.core.parallelChunks
+import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.log2
 import kotlin.math.pow
@@ -16,14 +17,21 @@ data class DevelopParams(
     val auto: Float = 1f,
     /** Stops brighter or darker the person asked for. [exposureGain] or the frames already hold them. */
     val asked: Float = 0f,
+    /** What the person tapped, which has to come out well lit. */
+    val spot: Spot? = null,
 )
 
+/** A place on the picture as the sensor sees it, each from 0 to 1. */
+data class Spot(val x: Float, val y: Float)
+
+/** How far around a [Spot] counts, of the picture's width. The camera measures a square of the same size. */
+private const val SPOT = 0.05f
+
 /**
- * How much a photo may decide for itself, see [DevelopParams.auto], from what the camera measured. Someone who taps on a place
- * has already decided. In the dark, dark is how it should look, and lifting it shows more noise than scene.
+ * How much a photo may decide for itself, see [DevelopParams.auto], from what the camera measured. In the dark, dark is how
+ * it should look, and lifting it shows more noise than scene.
  */
-fun autoFor(exposureNs: Long, iso: Int, tapped: Boolean): Float {
-    if (tapped) return 0.25f
+fun autoFor(exposureNs: Long, iso: Int): Float {
     // from an evening room to a street at night
     val dark = log2(exposureNs * 1e-9 * iso / 16) / log2(106.0 / 16)
     return 1f - 0.5f * dark.toFloat().coerceIn(0f, 1f)
@@ -152,7 +160,7 @@ private fun squeezeFor(bright: Float, localTone: Float) =
  * A camera's reading aims at grey, so it makes a pale hall glare and leaves what stands before a bright sky black. A third of
  * how much a scene differs from an ordinary one stays, or snow and night would both turn grey.
  */
-private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Float, asked: Float) {
+private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Float, asked: Float, spot: Float?) {
     val lift: Float
     val squeeze = squeezeFor(bright, localTone)
     val boost: Float
@@ -167,7 +175,11 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         val wish = aim - average { it + asked + log2(pull(it + asked, lift, squeeze)) }
         // the bright areas have to end up light enough to look like white paint, but not past white
         val now = 2f.pow(bright - asked) * pull(bright, lift, squeeze)
-        boost = maxOf(minOf(2f.pow(wish.coerceIn(-0.75f, 1.15f)), maxOf(1f, 1.7f / now)), minOf(0.41f / now, 1.5f))
+        // a tap makes the camera read that one place, which may be further from what the whole scene needs
+        val scene = maxOf(minOf(2f.pow(wish.coerceIn(-0.75f, if (spot == null) 1.15f else 3f)), maxOf(1f, 1.7f / now)), minOf(0.41f / now, 1.5f))
+        // the tapped place has to end up between a dark coat and a light wall. Most already do, as people tap to focus
+        val shown = if (spot == null) -2f else spot - asked + log2(pull(spot, lift, squeeze) * scene)
+        boost = scene * 2f.pow((shown.coerceIn(-2.8f, -0.9f) - shown).coerceIn(-0.7f, 1f))
     }
 }
 
@@ -221,13 +233,15 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
         NativeImage.develop(
             src.data, w, h, merged.frames, merged.weights, IntArray(4) { meta.cfa.channel(it % 2, it / 2) }, IntArray(4) { meta.cfa.plane(it % 2, it / 2) }, wb,
             meta.colorMatrix, meta.noiseS, meta.noiseO, meta.shading?.columns ?: 0, meta.shading?.rows ?: 0, meta.shading?.gains,
-            floatArrayOf(p.exposureGain, p.localTone, p.denoise, p.contrast, p.auto, p.asked), out.data,
+            floatArrayOf(p.exposureGain, p.localTone, p.denoise, p.contrast, p.auto, p.asked, p.spot?.x ?: -1f, p.spot?.y ?: -1f), out.data,
         )
         return out
     }
     val map = meta.shading
     val peak = p.exposureGain * if (map == null) fullAt(meta, wb, 0f, 0f) else (0 until map.columns * map.rows).maxOf { i -> (0..3).filter { it !in planesOf[firstFull(wb)] }.minOf { wb[it] * map.gains[i * 4 + it] } }
     val dark = IntArray(68)
+    var spotSum = 0.0
+    var spotCount = 0
 
     val grid = if (p.localTone <= 0f) null else ToneGrid(w, h, maxOf(16, maxOf(w, h) / 48)).apply {
         for (y in 0 until h - 1 step 4) for (x in 0 until w - 1 step 4) {
@@ -241,6 +255,10 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
             val s = stops(v * p.exposureGain)
             add(x, y, s)
             dark[((s + 12f) * 4f).toInt().coerceIn(0, 67)]++
+            if (p.spot != null && abs(x - p.spot.x * w) <= SPOT * w && abs(y - p.spot.y * h) <= SPOT * w) {
+                spotSum += s
+                spotCount++
+            }
         }
         smooth()
     }
@@ -258,7 +276,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
             while (bin < 67 && left >= dark[bin]) left -= dark[bin++]
             return bin / 4f - 12f
         }
-        val e = Exposure(dark, level(0.95f), p.localTone, p.auto, p.asked)
+        val e = Exposure(dark, level(0.95f), p.localTone, p.auto, p.asked, if (spotCount > 0) (spotSum / spotCount).toFloat() else null)
         lift = e.lift
         squeeze = e.squeeze
         boost = e.boost

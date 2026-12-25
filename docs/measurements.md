@@ -92,3 +92,31 @@ contrast of the stripes that is kept without and with the extra cleaning:
 It removes about a third of the speckle. Coarse texture pays little for that. Fine texture in near black pays a lot: at 0.002
 most of what was left of 3 px detail is lost. Whether that is the right trade is to be judged on real Night photos.
 `DevelopTest` checks speckle and texture.
+
+## Edges before a bright sky in version 0.12
+
+Frames were lined up to whole blocks of 2x2 pixels, so the short frame could lie a pixel beside the others. Where it took over from
+them, a slope from dark to bright jumped by up to 13 %, which showed as an outline around blurred windows. Its place is now measured
+to a fraction of a pixel (Lucas and Kanade), and only blown out pixels are replaced instead of whole blocks. Generated scenes with
+three frames and hand movement, from `BracketTest`, four movements each:
+
+| | 0.11 | 0.12 |
+|---|---|---|
+| Soft edge, largest error of a 16 pixel strip | 20 to 40 % | under 7 % |
+| Sharp edge, pixels more than twice too bright or dark | 485 to 1262 | under 20 |
+
+Filling in colors now follows edges (`Demosaic.kt`) instead of Malvar, He and Cutler's fixed filter. Same tests, average error on a
+scale of square roots from 0 to 1:
+
+| | Malvar | 0.12 |
+|---|---|---|
+| Color, dark beam before a sky three times past white | 0.0080 to 0.0140 | 0.0001 to 0.0018 |
+| Color, red beside green | 0.0071 to 0.0077 | 0.0010 to 0.0047 |
+
+Malvar's filter also showed 3 pixel stripes a quarter stronger than they are. The new one does not, so such detail looks a little
+softer. In near black its finest stripes stand out from the noise about 7 % less.
+
+Why frames are not all equally dark, as in Google's first HDR+ (Hasinoff and others, 2016): with this sensor's noise, four or five
+frames at a quarter of the light leave two and a half to four times the noise in shade.
+
+ARM instructions per pixel, counted as above: developing 393 to 402, merging a scene full of blown out patches 127 to 141.

@@ -421,6 +421,7 @@ struct Merge {
         Gray gray, shown;   // shown only when it differs from gray
         Pyramid pyramid;
         Motion motion{1, 1};
+        Floats placeX, placeY;  // where each tile of the darkest frame lies, to a fraction of a block
         float ratio = 1, inverse = 1, altS = 0, altO = 0, worth = 1;
         bool darkest = false;
     };
@@ -550,16 +551,28 @@ struct Merge {
         complete(l.pyramid);
     }
 
+    /** What lies between four neighbors. */
+    static inline float between(const uint16_t* p, int row, float fx, float fy) {
+        const float upper = p[0] + ((float)p[1] - p[0]) * fx, lower = p[row] + ((float)p[row + 1] - p[row]) * fx;
+        return upper + (lower - upper) * fy;
+    }
+
     /** As measuredRatio() in Merge.kt. */
-    float measuredRatio(const Gray& ref, const Gray& alt, const Motion& m, float claimed) const {
+    float measuredRatio(const Gray& ref, const Gray& alt, const Loaded& l, float claimed) const {
         const float k = (float)(1 << spare()), black4 = (black[0] + black[1] + black[2] + black[3]) / k, one = 1 / (4 * white / k - black4);
+        const Motion& m = l.motion;
         double a = 0, r = 0;
-        for (int y = 2; y < ref.h - 2; y += 4) for (int x = 2; x < ref.w - 2; x += 4) {
-            int t = min(y / 16, m.rows - 1) * m.columns + min(x / 16, m.columns - 1), ax = x + m.x[t], ay = y + m.y[t];
-            if (ax < 0 || ay < 0 || ax >= ref.w || ay >= ref.h) continue;
-            float v = (alt.d[(size_t)ay * ref.w + ax] - black4) * one;
+        for (int y = 2; y < ref.h - 2; y += 2) for (int x = 2; x < ref.w - 2; x += 4) {
+            const int t = min(y / 16, m.rows - 1) * m.columns + min(x / 16, m.columns - 1);
+            // a whole block may be off by a pixel, which on a slope looks like another brightness
+            const float px = l.darkest ? l.placeX[t] : (float)m.x[t], py = l.darkest ? l.placeY[t] : (float)m.y[t];
+            const int wx = (int)std::floor(px), wy = (int)std::floor(py), ax = x + wx, ay = y + wy;
+            if (ax < 0 || ay < 0 || ax >= ref.w - 1 || ay >= ref.h - 1) continue;
+            float v = (between(&alt.d[(size_t)ay * ref.w + ax], ref.w, px - wx, py - wy) - black4) * one;
             float u = (ref.d[(size_t)y * ref.w + x] - black4) * one;
-            if (min(v, u) < 0.02f || max(v, u) > 0.48f) continue;
+            if (u < 0.02f || u > 0.48f) continue;
+            const uint16_t* here = &ref.d[(size_t)y * ref.w + x];
+            if ((std::abs(here[2] - here[-2]) + std::abs(here[2 * ref.w] - here[-2 * ref.w])) * one > 0.15f * u) continue;
             a += v;
             r += u;
         }
@@ -567,8 +580,97 @@ struct Merge {
         return measured / claimed >= 0.8f && measured / claimed <= 1.25f ? measured : claimed;
     }
 
-    /** Finds the tiles with next to nothing but blown out pixels in the reference and lets them follow what is around them, as in Merge.kt. */
-    void followSurroundings(const Loaded& ref, Motion& m) const {
+    /** Measures where the darkest frame lies to a fraction of a block, as in Merge.kt. */
+    void placeExactly(const Gray& ref, const Gray& alt, Loaded& l, const std::vector<uint8_t>& lost) const {
+        Motion& m = l.motion;
+        const int w = ref.w, h = ref.h, n = m.columns * m.rows;
+        auto left = [&](int t) { return min(t % m.columns * TILE, max(0, w - TILE)); };
+        auto top = [&](int t) { return min(t / m.columns * TILE, max(0, h - TILE)); };
+        auto around = [&](int t, int reach, auto use) {
+            const int cx = t % m.columns, cy = t / m.columns;
+            for (int ty = max(cy - reach, 0); ty <= min(cy + reach, m.rows - 1); ty++) for (int tx = max(cx - reach, 0); tx <= min(cx + reach, m.columns - 1); tx++)
+                if (!lost[ty * m.columns + tx]) use(ty * m.columns + tx, tx - cx, ty - cy);
+        };
+        // a tile that sees one straight edge may slide along it unnoticed. If the way its neighbors went fits it about as well, it goes there
+        const std::vector<int> foundX = m.x, foundY = m.y;
+        parallel(n, m.columns, [&](int from, int until) {
+            for (int t = from; t < until; t++) if (!lost[t]) {
+                int xs[25], ys[25], count = 0;
+                around(t, 2, [&](int i, int, int) {
+                    xs[count] = foundX[i];
+                    ys[count++] = foundY[i];
+                });
+                std::nth_element(xs, xs + count / 2, xs + count);
+                std::nth_element(ys, ys + count / 2, ys + count);
+                const int mx = xs[count / 2], my = ys[count / 2];
+                if (std::abs(mx - foundX[t]) <= 1 && std::abs(my - foundY[t]) <= 1) continue;
+                auto misfit = [&](int dx, int dy) { return difference(ref, alt, left(t), top(t), min(left(t) + TILE, w), min(top(t) + TILE, h), dx, dy, 1, NONE); };
+                float least = NONE;
+                int bx = mx, by = my;
+                for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+                    const float d = misfit(mx + dx, my + dy);
+                    if (d < least) least = d, bx = mx + dx, by = my + dy;
+                }
+                const float alone = misfit(foundX[t], foundY[t]);
+                if (alone < NONE && least > 1.5f * alone + 0.002f / unit) continue;
+                m.x[t] = bx;
+                m.y[t] = by;
+            }
+        });
+        Floats& px = l.placeX;
+        Floats& py = l.placeY;
+        px.assign(m.x.begin(), m.x.end());
+        py.assign(m.y.begin(), m.y.end());
+        const float stay = 0.002f / (unit * unit);
+        Floats sums((size_t)5 * n);
+        for (int pass = 0; pass < 2; pass++) {
+            parallel(n, m.columns, [&](int from, int until) {
+                for (int t = from; t < until; t++) {
+                    float a = 0, b = 0, c = 0, p = 0, q = 0;
+                    const int fx = (int)std::floor(px[t]), fy = (int)std::floor(py[t]), x0 = max(max(left(t), 1), 1 - fx), x1 = min(min(left(t) + TILE, w - 1), w - 2 - fx);
+                    const float ax = px[t] - fx, ay = py[t] - fy, k0 = (1 - ax) * (1 - ay), k1 = ax * (1 - ay), k2 = (1 - ax) * ay, k3 = ax * ay;
+                    if (!lost[t]) for (int y = max(max(top(t), 1), 1 - fy); y < min(min(top(t) + TILE, h - 1), h - 2 - fy); y += 2 - pass) {  // every second row is enough to start with
+                        const uint16_t *r = &ref.d[(size_t)y * w], *u = r - w, *d = r + w, *v = &alt.d[(size_t)(y + fy) * w] + fx, *z = v + w;
+                        for (int x = x0; x < x1; x++) {
+                            const float gx = (float)((int)r[x + 1] - r[x - 1]) * 0.5f, gy = (float)((int)d[x] - u[x]) * 0.5f;
+                            const float e = (float)v[x] * k0 + (float)v[x + 1] * k1 + (float)z[x] * k2 + (float)z[x + 1] * k3 - (float)r[x];
+                            a += gx * gx;
+                            b += gx * gy;
+                            c += gy * gy;
+                            p += gx * e;
+                            q += gy * e;
+                        }
+                    }
+                    float* o = &sums[(size_t)5 * t];
+                    o[0] = a, o[1] = b, o[2] = c, o[3] = p, o[4] = q;
+                }
+            });
+            const Floats x = px, y = py;
+            for (int t = 0; t < n; t++) if (!lost[t]) {
+                // without anything to go by it stays where it is
+                float a = stay, b = 0, c = stay, p = stay * x[t], q = stay * y[t];
+                around(t, 1, [&](int i, int dx, int dy) {
+                    if (std::fabs(x[i] - x[t]) > 1.5f || std::fabs(y[i] - y[t]) > 1.5f) return;
+                    const float k = (dx == 0 ? 1.f : 0.5f) * (dy == 0 ? 1.f : 0.5f), *o = &sums[(size_t)5 * i];
+                    a += k * o[0];
+                    b += k * o[1];
+                    c += k * o[2];
+                    p += k * (o[0] * x[i] + o[1] * y[i] - o[3]);
+                    q += k * (o[1] * x[i] + o[2] * y[i] - o[4]);
+                });
+                const float det = a * c - b * b;
+                px[t] = clamp((c * p - b * q) / det, m.x[t] - 1.5f, m.x[t] + 1.5f);
+                py[t] = clamp((a * q - b * p) / det, m.y[t] - 1.5f, m.y[t] + 1.5f);
+            }
+        }
+    }
+
+    /**
+     * Finds out exactly where the darkest frame lies. Tiles with next to nothing but blown out pixels in the reference
+     * follow what is around them, as in Merge.kt.
+     */
+    void place(const Loaded& ref, Loaded& l) const {
+        Motion& m = l.motion;
         const int w = width / 2, h = height / 2, n = m.columns * m.rows;
         std::vector<uint8_t> lost(n), known(n);
         const float limit = BLOWN / scale[0] + black[0];
@@ -586,14 +688,14 @@ struct Merge {
                 lost[t] = 16 * blown > 15 * all;
             }
         });
+        placeExactly(ref.pyramid[0], l.pyramid[0], l, lost);
         std::vector<int> all;
-        Floats x(n), y(n);
+        Floats &x = l.placeX, &y = l.placeY;
         for (int i = 0; i < n; i++) {
             known[i] = !lost[i];
             if (lost[i]) all.push_back(i);
-            else x[i] = (float)m.x[i], y[i] = (float)m.y[i];
         }
-        if (all.empty()) return;
+        if (all.empty() || (int)all.size() == n) return;
         auto average = [&](int i) {
             int count = 0;
             float sx = 0, sy = 0;
@@ -711,15 +813,12 @@ struct Merge {
         float *k = weight + (size_t)y * w, *__restrict top = sum + (size_t)2 * y * width, *__restrict low = top + width;
         const uint16_t *a = &ref.raw[(size_t)2 * y * width], *b = a + width;
         if (bracketed) {
-            const float* c = &clear[(size_t)y * w];
             float* n = &noise[(size_t)y * w];
-            for (int x = 0; x < w; x++) {
-                k[x] = max(c[x] * worth, 1e-6f);
-                n[x] = k[x] * k[x] * (refS * max(here[x], 0.f) + refO);
-            }
-        } else std::fill(k, k + w, 1.f);
+            for (int x = 0; x < w; x++) n[x] = worth * worth * (refS * max(here[x], 0.f) + refO);
+        }
+        std::fill(k, k + w, worth);
         for (int x = 0; x < w; x++) {
-            const float t = k[x] * refInverse;
+            const float t = worth * refInverse;
             top[2 * x] = (a[2 * x] - z0) * scale[0] * t;
             top[2 * x + 1] = (a[2 * x + 1] - z1) * scale[1] * t;
             low[2 * x] = (b[2 * x] - z2) * scale[2] * t;
@@ -732,26 +831,7 @@ struct Merge {
         const int w = width / 2, h = height / 2, tile = TILE;
         const Motion& motion = l.motion;
         const Numbers& raw = l.raw;
-        const float inverse = l.inverse, worth = l.worth, altS = l.altS, altO = l.altO;
-        const bool darkest = l.darkest;
         float *top = sum + (size_t)2 * y * width, *low = top + width, *wy = weight + (size_t)y * w;
-        const uint16_t *ra = &ref.raw[(size_t)2 * y * width], *rb = ra + width;
-        // beyond its border the darkest frame still knows better what a blown out place looks like
-        auto fill = [&](int x, int ax, int ay, float part) {
-            const size_t q = (size_t)y * w + x;
-            float trust = (1 - clear[q]) * (1 - openOf(ra + 2 * x, rb + 2 * x)) * part * worth;
-            if (trust <= 0) return;
-            weight[q] += trust;
-            noise[q] += trust * trust * (altS * max(here[x], 0.f) + altO);
-            trust *= inverse;
-            const uint16_t* a = &raw[(size_t)2 * min(max(ay, 0), h - 1) * width] + 2 * min(max(ax, 0), w - 1);
-            float v0 = (a[0] - black[0]) * scale[0], v1 = (a[1] - black[1]) * scale[1], v2 = (a[width] - black[2]) * scale[2], v3 = (a[width + 1] - black[3]) * scale[3];
-            unmoved(ra + 2 * x, rb + 2 * x, l.inverse / refInverse, v0, v1, v2, v3);
-            top[2 * x] += trust * v0;
-            top[2 * x + 1] += trust * v1;
-            low[2 * x] += trust * v2;
-            low[2 * x + 1] += trust * v3;
-        };
         const int yy = y + tile / 2, ty = yy / tile - 1;
         const float fy = fade[yy % tile];
         const int ty0 = min(max(ty, 0), motion.rows - 1), ty1 = min(ty + 1, motion.rows - 1);
@@ -771,73 +851,116 @@ struct Merge {
             }
             for (int k = 0; k < (same ? 1 : 4); k++) {
                 const int mx = motion.x[at[k]], ay = y + motion.y[at[k]];
-                const bool inside = ay >= 0 && ay < h;
-                if (!inside && !darkest) continue;
-                float mixed[tile], nearest[tile];  // [nearest] is 1 where this tile has the largest part
+                if (ay < 0 || ay >= h) continue;
+                float mixed[tile];
                 const float across = k < 2 ? 1 - fy : fy;
-                if (!same) for (int i = 0; i < tile; i++) {
-                    const float beside = k & 1 ? fade[i] : 1 - fade[i];
-                    mixed[i] = beside * across;
-                    nearest[i] = beside > 0.5f && across > 0.5f ? 1 : 0;
-                }
+                if (!same) for (int i = 0; i < tile; i++) mixed[i] = (k & 1 ? fade[i] : 1 - fade[i]) * across;
                 const int xa = max(x0, -mx), xb = min(x1, w - mx);
-                if (darkest) for (int x = x0; x < x1; x++) if (!inside || x < xa || x >= xb) fill(x, x + mx, ay, same ? 1 : mixed[x - start] * nearest[x - start]);
-                if (!inside || xb <= xa) continue;
+                if (xb <= xa) continue;
                 // the average of 3x3 blocks shows what moved, one block alone shows fine texture that does not line up
                 const uint16_t *ab = &l.blur[(size_t)ay * w] + mx, *ag = &l.gray.d[(size_t)ay * w] + mx, *rg = &ref.gray.d[(size_t)y * w];
                 const uint16_t *a = &raw[(size_t)2 * ay * width] + 2 * mx, *b = a + width;
-                auto part = [&](auto hard, int from, int until) {
-                    constexpr bool HARD = decltype(hard)::value;
-                    if (same) add<true, HARD>(l, from, until, 0, mixed, nearest, a, b, ab, ag, rg, here, allowed, alone, top, low, wy, y, ra, rb);
-                    else add<false, HARD>(l, from, until, start, mixed, nearest, a, b, ab, ag, rg, here, allowed, alone, top, low, wy, y, ra, rb);
-                };
-                if (!darkest) {
-                    part(std::false_type(), xa, xb);
-                    continue;
-                }
-                // only the pieces where the reference is blown out somewhere need the longer way
-                const float* c = &clear[(size_t)y * w];
-                auto hard = [&](int x) {
-                    float least = 1;
-                    for (int i = x; i < min(x + tile, xb); i++) least = min(least, c[i]);
-                    return least < 1;
-                };
-                for (int x = xa; x < xb;) {
-                    const bool now = hard(x);
-                    int end = min(x + tile, xb);
-                    while (end < xb && hard(end) == now) end = min(end + tile, xb);
-                    if (now) part(std::true_type(), x, end);
-                    else part(std::false_type(), x, end);
-                    x = end;
-                }
+                if (same) add<true>(l, xa, xb, 0, mixed, a, b, ab, ag, rg, here, allowed, alone, top, low, wy, y);
+                else add<false>(l, xa, xb, start, mixed, a, b, ab, ag, rg, here, allowed, alone, top, low, wy, y);
             }
         }
     }
 
     /** Fades out before a pixel is blown out, as open() in Merge.kt. */
-    inline float openOf(const uint16_t* a, const uint16_t* b) const {
-        return min(max((0.95f - (max(max(a[0], a[1]), max(b[0], b[1])) - black[0]) * scale[0]) * 10, 0.f), 1.f);
+    static inline float open(float value) { return min(max((0.95f - value) * 10, 0.f), 1.f); }
+
+    /** Mends the blown out pixels of the reference in one row of blocks from exactly where the darkest frame shows them, as in Merge.kt. */
+    void mendRow(const Loaded& ref, const Loaded& l, int y, const float* here) {
+        const int w = width / 2, h = height / 2, tile = TILE;
+        const Motion& m = l.motion;
+        const float *c = &clear[(size_t)y * w], times = l.ratio * refInverse;  // of this frame over the reference
+        const uint16_t *ra = &ref.raw[(size_t)2 * y * width], *raw = l.raw.data();
+        float *out = sum + (size_t)2 * y * width, *n = &noise[(size_t)y * w];
+        const int at[4] = {0, 1, width, width + 1}, limit = (int)std::ceil(BLOWN / scale[0] + black[0]);
+        auto linear = [&](const uint16_t* p, int k) { return (p[at[k]] - black[k]) * scale[k]; };
+        auto most = [&](const uint16_t* p) { return max(max(p[0], p[1]), max(p[width], p[width + 1])); };
+        const int yy = y + tile / 2, ty = yy / tile - 1, ty0 = max(ty, 0), ty1 = min(ty + 1, m.rows - 1);
+        const float fy = fade[yy % tile];
+        // what holds between two tile centers: the four tiles there, already mixed from top to bottom
+        int nearest[2] = {0, 0}, until = 0;
+        float leftX = 0, leftY = 0, rightX = 0, rightY = 0;
+        bool together = false;
+        for (int x = 0; x < w; x++) {
+            if (c[x] >= 1) continue;
+            const uint16_t* r = ra + 2 * x;
+            const float least = open((most(r) - black[0]) * scale[0]);
+            if (least >= 1) continue;
+            const int xx = x + tile / 2;
+            if (x >= until) {
+                const int tx = xx / tile - 1, tx0 = max(tx, 0), tx1 = min(tx + 1, m.columns - 1);
+                const int t[4] = {ty0 * m.columns + tx0, ty0 * m.columns + tx1, ty1 * m.columns + tx0, ty1 * m.columns + tx1};
+                until = (tx + 2) * tile - tile / 2;
+                auto range = [&](const Floats& p) { return max(max(p[t[0]], p[t[1]]), max(p[t[2]], p[t[3]])) - min(min(p[t[0]], p[t[1]]), min(p[t[2]], p[t[3]])); };
+                // between tiles that go different ways nothing lies halfway, so there the nearest one decides
+                together = range(l.placeX) <= 1 && range(l.placeY) <= 1;
+                nearest[0] = t[fy > 0.5f ? 2 : 0];
+                nearest[1] = t[fy > 0.5f ? 3 : 1];
+                leftX = l.placeX[t[0]] * (1 - fy) + l.placeX[t[2]] * fy;
+                leftY = l.placeY[t[0]] * (1 - fy) + l.placeY[t[2]] * fy;
+                rightX = l.placeX[t[1]] * (1 - fy) + l.placeX[t[3]] * fy;
+                rightY = l.placeY[t[1]] * (1 - fy) + l.placeY[t[3]] * fy;
+            }
+            const float fx = fade[xx % tile];
+            const int near = nearest[fx > 0.5f];
+            const float px = clamp(x + (together ? leftX + (rightX - leftX) * fx : l.placeX[near]), 0, w - 1.f), py = clamp(y + (together ? leftY + (rightY - leftY) * fx : l.placeY[near]), 0, h - 1.f);
+            const int cx = min((int)px, w - 2), cy = min((int)py, h - 2);
+            const uint16_t *p0 = raw + (size_t)2 * cy * width + 2 * cx, *p1 = p0 + 2, *p2 = p0 + 2 * width, *p3 = p2 + 2;
+            float ax = px - cx, ay = py - cy;
+            // halfway between full and not full lies a false color, so beside a full pixel the nearest one is taken as it is
+            if (max(max(most(p0), most(p1)), max(most(p2), most(p3))) >= limit) {
+                ax = std::floor(ax + 0.5f);
+                ay = std::floor(ay + 0.5f);
+            }
+            const float w0 = (1 - ax) * (1 - ay), w1 = ax * (1 - ay), w2 = (1 - ax) * ay, w3 = ax * ay;
+            float value[4], seen[4], full = 0;
+            for (int k = 0; k < 4; k++) {
+                value[k] = (p0[at[k]] * w0 + p1[at[k]] * w1 + p2[at[k]] * w2 + p3[at[k]] * w3 - black[k]) * scale[k];
+                seen[k] = linear(r, k);
+                full += seen[k] >= BLOWN ? 1 : 0;
+            }
+            // what blew out the reference was at least that bright. Where this frame is much darker, the edge of something may lie
+            // beside it, and the brightest block around tells more. If that is dark too, something was in the way that has moved
+            // since, and white light is closest to the truth
+            auto tooDark = [&] {
+                float total = 0;
+                for (int k = 0; k < 4; k++) if (seen[k] >= BLOWN) total += value[k];
+                return full > 0 ? clamp((0.7f - total / full / times) * (1 / 0.15f), 0, 1) : 0;
+            };
+            const float beside = tooDark();
+            if (beside > 0) {
+                const int mx = min(max((int)(px + 0.5f), 1), w - 2), my = min(max((int)(py + 0.5f), 1), h - 2);
+                const uint16_t* best = nullptr;
+                float brightest = -1e9f;
+                for (int i = 0; i < 9; i++) {
+                    const uint16_t* p = raw + (size_t)2 * (my + i / 3 - 1) * width + 2 * (mx + i % 3 - 1);
+                    const float v = linear(p, 0) + linear(p, 1) + linear(p, 2) + linear(p, 3);
+                    if (v > brightest) brightest = v, best = p;
+                }
+                for (int k = 0; k < 4; k++) value[k] += (linear(best, k) - value[k]) * beside;
+                const float moved = tooDark();
+                for (int k = 0; k < 4; k++) value[k] += (min(whiteLight[k] * times, 1.f) - value[k]) * moved;
+            }
+            for (int k = 0; k < 4; k++) {
+                // where both show the same, all four colors come from one frame, or a small difference in brightness would be a tint.
+                // beside an edge only the blown out pixels are replaced
+                const float apart = std::fabs(value[k] / times - seen[k]) / max(seen[k], 0.02f);
+                const float sees = least + (open(seen[k]) - least) * clamp((apart - 0.1f) * 10, 0, 1);
+                // what is full here but not in the reference lies elsewhere
+                out[2 * x + at[k]] += (1 - sees) * (seen[k] < BLOWN ? open(value[k]) : 1) * ref.worth * (value[k] * l.inverse - seen[k] * refInverse);
+            }
+            const float light = max(here[x], 0.f);
+            n[x] += ref.worth * ref.worth * ((1 - least) * (1 - least) * (l.altS * light + l.altO) - (1 - least * least) * (refS * light + refO));
+        }
     }
 
-    /**
-     * What blew out the reference was at least that bright. Where the darkest frame is much darker, something dark was in the way
-     * that has moved since, and white light is closer to the truth. [a] and [b] are the reference's pixels, [times] its light over that of the frame.
-     */
-    inline void unmoved(const uint16_t* a, const uint16_t* b, float times, float& v0, float& v1, float& v2, float& v3) const {
-        const float f0 = (a[0] - black[0]) * scale[0] >= BLOWN ? 1.f : 0.f, f1 = (a[1] - black[1]) * scale[1] >= BLOWN ? 1.f : 0.f;
-        const float f2 = (b[0] - black[2]) * scale[2] >= BLOWN ? 1.f : 0.f, f3 = (b[1] - black[3]) * scale[3] >= BLOWN ? 1.f : 0.f;
-        const float full = f0 + f1 + f2 + f3, seen = (v0 * f0 + v1 * f1 + v2 * f2 + v3 * f3) / max(full, 1.f) * times;
-        const float moved = min(max((0.7f - seen) * (1 / 0.15f), 0.f), 1.f) * min(full, 1.f), one = 1 / times;
-        v0 += (min(whiteLight[0] * one, 1.f) - v0) * moved;
-        v1 += (min(whiteLight[1] * one, 1.f) - v1) * moved;
-        v2 += (min(whiteLight[2] * one, 1.f) - v2) * moved;
-        v3 += (min(whiteLight[3] * one, 1.f) - v3) * moved;
-    }
-
-    /** With [BLOWN_HERE] the darkest frame is being added, to a part of the row where the reference is blown out somewhere. */
-    template <bool WHOLE, bool BLOWN_HERE>
-    void add(const Loaded& l, int xa, int xb, int start, const float* part, const float* nearest, const uint16_t* a, const uint16_t* b, const uint16_t* ab, const uint16_t* ag, const uint16_t* rg,
-             const float* here, const float* allowed, const float* alone, float* __restrict top, float* __restrict low, float* __restrict wy, int y, const uint16_t* ra = nullptr, const uint16_t* rb = nullptr) {
+    template <bool WHOLE>
+    void add(const Loaded& l, int xa, int xb, int start, const float* part, const uint16_t* a, const uint16_t* b, const uint16_t* ab, const uint16_t* ag, const uint16_t* rg,
+             const float* here, const float* allowed, const float* alone, float* __restrict top, float* __restrict low, float* __restrict wy, int y) {
         const int w = width / 2;
         const float inverse = l.inverse, worth = l.worth, altS = l.altS, altO = l.altO;
         const float blurUnit = blurScale * inverse, blurBlack = blurZero * inverse, altUnit = unit * inverse, refUnit = unit * refInverse, offset = mean4 * (altUnit - refUnit);
@@ -845,24 +968,19 @@ struct Merge {
         if (bracketed) {
             float* __restrict ny = &noise[(size_t)y * w];
             const float* cy = &clear[(size_t)y * w];
-            const float always = l.darkest ? 1 : 0, times = inverse / refInverse;
+            const float always = l.darkest ? 1 : 0;
             for (int x = xa; x < xb; x++) {
                 const float d = (float)ab[x] * blurUnit - blurBlack - here[x], e = (float)ag[x] * altUnit - (float)rg[x] * refUnit - offset;
                 const float p0 = a[2 * x], p1 = a[2 * x + 1], p2 = b[2 * x], p3 = b[2 * x + 1], most = max(max(p0, p1), max(p2, p3)), share = WHOLE ? 1 : part[x - start];
                 const float open = min(max((0.95f - (most - z0) * s0) * 10, 0.f), 1.f);
                 float trust = min(max(1.5f - max(d * d * allowed[x], e * e * alone[x]), 0.f), 1.f);
-                // a brighter frame has nothing to say where it is blown out, nor where the reference is and cannot check it.
-                // what the reference blew out comes from the darkest frame, but not what is full only there: that lies elsewhere.
-                // where tiles disagree the nearest one alone decides, as mixing full and not full gives a false color
-                // where the reference sees well after all, it needs no help from a frame that saw something else there
-                if (BLOWN_HERE) trust += (1 - trust) * (1 - cy[x]) * (cy[x] > 0 ? open : 1.f) * (WHOLE ? 1 : nearest[x - start]) * (1 - openOf(ra + 2 * x, rb + 2 * x));
-                else trust *= max(min(open, cy[x]), always);
+                // a brighter frame has nothing to say where it is blown out, and none where the reference is and cannot check it
+                trust *= min(max(open, always), cy[x]);
                 trust *= share * worth;
                 wy[x] += trust;
                 ny[x] += trust * trust * (altS * max(here[x], 0.f) + altO);
                 trust *= inverse;
                 float v0 = (p0 - z0) * s0, v1 = (p1 - z1) * s1, v2 = (p2 - z2) * s2, v3 = (p3 - z3) * s3;
-                if (BLOWN_HERE) unmoved(ra + 2 * x, rb + 2 * x, times, v0, v1, v2, v3);
                 top[2 * x] += trust * v0;
                 top[2 * x + 1] += trust * v1;
                 low[2 * x] += trust * v2;
@@ -910,6 +1028,7 @@ struct Merge {
                         }
                     }
                     addRow(ref, *l, y, here, allowed.data(), alone.data());
+                    if (l->darkest) mendRow(ref, *l, y, here);
                 }
                 if (end) {
                     float *k = weight + (size_t)y * w, *__restrict top = sum + (size_t)2 * y * width, *__restrict low = top + width;
@@ -984,11 +1103,11 @@ struct Merge {
                 load(own, l, brightest);
                 watch.lap("load");
                 l.motion = align(ref.pyramid, l.pyramid);
-                if (bracketed && own.ratio <= 1) followSurroundings(ref, l.motion);
-                // the darkest frame keeps its own numbers, or its blown out places would no longer read as full
-                l.ratio = bracketed ? measuredRatio(ref.gray, l.gray, l.motion, own.ratio * refInverse) / refInverse : 1;
-                l.inverse = 1 / l.ratio;
                 l.darkest = bracketed && own.ratio <= 1;
+                if (l.darkest) place(ref, l);
+                // the darkest frame keeps its own numbers, or its blown out places would no longer read as full
+                l.ratio = bracketed ? measuredRatio(ref.gray, l.gray, l, own.ratio * refInverse) / refInverse : 1;
+                l.inverse = 1 / l.ratio;
                 if (l.darkest) anchor = l.ratio;
                 l.altS = bracketed ? own.noiseS / own.ratio : noiseS;
                 l.altO = bracketed ? own.noiseO / (own.ratio * own.ratio) : noiseO;
@@ -1260,7 +1379,7 @@ struct Develop {
     float wb[4], matrix[9], noiseS, noiseO;
     int mapColumns = 0, mapRows = 0;
     const float* map = nullptr;
-    float gain, localTone, denoise, contrast, automatic, asked;
+    float gain, localTone, denoise, contrast, automatic, asked, spotX = -1, spotY = -1;
     int32_t* out;
 
     static constexpr int MARGIN = 12, TONES = 8192, AROUND = 6;
@@ -1427,7 +1546,20 @@ struct Develop {
             const float aim = seen + automatic * (-1.9f + (seen + 2.3f) / 3 - seen) + asked;
             const float wish = aim - average([&](float v) { return v + asked + std::log2(pull(v + asked, lift, squeeze)); });
             const float now = std::exp2(bright - asked) * pull(bright, lift, squeeze);
-            boost = max(min(std::exp2(clamp(wish, -0.75f, 1.15f)), max(1.f, 1.7f / now)), min(0.41f / now, 1.5f));
+            // the light of what was tapped
+            double tapped = 0;
+            int count = 0;
+            if (spotX >= 0) for (int row = 0; row < rows; row++) for (int c = 0; c < columns; c++) {
+                if (std::fabs(4 * c - spotX * w) > 0.05f * w || std::fabs(4 * row - spotY * h) > 0.05f * w) continue;
+                tapped += levels[(size_t)row * columns + c];
+                count++;
+            }
+            const float spot = count ? (float)(tapped / count) : 0;
+            boost = max(min(std::exp2(clamp(wish, -0.75f, count ? 3.f : 1.15f)), max(1.f, 1.7f / now)), min(0.41f / now, 1.5f));
+            if (count) {
+                const float shown = spot - asked + std::log2(pull(spot, lift, squeeze) * boost);
+                boost *= std::exp2(clamp(clamp(shown, -2.8f, -0.9f) - shown, -0.7f, 1));
+            }
             float s = level(0.005f);
             blackPoint = min(0.025f, fastExp2(s) * pull(s, lift, squeeze) * boost);
             // room for the brightest light that is really there, see Develop.kt
@@ -1485,20 +1617,21 @@ struct Develop {
         const Develop& d;
         const ToneGrid* grid;
         const int from, until, left, right;  // what it has to deliver
-        const int x0, w, hw, pw, first;      // what it works on; two mirrored pixels on every side keep filling colors simple
+        const int x0, w, hw, pw, first;      // what it works on; a few mirrored pixels on every side keep filling colors simple
         const bool clean, texture;
         const Ramp ramp;
-        Rows bayer, limits, luma, red, blue, smooth, around, halfL, halfR, halfB, cleanR, cleanB;
+        Rows bayer, limits, greens, luma, red, blue, smooth, around, halfL, halfR, halfB, cleanR, cleanB;
         Averager likeLuma, likeColor;
         Work shade, full, noise, expected, limit, change, change2, detail, lift, own, line, cr, cb, slice, sum, count, column, share;
         std::vector<uint16_t, Reuse<uint16_t>> index;
 
         // color differences count for less than brightness, so they are stored smaller by this
         static constexpr float LESS = 0.5916f;  // square root of 0.35
+        static constexpr int PAD = 4;
 
         Tile(const Develop& d, int from, int until, int left, int right, const ToneGrid* grid)
-            : d(d), grid(grid), from(from), until(until), left(left), right(right), x0(max(0, left - SIDE)), w(min(d.w, right + SIDE) - x0), hw(w / 2), pw(w + 4),
-              first(max(0, from - MARGIN)), clean(d.denoise > 0), texture(grid && d.crisp > 0), ramp(d, x0, w, 1), bayer(pw, HELD, max(0, first - 2)), limits(w, HELD, bayer.top),
+            : d(d), grid(grid), from(from), until(until), left(left), right(right), x0(max(0, left - SIDE)), w(min(d.w, right + SIDE) - x0), hw(w / 2), pw(w + 2 * PAD),
+              first(max(0, from - MARGIN)), clean(d.denoise > 0), texture(grid && d.crisp > 0), ramp(d, x0, w, 1), bayer(pw, HELD, max(0, first - 3)), limits(w, HELD, bayer.top), greens(pw, HELD, max(0, first - 1)),
               luma(w, HELD, first), red(w, HELD, first), blue(w, HELD, first), smooth(w, clean ? HELD : 0, max(0, from - 3)), around(w, texture ? HELD : 0, max(0, from - AROUND)),
               halfL(hw, clean ? HELD / 2 : 0, first / 2), halfR(hw, clean ? HELD / 2 : 0, first / 2), halfB(hw, clean ? HELD / 2 : 0, first / 2),
               cleanR(hw, clean ? HELD / 2 : 0, max(0, from / 2 - 1)), cleanB(hw, clean ? HELD / 2 : 0, cleanR.top),
@@ -1512,10 +1645,12 @@ struct Develop {
 
         void slab(int from, int until) {
             // what the rows below still need moves up, then every step does its new rows
-            for (Rows* r : {&bayer, &limits}) r->keep(luma.end - 2);
+            for (Rows* r : {&bayer, &limits}) r->keep(luma.end - 3);
+            greens.keep(luma.end - 1);
             for (Rows* r : {&luma, &red, &blue}) r->keep(from - MARGIN);
             const int bottom = min(d.h, until + MARGIN);
-            readBayer(min(d.h, bottom + 2));
+            readBayer(min(d.h, bottom + 3));
+            while (greens.end < min(d.h, bottom + 1)) greenRow(greens.end);
             while (luma.end < bottom) fillRow(luma.end);
             if (clean) {
                 smoothRows(from, min(d.h, until + 3));
@@ -1553,7 +1688,7 @@ struct Develop {
                 d.fullRow(shade.data(), w, full.data());
                 d.limitRow(shade.data(), w, d.firstPlanes, d.first == 1 ? 2 : 1, limits[y]);
                 const float *__restrict in = d.image + (size_t)y * d.w + x0, *fu = full.data();
-                float* __restrict o = bayer[y] + 2;
+                float* __restrict o = bayer[y] + PAD;
                 const int p0 = d.plane[(y & 1) * 2], p1 = d.plane[(y & 1) * 2 + 1];
                 const float *s0 = &shade[(size_t)p0 * w], *s1 = &shade[(size_t)p1 * w], k0 = d.wb[p0], k1 = d.wb[p1];
                 for (int x = 0; x + 1 < w; x += 2) {
@@ -1561,40 +1696,71 @@ struct Develop {
                     o[x + 1] = min(fu[x + 1], in[x + 1] * k1 * s1[x + 1]);
                 }
                 if (w & 1) o[w - 1] = min(fu[w - 1], in[w - 1] * k0 * s0[w - 1]);
-                o[-1] = o[1];
-                o[-2] = o[2];
-                o[w] = o[w - 2];
-                o[w + 1] = o[w - 3];
+                for (int k = 1; k < PAD; k++) {
+                    o[-k] = o[k];
+                    o[w - 1 + k] = o[w - 1 - k];
+                }
             }
             bayer.end = limits.end = max(bayer.end, end);
         }
 
+        int mirrored(int y) const { return y < 0 ? -y : y >= d.h ? 2 * d.h - 2 - y : y; }
+
+        /** Green everywhere, along edges instead of across them, as greenAt() in Demosaic.kt. */
+        void greenRow(int y) {
+            auto line = [&](int y) { return bayer[mirrored(y)] + PAD; };
+            const float *up2 = line(y - 2), *up = line(y - 1), *here = line(y), *down = line(y + 1), *down2 = line(y + 2);
+            float* __restrict o = greens[y] + PAD;
+            // the green pixels are there already. The first and last column beyond the border are needed too
+            memcpy(o - 1, here - 1, (w + 2) * sizeof(float));
+            const int other = d.cfa[(y & 1) * 2] == 1 ? 1 : 0;
+            for (int x = other == 1 ? -1 : 0; x <= w; x += 2) {
+                const float c = here[x], a = here[x - 1], b = here[x + 1], e = up[x], f = down[x];
+                const float bendAcross = 2 * c - here[x - 2] - here[x + 2], bendAlong = 2 * c - up2[x] - down2[x];
+                const float across = within((a + b) * 0.5f + bendAcross * 0.25f, a, b), along = within((e + f) * 0.5f + bendAlong * 0.25f, e, f);
+                const float changeAcross = std::fabs(a - b) + std::fabs(bendAcross) + 1e-6f, changeAlong = std::fabs(e - f) + std::fabs(bendAlong) + 1e-6f;
+                o[x] = (across * changeAlong + along * changeAcross) / (changeAcross + changeAlong);
+            }
+            greens.end = y + 1;
+        }
+
+        static inline float within(float v, float a, float b) {
+            const float low = min(a, b), high = max(a, b);
+            return min(max(v, low - 0.2f * std::fabs(low)), high + 0.25f * std::fabs(high));
+        }
+
+        /** How a color differs from green between two pixels, the one that is as bright as [g] counting most. */
+        static inline float between(float c1, float g1, float c2, float g2, float g, float least) {
+            const float apart1 = std::fabs(g1 - g) + least, apart2 = std::fabs(g2 - g) + least;
+            return ((c1 - g1) * apart2 + (c2 - g2) * apart1) / (apart1 + apart2);
+        }
+
         /** Fills in the two colors each pixel did not see, as demosaicPixel() in Demosaic.kt, and splits brightness from color. */
         void fillRow(int y) {
-            auto line = [&](int y) { return bayer[y < 0 ? -y : y >= d.h ? 2 * d.h - 2 - y : y] + 2; };
-            const float *up2 = line(y - 2), *up = line(y - 1), *here = line(y), *down = line(y + 1), *down2 = line(y + 2);
+            const int above = mirrored(y - 1), below = mirrored(y + 1);
+            const float *up = bayer[above] + PAD, *here = bayer[y] + PAD, *down = bayer[below] + PAD;
+            const float *gu = greens[above] + PAD, *gh = greens[y] + PAD, *gd = greens[below] + PAD;
             float *__restrict L = luma[y], *__restrict R = red[y], *__restrict B = blue[y];
             for (int phase = 0; phase < 2; phase++) {
                 const int own = d.cfa[(y & 1) * 2 + phase], side = d.cfa[(y & 1) * 2 + (phase ^ 1)];
-                for (int x = phase; x < w; x += 2) {
-                    const float c = here[x], sides = here[x - 1] + here[x + 1], ends = up[x] + down[x], corners = up[x - 1] + up[x + 1] + down[x - 1] + down[x + 1];
-                    const float farSides = here[x - 2] + here[x + 2], farEnds = up2[x] + down2[x];
-                    float r, g, bl;
-                    if (own == 1) {
-                        float across = (5 * c + 4 * sides - corners - farSides + 0.5f * farEnds) / 8;
-                        float along = (5 * c + 4 * ends - corners - farEnds + 0.5f * farSides) / 8;
-                        g = c;
-                        r = side == 0 ? across : along;
-                        bl = side == 0 ? along : across;
-                    } else {
-                        g = (4 * c + 2 * (sides + ends) - farSides - farEnds) / 8;
-                        float other = (6 * c + 2 * corners - 1.5f * (farSides + farEnds)) / 8;
-                        r = own == 0 ? c : other;
-                        bl = own == 0 ? other : c;
+                if (own == 1) {
+                    float *__restrict across = side == 0 ? R : B, *__restrict along = side == 0 ? B : R;
+                    for (int x = phase; x < w; x += 2) {
+                        const float g = here[x], least = 0.05f * std::fabs(g) + 1e-3f;
+                        const float a = between(here[x - 1], gh[x - 1], here[x + 1], gh[x + 1], g, least), b = between(up[x], gu[x], down[x], gd[x], g, least);
+                        across[x] = a;
+                        along[x] = b;
+                        L[x] = g + (a + b) * 0.25f;
                     }
-                    L[x] = (r + 2 * g + bl) / 4;
-                    R[x] = r - g;
-                    B[x] = bl - g;
+                } else {
+                    float *__restrict seen = own == 0 ? R : B, *__restrict missing = own == 0 ? B : R;
+                    for (int x = phase; x < w; x += 2) {
+                        const float g = gh[x], least = 0.05f * std::fabs(g) + 1e-3f, a = here[x] - g;
+                        const float b = (between(up[x - 1], gu[x - 1], down[x + 1], gd[x + 1], g, least) + between(up[x + 1], gu[x + 1], down[x - 1], gd[x - 1], g, least)) * 0.5f;
+                        seen[x] = a;
+                        missing[x] = b;
+                        L[x] = g + (a + b) * 0.25f;
+                    }
                 }
             }
             auto rebuild = d.first == 0 ? rebuildRow<0> : d.first == 1 ? rebuildRow<1> : rebuildRow<2>;
@@ -2347,6 +2513,8 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_develop(
         d.denoise = pr.p[2];
         d.contrast = pr.p[3];
         d.automatic = pr.p[4];
+        d.spotX = pr.p[6];
+        d.spotY = pr.p[7];
         d.asked = pr.p[5];
         d.out = o.p;
         d.run();
