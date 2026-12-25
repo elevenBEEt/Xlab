@@ -77,6 +77,14 @@ import com.xlab.core.look.bakeLook
 import com.xlab.core.settings.Keys
 import com.xlab.core.settings.Settings
 import java.io.File
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.pinch
+import com.xlab.camera.ui.ManualReach
+import com.xlab.camera.ui.focusText
+import com.xlab.core.camera.Manual
+import com.xlab.core.look.arranged
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -167,6 +175,89 @@ class ScreensTest {
         picture("camera-hot-sign")
     }
 
+    @Test fun zoomButtonsAndPinch() {
+        var zoom by mutableStateOf(1f)
+        show("camera-zoom") { CameraScreen(CameraUi(Settings(), looks, "neutral", zoom = zoom), CameraActions(zoom = { zoom = it }, pinch = { zoom *= it }), scene) }
+        rule.onNodeWithContentDescription("Zoom 1x").assertIsSelected().assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithContentDescription("Zoom 2x").performClick()
+        assertEquals(2f, zoom)
+        rule.onNodeWithContentDescription("Zoom 2x").assertIsSelected()
+        zoom = 1f
+        rule.onRoot().performTouchInput {
+            val middle = Offset(centerX, height * 0.35f)
+            pinch(middle - Offset(60f, 0f), middle - Offset(110f, 0f), middle + Offset(60f, 0f), middle + Offset(110f, 0f))
+        }
+        rule.waitForIdle()
+        assertTrue("$zoom", zoom in 1.2f..2.2f)
+        picture("camera-zoom")
+    }
+
+    @Test fun aCameraWithoutZoomShowsNoButtons() {
+        show("camera-no-zoom") { CameraScreen(CameraUi(Settings(), looks, "neutral", maxZoom = 1f), CameraActions(), scene) }
+        rule.onAllNodesWithContentDescription("Zoom 2x").assertCountEquals(0)
+    }
+
+    @Test fun holdingLocksAndTappingFocuses() {
+        val asked = mutableListOf<String>()
+        var locked by mutableStateOf(false)
+        show("camera-lock") {
+            CameraScreen(
+                CameraUi(Settings(), looks, "neutral", focusPoint = 0.4f to 0.5f, locked = locked, heat = "Phone is hot".takeIf { locked }),
+                CameraActions(focus = { _, _ -> asked += "tap" }, lock = { _, _ -> asked += "hold"; locked = true }), scene,
+            )
+        }
+        rule.onRoot().performTouchInput { click(Offset(centerX, height * 0.3f)) }
+        rule.mainClock.advanceTimeBy(500)
+        rule.onRoot().performTouchInput { longClick(Offset(centerX, height * 0.3f)) }
+        rule.waitForIdle()
+        assertEquals(listOf("tap", "hold"), asked)
+        rule.onNodeWithText("Focus and brightness locked").assertIsDisplayed()
+        picture("camera-lock")
+    }
+
+    @Test fun everythingCanBeSetByHandAndGivenBack() {
+        var manual by mutableStateOf(Manual())
+        show("camera-manual") { CameraScreen(CameraUi(Settings(), looks, "neutral", mode = "manual", manual = manual, exposure = 0.7f), CameraActions(manual = { manual = it }), scene) }
+        rule.onNodeWithContentDescription("Exposure").assertIsDisplayed()
+        rule.onNodeWithText("Shutter").performClick()
+        rule.onNodeWithContentDescription("Shutter time").performSemanticsAction(SemanticsActions.SetProgress) { it(13f) }
+        assertEquals(1_000_000_000L, manual.exposureNs)
+        rule.onNodeWithText("ISO").performClick()
+        rule.onNodeWithContentDescription("ISO").performSemanticsAction(SemanticsActions.SetProgress) { it(2f) }
+        assertEquals(200, manual.iso)
+        // nothing left for the exposure slider to change
+        rule.onAllNodesWithContentDescription("Exposure").assertCountEquals(0)
+        rule.onNodeWithText("Light").performClick()
+        rule.onNodeWithText("Cloudy").performClick()
+        assertEquals(6, manual.whiteBalance)
+        rule.onNodeWithText("Focus").performClick()
+        rule.onNodeWithContentDescription("Focus distance").performSemanticsAction(SemanticsActions.SetProgress) { it(4f) }
+        rule.onNodeWithText("25 cm").assertIsDisplayed()
+        rule.onNodeWithText("1 s").assertIsDisplayed()
+        picture("camera-manual")
+        rule.onNodeWithText("Auto").performClick()
+        assertEquals(null, manual.focus)
+        assertEquals("Far", focusText(0f, ManualReach()))
+        assertEquals("40 % near", focusText(4f, ManualReach(knowsDistance = false)))
+    }
+
+    @Test fun holdingALookMarksIt() {
+        var settings by mutableStateOf(Settings())
+        show("camera-favourites") {
+            CameraScreen(
+                CameraUi(settings, arranged(looks, settings.favourites()), "neutral"),
+                CameraActions(favourite = { settings = settings.withFavourite(it, it !in settings.favourites()) }), scene,
+            )
+        }
+        rule.onNodeWithText("Velvia").performTouchInput { longClick() }
+        assertEquals(listOf("velvia"), settings.favourites())
+        rule.waitForIdle()
+        rule.onNodeWithText("Velvia").assertIsDisplayed()
+        picture("camera-favourites")
+        rule.onNodeWithText("Velvia").performTouchInput { longClick() }
+        assertEquals(emptyList<String>(), settings.favourites())
+    }
+
     @Test fun deniedCameraExplainsAndRetries() {
         var again = 0
         show("camera-denied") {
@@ -193,7 +284,7 @@ class ScreensTest {
 
     @Test fun lookEditor() {
         val look = looks.first { it.id == "gold" }
-        show("look") { LookScreen(look, null, true, false, false, false, LookActions()) }
+        show("look") { LookScreen(look, null, true, false, false, false, false, LookActions()) }
         rule.onNodeWithText("Contrast").assertIsDisplayed()
     }
 
@@ -210,7 +301,7 @@ class ScreensTest {
         var resets = 0
         var changed by mutableStateOf(false)
         val look = looks.first { it.id == "gold" }
-        show("look-photo") { LookScreen(look, tone(3), true, changed, false, false, LookActions(reset = { resets++ })) }
+        show("look-photo") { LookScreen(look, tone(3), true, changed, false, false, false, LookActions(reset = { resets++ })) }
         rule.onNodeWithText("Reset").assertDoesNotExist()
         changed = true
         rule.waitForIdle()

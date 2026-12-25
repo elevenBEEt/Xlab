@@ -1488,6 +1488,7 @@ struct Develop {
     int mapColumns = 0, mapRows = 0;
     const float* map = nullptr;
     float gain, localTone, denoise, contrast, automatic, asked, spotX = -1, spotY = -1;
+    bool fixed = false;  // the exposure was set by hand and stays as it is
     int32_t* out;
 
     static constexpr int MARGIN = 12, TONES = 8192, AROUND = 6;
@@ -1650,7 +1651,7 @@ struct Develop {
                 return (float)(sum / max(all, 1));
             };
             const float seen = average([](float v) { return v; });
-            lift = min(0.6f, localTone * (0.45f + 1.3f * automatic * clamp((-2.4f - seen) / 1.5f, 0, 1)));
+            lift = fixed ? 0 : min(0.6f, localTone * (0.45f + 1.3f * automatic * clamp((-2.4f - seen) / 1.5f, 0, 1)));
             const float aim = seen + automatic * (-1.9f + (seen + 2.3f) / 3 - seen) + asked;
             const float wish = aim - average([&](float v) { return v + asked + std::log2(pull(v + asked, lift, squeeze)); });
             const float now = std::exp2(bright - asked) * pull(bright, lift, squeeze);
@@ -1668,6 +1669,7 @@ struct Develop {
                 const float shown = spot - asked + std::log2(pull(spot, lift, squeeze) * boost);
                 boost *= std::exp2(clamp(clamp(shown, -2.8f, -0.9f) - shown, -0.7f, 1));
             }
+            if (fixed) boost = 1;
             float s = level(0.005f);
             blackPoint = min(0.025f, fastExp2(s) * pull(s, lift, squeeze) * boost);
             // room for the brightest light that is really there, see Develop.kt
@@ -2624,6 +2626,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_develop(
         d.spotX = pr.p[6];
         d.spotY = pr.p[7];
         d.asked = pr.p[5];
+        d.fixed = pr.p[8] > 0;
         d.out = o.p;
         d.run();
     } catch (...) {

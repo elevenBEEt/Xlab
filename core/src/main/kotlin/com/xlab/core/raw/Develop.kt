@@ -19,6 +19,8 @@ data class DevelopParams(
     val asked: Float = 0f,
     /** What the person tapped, which has to come out well lit. */
     val spot: Spot? = null,
+    /** Someone set the exposure by hand, so nothing here may change how bright the picture is. */
+    val fixed: Boolean = false,
 )
 
 /** A place on the picture as the sensor sees it, each from 0 to 1. */
@@ -160,7 +162,7 @@ private fun squeezeFor(bright: Float, localTone: Float) =
  * A camera's reading aims at grey, so it makes a pale hall glare and leaves what stands before a bright sky black. A third of
  * how much a scene differs from an ordinary one stays, or snow and night would both turn grey.
  */
-private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Float, asked: Float, spot: Float?) {
+private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Float, asked: Float, spot: Float?, fixed: Boolean) {
     val lift: Float
     val squeeze = squeezeFor(bright, localTone)
     val boost: Float
@@ -170,7 +172,7 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         fun average(of: (Float) -> Float) = dark.indices.sumOf { (of(((it + 0.5f) / 4f - 12f - asked).coerceIn(-8f, 0f)) * dark[it]).toDouble() }.toFloat() / dark.sum()
         val seen = average { it }
         // the darker the scene is for its bright parts, the more its shadows need
-        lift = minOf(0.6f, localTone * (0.45f + 1.3f * auto * ((-2.4f - seen) / 1.5f).coerceIn(0f, 1f)))
+        lift = if (fixed) 0f else minOf(0.6f, localTone * (0.45f + 1.3f * auto * ((-2.4f - seen) / 1.5f).coerceIn(0f, 1f)))
         val aim = seen + auto * (-1.9f + (seen + 2.3f) / 3f - seen) + asked
         val wish = aim - average { it + asked + log2(pull(it + asked, lift, squeeze)) }
         // the bright areas have to end up light enough to look like white paint, but not past white
@@ -179,7 +181,7 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         val scene = maxOf(minOf(2f.pow(wish.coerceIn(-0.75f, if (spot == null) 1.15f else 3f)), maxOf(1f, 1.7f / now)), minOf(0.41f / now, 1.5f))
         // the tapped place has to end up between a dark coat and a light wall. Most already do, as people tap to focus
         val shown = if (spot == null) -2f else spot - asked + log2(pull(spot, lift, squeeze) * scene)
-        boost = scene * 2f.pow((shown.coerceIn(-2.8f, -0.9f) - shown).coerceIn(-0.7f, 1f))
+        boost = if (fixed) 1f else scene * 2f.pow((shown.coerceIn(-2.8f, -0.9f) - shown).coerceIn(-0.7f, 1f))
     }
 }
 
@@ -233,7 +235,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
         NativeImage.develop(
             src.data, w, h, merged.frames, merged.weights, IntArray(4) { meta.cfa.channel(it % 2, it / 2) }, IntArray(4) { meta.cfa.plane(it % 2, it / 2) }, wb,
             meta.colorMatrix, meta.noiseS, meta.noiseO, meta.shading?.columns ?: 0, meta.shading?.rows ?: 0, meta.shading?.gains,
-            floatArrayOf(p.exposureGain, p.localTone, p.denoise, p.contrast, p.auto, p.asked, p.spot?.x ?: -1f, p.spot?.y ?: -1f), out.data,
+            floatArrayOf(p.exposureGain, p.localTone, p.denoise, p.contrast, p.auto, p.asked, p.spot?.x ?: -1f, p.spot?.y ?: -1f, if (p.fixed) 1f else 0f), out.data,
         )
         return out
     }
@@ -276,7 +278,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
             while (bin < 67 && left >= dark[bin]) left -= dark[bin++]
             return bin / 4f - 12f
         }
-        val e = Exposure(dark, level(0.95f), p.localTone, p.auto, p.asked, if (spotCount > 0) (spotSum / spotCount).toFloat() else null)
+        val e = Exposure(dark, level(0.95f), p.localTone, p.auto, p.asked, if (spotCount > 0) (spotSum / spotCount).toFloat() else null, p.fixed)
         lift = e.lift
         squeeze = e.squeeze
         boost = e.boost

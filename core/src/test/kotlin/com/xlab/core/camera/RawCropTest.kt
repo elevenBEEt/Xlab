@@ -23,4 +23,15 @@ class RawCropTest {
             cropRaw16(src, 10, Crop(1, 2, 2, 2)),
         )
     }
+
+    @Test fun zoomTakesTheMiddleAndKeepsTheColorOrder() {
+        assertEquals(Crop(1020, 764, 2040, 1530), zoomCrop(4080, 3060, 2f))
+        assertEquals(Crop(0, 0, 4080, 3060), zoomCrop(4080, 3060, 1f))
+        assertEquals(Crop(0, 0, 4080, 3060), zoomCrop(4080, 3060, 0.5f))
+        for (i in 100..300) zoomCrop(4080, 3060, i / 100f).run {
+            assertEquals("$this", 0, (x or y or width or height) and 1)
+            assertEquals("$this", 4080 / 2f, x + width / 2f, 1.5f)
+            assertEquals("$this", 3060 / 2f, y + height / 2f, 1.5f)
+        }
+    }
 }

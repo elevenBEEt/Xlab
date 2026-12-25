@@ -140,3 +140,12 @@ Generated window with three frames, smeared by 1 to 10 pixels, from `BracketTest
 | Bar of 5 pixels before a bright sky, share that is gone | 34 % | 2 % |
 
 ARM instructions per pixel, merging a scene full of blown out patches: 142 to 158. Other scenes are unchanged.
+
+## Zoom and exposure by hand in version 0.14
+
+A 1x photo is bit for bit the one of 0.13, for the same work (`tools/arm/bench.inc`: merge 157, develop 402 instructions per pixel).
+At 2x only a quarter of the pixels is merged and developed. Counted on small pictures that is 31 % of the work for the merge and 32 %
+for developing, less the bigger the picture.
+
+Generated scenes: a burst that is cut before the merge differs from the same part of the whole one by 0.45 % on average, which is
+noise. Twice the light in a photo exposed by hand comes out 0.98 to 1.02 stops brighter in the shade.

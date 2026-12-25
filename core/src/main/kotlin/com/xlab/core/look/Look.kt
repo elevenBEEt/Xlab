@@ -93,3 +93,9 @@ fun parseLook(id: String, text: String): Look {
         mono = three("mono"),
     )
 }
+
+/** The [favourites] first, in the order they were marked, and everything else as it was. */
+fun arranged(looks: List<Look>, favourites: List<String>): List<Look> {
+    val first = favourites.mapNotNull { id -> looks.find { it.id == id } }
+    return first + (looks - first.toSet())
+}

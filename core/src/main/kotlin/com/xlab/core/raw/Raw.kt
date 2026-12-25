@@ -1,6 +1,8 @@
 package com.xlab.core.raw
 
+import com.xlab.core.camera.Crop
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /** Which color each pixel of the sensor sees, listed left to right, top to bottom. */
 enum class Cfa(private val order: IntArray) {
@@ -38,6 +40,34 @@ class ArrayRaw(override val width: Int, override val height: Int, val data: Shor
     }
 }
 
+/** Only the [crop] of a frame, read from the same memory. */
+fun RawSource.part(crop: Crop): RawSource {
+    if (crop == Crop(0, 0, width, height)) return this
+    require((crop.x or crop.y or crop.width or crop.height) and 1 == 0) { "A cut must not shift the colors" }
+    require(crop.x + crop.width <= width && crop.y + crop.height <= height) { "The cut reaches outside the frame" }
+    return if (this is DirectRaw) DirectPart(this, crop) else Part(this, crop)
+}
+
+private class Part(private val whole: RawSource, private val crop: Crop) : RawSource {
+    override val width = crop.width
+    override val height = crop.height
+    override fun row(y: Int, out: ShortArray, offset: Int) {
+        val line = ShortArray(whole.width)
+        whole.row(crop.y + y, line, 0)
+        line.copyInto(out, offset, crop.x, crop.x + width)
+    }
+}
+
+private class DirectPart(whole: DirectRaw, crop: Crop) : DirectRaw {
+    override val width = crop.width
+    override val height = crop.height
+    override val stride = whole.stride
+    override val buffer: ByteBuffer = whole.buffer.duplicate().apply { position(crop.y * whole.stride + crop.x * 2) }.slice()
+    override fun row(y: Int, out: ShortArray, offset: Int) {
+        buffer.duplicate().order(ByteOrder.nativeOrder()).apply { position(y * stride) }.asShortBuffer().get(out, offset, width)
+    }
+}
+
 /** Lens shading gains, four per point in Android's red, green, green, blue order. */
 class ShadingMap(val columns: Int, val rows: Int, val gains: FloatArray) {
     fun gain(plane: Int, u: Float, v: Float): Float {
@@ -51,6 +81,16 @@ class ShadingMap(val columns: Int, val rows: Int, val gains: FloatArray) {
         val top = at(x0, y0) + (at(x1, y0) - at(x0, y0)) * (x - x0)
         val bottom = at(x0, y1) + (at(x1, y1) - at(x0, y1)) * (x - x0)
         return top + (bottom - top) * (y - y0)
+    }
+
+    /** The map for a [crop] of a picture of [width] by [height]. */
+    fun part(crop: Crop, width: Int, height: Int): ShadingMap {
+        if (crop == Crop(0, 0, width, height)) return this
+        return ShadingMap(columns, rows, FloatArray(gains.size) {
+            val x = crop.x + (it / 4 % columns) * (crop.width - 1f) / maxOf(columns - 1, 1)
+            val y = crop.y + (it / 4 / columns) * (crop.height - 1f) / maxOf(rows - 1, 1)
+            gain(it % 4, x / (width - 1f), y / (height - 1f))
+        })
     }
 }
 

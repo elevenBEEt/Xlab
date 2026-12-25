@@ -1,9 +1,11 @@
 package com.xlab.core.raw
 
+import com.xlab.core.camera.zoomCrop
 import com.xlab.core.night.meta
 import com.xlab.core.night.mergeBurst
 import com.xlab.core.night.raw
 import kotlin.math.abs
+import kotlin.math.log2
 import kotlin.math.pow
 import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
@@ -371,5 +373,26 @@ class DevelopTest {
         val (day, _) = noiseFor(50, 8.36e-4f, 0f)
         assertTrue("daylight $day", day < 5e-5f)
         assertEquals(1e-4f to 1e-6f, noiseFor(400, 1e-4f, 1e-6f))
+    }
+
+    @Test fun aCutLensMapCorrectsTheSamePlacesAlike() {
+        val map = ShadingMap(17, 13, FloatArray(17 * 13 * 4) { 1f + 0.02f * (it / 4 % 17 - 8) * (it / 4 % 17 - 8) + 0.02f * (it / 68 - 6) * (it / 68 - 6) + 0.01f * (it % 4) })
+        val c = zoomCrop(4080, 3060, 2f)
+        val cut = map.part(c, 4080, 3060)
+        for (y in 0 until c.height step 51) for (x in 0 until c.width step 51) for (p in 0..3) {
+            val whole = map.gain(p, (x + c.x) / 4079f, (y + c.y) / 3059f)
+            assertEquals(1f, cut.gain(p, x / (c.width - 1f), y / (c.height - 1f)) / whole, 0.005f)
+        }
+    }
+
+    /** With a shutter time or ISO chosen by hand, twice the light has to look like twice the light. */
+    @Test fun aChosenExposureIsTakenAtItsWord() {
+        fun linear(v: Float) = if (v <= 0.04045f) v / 12.92f else ((v + 0.055f) / 1.055f).pow(2.4f)
+        for (native in listOf(false, true)) for (tone in listOf(0.1f, 0.35f, 0.5f)) {
+            fun shade(light: Float) = linear(develop(MergedRaw(roof(light), 1f), quiet(), DevelopParams(1f, tone, 0f, 0f, fixed = true), native).rgb(200, 200)[1])
+            val stops = listOf(0.25f, 0.5f, 1f).map(::shade).zipWithNext { a, b -> log2(b / a) }
+            println("chosen exposure, native $native, tone $tone: $stops")
+            for (s in stops) assertEquals("native $native tone $tone", 1f, s, 0.1f)
+        }
     }
 }

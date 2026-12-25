@@ -2,6 +2,7 @@ package com.xlab.camera.camera
 
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureResult
+import android.os.Build
 import com.xlab.camera.App
 import com.xlab.camera.BuildConfig
 import com.xlab.camera.Diagnostics
@@ -11,6 +12,10 @@ import com.xlab.camera.save.saveDng
 import com.xlab.camera.save.jpegOf
 import com.xlab.camera.save.saveJpeg
 import com.xlab.core.NativeImage
+import com.xlab.core.camera.Crop
+import com.xlab.core.camera.Manual
+import com.xlab.core.camera.planManual
+import com.xlab.core.camera.zoomCrop
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.night.Shot
@@ -23,6 +28,7 @@ import com.xlab.core.raw.PackedImage
 import com.xlab.core.raw.RawMeta
 import com.xlab.core.raw.autoFor
 import com.xlab.core.raw.develop
+import com.xlab.core.raw.part
 import com.xlab.core.raw.smallCopy
 import com.xlab.core.render.Frame
 import com.xlab.core.render.frameFor
@@ -44,7 +50,11 @@ private const val PHOTO_TONE = 0.35f
 private const val LEAST_TONE = 0.1f
 
 /** Everything that decides how a photo turns out, fixed at the moment of the shutter press. */
-data class Recipe(val look: Look, val lut: CubeLut, val settings: Settings, val deviceDegrees: Int)
+data class Recipe(
+    val look: Look, val lut: CubeLut, val settings: Settings, val deviceDegrees: Int, val zoom: Float = 1f,
+    /** Used only by [Shooter.manual]. */
+    val manual: Manual = Manual(),
+)
 
 /** Takes a photo, then hands the slow part to the queue. */
 class Shooter(private val app: App, private val camera: CameraController) {
@@ -65,11 +75,26 @@ class Shooter(private val app: App, private val camera: CameraController) {
             else -> null
         }
         val facts = linkedMapOf<String, Any?>("phone" to condition.facts)
+        if (recipe.zoom > 1f && fast != null) facts["zoom"] = "${recipe.zoom}, by the camera"
         if (fast != null) return fastPhoto(recipe, facts.apply { put("fast photo", fast) })
+        ordinary(recipe, "Photo", facts)
+    }
+
+    private suspend fun ordinary(recipe: Recipe, kind: String, facts: MutableMap<String, Any?>) {
         val m = camera.metered()
         // in the dark two more frames are needed to stay clean
         val frames = PHOTO_FRAMES + if (isoOf(m) >= 800) DARK_FRAMES else 0
-        bracket(recipe, m, frames, 2f, PHOTO_TONE, "Photo", facts)
+        bracket(recipe, m, frames, 2f, PHOTO_TONE, kind, facts)
+    }
+
+    /** As a normal photo, but with whatever the person set by hand. */
+    suspend fun manual(recipe: Recipe) {
+        val m = recipe.manual
+        val facts = linkedMapOf<String, Any?>("phone" to phone.read().facts, "set by hand" to m)
+        if (!m.fixesBrightness) return ordinary(recipe, "Manual", facts)
+        val r = camera.metered()
+        val plan = planManual(m, exposureOf(r), isoOf(r), camera.limits)
+        burst(recipe, r, plan, 1.0, PHOTO_TONE, "Manual", facts, chosen = plan.maxBy { it.light })
     }
 
     private suspend fun fastPhoto(recipe: Recipe, facts: MutableMap<String, Any?>) {
@@ -111,23 +136,26 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val s = recipe.settings
         val condition = phone.read()
         val r = camera.metered()
-        val iso = isoRange()
+        val limits = camera.limits
         val frames = s.number(Keys.NIGHT_FRAMES).toInt()
-        val plan = planBurst(exposureOf(r), isoOf(r), iso.first, iso.second, s.number(Keys.NIGHT_EXPOSURE).toLong() * 1_000_000L, frames, minOf(15, frames * 3 / 2))
+        val plan = planBurst(exposureOf(r), isoOf(r), limits.minIso, limits.maxIso, s.number(Keys.NIGHT_EXPOSURE).toLong() * 1_000_000L, frames, minOf(15, frames * 3 / 2))
         val brighter = 2.0.pow(s.number(Keys.NIGHT_BRIGHTNESS).toDouble())
         burst(recipe, r, List(plan.frames) { Shot(plan.exposureNs, plan.iso) }, brighter, 0.6f * s.number(Keys.HDR_STRENGTH), "Night", linkedMapOf("phone" to condition.facts))
     }
 
     private suspend fun bracket(recipe: Recipe, metered: CaptureResult, frames: Int, stops: Float, localTone: Float, kind: String, facts: MutableMap<String, Any?>) {
-        val iso = isoRange()
-        val shortest = camera.characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)?.lower ?: 100_000L
-        burst(recipe, metered, planBracket(exposureOf(metered), isoOf(metered), iso.first, iso.second, shortest, frames, stops), 1.0, localTone, kind, facts)
+        val l = camera.limits
+        burst(recipe, metered, planBracket(exposureOf(metered), isoOf(metered), l.minIso, l.maxIso, l.minNs, frames, stops), 1.0, localTone, kind, facts)
     }
 
-    private suspend fun burst(recipe: Recipe, metered: CaptureResult, plan: List<Shot>, brighter: Double, localTone: Float, kind: String, facts: MutableMap<String, Any?>) {
+    /** @param chosen the exposure set by hand, which the photo has to be exactly as bright as */
+    private suspend fun burst(
+        recipe: Recipe, metered: CaptureResult, plan: List<Shot>, brighter: Double, localTone: Float, kind: String, facts: MutableMap<String, Any?>, chosen: Shot? = null,
+    ) {
         val pressed = System.nanoTime()
         val auto = autoFor(exposureOf(metered), isoOf(metered))
         val spot = camera.spot
+        val locked = camera.isLocked
         val correction = camera.characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f
         val asked = (metered.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION) ?: 0) * correction + log2(brighter).toFloat()
         val shot = camera.captureBurst(plan)
@@ -139,22 +167,28 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val darkest = taken.indices.minBy { taken[it].light }
         val main = taken.indices.maxBy { taken[it].light }
         // the phone brightens its own pictures after the sensor; RAW needs the same help
-        val gain = (exposureOf(metered).toDouble() * isoOf(metered) / taken[darkest].light * brighter).toFloat().coerceIn(0.5f, 8f)
+        val wanted = chosen?.light ?: (exposureOf(metered).toDouble() * isoOf(metered))
+        val gain = (wanted / taken[darkest].light * brighter).toFloat().coerceIn(0.5f, 8f)
         Diagnostics.log("$kind: ${facts["plan"]}, gain $gain, taking the frames took ${facts["taking the frames"]}, ${facts["phone"]}")
         val meta = describe(shot.results[main], recipe, kind)
         val s = recipe.settings
         enqueue(shot) {
             val start = System.nanoTime()
             val metas = shot.results.map { rawMeta(camera.characteristics, it) }
-            val raw = metas[main].copy(noiseS = metas[darkest].noiseS, noiseO = metas[darkest].noiseO)
+            val frames = shot.raw.map { ImageRaw(it.image) }
+            val whole = Crop(0, 0, frames[0].width, frames[0].height)
+            // the phone may have cut these frames itself, although it is asked not to
+            val cut = if (cutByThePhone(shot.results[main])) whole else zoomCrop(whole.width, whole.height, recipe.zoom)
+            facts["zoom"] = "${recipe.zoom}, ${cut.width}x${cut.height} of ${whole.width}x${whole.height}${if (locked) ", locked" else ""}"
+            val raw = metas[main].copy(metas[main].shading?.part(cut, whole.width, whole.height), metas[darkest].noiseS, metas[darkest].noiseO)
             val light = frameLights(taken) { metas[it].noiseS to metas[it].noiseO }.takeIf { l -> l.any { it.ratio > 1.02f } }
-            val merged = mergeBurst(shot.raw.map { ImageRaw(it.image) }, raw, light = light)
+            val merged = mergeBurst(frames.map { it.part(cut) }, raw, light = light)
             val between = System.nanoTime()
             val merging = steps()
             val rawProblem = if (kind == "Photo" && s.on(Keys.SAVE_RAW)) saveRaw(shot.raw[main], metas[main], meta) else null
             shot.close()
             val developing = System.nanoTime()
-            val picture = develop(merged, raw, DevelopParams(gain, maxOf(localTone, LEAST_TONE), s.number(Keys.DENOISE), s.number(Keys.RAW_CONTRAST), auto, asked, spot))
+            val picture = develop(merged, raw, DevelopParams(gain, maxOf(localTone, LEAST_TONE), s.number(Keys.DENOISE), s.number(Keys.RAW_CONTRAST), auto, asked, spot, fixed = chosen != null))
             facts["work"] = "${shot.raw.size} frames, merge ${(between - start) / 1_000_000} ms$merging, develop ${since(developing)} ms${steps()}, average kept ${merged.frames}, gain $gain, own exposure $auto, asked $asked stops, tapped ${spot?.let { "%.2f %.2f".format(java.util.Locale.ROOT, it.x, it.y) } ?: "nowhere"}"
             Diagnostics.log("$kind: ${facts["work"]}")
             val test = if (s.on(Keys.TEST_MODE) && kind != "Photo") smallCopy(merged, raw) else null
@@ -164,6 +198,13 @@ class Shooter(private val app: App, private val camera: CameraController) {
             if (test != null) runCatching { app.saveDng(meta.copy(note = "TEST").name, test.first, test.second, meta, test = true) }
                 .onFailure { Diagnostics.log("The test file was not saved", it) }
         }
+    }
+
+    private fun cutByThePhone(r: CaptureResult): Boolean {
+        if (Build.VERSION.SDK_INT < 34) return false
+        val shown = r.get(CaptureResult.SCALER_RAW_CROP_REGION) ?: return false
+        val all = camera.characteristics.get(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE) ?: return false
+        return shown.width() < 0.95f * all.width()
     }
 
     private fun enqueue(shot: Captured, job: () -> Unit) {
@@ -227,7 +268,4 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val boost = r.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100
         return checkNotNull(r.get(CaptureResult.SENSOR_SENSITIVITY)) { "The camera gave no ISO reading" } * boost / 100
     }
-
-    private fun isoRange(): Pair<Int, Int> =
-        camera.characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)?.let { it.lower to it.upper } ?: (100 to 3200)
 }

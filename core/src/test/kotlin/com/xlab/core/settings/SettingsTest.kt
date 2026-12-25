@@ -1,5 +1,7 @@
 package com.xlab.core.settings
 
+import com.xlab.core.look.arranged
+import com.xlab.core.look.Look
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -40,5 +42,16 @@ class SettingsTest {
         // version 0.7 wrote every value to its file, and six frames meant something else then
         assertEquals(4f, parseSettings("hdrFrames=6\nphotoDetail=fast").number(Keys.HDR_FRAMES))
         assertEquals("fast", parseSettings("photoDetail=fast").text(Keys.DETAIL))
+    }
+
+    @Test fun favouriteLooksComeFirstInTheOrderTheyWereMarked() {
+        val looks = listOf("a", "b", "c", "d").map { Look(it, it) }
+        assertEquals(listOf("d", "b", "a", "c"), arranged(looks, listOf("d", "gone", "b")).map { it.id })
+        assertEquals(looks, arranged(looks, emptyList()))
+        val s = Settings().withFavourite("d", true).withFavourite("b", true).withFavourite("d", true)
+        assertEquals(listOf("d", "b"), s.favourites())
+        assertEquals(listOf("d", "b"), parseSettings(s.toText()).favourites())
+        assertEquals(listOf("b"), s.withFavourite("d", false).favourites())
+        assertEquals(emptyList<String>(), Settings().favourites())
     }
 }

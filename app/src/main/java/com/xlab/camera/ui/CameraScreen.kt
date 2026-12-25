@@ -6,7 +6,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -31,6 +32,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,12 +50,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.xlab.core.camera.Manual
 import com.xlab.core.look.Look
 import com.xlab.core.render.aspectRatio
 import com.xlab.core.settings.Keys
@@ -84,10 +93,16 @@ data class CameraUi(
     val samples: Map<String, Bitmap> = emptyMap(),
     val tuning: Boolean = false,
     val lookChanged: Boolean = false,
+    val locked: Boolean = false,
+    val zoom: Float = 1f,
+    /** 1 when the camera cannot zoom. */
+    val maxZoom: Float = 3f,
+    val manual: Manual = Manual(),
+    val reach: ManualReach = ManualReach(),
 )
 
 /** An HDR or Night burst fills hundreds of megabytes, so it waits until earlier photos are done. */
-fun savingLimit(mode: String) = if (mode == "photo") 3 else 1
+fun savingLimit(mode: String) = if (mode == "photo" || mode == "manual") 3 else 1
 
 class CameraActions(
     val shutter: () -> Unit = {},
@@ -103,6 +118,12 @@ class CameraActions(
     val aspect: () -> Unit = {},
     val exposure: (Float) -> Unit = {},
     val focus: (Float, Float) -> Unit = { _, _ -> },
+    val lock: (Float, Float) -> Unit = { _, _ -> },
+    val zoom: (Float) -> Unit = {},
+    /** By how much more, as a pinch sends many small steps between two pictures of the screen. */
+    val pinch: (Float) -> Unit = {},
+    val manual: (Manual) -> Unit = {},
+    val favourite: (String) -> Unit = {},
     val photos: () -> Unit = {},
     val settings: () -> Unit = {},
     val retry: () -> Unit = {},
@@ -126,20 +147,27 @@ fun CameraScreen(ui: CameraUi, act: CameraActions, viewfinder: @Composable (Modi
         }
         Box(Modifier.weight(1f, fill = false).aspectRatio(3f / 4f).align(Alignment.CenterHorizontally)) {
             viewfinder(Modifier.fillMaxSize())
-            Overlay(ui, act.focus)
+            Overlay(ui, act)
             if (ui.problem != null) Column(
                 Modifier.fillMaxSize().background(Ink).padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally,
             ) {
                 Text(ui.problem, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
                 FilledAction("Try again", Modifier.padding(top = 20.dp), onClick = act.retry)
             }
-            if (ui.heat != null && ui.problem == null) Text(
-                ui.heat, Modifier.align(Alignment.TopCenter).padding(12.dp).clip(CircleShape).background(Ink.copy(alpha = 0.75f)).padding(horizontal = 14.dp, vertical = 7.dp),
-                style = MaterialTheme.typography.labelLarge, color = Signal,
-            )
+            if (ui.problem == null) Column(Modifier.align(Alignment.TopCenter).padding(12.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
+                ui.heat?.let { Sign(it) }
+                if (ui.locked) Sign("Focus and brightness locked", Glyph.LOCK)
+            }
             if (ui.countdown > 0) Text("${ui.countdown}", Modifier.align(Alignment.Center), fontSize = 120.sp, fontWeight = FontWeight.Light)
-            if (s.on(Keys.SHOW_EXPOSURE) && ui.problem == null && ui.message == null && !ui.busy && (ui.focusPoint != null || ui.exposure != 0f)) Row(
-                Modifier.align(Alignment.BottomCenter).padding(12.dp).fillMaxWidth().clip(CircleShape).background(Ink.copy(alpha = 0.6f)).padding(start = 18.dp, end = 6.dp),
+            val note = if (ui.busy && ui.mode != "photo" && ui.message == null) "Hold still" else ui.message
+            val byHand = ui.mode == "manual"
+            if (ui.problem == null) Column(Modifier.align(Alignment.BottomCenter).padding(12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+            if (s.on(Keys.SHOW_ZOOM) && ui.maxZoom >= 2f) ZoomButtons(ui.zoom, act.zoom)
+            if (byHand && note == null) ManualPanel(ui.manual, ui.reach, act.manual)
+            // with both time and ISO set there is nothing left for it to change
+            val slides = !(byHand && ui.manual.exposureNs != null && ui.manual.iso != null)
+            if (s.on(Keys.SHOW_EXPOSURE) && slides && note == null && (ui.focusPoint != null || ui.exposure != 0f)) Row(
+                Modifier.fillMaxWidth().clip(CircleShape).background(Ink.copy(alpha = 0.6f)).padding(start = 18.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ThinSlider("Exposure", ui.exposure, -2f..2f, Modifier.weight(1f)) { act.exposure(if (abs(it) < 0.12f) 0f else it) }
@@ -147,16 +175,16 @@ fun CameraScreen(ui: CameraUi, act: CameraActions, viewfinder: @Composable (Modi
                     Text(String.format(Locale.US, "%+.1f", ui.exposure).let { if (ui.exposure == 0f) "0.0" else it }, style = MaterialTheme.typography.labelLarge)
                 }
             }
-            val note = if (ui.busy && ui.mode != "photo" && ui.message == null) "Hold still" else ui.message
-            if (note != null && ui.problem == null) Text(
-                note, Modifier.align(Alignment.BottomCenter).padding(16.dp).clip(RoundedCornerShape(18.dp)).background(Ink.copy(alpha = 0.75f)).padding(horizontal = 16.dp, vertical = 8.dp),
+            if (note != null) Text(
+                note, Modifier.clip(RoundedCornerShape(18.dp)).background(Ink.copy(alpha = 0.75f)).padding(horizontal = 16.dp, vertical = 8.dp),
                 style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
             )
+            }
         }
         val look = ui.looks.find { it.id == ui.lookId }
         if (ui.tuning && look != null) FilmPanel(look, ui.lookChanged, act.changeLook, act.keepLook, act.resetLook, act.moreLook)
         else {
-            LookStrip(ui.looks, ui.lookId, ui.samples, act.look)
+            LookStrip(ui.looks, ui.lookId, ui.samples, s.favourites(), act.favourite, act.look)
             if (s.on(Keys.SHOW_MODES)) Segments(
                 optionsOf(Keys.MODE), ui.mode, Modifier.align(Alignment.CenterHorizontally),
                 enabled = { !ui.busy && (it == "photo" || ui.hasRaw) }, onChoose = act.mode,
@@ -167,13 +195,48 @@ fun CameraScreen(ui: CameraUi, act: CameraActions, viewfinder: @Composable (Modi
     }
 }
 
+/** A short message over the live picture. */
+@Composable
+private fun Sign(text: String, glyph: Glyph? = null) = Row(
+    Modifier.clip(CircleShape).background(Ink.copy(alpha = 0.75f)).padding(horizontal = 14.dp, vertical = 7.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
+) {
+    if (glyph != null) GlyphIcon(glyph, Modifier.size(15.dp), Signal)
+    Text(text, style = MaterialTheme.typography.labelLarge, color = Signal)
+}
+
+/** One step is chosen, and shows how far a pinch has moved away from it. */
+@Composable
+private fun ZoomButtons(zoom: Float, onZoom: (Float) -> Unit) = Row(Modifier.clip(CircleShape).background(Ink.copy(alpha = 0.45f)).padding(horizontal = 2.dp)) {
+    for (step in listOf(1f, 2f)) {
+        val on = (zoom >= 1.95f) == (step == 2f)
+        val text = (if (on) String.format(Locale.US, "%.1f", zoom) else "$step").removeSuffix(".0") + "x"
+        Box(
+            Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) { onZoom(step) }.semantics { contentDescription = "Zoom ${step.toInt()}x"; selected = on }, Alignment.Center,
+        ) {
+            Box(Modifier.size(38.dp).clip(CircleShape).background(if (on) Raised else Color.Transparent), Alignment.Center) {
+                Text(text, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium, color = if (on) Signal else Bright, maxLines = 1)
+            }
+        }
+    }
+}
+
 private fun label(key: String, value: String) = optionsOf(key).first { it.first == value }.second
 
 @Composable
-fun LookStrip(looks: List<Look>, chosen: String, samples: Map<String, Bitmap>, onChoose: (String) -> Unit) {
+fun LookStrip(
+    looks: List<Look>, chosen: String, samples: Map<String, Bitmap>, favourites: List<String> = emptyList(), onHold: ((String) -> Unit)? = null, onChoose: (String) -> Unit,
+) {
     val list = rememberLazyListState()
     LaunchedEffect(chosen, looks.size) {
         val i = looks.indexOfFirst { it.id == chosen }
+        if (i >= 0) list.animateScrollToItem(maxOf(0, i - 1))
+    }
+    var known by remember { mutableStateOf(favourites) }
+    LaunchedEffect(favourites) {
+        // a look jumps to another place when it is marked, so follow it there
+        val moved = (favourites - known.toSet()).firstOrNull() ?: (known - favourites.toSet()).firstOrNull()
+        known = favourites
+        val i = looks.indexOfFirst { it.id == moved }
         if (i >= 0) list.animateScrollToItem(maxOf(0, i - 1))
     }
     LazyRow(
@@ -182,11 +245,21 @@ fun LookStrip(looks: List<Look>, chosen: String, samples: Map<String, Bitmap>, o
     ) {
         items(looks, key = { it.id }) { look ->
             val on = look.id == chosen
-            Column(Modifier.width(92.dp).selectable(on, role = Role.RadioButton) { onChoose(look.id) }) {
+            val favourite = look.id in favourites
+            Column(
+                Modifier.width(92.dp).combinedClickable(
+                    role = Role.RadioButton, onLongClickLabel = if (favourite) "No longer a favourite" else "Mark as favourite",
+                    onLongClick = onHold?.let { { it(look.id) } },
+                ) { onChoose(look.id) }.semantics {
+                    selected = on
+                    if (favourite) stateDescription = "Favourite"
+                },
+            ) {
                 Box(Modifier.fillMaxWidth().height(62.dp).border(1.5.dp, if (on) Bright else Color.Transparent, RoundedCornerShape(10.dp)).padding(3.dp)) {
                     val inside = Modifier.fillMaxSize().clip(RoundedCornerShape(7.dp))
                     val sample = samples[look.id]
                     if (sample != null) Image(sample.asImageBitmap(), null, inside, contentScale = ContentScale.Crop) else PatchStrip(look, inside)
+                    if (favourite) GlyphIcon(Glyph.STAR, Modifier.align(Alignment.TopEnd).padding(5.dp).size(13.dp), Bright)
                 }
                 val text = Modifier.padding(start = 4.dp)
                 Text(look.name, text, color = if (on) Bright else Quiet, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -235,9 +308,14 @@ private fun ShutterRow(ui: CameraUi, act: CameraActions) {
 
 /** Crop shading, grid, level and focus mark over the live picture. */
 @Composable
-private fun Overlay(ui: CameraUi, onFocus: (Float, Float) -> Unit) {
+private fun Overlay(ui: CameraUi, act: CameraActions) {
     val s = ui.settings
-    Canvas(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onFocus(it.x / size.width, it.y / size.height) } }) {
+    val now by rememberUpdatedState(act)
+    Canvas(
+        Modifier.fillMaxSize().pointerInput(Unit) { detectTransformGestures { _, _, change, _ -> if (change != 1f) now.pinch(change) } }.pointerInput(Unit) {
+            detectTapGestures(onLongPress = { now.lock(it.x / size.width, it.y / size.height) }) { now.focus(it.x / size.width, it.y / size.height) }
+        },
+    ) {
         val ratio = aspectRatio(s.text(Keys.ASPECT))
         var w = size.width
         var h = w * ratio

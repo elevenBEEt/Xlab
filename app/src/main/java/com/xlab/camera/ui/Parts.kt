@@ -123,7 +123,7 @@ fun PatchStrip(look: Look, modifier: Modifier = Modifier) = Row(modifier) {
 }
 
 /** The few icons of the app, drawn as lines so they stay crisp at any size. */
-enum class Glyph { FLASH_ON, FLASH_OFF, TIMER, SETTINGS, BACK, SEARCH, CHECK }
+enum class Glyph { FLASH_ON, FLASH_OFF, TIMER, SETTINGS, BACK, SEARCH, CHECK, STAR, LOCK }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, modifier: Modifier = Modifier, color: Color = Bright) = Canvas(modifier.size(18.dp)) {
@@ -161,6 +161,15 @@ fun GlyphIcon(glyph: Glyph, modifier: Modifier = Modifier, color: Color = Bright
         Glyph.SEARCH -> {
             drawCircle(color, 6.5f * unit, at(10.5f, 10.5f), style = line)
             drawPath(path(15.3f, 15.3f, 20.5f, 20.5f), color, style = line)
+        }
+        Glyph.STAR -> drawPath(path(*FloatArray(20) {
+            val angle = it / 2 * PI.toFloat() / 5f
+            val reach = if (it / 2 % 2 == 0) 10f else 4.4f
+            if (it % 2 == 0) 12f + reach * sin(angle) else 12.6f - reach * cos(angle)
+        }, close = true), color)
+        Glyph.LOCK -> {
+            drawPath(path(5.5f, 11f, 18.5f, 11f, 18.5f, 20f, 5.5f, 20f, close = true), color, style = line)
+            drawPath(path(8f, 11f, 8f, 7f, 10f, 4.2f, 14f, 4.2f, 16f, 7f, 16f, 11f), color, style = line)
         }
         Glyph.CHECK -> drawPath(path(5f, 12.5f, 10f, 17.5f, 19f, 7f), color, style = Stroke(2.6f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }

@@ -17,12 +17,17 @@ import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
 import android.media.ImageReader
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Range
 import android.util.Size
 import android.view.Surface
 import com.xlab.camera.Diagnostics
+import com.xlab.core.camera.Limits
+import com.xlab.core.camera.Manual
+import com.xlab.core.camera.brighter
+import com.xlab.core.camera.previewShot
 import com.xlab.core.night.Shot
 import com.xlab.core.raw.Spot
 import com.xlab.core.render.viewToSensor
@@ -33,6 +38,7 @@ import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -52,6 +58,12 @@ sealed interface CameraState {
 
 const val CAMERA_ID = "0"
 private const val MAX_RAW = 17
+
+/** Past this too few of the sensor's pixels are left for a good photo. */
+private const val MOST_ZOOM = 3f
+
+/** An exposure that was locked, with what the phone brightened after the sensor and where the exposure slider stood. */
+private class Held(val shot: Shot, val boost: Int?, val stops: Float)
 
 fun CameraCharacteristics.sizes(format: Int): List<Size> {
     val map = get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return emptyList()
@@ -180,6 +192,10 @@ class CameraController(context: Context) {
     private var flash = "off"
     private var calm = false
     private var focusAt: MeteringRectangle? = null
+    private var zoom = 1f
+    private var manual: Manual? = null
+    private var held: Held? = null
+    private var holding: Job? = null
 
     /** The latest preview metadata, used to meter a manual burst. */
     @Volatile
@@ -191,6 +207,17 @@ class CameraController(context: Context) {
         val all = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
             .getOutputSizes(SurfaceTexture::class.java)
         all.filter { it.width * 3 == it.height * 4 && it.width <= 1440 }.maxByOrNull { it.width } ?: all.first()
+    }
+
+    /** 1 where the camera cannot zoom, which is so before Android 11. */
+    val maxZoom: Float by lazy {
+        if (Build.VERSION.SDK_INT < 30) 1f else minOf(MOST_ZOOM, characteristics.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.upper ?: 1f)
+    }
+
+    val limits: Limits by lazy {
+        val iso = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE) ?: Range(100, 3200)
+        val time = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE) ?: Range(100_000L, 100_000_000L)
+        Limits(iso.lower, iso.upper, time.lower, time.upper)
     }
 
     fun open(surface: Surface) {
@@ -226,12 +253,26 @@ class CameraController(context: Context) {
         refresh()
     }
 
+    /** The live picture and Fast photos are zoomed by the camera. Sensor frames always show everything and are cut later. */
+    fun setZoom(value: Float) {
+        val wanted = if (value <= 1f) 1f else minOf(value, maxZoom)
+        if (wanted == zoom) return
+        zoom = wanted
+        refresh()
+    }
+
+    /** What is set by hand, or null in the other modes. */
+    fun setManual(value: Manual?) {
+        if (value == manual) return
+        manual = value
+        refresh()
+    }
+
     fun setFlash(mode: String) {
         flash = mode
         refresh()
     }
 
-    /** Focuses and meters at a point on the upright picture (0..1), or everywhere for null. */
     /** Fewer preview pictures a second, which spares the camera chip and the graphics. Photos stay as they are. */
     fun setCalm(value: Boolean) {
         if (calm == value) return
@@ -245,7 +286,10 @@ class CameraController(context: Context) {
         return all.filter { it.upper == rate }.minByOrNull { it.lower }
     }
 
-    fun focus(point: Pair<Float, Float>?) {
+    /** Focuses and meters at a point on the upright picture (0..1), or everywhere for null. With [lock] both then stay as they are. */
+    fun focus(point: Pair<Float, Float>?, lock: Boolean = false) {
+        holding?.cancel()
+        held = null
         val array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
         focusAt = if (point == null || array == null) null else {
             val (sx, sy) = viewToSensor(point.first, point.second, sensorOrientation)
@@ -263,6 +307,29 @@ class CameraController(context: Context) {
             val trigger = if (focusAt != null) CaptureRequest.CONTROL_AF_TRIGGER_START else CaptureRequest.CONTROL_AF_TRIGGER_CANCEL
             current.capture(previewRequest(camera).apply { set(CaptureRequest.CONTROL_AF_TRIGGER, trigger) }.build(), null, handler)
         }.onFailure { Diagnostics.log("Focus failed", it) }
+        if (lock && focusAt != null) holding = scope.launch { hold() }
+    }
+
+    /**
+     * Waits for focus and brightness to settle, then keeps the exposure as fixed numbers. Android's own lock may still move
+     * a little and starts from wherever the last photo left the exposure, so two photos would not be sure to match.
+     */
+    private suspend fun hold() {
+        val start = frames.value + 4
+        withTimeoutOrNull(1_500) {
+            frames.first { now ->
+                val r = lastResult
+                val sharp = r?.get(CaptureResult.CONTROL_AF_STATE)
+                val lit = r?.get(CaptureResult.CONTROL_AE_STATE)
+                now >= start && lit != CaptureResult.CONTROL_AE_STATE_SEARCHING &&
+                    sharp != CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN && sharp != CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN
+            }
+        }
+        val r = lastResult ?: return
+        val shot = Shot(r.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: return, r.get(CaptureResult.SENSOR_SENSITIVITY) ?: return)
+        held = Held(shot, r.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST), exposureStops)
+        Diagnostics.log("Locked at ${shot.exposureNs} ns, ISO ${shot.iso}")
+        refresh()
     }
 
     /** One photo with the phone's own processing, plus RAW when asked. */
@@ -294,9 +361,11 @@ class CameraController(context: Context) {
     /** RAW frames in one go, each with its own exposure. */
     suspend fun captureBurst(shots: List<Shot>): Captured = lock.withLock {
         check(hasRoomFor(shots.size)) { "Still saving earlier photos" }
-        capture(shots.size, wantYuv = false, wantRaw = true) { i ->
+        capture(shots.size, wantYuv = false, wantRaw = true, extraMs = shots.sumOf { it.exposureNs } / 500_000) { i ->
             val (exposureNs, iso) = shots[i]
             applyControls(this, allowFlash = false)
+            // a camera that zooms on the sensor itself would otherwise cut these frames before Xlab does it again
+            zoomTo(this, 1f)
             set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
             set(CaptureRequest.CONTROL_AWB_LOCK, true)
             set(CaptureRequest.SENSOR_EXPOSURE_TIME, exposureNs)
@@ -339,7 +408,7 @@ class CameraController(context: Context) {
     }
 
     private suspend fun capture(
-        shots: Int, wantYuv: Boolean, wantRaw: Boolean, setup: CaptureRequest.Builder.(shot: Int) -> Unit,
+        shots: Int, wantYuv: Boolean, wantRaw: Boolean, extraMs: Long = 0, setup: CaptureRequest.Builder.(shot: Int) -> Unit,
     ): Captured {
         val camera = checkNotNull(device) { "The camera is not open" }
         val current = checkNotNull(session) { "The camera is not ready" }
@@ -365,7 +434,7 @@ class CameraController(context: Context) {
                 }
             }, handler)
             // a lost buffer is not always reported, so work with what arrived in time
-            withTimeoutOrNull(4_000L + 700L * shots) { wait.done.await() } ?: Diagnostics.log("Some frames never arrived")
+            withTimeoutOrNull(4_000L + 700L * shots + extraMs) { wait.done.await() } ?: Diagnostics.log("Some frames never arrived")
         } catch (e: Throwable) {
             wait.finish().close()
             throw e
@@ -435,7 +504,55 @@ class CameraController(context: Context) {
         characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
             ?.let(::previewRate)
             ?.let { b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
+        zoomTo(b, zoom)
+        val m = manual
+        m?.whiteBalance?.let { b.set(CaptureRequest.CONTROL_AWB_MODE, it) }
+        m?.focus?.let {
+            b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+            b.set(CaptureRequest.LENS_FOCUS_DISTANCE, it)
+        }
+        val h = held
+        when {
+            // with only one of them set the camera has to go on metering, to choose the other
+            m?.exposureNs != null && m.iso != null -> expose(b, previewShot(Shot(m.exposureNs!!, m.iso!!), limits), null)
+            // the flash needs the camera's own exposure
+            h != null && flash != "off" && m == null -> b.set(CaptureRequest.CONTROL_AE_LOCK, true)
+            h != null -> expose(b, h.shot.brighter(exposureStops - h.stops, limits), h.boost)
+        }
     }
+
+    private fun zoomTo(b: CaptureRequest.Builder, value: Float) {
+        if (Build.VERSION.SDK_INT >= 30 && maxZoom > 1f) b.set(CaptureRequest.CONTROL_ZOOM_RATIO, value)
+    }
+
+    private fun expose(b: CaptureRequest.Builder, shot: Shot, boost: Int?) {
+        b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+        b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, shot.exposureNs)
+        b.set(CaptureRequest.SENSOR_SENSITIVITY, shot.iso)
+        b.set(CaptureRequest.SENSOR_FRAME_DURATION, maxOf(shot.exposureNs, if (calm) 50_000_000L else 33_333_333L))
+        if (boost != null && characteristics.get(CameraCharacteristics.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE) != null) {
+            b.set(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, boost)
+        }
+    }
+
+    /** White balance presets this camera has, as Android's numbers. */
+    val whiteBalances: List<Int> by lazy { characteristics.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES)?.toList().orEmpty() }
+
+    /** How near the lens can focus by hand, in diopters, or 0 where it cannot. */
+    val nearest: Float by lazy {
+        val byHand = characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)?.contains(CaptureRequest.CONTROL_AF_MODE_OFF) == true
+        if (byHand) characteristics.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f else 0f
+    }
+
+    /** Whether the lens reports real distances. */
+    val knowsDistance: Boolean by lazy {
+        characteristics.get(CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION).let { it != null && it != CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_UNCALIBRATED }
+    }
+
+    /** The exposure of the live picture right now. */
+    fun reading(): Shot? = lastResult?.let { r -> r.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { ns -> r.get(CaptureResult.SENSOR_SENSITIVITY)?.let { Shot(ns, it) } } }
+
+    val isLocked: Boolean get() = held != null
 
     private fun previewRequest(camera: CameraDevice) =
         camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
@@ -548,6 +665,8 @@ class CameraController(context: Context) {
         rawReader = null
         lastResult = null
         focusAt = null
+        holding?.cancel()
+        held = null
     }
 
     private fun fail(message: String, error: Throwable?) {

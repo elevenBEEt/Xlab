@@ -11,6 +11,14 @@ fun centerCrop(width: Int, height: Int, size: Int): Crop {
     return Crop((width - w) / 2 and 1.inv(), (height - h) / 2 and 1.inv(), w, h)
 }
 
+/** The middle of the picture at this [zoom]. Everything is even, so the color order stays and pixels remain in fours. */
+fun zoomCrop(width: Int, height: Int, zoom: Float): Crop {
+    val z = maxOf(zoom, 1f)
+    val w = (width / z).toInt() and 1.inv()
+    val h = (height / z).toInt() and 1.inv()
+    return Crop((width - w) / 2 and 1.inv(), (height - h) / 2 and 1.inv(), w, h)
+}
+
 /** Copies a crop out of a 16-bit RAW plane, dropping row padding. */
 fun cropRaw16(plane: ByteBuffer, rowStride: Int, crop: Crop): ByteArray {
     val rowBytes = crop.width * 2

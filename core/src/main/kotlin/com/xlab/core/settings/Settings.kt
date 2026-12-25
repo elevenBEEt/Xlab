@@ -66,6 +66,8 @@ object Keys {
     const val LAST_LOOK = "lastLook"
     const val DEFAULT_LOOK = "defaultLook"
     const val HIDDEN_LOOKS = "hiddenLooks"
+    const val FAVOURITES = "favourites"
+    const val SHOW_ZOOM = "showZoom"
     const val MODE = "mode"
     const val FLASH = "flash"
     const val TIMER = "timer"
@@ -119,10 +121,11 @@ val specs: List<Spec> = listOf(
     toggle(Keys.REMEMBER_LOOK, "Shooting", "Remember the last look", "Otherwise the camera opens with your starting look.", true),
     toggle(Keys.REMEMBER_MODE, "Shooting", "Remember mode, flash and timer", "Otherwise the camera opens in Photo with both off.", false),
 
-    toggle(Keys.SHOW_MODES, "Screen", "Photo, HDR and Night", "Show the mode buttons.", true),
+    toggle(Keys.SHOW_MODES, "Screen", "Photo, HDR, Night and Manual", "Show the mode buttons.", true),
     toggle(Keys.SHOW_FLASH, "Screen", "Flash button", "Show it above the picture.", true),
     toggle(Keys.SHOW_TIMER, "Screen", "Timer button", "Show it above the picture.", true),
     toggle(Keys.SHOW_ASPECT, "Screen", "Shape button", "Show it above the picture.", true),
+    toggle(Keys.SHOW_ZOOM, "Screen", "Zoom buttons", "Show 1x and 2x on the picture. Pinching works without them too.", true),
     toggle(Keys.SHOW_EXPOSURE, "Screen", "Exposure slider", "Appears over the picture when you tap to focus.", true),
     choice(Keys.HAND, "Screen", "Shutter position", "Move it toward your thumb.", "center", "left" to "Left", "center" to "Center", "right" to "Right"),
     toggle(Keys.KEEP_AWAKE, "Screen", "Keep the screen on", "While the camera is open.", true),
@@ -135,7 +138,8 @@ val specs: List<Spec> = listOf(
     hidden(Keys.LAST_LOOK, "neutral"),
     hidden(Keys.DEFAULT_LOOK, "neutral"),
     hidden(Keys.HIDDEN_LOOKS, ""),
-    Spec(Keys.MODE, "", "", "", "photo", Kind.Choice(listOf("photo" to "Photo", "hdr" to "HDR", "night" to "Night"))),
+    hidden(Keys.FAVOURITES, ""),
+    Spec(Keys.MODE, "", "", "", "photo", Kind.Choice(listOf("photo" to "Photo", "hdr" to "HDR", "night" to "Night", "manual" to "Manual"))),
     Spec(Keys.FLASH, "", "", "", "off", Kind.Choice(listOf("off" to "Off", "auto" to "Auto", "on" to "On"))),
     Spec(Keys.TIMER, "", "", "", "0", Kind.Choice(listOf("0" to "Off", "3" to "3 s", "10" to "10 s"))),
 )
@@ -156,6 +160,12 @@ data class Settings private constructor(private val changed: Map<String, String>
         if (!spec.accepts(value)) return this
         return Settings(if (value == spec.default) changed - key else changed + (key to value))
     }
+
+    /** The looks to show first, in the order they were marked. */
+    fun favourites(): List<String> = text(Keys.FAVOURITES).split(",").filter { it.isNotBlank() }
+
+    fun withFavourite(id: String, on: Boolean): Settings =
+        with(Keys.FAVOURITES, (if (!on) favourites() - id else if (id in favourites()) favourites() else favourites() + id).joinToString(","))
 
     /** What is different from a fresh install, on one line. */
     fun changes(): String = specs.filter { it.key in changed }.joinToString(" ") { "${it.key}=${text(it.key)}" }

@@ -18,7 +18,11 @@ import com.xlab.camera.camera.Shooter
 import com.xlab.camera.camera.StillCapture
 import com.xlab.camera.save.photos
 import com.xlab.camera.save.thumbnailOf
+import com.xlab.core.camera.Aim
+import com.xlab.core.camera.AimEvent
 import com.xlab.core.camera.Heat
+import com.xlab.core.camera.Manual
+import com.xlab.core.camera.after
 import com.xlab.core.look.Correction
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
@@ -81,6 +85,12 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
     val flash = MutableStateFlow(remembered(Keys.FLASH, "off"))
     val timer = MutableStateFlow(remembered(Keys.TIMER, "0"))
     val exposure = MutableStateFlow(0f)
+    val zoom = MutableStateFlow(1f)
+    val manual = MutableStateFlow(Manual())
+
+    /** Where the person tapped or held. */
+    val aim = MutableStateFlow<Aim?>(null)
+    private var aiming: Job? = null
     val message = MutableStateFlow<String?>(null)
     val busy = MutableStateFlow(false)
     val countdown = MutableStateFlow(0)
@@ -120,6 +130,27 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
     init {
         camera.setFlash(flash.value)
         showLatest()
+        // a pinch delivers more values than the camera can follow
+        viewModelScope.launch { zoom.collect { camera.setZoom(it); delay(40) } }
+        viewModelScope.launch { combine(mode, manual) { mode, m -> m.takeIf { mode == "manual" } }.collect { camera.setManual(it); delay(40) } }
+    }
+
+    fun setZoom(value: Float) {
+        // going back must also work when the camera cannot be asked
+        zoom.value = if (value <= 1f) 1f else minOf(value, camera.maxZoom)
+    }
+
+    fun aim(event: AimEvent) {
+        val next = aim.value.after(event)
+        if (next == aim.value && event == AimEvent.Timeout) return
+        aim.value = next
+        aiming?.cancel()
+        // the camera forgets everything by itself when it is closed
+        if (event != AimEvent.Leave) camera.focus(next?.let { it.x to it.y }, lock = next?.locked == true)
+        if (next != null && !next.locked) aiming = viewModelScope.launch {
+            delay(5_000)
+            aim(AimEvent.Timeout)
+        }
     }
 
     /** Puts the newest photo on the photos button. */
@@ -134,12 +165,15 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
 
     fun set(key: String, value: String) = app.settings.set(key, value)
 
+    fun favourite(id: String, on: Boolean) = app.settings.replace(settings.value.withFavourite(id, on))
+
     fun chooseLook(id: String) {
         lookId.value = id
         set(Keys.LAST_LOOK, id)
     }
 
     fun chooseMode(value: String) {
+        if (value != mode.value && aim.value != null) aim(AimEvent.ModeChange)
         mode.value = value
         set(Keys.MODE, value)
     }
@@ -181,14 +215,15 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
             }
             countdown.value = 0
             val b = baked.value ?: return@launch
-            val recipe = Recipe(b.look, b.lut, settings.value, degrees())
+            val recipe = Recipe(b.look, b.lut, settings.value, degrees(), zoom.value, manual.value)
             val kind = mode.value
-            run(if (kind == "photo") "The photo" else if (kind == "hdr") "The HDR photo" else "The night photo") {
+            run(when (kind) { "hdr" -> "The HDR photo"; "night" -> "The night photo"; "manual" -> "The manual photo"; else -> "The photo" }) {
                 if (settings.value.on(Keys.SOUND)) sound.play(MediaActionSound.SHUTTER_CLICK)
                 onTaken()
                 when (kind) {
                     "hdr" -> shooter.hdr(recipe)
                     "night" -> shooter.night(recipe)
+                    "manual" -> shooter.manual(recipe)
                     else -> shooter.photo(recipe)
                 }
             }

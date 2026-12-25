@@ -384,6 +384,6 @@ fun ChangeFilm(picture: Bitmap?, looks: List<Look>, lookId: String, samples: Map
         else Text(problem ?: "Opening the photo", color = Quiet)
     }
     if (problem != null && picture != null) Text(problem, Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center)
-    LookStrip(looks, lookId, samples, act.look)
+    LookStrip(looks, lookId, samples, onChoose = act.look)
     Text("Saves a new photo. This one stays as it is.", Modifier.fillMaxWidth().padding(12.dp), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
 }

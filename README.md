@@ -1,7 +1,7 @@
 # Xlab
 
-A personal camera app for one phone (Redmi Note 13 Pro 4G). Film-inspired looks, and HDR and Night
-modes that merge RAW bursts on the phone. It has no internet permission.
+A personal camera app for one phone (Redmi Note 13 Pro 4G). Film-inspired looks, and HDR, Night and
+Manual modes that merge RAW bursts on the phone. It has no internet permission.
 
 - `core`: all image math, tested without a phone. The heavy parts run in C++ (`core/src/main/cpp`); the Kotlin
   versions are the reference that `NativeTest` compares them with
@@ -20,6 +20,10 @@ File names say when, how and with which look: `XLAB_20261225_064056_123_HDR_Fuji
 Every photo except "Fast 8 MP" is made from one short sensor frame, which keeps the highlights, and two or more long ones,
 which keep the shadows clean (`BracketPlan.kt`, `Merge.kt`). Low memory or the flash switch Photo mode
 to Fast by itself.
+
+A zoomed photo is cut out of the sensor frames before they are merged (`zoomCrop`), so it holds real pixels only, 3 MP at 2x, and is
+finished sooner. Holding a finger on the picture locks focus and exposure (`Aim.kt`). In Manual mode a chosen shutter time or ISO
+also decides how bright the photo is, and Xlab adds nothing of its own (`Manual.kt`).
 
 Heat never makes a photo smaller or takes frames away, in any mode. A phone that is really hot shows a warning, works on
 photos with fewer threads on its economical cores, and draws the preview less often (`Heat.kt`, `PhoneState.kt`, `Crew` in

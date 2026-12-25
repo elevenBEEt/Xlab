@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -36,8 +37,10 @@ import com.xlab.camera.save.loadOriginal
 import com.xlab.camera.save.photos
 import com.xlab.camera.save.showWith
 import com.xlab.camera.shareText
+import com.xlab.core.camera.AimEvent
 import com.xlab.core.camera.Heat
 import com.xlab.core.look.Look
+import com.xlab.core.look.arranged
 import com.xlab.core.look.bakeLook
 import com.xlab.core.raw.PackedImage
 import com.xlab.core.settings.Keys
@@ -61,6 +64,9 @@ fun XlabApp(model: CameraModel, input: PhoneInput) {
     val settings by model.settings.collectAsStateWithLifecycle()
     val looks by model.looks.collectAsStateWithLifecycle()
 
+    // looking at a photo or the settings keeps the zoom, leaving the app does not
+    LifecycleStartEffect(Unit) { onStopOrDispose { model.setZoom(1f) } }
+
     fun openLook(id: String, from: String) {
         editing = id
         backTo = from
@@ -83,7 +89,7 @@ fun XlabApp(model: CameraModel, input: PhoneInput) {
 }
 
 internal fun visibleLooks(looks: List<Look>, settings: Settings, chosen: String) =
-    looks.filter { it.id !in settings.hiddenLooks() || it.id == chosen }
+    arranged(looks.filter { it.id !in settings.hiddenLooks() || it.id == chosen }, settings.favourites())
 
 @Composable
 private fun CameraPage(
@@ -115,7 +121,9 @@ private fun CameraPage(
     var tuning by rememberSaveable { mutableStateOf(false) }
     val store = model.app.looks
     if (tuning) BackHandler { tuning = false }
-    var focus by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+    val aim by model.aim.collectAsStateWithLifecycle()
+    val zoom by model.zoom.collectAsStateWithLifecycle()
+    val manual by model.manual.collectAsStateWithLifecycle()
     var preview by remember { mutableStateOf<LookPreview?>(null) }
 
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -133,7 +141,10 @@ private fun CameraPage(
         } else {
             model.camera.state.value = CameraState.Denied
         }
-        onPauseOrDispose { model.camera.close() }
+        onPauseOrDispose {
+            model.aim(AimEvent.Leave)
+            model.camera.close()
+        }
     }
     LifecycleResumeEffect(preview) {
         preview?.onResume()
@@ -142,13 +153,6 @@ private fun CameraPage(
     DisposableEffect(settings.on(Keys.KEEP_AWAKE)) {
         if (settings.on(Keys.KEEP_AWAKE)) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
-    }
-    LaunchedEffect(focus) {
-        if (focus != null) {
-            delay(5_000)
-            focus = null
-            model.camera.focus(null)
-        }
     }
     LaunchedEffect(message, busy) {
         if (message != null && !busy) {
@@ -198,14 +202,22 @@ private fun CameraPage(
                 is CameraState.Error -> s.message
                 else -> null
             },
-            heat = heatSign(condition.heat, condition.batteryC), thumbnail = last?.thumbnail, focusPoint = focus, tilt = input.lean, turned = input.degrees,
+            heat = heatSign(condition.heat, condition.batteryC), thumbnail = last?.thumbnail, focusPoint = aim?.let { it.x to it.y }, locked = aim?.locked == true, tilt = input.lean, turned = input.degrees,
             samples = samples, tuning = tuning, lookChanged = store.isChanged(lookId),
+            zoom = zoom, maxZoom = if (ready) model.camera.maxZoom else 1f, manual = manual,
+            reach = if (ready) ManualReach(model.camera.limits, model.camera.whiteBalances, model.camera.nearest, model.camera.knowsDistance, model.camera::reading) else ManualReach(),
         ),
         CameraActions(
             shutter = ::shoot, look = model::chooseLook, tune = { tuning = !tuning }, changeLook = store::show,
             keepLook = { store.looks.value.find { it.id == lookId }?.let(store::save) }, resetLook = { store.reset(lookId) }, moreLook = { editLook(lookId) }, mode = model::chooseMode, flash = model::nextFlash,
             timer = model::nextTimer, aspect = model::nextAspect, exposure = model::setExposure,
-            focus = { x, y -> focus = x to y; model.camera.focus(x to y) },
+            focus = { x, y -> model.aim(AimEvent.Tap(x, y)) },
+            lock = { x, y -> view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); model.aim(AimEvent.Hold(x, y)) },
+            zoom = model::setZoom, pinch = { model.setZoom(model.zoom.value * it) }, manual = { model.manual.value = it },
+            favourite = { id ->
+                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                model.favourite(id, id !in settings.favourites())
+            },
             photos = { go("photos") }, settings = { go("settings") },
             retry = { if (granted) surface?.let(model.camera::open) else ask.launch(Manifest.permission.CAMERA) },
         ),
@@ -278,7 +290,7 @@ private fun LookPage(model: CameraModel, settings: Settings, looks: List<Look>, 
         original?.let { o -> sample = withContext(Dispatchers.Default) { showWith(o, look, bakeLook(look, settings.correction(), store.table(look))) } }
     }
     LookScreen(
-        look, sample, store.isBuiltIn(id), store.isChanged(id), id in settings.hiddenLooks(), settings.text(Keys.DEFAULT_LOOK) == id,
+        look, sample, store.isBuiltIn(id), store.isChanged(id), id in settings.hiddenLooks(), settings.text(Keys.DEFAULT_LOOK) == id, id in settings.favourites(),
         LookActions(
             back = back, save = store::save,
             duplicate = {
@@ -292,7 +304,7 @@ private fun LookPage(model: CameraModel, settings: Settings, looks: List<Look>, 
                 if (!store.isBuiltIn(id) && model.lookId.value == id) model.chooseLook("neutral")
             },
             hide = { hide -> model.set(Keys.HIDDEN_LOOKS, (if (hide) settings.hiddenLooks() + id else settings.hiddenLooks() - id).joinToString(",")) },
-            start = { model.set(Keys.DEFAULT_LOOK, id) },
+            start = { model.set(Keys.DEFAULT_LOOK, id) }, favourite = { model.favourite(id, it) },
             move = { step ->
                 val at = looks.indexOf(look)
                 looks.getOrNull(at + step)?.let { other ->

@@ -38,10 +38,11 @@ class LookActions(
     val hide: (Boolean) -> Unit = {},
     val start: () -> Unit = {},
     val move: (Int) -> Unit = {},
+    val favourite: (Boolean) -> Unit = {},
 )
 
 @Composable
-fun LookScreen(look: Look, sample: Bitmap?, builtIn: Boolean, changed: Boolean, hidden: Boolean, isStart: Boolean, act: LookActions) {
+fun LookScreen(look: Look, sample: Bitmap?, builtIn: Boolean, changed: Boolean, hidden: Boolean, isStart: Boolean, favourite: Boolean, act: LookActions) {
     Column(Modifier.fillMaxSize().imePadding()) {
         // For a look someone made, resetting means deleting it. That stays at the bottom, where nobody hits it by accident.
         ScreenTitle(look.fullName, act.back) { if (builtIn && changed) TextAction("Reset", onClick = act.reset) }
@@ -68,6 +69,8 @@ fun LookScreen(look: Look, sample: Bitmap?, builtIn: Boolean, changed: Boolean, 
                 }
             }
             CardGroup {
+                ToggleRow("Favourite", "Comes first in the camera. Holding its picture there does the same.", favourite, act.favourite)
+                RowLine()
                 ToggleRow("Show in the camera", "", !hidden) { act.hide(!it) }
                 RowLine()
                 ActionRow(if (isStart) "This is your starting look" else "Make this the starting look", enabled = !isStart, onClick = act.start)

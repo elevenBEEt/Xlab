@@ -1,5 +1,7 @@
 package com.xlab.core.night
 
+import com.xlab.core.raw.part
+import com.xlab.core.camera.zoomCrop
 import com.xlab.core.NativeTest.Direct
 import com.xlab.core.raw.ArrayRaw
 import com.xlab.core.raw.DevelopParams
@@ -326,5 +328,27 @@ class BracketTest {
     @Test fun lightsComeFromWhatTheCameraReports() {
         val l = frameLights(listOf(Shot(1_000_000, 50), Shot(4_000_000, 50), Shot(4_000_000, 100))) { i -> i + 1f to i + 2f }
         assertEquals(listOf(FrameLight(1f, 1f, 2f), FrameLight(4f, 2f, 3f), FrameLight(8f, 3f, 4f)), l)
+    }
+
+    /** A zoomed photo is cut before the merge, which must not change what is in it. */
+    @Test fun aCutBurstMergesLikeTheMiddleOfTheWholeOne() {
+        val scene = { x: Int, y: Int -> 0.1f + 0.12f * (sin(x * 0.21f) * sin(y * 0.17f + x * 0.03f) + 1f) }
+        val frames = List(3) { n -> Direct(frame(if (n == 0) 0.25f else 1f, 5L + n) { x, y -> scene(x + 2 * n, y - 2 * n) }) }
+        val light = listOf(1f, 4f, 4f).map { FrameLight(it, m.noiseS, m.noiseO) }
+        val c = zoomCrop(w, h, 1.4f)
+        for (native in listOf(false, true)) {
+            val whole = mergeBurst(frames, m, 1, native, light).image.data
+            val cut = mergeBurst(frames.map { it.part(c) }, m, 1, native, light).image
+            assertEquals(c.width to c.height, cut.width to cut.height)
+            var off = 0.0
+            var all = 0.0
+            for (y in 0 until c.height) for (x in 0 until c.width) {
+                val v = whole[(y + c.y) * w + x + c.x]
+                off += abs(v - cut.data[y * c.width + x])
+                all += v
+            }
+            println("cut burst, native $native: ${100 * off / all} % off")
+            assertTrue("native $native", off < 0.005 * all)
+        }
     }
 }

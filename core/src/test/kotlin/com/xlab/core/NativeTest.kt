@@ -77,6 +77,17 @@ class NativeTest {
         assertTrue("$worst", worst < 0.02f)
     }
 
+    /** A long exposure by hand is a single frame. */
+    @Test fun oneFrameComesOutAsItIs() {
+        val frame = burst().first()
+        for (native in listOf(false, true)) {
+            val out = mergeBurst(listOf(frame), meta(), native = native)
+            assertEquals(1f, out.frames, 0f)
+            val line = ShortArray(frame.width).also { frame.row(100, it, 0) }
+            for (x in line.indices) assertEquals((line[x] - 64) / 959f, out.image.data[100 * frame.width + x], 1e-5f)
+        }
+    }
+
     @Test fun developMatchesForEverySetting() {
         for (cfa in listOf(Cfa.RGGB, Cfa.GRBG, Cfa.GBRG, Cfa.BGGR)) {
             // with and without lens data, and with each color reaching the sensor's limit first
