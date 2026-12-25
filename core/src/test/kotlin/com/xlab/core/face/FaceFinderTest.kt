@@ -3,6 +3,8 @@ package com.xlab.core.face
 import com.xlab.core.night.meta
 import com.xlab.core.night.raw
 import com.xlab.core.night.texture
+import java.util.Random
+import kotlin.math.pow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -52,5 +54,17 @@ class FaceFinderTest {
         assertNull(FaceFinder.skinIn(raw(800, 600, 6) { x, y -> 0.02f + 0.5f * t.data[y * 800 + x] }, meta(), 0))
         assertNull(FaceFinder.skinIn(raw(800, 600, 7) { _, _ -> 0.02f }, meta(), 90))
         assertNull(FaceFinder.skinIn(raw(800, 600, 8) { x, y -> if ((x / 50 + y / 50) % 2 == 0) 0.6f else 0.05f }, meta(), 0))
+    }
+
+    /** Soft blobs of any size and brightness look a little like a face here and there, once or up to five times over. */
+    @Test fun aChanceLikenessIsNoFace() {
+        for (seed in 36L..43L) {
+            val random = Random(seed)
+            val blobs = List(60) { floatArrayOf(random.nextFloat() * 800, random.nextFloat() * 600, 8f + random.nextFloat() * 40, 8f + random.nextFloat() * 40, random.nextFloat() * 0.6f) }
+            val frame = raw(800, 600, seed) { x, y ->
+                blobs.fold(0.3f) { v, (cx, cy, rx, ry, light) -> v + (light - v) * (1.5f - ((x - cx) / rx).pow(2) - ((y - cy) / ry).pow(2)).coerceIn(0f, 1f) }
+            }
+            assertNull("picture $seed", FaceFinder.skinIn(frame, meta(), 0))
+        }
     }
 }

@@ -77,6 +77,26 @@ class NativeTest {
         assertTrue("$worst", worst < 0.02f)
     }
 
+    /** Tiles that show another color than the reference count for less, which must fade from tile to tile the same way. */
+    @Test fun mergeMatchesUnderALampThatChangesItsColor() {
+        val frames = List(4) { n ->
+            Direct(raw(320, 240, 30L + n) { x, y ->
+                val red = (x and 1) == 0 && (y and 1) == 0
+                val blue = (x and 1) == 1 && (y and 1) == 1
+                // stronger towards one side, and different in every frame
+                val turn = 0.12f * n * (x / 320f) * (y / 240f)
+                scene(x, y) * if (red) 1f + turn else if (blue) 1f - turn else 1f
+            })
+        }
+        val (a, b) = listOf(false, true).map { mergeBurst(frames, meta(), 0, it) }
+        val image = a.image.data.indices.map { abs(a.image.data[it] - b.image.data[it]) }
+        val weight = a.weights!!.indices.map { abs(a.weights!![it] - b.weights!![it]) }
+        println("changing lamp: average ${image.average()}, weights ${weight.average()} of ${a.frames}")
+        assertTrue("some tiles have to count for less, ${a.frames}", a.frames < 3.9f)
+        assertTrue("${image.average()}", image.average() < 1e-4)
+        assertTrue("${weight.average()}", weight.average() < 2e-3)
+    }
+
     /** A long exposure by hand is a single frame. */
     @Test fun oneFrameComesOutAsItIs() {
         val frame = burst().first()

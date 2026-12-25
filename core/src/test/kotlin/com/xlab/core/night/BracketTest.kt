@@ -424,6 +424,29 @@ class BracketTest {
         assertEquals(listOf(FrameLight(1f, 1f, 2f), FrameLight(4f, 2f, 3f), FrameLight(8f, 3f, 4f)), l)
     }
 
+    /** Around a lamp of another color than daylight the frames have to agree on the tint, which Kotlin and C++ work out alike. */
+    @Test fun aTintedLampMergesAlikeInBothLanguages() {
+        val wb = floatArrayOf(2f, 1f, 1f, 1.7f)
+        val lit = meta(gains = wb).copy(noiseS = m.noiseS, noiseO = m.noiseO)
+        val warm = floatArrayOf(1.5f, 1f, 1f, 0.45f)
+        // several lamps of different softness over a room, seen from a hand that moves between the frames
+        fun scene(dx: Float, dy: Float) = { x: Int, y: Int ->
+            var v = 0.05f + 0.03f * sin((x + dx) / 7f) * sin((y + dy) / 9f)
+            for (k in 0 until 6) {
+                val d = hypot(x + dx - 40f - 45f * k, y + dy - 50f - 25f * (k % 3))
+                v += (1.5f + k) * (1f - (d - 9f) / (2f + 2f * k)).coerceIn(0f, 1f)
+            }
+            val p = (y and 1) * 2 + (x and 1)
+            v * warm[p] / wb[p]
+        }
+        val frames = listOf(frame(0.25f, 1, scene(2.6f, -1.4f)), frame(1f, 2, scene(0f, 0f)), frame(1f, 3, scene(-1.2f, 0.8f))).map { Direct(it) }
+        val (a, b) = listOf(false, true).map { native -> mergeBurst(frames, lit, 1, native, listOf(1f, 4f, 4f).map { FrameLight(it, m.noiseS, m.noiseO) }) }
+        val apart = a.image.data.indices.map { abs(a.image.data[it] - b.image.data[it]) }
+        println("tinted lamps: average difference ${apart.average()}, largest ${apart.max()}")
+        assertTrue("${apart.average()}", apart.average() < 1e-6)
+        assertTrue("${apart.max()}", apart.max() < 1e-3f)
+    }
+
     /** A zoomed photo is cut before the merge, which must not change what is in it. */
     @Test fun aCutBurstMergesLikeTheMiddleOfTheWholeOne() {
         val scene = { x: Int, y: Int -> 0.1f + 0.12f * (sin(x * 0.21f) * sin(y * 0.17f + x * 0.03f) + 1f) }
@@ -491,6 +514,8 @@ class BracketTest {
         assertEquals(false, needsDarker(share(2f, 1 / 5.66f), share(2f, 1 / 22.6f)))
         // the sun is too bright for either
         assertEquals(false, needsDarker(share(200f, 1 / 5.66f), share(200f, 1 / 22.6f)))
+        // up to 0.9 of what the sensor can take is bright, but not too bright
+        assertEquals(0f, share(4f, 1 / 5.66f), 0.001f)
     }
 
     @Test fun aSpareDarkerFrameIsPlannedWhenTheSensorCanTakeIt() {

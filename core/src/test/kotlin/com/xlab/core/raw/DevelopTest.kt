@@ -389,6 +389,17 @@ class DevelopTest {
         }
     }
 
+    /** Both languages give a face the same light, also where haze lies over it and says that less of it is real. */
+    @Test fun aFaceInHazeIsLitAlikeInBothLanguages() {
+        val face = com.xlab.core.face.Area(0.42f, 0.5f, 0.58f, 0.64f)
+        for (haze in listOf(0f, 1f, 3f)) for (gain in listOf(0.3f, 0.6f, 4f)) {
+            val (a, b) = listOf(false, true).map { develop(MergedRaw(lampBehind(haze, 0.02f), 1f), quiet(), DevelopParams(gain, 0.35f, 0f, auto = 0f, face = face), it) }
+            val apart = (0 until 384 step 3).maxOf { y -> (0 until 512 step 3).maxOf { x -> abs(a.rgb(x, y)[1] - b.rgb(x, y)[1]) } }
+            println("face in haze $haze, gain $gain: $apart, face ${a.rgb(256, 215)[1]}")
+            assertTrue("haze $haze, gain $gain: $apart", apart < 0.006f)
+        }
+    }
+
     @Test fun hairStaysBlackBesideTheWallWhenTheFaceIsLit() {
         val face = com.xlab.core.face.Area(0.42f, 0.5f, 0.58f, 0.64f)
         for (native in listOf(false, true)) {
