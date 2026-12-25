@@ -44,6 +44,15 @@ class LookFilesTest {
         }
     }
 
+    @Test fun aFilmThatLeavesBlueAloneKeepsTheSkysHue() {
+        val o = FloatArray(3)
+        // every Fuji table used to be turned at least two degrees toward cyan
+        for (id in listOf("provia", "velvia", "pro-neg-hi")) {
+            CubeLut.parse(File("../app/src/main/assets/looks/$id.table").readBytes()).sample(0.25f, 0.5f, 0.85f, o)
+            assertEquals(id, 215f, 240f - 60f * (o[1] - o[0]) / (o[2] - o[0]), 1f)
+        }
+    }
+
     @Test fun greysNeverGetDarkerAsLightRises() {
         val o = FloatArray(3)
         for (f in files) {

@@ -1,6 +1,7 @@
 package com.xlab.camera
 
 import android.graphics.Bitmap
+import android.hardware.camera2.CaptureResult
 import androidx.test.core.app.ApplicationProvider
 import androidx.exifinterface.media.ExifInterface
 import com.xlab.camera.camera.testInfo
@@ -24,6 +25,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowCaptureResult
 
 @RunWith(RobolectricTestRunner::class)
@@ -60,6 +62,14 @@ class StoresTest {
     }
 
     @Test fun fileNamesSortByTime() = assertTrue(ShotMeta(2_000, 0).name > ShotMeta(1_000, 0).name)
+
+    @Test fun testDetailsTellTheNoiseThePhoneClaimsFromTheNoiseUsed() {
+        val result = ShadowCaptureResult.newCaptureResult()
+        shadowOf(result).set(CaptureResult.SENSOR_NOISE_PROFILE, Array(4) { android.util.Pair(0.00287, 0.0) })
+        val raw = RawMeta(Cfa.GRBG, FloatArray(4) { 64f }, 1023f, FloatArray(4) { 1f }, FloatArray(9), null, 1.6e-3f, 2.1e-5f)
+        val text = testInfo("0.8", "Night", "Neutral", Settings(), listOf(result), raw, emptyMap())
+        assertTrue(text, "the phone claims noise 0.00287 0.0\n" in text && "noise used for the darkest frame: 0.0016 2.1E-5\n" in text)
+    }
 
     @Test fun testDetailsFitInsideAPhoto() {
         val raw = RawMeta(

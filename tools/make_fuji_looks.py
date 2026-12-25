@@ -57,12 +57,12 @@ def hue(rgb):
 
 
 def steady_skies(before, after):
-    """Keeps blues within a few degrees of the hue they had, with the strength and light the film gives them.
+    """Lets the film turn blues up to ten degrees toward cyan and none toward violet, with its own strength and light.
 
     Velvia and Classic Neg otherwise turn this phone's morning sky violet, and the pale part by the sun cyan.
     """
     was, now = hue(before), hue(after)
-    wanted = np.clip(now, was - 10, was - 2)
+    wanted = np.clip(now, was - 10, was)
     share = np.clip((was - 185) / 15, 0, 1) * np.clip((255 - was) / 20, 0, 1)
     h = now + ((wanted - now + 180) % 360 - 180) * share
     low, high = after.min(-1), after.max(-1)

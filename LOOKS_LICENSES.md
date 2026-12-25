@@ -5,12 +5,13 @@ Eterna, Bleach Bypass): the `.table` files are adapted from
 [abpy/FujifilmCameraProfiles](https://github.com/abpy/FujifilmCameraProfiles), licensed
 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). That project based them on the camera
 matching profiles Adobe offers for an X-Trans IV camera. Changes: Provia's grey curve is undone first, blues
-are held near their original hue so skies stay blue, and the tables are resampled, see `tools/make_fuji_looks.py`. The adapted tables carry the same license: credit the source, share
+may turn at most ten degrees toward cyan and none toward violet so skies stay blue, and the tables are resampled, see `tools/make_fuji_looks.py`. The adapted tables carry the same license: credit the source, share
 alike, and do not sell them.
 
 **Kodak, Leica, Hasselblad, Canon**: original recipes written for this app, tuned by eye. Reds, oranges and yellows of
 the last three were then adjusted by comparing the picture each camera makes with a neutral development of the same raw
-file, for 13 public domain (CC0) photos from [raw.pixls.us](https://raw.pixls.us). The photos are not in this repository. No color tables, profiles or
+file, for 13 public domain (CC0) photos from [raw.pixls.us](https://raw.pixls.us). The photos are listed in `tools/camera_photos.txt`
+and the comparison is `tools/compare_cameras.py`; `docs/measurements.md` says how little it can prove. No color tables, profiles or
 software from those companies are used.
 
 **Sample picture** (`assets/sample.jpg`): a crop of image 23 of the Kodak Lossless True Color Image Suite. The site it

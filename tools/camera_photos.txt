@@ -1,0 +1,14 @@
+# getfile.php address on https://raw.pixls.us, name used here, sha256. All CC0.
+https://raw.pixls.us/getfile.php/931/nice/Hasselblad%20-%20H4D-40%20-%2016bit%20(4:3).fff Hasselblad_H4D-40_931.fff 1bfe64fa6fc07453ae74ed50c2f817d77a12a310b34a7f9893d32dd03f8c2ad0
+https://raw.pixls.us/getfile.php/983/nice/Canon%20-%20EOS%205D%20Mark%20IV%20-%20RAW%20(3:2).CR2 Canon_EOS-5D-Mark-IV_983.CR2 02b23f9cc6dc4c99fb39aa4d1f65ac227804d06461ac1bd0f842aa2f3beb8fe4
+https://raw.pixls.us/getfile.php/1603/nice/Leica%20-%20M10%20-%2016bit%2016bit%20uncompressed%20(3:2).dng Leica_M10_1603.dng 26be5e06dfb53a2938dab3ca8f06024533a9c0dd0c652938f39eb48bc325f95e
+https://raw.pixls.us/getfile.php/1625/nice/Canon%20-%20EOS%206D%20Mark%20II%20-%20RAW%20(3:2).CR2 Canon_EOS-6D-Mark-II_1625.CR2 712815b910fa473f7aaeb97c0804292d996b16dd6b974a3ab9a7195a2e41d90c
+https://raw.pixls.us/getfile.php/1639/nice/Hasselblad%20-%20H5D-50c%20-%2016bit%20(4:3).fff Hasselblad_H5D-50c_1639.fff 1aad9319fcbab81b851a74c3eeaa2a07fc5013bf2c4e272fd31d6419b6b9adb0
+https://raw.pixls.us/getfile.php/1797/nice/Leica%20-%20Q%20(Typ%20116)%20-%2014bit%20(3:2).DNG Leica_Q-Typ-116_1797.DNG f7b2a6b6d7684536511cf2db2e2bfa46fae1ad7e52214093714f35e7ca60acbf
+https://raw.pixls.us/getfile.php/1951/nice/Leica%20-%20SL%20(Typ%20601)%20-%2014bit%20(3:2).DNG Leica_SL-Typ-601_1951.DNG aa9fd9ef937ed34467d6f91bfa2603be00cb47542b7fffd7258b79652d3b7bef
+https://raw.pixls.us/getfile.php/2058/nice/Hasselblad%20-%20X1D%20-%2016bit%20(4:3).3FR Hasselblad_X1D_2058.3FR 395acb2c706dc10270c58ec261e42a5e36f6ac8c39d2a767e86e83648aa318a3
+https://raw.pixls.us/getfile.php/3204/nice/Leica%20-%20Q2%20-%2014bit%2014bit%20uncompressed%20(3:2).DNG Leica_Q2_3204.DNG a71f98405e9e9c1e4ac0f2d2e6c52d65daae3234fc0a9f6eed2a84ee4ce794ad
+https://raw.pixls.us/getfile.php/3874/nice/Hasselblad%20-%20X1D%20II%2050C%20-%2016bit%20(4:3).fff Hasselblad_X1D-II-50C_3874.fff 8c2451b3478fb529b4e9bd51ed3267999ce26eb1fcb5c3b93c3ae7bc56267794
+https://raw.pixls.us/getfile.php/4662/nice/Canon%20-%20EOS%20R6%20-%203:2.CR3 Canon_EOS-R6_4662.CR3 81fab349ae9080fd0172583b7fd5ea36806e95ffa434909d2ccc6527dde34ee6
+https://raw.pixls.us/getfile.php/4674/nice/Canon%20-%20EOS%20RP%20-%203:2.CR3 Canon_EOS-RP_4674.CR3 dcbd0f6f9929de2e2331b0fd10a9d01e7cfd04c5a5e4038456de1647d714cdf2
+https://raw.pixls.us/getfile.php/4697/nice/Canon%20-%20EOS%20R5%20-%203:2.CR3 Canon_EOS-R5_4697.CR3 00b80633af35c0f85b0299a1d2ea87c6788a9007a1df8a3c5c05ea487b2549e1

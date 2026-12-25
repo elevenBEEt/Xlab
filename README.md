@@ -9,6 +9,8 @@ modes that merge RAW bursts on the phone. It has no internet permission.
 - Looks: `app/src/main/assets/looks/*.properties`. Adding a file adds a look.
   Sources and licenses: `LOOKS_LICENSES.md`
 
+What was measured, with which script and how well: `docs/measurements.md`.
+
 Build and check: `./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleRelease`
 
 Install the release build. Android runs debug builds many times slower.

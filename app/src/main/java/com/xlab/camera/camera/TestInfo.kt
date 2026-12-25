@@ -29,11 +29,11 @@ fun testInfo(version: String, kind: String, look: String, settings: Settings, re
     val start = r.get(CaptureResult.SENSOR_TIMESTAMP)
     results.forEachIndexed { i, f ->
         val after = f.get(CaptureResult.SENSOR_TIMESTAMP)?.let { t -> start?.let { (t - it) / 1_000_000 } }
-        line("frame ${i + 1}", "${f.get(CaptureResult.SENSOR_EXPOSURE_TIME)} ns, ISO ${f.get(CaptureResult.SENSOR_SENSITIVITY)}, after $after ms")
+        line("frame ${i + 1}", "${f.get(CaptureResult.SENSOR_EXPOSURE_TIME)} ns, ISO ${f.get(CaptureResult.SENSOR_SENSITIVITY)}, after $after ms, the phone claims noise ${f.get(CaptureResult.SENSOR_NOISE_PROFILE)?.distinct()?.joinToString { "${it.first} ${it.second}" } ?: "not reported"}")
     }
     if (raw != null) {
         line("sensor", "${raw.cfa} black ${raw.black.short()} white ${raw.white}")
-        line("noise", "${raw.noiseS} ${raw.noiseO}")
+        line("noise used for the darkest frame", "${raw.noiseS} ${raw.noiseO}")
         raw.shading?.let { line("lens map ${it.columns}x${it.rows}", it.gains.short()) } ?: line("lens map", null)
     }
     // includes how long the shots before this one took, and any errors
