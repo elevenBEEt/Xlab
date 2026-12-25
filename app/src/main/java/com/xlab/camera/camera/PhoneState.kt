@@ -12,7 +12,7 @@ import com.xlab.core.camera.Effort
 import com.xlab.core.camera.effortFor
 
 /** How the phone is doing right now. */
-data class Condition(val effort: Effort, val facts: String)
+data class Condition(val effort: Effort, val lowMemory: Boolean, val facts: String)
 
 /** Watches heat and memory, so the camera does less work before the phone suffers. */
 class PhoneState(private val context: Context) {
@@ -34,7 +34,7 @@ class PhoneState(private val context: Context) {
         }.getOrNull()?.takeIf { it > 0 }?.let { it / 10f } ?: Float.NaN
         val memory = ActivityManager.MemoryInfo().also { activities.getMemoryInfo(it) }
         val effort = effortFor(status, headroom, battery, memory.lowMemory)
-        return Condition(effort, "$effort, heat status $status, heat used $headroom, battery $battery C, free memory ${memory.availMem shr 20} MB${if (memory.lowMemory) " (low)" else ""}")
+        return Condition(effort, memory.lowMemory, "$effort, heat status $status, heat used $headroom, battery $battery C, free memory ${memory.availMem shr 20} MB${if (memory.lowMemory) " (low)" else ""}")
     }
 
     private companion object {

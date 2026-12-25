@@ -83,6 +83,35 @@ class BracketTest {
         assertEquals(0.2 / 2, average(0, 112) / average(144, 256), 0.002)
     }
 
+    /** Green fills up first. Unless it still reads as full after merging, the developer cannot tell and the place turns pink. */
+    @Test fun aSkyTooBrightEvenForTheShortFrameStillReadsAsFull() {
+        val part = floatArrayOf(1 / 2.03f, 1f, 1f, 1 / 1.69f)
+        // a window with a soft edge, and hands that move a little between the frames
+        fun scene(moved: Int) = { x: Int, y: Int ->
+            val edge = minOf(minOf(x + moved - 60, 200 - x - moved), minOf(y - 40, 150 - y))
+            val wall = 0.25f + 0.08f * (((x + moved) / 8 + y / 8) % 2)
+            (wall + (8f - wall) * (0.5f + edge / 12f).coerceIn(0f, 1f)) * part[(y and 1) * 2 + (x and 1)]
+        }
+        // the short frame really got a bit more light than reported
+        val frames = listOf(frame(0.19f, 1, scene(0)), frame(1f, 2, scene(2)), frame(1f, 3, scene(4)))
+        for (native in listOf(false, true)) {
+            val out = merge(frames, listOf(1f, 5.67f, 5.67f), native).image.data
+            var inside = 0
+            var pink = 0
+            for (y in 8 until h - 8 step 2) for (x in 8 until w - 8 step 2) {
+                val i = y * w + x
+                val green = (out[i + 1] + out[i + w]) / 2
+                val others = (out[i] * 2.03f + out[i + w + 1] * 1.69f) / 2
+                if (x in 80..180 && y in 60..130) {
+                    inside++
+                    if (green < 0.985f) pink++
+                }
+                if (green in 0.3f..0.9f && others > 1.25f * green) pink++
+            }
+            assertTrue("native $native: $pink pink blocks, $inside in the sky", pink < 15)
+        }
+    }
+
     @Test fun nativeMatches() {
         val scene = { x: Int, y: Int -> 0.02f + 0.3f * ((x / 20 + y / 14) % 3) + if ((x / 40 + y / 40) % 5 == 0) 1.8f else 0f }
         val frames = List(4) { n -> frame(if (n == 0) 0.25f else 1f, 5L + n) { x, y -> scene(x + 2 * n + 60, y + 2 * (n % 2) + 60) } }

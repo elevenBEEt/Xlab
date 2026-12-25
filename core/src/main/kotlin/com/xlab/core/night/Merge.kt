@@ -103,6 +103,9 @@ private fun worth(l: FrameLight) = 1e-6f / (l.noiseS * SHADE / l.ratio + l.noise
 /** Fades a brighter frame out before it is blown out. [value] is the brightest of four pixels, of the sensor's range. */
 private fun open(value: Float) = ((0.95f - value) * 10f).coerceIn(0f, 1f)
 
+/** Where nothing can be checked, two tiles that disagree must not be mixed half and half: the nearest one decides. */
+private fun nearest(part: Float) = part * part * part
+
 /** For comparing positions, every frame is shown as bright as the brightest one. */
 private fun matched(g: GrayImage, times: Float) = if (times == 1f) g else GrayImage(g.width, g.height, FloatArray(g.data.size) { (g.data[it] * times).coerceIn(0f, 1f) })
 
@@ -126,7 +129,8 @@ private fun measuredRatio(ref: GrayImage, alt: GrayImage, motion: MotionField, c
         if (ax < 0 || ay < 0 || ax >= ref.width || ay >= ref.height) continue
         val v = alt.data[ay * ref.width + ax]
         val u = ref.data[y * ref.width + x]
-        if (minOf(v, u) < 0.02f || maxOf(v, u) > 0.8f) continue
+        // two greens alone make half of a block, so above that one of them may be cut off
+        if (minOf(v, u) < 0.02f || maxOf(v, u) > 0.48f) continue
         a += v
         r += u
     }
@@ -195,6 +199,8 @@ fun mergeBurst(
     // the noise that adds up in each block, needed only when the frames are not alike
     val noise = light?.let { FloatArray(w * h) { weight[it] * weight[it] * (refS * maxOf(refBlur[it] / ref.ratio, 0f) + refO) } }
 
+    // the darkest frame keeps its own numbers, or its blown out places would no longer read as full
+    var anchor = 1f
     for ((index, frame) in frames.withIndex()) {
         if (index == refIndex) continue
         val own = light?.get(index)
@@ -204,6 +210,7 @@ fun mergeBurst(
         val ratio = if (own == null) 1f else ref.ratio * measuredRatio(refGray, altGray, motion, own.ratio / ref.ratio)
         val worth = if (own == null) 1f else worth(own)
         val darkest = own != null && own.ratio <= 1f
+        if (darkest) anchor = ratio
         val altS = (own?.noiseS ?: meta.noiseS) / ratio
         val altO = (own?.noiseO ?: meta.noiseO) / (ratio * ratio)
         val altBlur = blur3(altGray)
@@ -257,13 +264,15 @@ fun mergeBurst(
                         val at = 2 * ay * width + 2 * ax
                         var trust = (1.5f - 0.5f * maxOf(d * d / allowed, e * e / allowedAlone)).coerceIn(0f, 1f)
                         if (outside) trust = 0f
-                        if (darkest) trust += (1f - trust) * (1f - clear[q])
-                        trust *= part[k] * worth
                         if (own != null) {
-                            // a brighter frame has nothing to say where it is blown out
                             val top = maxOf(maxOf(raw[at].toInt() and 0xffff, raw[at + 1].toInt() and 0xffff), maxOf(raw[at + width].toInt() and 0xffff, raw[at + width + 1].toInt() and 0xffff))
-                            if (!darkest) trust *= open((top - meta.black[0]) * scale[0])
+                            val opening = open((top - meta.black[0]) * scale[0])
+                            // a brighter frame has nothing to say where it is blown out, nor where the reference is and cannot check it
+                            if (!darkest) trust *= minOf(opening, clear[q])
+                            // what is full in the darkest frame but not in the reference lies elsewhere, and mixing the two gives a false color
+                            else trust += (1f - trust) * (1f - clear[q]) * (if (clear[q] > 0f) opening else 1f) * nearest(part[k])
                         }
+                        trust *= part[k] * worth
                         if (trust <= 0f) continue
                         weight[q] += trust
                         if (noise != null) noise[q] += trust * trust * (altS * maxOf(here, 0f) + altO)
@@ -279,7 +288,7 @@ fun mergeBurst(
         }
     }
     parallelChunks(height, 32) { from, until ->
-        for (y in from until until) for (x in 0 until width) sum[y * width + x] /= weight[(y / 2) * w + x / 2]
+        for (y in from until until) for (x in 0 until width) sum[y * width + x] *= anchor / weight[(y / 2) * w + x / 2]
     }
     // from here on a weight means: as clean as this many of the darkest frame
     if (noise != null) for (q in weight.indices) weight[q] = weight[q] * weight[q] * (meta.noiseS * maxOf(refBlur[q] / ref.ratio, 0f) + meta.noiseO) / noise[q]

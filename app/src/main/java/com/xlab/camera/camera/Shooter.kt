@@ -52,7 +52,8 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val condition = phone.read()
         val fast = when {
             s.text(Keys.DETAIL) == "fast" -> "chosen in the settings"
-            condition.effort != Effort.FULL -> "the phone is warm or low on memory"
+            // heat is no reason: the owner of the phone wants full photos however warm it is
+            condition.lowMemory -> "the phone is low on memory"
             !camera.hasRaw.value || !camera.hasRoomFor(PHOTO_FRAMES + DARK_FRAMES) -> "no room for sensor frames"
             camera.wantsFlash() -> "flash"
             camera.lastResult?.get(CaptureResult.SENSOR_EXPOSURE_TIME) == null -> "nothing measured yet"

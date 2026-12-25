@@ -1,5 +1,6 @@
 package com.xlab.camera
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.Intent
 import android.os.BatteryManager
@@ -8,6 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.xlab.camera.camera.PhoneState
 import com.xlab.core.camera.Effort
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,6 +36,14 @@ class PhoneStateTest {
 
     @Test fun aHotPhoneMeansTheLeast() {
         shadowOf(app.getSystemService(PowerManager::class.java)).setCurrentThermalStatus(PowerManager.THERMAL_STATUS_SEVERE)
-        assertEquals(Effort.LEAST, PhoneState(app).read().effort)
+        val hot = PhoneState(app).read()
+        assertEquals(Effort.LEAST, hot.effort)
+        // Photo mode stays at 12 MP however hot the phone is, so heat must not look like a lack of memory
+        assertFalse(hot.lowMemory)
+    }
+
+    @Test fun shortMemoryIsReportedOnItsOwn() {
+        shadowOf(app.getSystemService(ActivityManager::class.java)).setMemoryInfo(ActivityManager.MemoryInfo().apply { lowMemory = true })
+        assertTrue(PhoneState(app).read().lowMemory)
     }
 }

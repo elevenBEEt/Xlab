@@ -86,7 +86,7 @@ val specs: List<Spec> = listOf(
     choice(Keys.ASPECT, "Photo", "Shape", "4:3 uses the whole sensor. Other shapes crop it.", "4:3", "4:3" to "4:3", "3:2" to "3:2", "16:9" to "16:9", "1:1" to "1:1"),
     choice(
         Keys.DETAIL, "Photo", "Photo detail",
-        "Full builds each photo from three or more sensor frames: more detail, cleaner shadows, safer highlights. Xlab uses Fast by itself when the phone is warm or the flash fires. Those photos can differ a little in color.",
+        "Full builds each photo from three or more sensor frames: more detail, cleaner shadows, safer highlights. Xlab uses Fast by itself when memory is short or the flash fires. Those photos can differ a little in color.",
         "full", "full" to "Full 12 MP", "fast" to "Fast 8 MP",
     ),
     slider(Keys.QUALITY, "Photo", "JPEG quality", "Higher keeps more detail and makes bigger files.", 97f, 70f, 100f, whole = true),

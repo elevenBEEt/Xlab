@@ -407,7 +407,7 @@ struct Merge {
             if (ax < 0 || ay < 0 || ax >= ref.w || ay >= ref.h) continue;
             float v = (alt.d[(size_t)ay * ref.w + ax] - black4) * one;
             float u = (ref.d[(size_t)y * ref.w + x] - black4) * one;
-            if (min(v, u) < 0.02f || max(v, u) > 0.8f) continue;
+            if (min(v, u) < 0.02f || max(v, u) > 0.48f) continue;
             a += v;
             r += u;
         }
@@ -509,6 +509,8 @@ struct Merge {
         float fade[tile];
         for (int i = 0; i < tile; i++) fade[i] = 0.5f - 0.5f * std::cos((float)M_PI * (i + 0.5f) / tile);
 
+        // the darkest frame keeps its own numbers, or its blown out places would no longer read as full
+        float anchor = 1;
         for (int n = 0; n < (int)frames.size(); n++) {
             if (n == reference) continue;
             load(frames[n]);
@@ -518,12 +520,13 @@ struct Merge {
             const Motion motion = align(refPyramid, pyramid(matched(altGray, bracketed ? brightest / own.ratio : 1)));
             const float ratio = bracketed ? measuredRatio(refGray, altGray, motion, own.ratio * refInverse) / refInverse : 1, inverse = 1 / ratio;
             const bool darkest = bracketed && own.ratio <= 1;
+            if (darkest) anchor = ratio;
             const float altS = (bracketed ? own.noiseS : noiseS) * inverse, altO = (bracketed ? own.noiseO : noiseO) * inverse * inverse;
             const float worth = bracketed ? worthOf(own) : 1;
             // beyond its border the darkest frame still knows better what a blown out place looks like
             auto fill = [&](int x, int y, int ax, int ay, float part) {
                 const size_t q = (size_t)y * w + x;
-                float trust = (1 - clear[q]) * part * worth;
+                float trust = (1 - clear[q]) * part * part * part * part * worth;
                 if (trust <= 0) return;
                 weight[q] += trust;
                 noise[q] += trust * trust * (altS * max(refBlur[q], 0.f) + altO);
@@ -581,13 +584,16 @@ struct Merge {
                                 const float zero = black[0], one = scale[0];
                                 for (int x = xa; x < xb; x++) {
                                     float d = ab[x] * inverse - here[x];
-                                    // a brighter frame has nothing to say where it is blown out
                                     int most = max(max(a[2 * x], a[2 * x + 1]), max(b[2 * x], b[2 * x + 1]));
                                     float open = min(max((0.95f - (most - zero) * one) * 10, 0.f), 1.f);
                                     float e = (ag[x] - mean4) * altUnit - (rg[x] - mean4) * refUnit;
                                     float trust = min(max(1.5f - max(d * d * allowed[x], e * e * alone[x]), 0.f), 1.f);
-                                    // what the reference blew out comes from the darkest frame
-                                    trust = trust * max(open, always) + (1 - trust) * (1 - cy[x]) * always;
+                                    // a brighter frame has nothing to say where it is blown out, nor where the reference is and cannot check it.
+                                    // what the reference blew out comes from the darkest frame, but not what is full only there: that lies elsewhere.
+                                    // where tiles disagree the nearest one decides, as mixing full and not full gives a false color
+                                    const float share = part[x - start];
+                                    float forced = (1 - cy[x]) * (cy[x] > 0 ? open : 1.f) * share * share * share;
+                                    trust = trust * max(min(open, cy[x]), always) + (1 - trust) * forced * always;
                                     trust *= part[x - start] * worth;
                                     wy[x] += trust;
                                     ny[x] += trust * trust * (altS * max(here[x], 0.f) + altO);
@@ -617,7 +623,7 @@ struct Merge {
                 float* o = sum + (size_t)y * width;
                 const float* k = weight + (size_t)(y / 2) * w;
                 for (int x = 0; x < w; x++) {
-                    float r = 1 / k[x];
+                    float r = anchor / k[x];
                     o[2 * x] *= r;
                     o[2 * x + 1] *= r;
                 }
