@@ -2159,21 +2159,19 @@ struct Develop {
         for (int y = 0; y < large.rows; y++) for (int x = 0; x < large.columns; x++) {
             const int right = min(cells->columns, (x + 1) * CELL), bottom = min(cells->rows, (y + 1) * CELL);
             const float each = 1.f / ((right - x * CELL) * (bottom - y * CELL));
-            float l = 0, r = 0, b = 0, alike = 0, own = 0;
+            float l = 0, r = 0, b = 0, alike = 0;
             for (int j = y * CELL; j < bottom; j++) for (int i = x * CELL; i < right; i++) {
                 const size_t k = (size_t)j * cells->columns + i;
                 l += cells->light[k];
                 r += cells->red[k];
                 b += cells->blue[k];
                 alike += cells->alike[k];
-                own += cells->own[k];
             }
             const size_t k = (size_t)y * large.columns + x;
             large.light[k] = l * each;
             large.red[k] = r * each;
             large.blue[k] = b * each;
             large.alike[k] = alike * each * each;
-            large.own[k] = own * each * each;
         }
         average(large, nullptr);
         average(*cells, &large);

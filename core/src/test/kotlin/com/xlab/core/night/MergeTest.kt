@@ -66,6 +66,35 @@ class MergeTest {
         }
     }
 
+    @Test fun stuckPixelsDisappearInEveryRow() {
+        // C++ reads 32 rows at a time, and those at the seams are looked at later
+        val stuck = (20 until 76).map { y -> 30 + (y * 37) % 130 to y }.toSet()
+        val frames = List(5) { n -> raw(192, 96, 20L + n) { x, y -> if (x to y in stuck) 0.7f else 0.02f } }
+        for (native in listOf(false, true)) {
+            val out = mergeBurst(frames.map { com.xlab.core.NativeTest.Direct(it) }, meta(), reference = 0, native = native).image
+            for ((x, y) in stuck) assertTrue("native $native at $x,$y: ${out.data[y * 192 + x]}", out.data[y * 192 + x] < 0.05f)
+        }
+    }
+
+    /** What is next to a pixel has another color, so its light counts as much as white balance says. */
+    @Test fun smallColoredLightsMergeAlikeInBothLanguages() {
+        val m = meta(gains = floatArrayOf(2f, 1f, 1f, 2.6f))
+        val points = List(140) { k -> Triple(12f + 12.3f * (k % 14), 12f + 12.7f * (k / 14), k) }
+        val frames = List(3) { n -> raw(192, 144, 60L + n) { x, y ->
+            val p = (y and 1) * 2 + (x and 1)
+            var v = 0.01f
+            for ((px, py, k) in points) {
+                val d = (x - px) * (x - px) + (y - py) * (y - py)
+                if (d < 40f) v += (0.05f + 0.003f * k) * kotlin.math.exp(-d / (1.2f + 0.02f * k)) * when (k % 3) { 0 -> floatArrayOf(1f, 0.2f, 0.2f, 0.1f)[p]; 1 -> floatArrayOf(0.1f, 0.25f, 0.25f, 1f)[p]; else -> 0.6f }
+            }
+            v
+        } }
+        val (a, b) = listOf(false, true).map { native -> mergeBurst(frames.map { com.xlab.core.NativeTest.Direct(it) }, m, reference = 0, native = native).image.data }
+        val worst = a.indices.maxOf { kotlin.math.abs(a[it] - b[it]) }
+        println("small lights: largest difference $worst")
+        assertTrue("$worst", worst < 0.004f)
+    }
+
     @Test fun buildsOnTheSharpestEarlyFrame() {
         // stripes, blurred in every frame but the second, which is also shifted so it can be told apart
         fun stripes(x: Int) = if (x / 8 % 2 == 0) 0.1f else 0.6f

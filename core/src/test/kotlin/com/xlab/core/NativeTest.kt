@@ -128,6 +128,29 @@ class NativeTest {
         }
     }
 
+    /** Blotches are looked for in cells of 8 and 32 pixels, which the right and lower edges cut through. Something walks through, so not every place has as many frames. */
+    @Test fun developMatchesWhereCellsAreCutOff() {
+        val m = shaded(Cfa.GRBG)
+        for ((w, h) in listOf(330 to 250, 70 to 42, 38 to 74)) {
+            // dark and of different colors, so that blotches matter
+            fun dark(x: Int, y: Int) = (0.004f + 0.03f * scene(x, y)) * if (x > w / 2 && (x and 1) == (y and 1)) 1.3f else 1f
+            val frames = List(5) { n -> Direct(raw(w, h, 50L + n) { x, y -> if (x in 10 + 5 * n..25 + 5 * n && y in 12..30) 0.2f else dark(x, y) }) }
+            val merged = mergeBurst(frames, m, 0, native = true)
+            val p = DevelopParams(6f, 0.35f, 0.6f, auto = 0.5f)
+            compare("cut cells $w x $h", develop(merged, m, p, native = false), develop(merged, m, p, native = true), 0.1, 3)
+        }
+    }
+
+    /** How bright a pixel can get differs from place to place under lens shading, and more rows of that are needed than of the picture. */
+    @Test fun developMatchesInBrightPlacesTowardsTheCorners() {
+        val m = shaded(Cfa.GRBG)
+        val image = raw(200, 330, 6) { x, y -> 0.5f + 0.6f * sin(x * 0.5f) * sin(y * 0.9f) }
+        val merged = mergeBurst(listOf(image), m, native = true)
+        for (p in listOf(DevelopParams(1f, 0.35f, 0.6f), DevelopParams(3f, 0.35f, 0f))) {
+            compare("bright $p", develop(merged, m, p, native = false), develop(merged, m, p, native = true), 0.05, 2)
+        }
+    }
+
     @Test fun finalPictureMatches() {
         val rnd = Random(4)
         val src = PackedImage(200, 150, IntArray(30_000) { rnd.nextInt() and 0x3fffffff })

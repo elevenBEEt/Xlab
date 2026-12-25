@@ -14,7 +14,7 @@ internal class Blotches(merged: MergedRaw, private val m: RawMeta, private val w
         var red = FloatArray(columns * rows)
         var blue = FloatArray(columns * rows)
 
-        /** How far two cells may lie apart, and how far one may lie from the color of its surroundings. */
+        /** How far two cells may lie apart, and how far one may lie from the color of its surroundings, which only the small cells need. */
         val alike = FloatArray(columns * rows)
         val own = FloatArray(columns * rows)
     }
@@ -86,7 +86,6 @@ internal class Blotches(merged: MergedRaw, private val m: RawMeta, private val w
             out.red[i] = mean(a.red)
             out.blue[i] = mean(a.blue)
             out.alike[i] = mean(a.alike) / n
-            out.own[i] = mean(a.own) / n
         }
     }
 
