@@ -449,12 +449,17 @@ class CameraController(context: Context) {
         leaving = null
         if (faceAt == null) return
         faceAt = null
-        newsFrom = frames.value + 3
-        trigger(CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
+        letGoIn = Long.MAX_VALUE
+        // in case the camera never answers
+        newsFrom = frames.value + 15
+        trigger(CaptureRequest.CONTROL_AF_TRIGGER_CANCEL) { letGoIn = it }
         refresh()
     }
 
-    /** From this picture on the camera tells how the focus is since [leaveFace]. Those before still tell of the face. */
+    /** The number of the picture that carried the order of [leaveFace]. Those before and right after it still tell of the face. */
+    @Volatile private var letGoIn = 0L
+
+    /** So many pictures after which [letGoIn] no longer matters. */
     @Volatile private var newsFrom = 0L
 
     /** What [focusOnFace] did for the last photo. */
@@ -614,7 +619,8 @@ class CameraController(context: Context) {
 
     /** Until the camera no longer looks for the focus. */
     private suspend fun awaitFocus() = frames.first {
-        it >= newsFrom && when (lastResult?.get(CaptureResult.CONTROL_AF_STATE)) {
+        val r = lastResult
+        (it >= newsFrom || r != null && letGoIn != Long.MAX_VALUE && r.frameNumber > letGoIn + 2) && when (r?.get(CaptureResult.CONTROL_AF_STATE)) {
             CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN, CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN -> false
             else -> true
         }
