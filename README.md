@@ -15,6 +15,11 @@ Build and check: `./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :ap
 
 Install the release build. Android runs debug builds many times slower.
 
+Sign it with `tools/sign.sh xlab.apk`. The key is not in this repository and never may be: the script reads it from `~/.xlab-key`
+(`xlab.p12` and `password.txt`). Up to version 0.22 the key was in here for everyone to see. `app/key-history.bin` is the old key's
+signature under the new one, so newer versions install over those, and a phone that has one of them refuses anything signed
+with the old key. It holds no secret.
+
 File names say when, how and with which look: `XLAB_20261225_064056_123_HDR_Fuji-Velvia.jpg`.
 
 Photo, HDR and Manual are made from one short sensor frame, which keeps the highlights, and two or more long ones, which keep the

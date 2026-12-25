@@ -4,3 +4,7 @@ local.properties
 .superpowers/
 *.apk
 .cxx/
+*.keystore
+*.jks
+*.p12
+*.pem
