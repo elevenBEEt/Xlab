@@ -439,8 +439,7 @@ class CameraController(context: Context) {
         leaving?.cancel()
         if (better) leaving = scope.launch { delay(8_000); leaveFace() } else {
             leaveFace()
-            val target = frames.value + 3
-            withTimeoutOrNull(700) { frames.first { it >= target }; awaitFocus() }
+            withTimeoutOrNull(700) { awaitFocus() }
         }
         return "a face at about $near, the lens at $lens, then at ${answer?.distance}${if (better) "" else ", not better"}".also { Diagnostics.log("Focus on a face: $it") }
     }
@@ -450,9 +449,13 @@ class CameraController(context: Context) {
         leaving = null
         if (faceAt == null) return
         faceAt = null
+        newsFrom = frames.value + 3
         trigger(CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
         refresh()
     }
+
+    /** From this picture on the camera tells how the focus is since [leaveFace]. Those before still tell of the face. */
+    @Volatile private var newsFrom = 0L
 
     /** What [focusOnFace] did for the last photo. */
     @Volatile var faceFocus: String? = null
@@ -611,7 +614,7 @@ class CameraController(context: Context) {
 
     /** Until the camera no longer looks for the focus. */
     private suspend fun awaitFocus() = frames.first {
-        when (lastResult?.get(CaptureResult.CONTROL_AF_STATE)) {
+        it >= newsFrom && when (lastResult?.get(CaptureResult.CONTROL_AF_STATE)) {
             CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN, CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN -> false
             else -> true
         }
