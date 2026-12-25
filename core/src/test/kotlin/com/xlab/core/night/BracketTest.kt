@@ -2,7 +2,9 @@ package com.xlab.core.night
 
 import com.xlab.core.NativeTest.Direct
 import com.xlab.core.raw.ArrayRaw
+import com.xlab.core.raw.DevelopParams
 import com.xlab.core.raw.MergedRaw
+import com.xlab.core.raw.develop
 import com.xlab.core.raw.noiseFor
 import java.util.Random
 import kotlin.math.abs
@@ -183,13 +185,13 @@ class BracketTest {
     }
 
     /** Bright panes with bars between them, [soft] pixels from dark to bright, seen by a camera that has moved by ([dx], [dy]). */
-    private fun panes(soft: Float, dx: Float, dy: Float) = { x: Int, y: Int ->
+    private fun panes(soft: Float, dx: Float, dy: Float) = { x: Int, y: Int -> pane(soft, x + dx, y + dy) }
+
+    private fun pane(soft: Float, across: Float, down: Float): Float {
         fun rise(v: Float) = (v / soft + 0.5f).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
         fun beside(v: Float, size: Float) = ((v % size + size) % size).let { minOf(it, size - it) }
-        val across = x + dx
-        val down = y + dy
         val open = rise(beside(across + 0.06f * down, 88f) - 8f - soft / 2f) * rise(beside(down - 0.05f * across, 70f) - 7f - soft / 2f)
-        0.04f + 0.015f * sin(across / 5f) * sin(down / 7f) + (3f - 0.04f) * open
+        return 0.04f + 0.015f * sin(across / 5f) * sin(down / 7f) + (3f - 0.04f) * open
     }
 
     /** The largest step between the result and the truth, as a share, averaged over strips along the edges so that noise does not count. */
@@ -230,6 +232,55 @@ class BracketTest {
         }
     }
 
+    /** A window as a shaking hand records it: every frame is smeared along its own way of ([sx], [sy]) pixels. */
+    private fun shaken(dx: Float, dy: Float, sx: Float, sy: Float, scene: (Float, Float) -> Float): (Int, Int) -> Float = { x, y ->
+        (-3..3).sumOf { scene(x + dx + sx * it / 6f, y + dy + sy * it / 6f).toDouble() }.toFloat() / 7f
+    }
+
+    private val shakes = listOf(floatArrayOf(6f, 2f, -4f, 9f), floatArrayOf(1f, 1f, 9f, 0f), floatArrayOf(8f, -3f, 1f, 1f), floatArrayOf(0f, 7f, 7f, 0f))
+
+    /** The short frame and two long ones, of white light, as the sensor sees that: red and blue fill up later than green. */
+    private fun shakenBurst(shake: FloatArray, wb: FloatArray, scene: (Float, Float) -> Float): List<ArrayRaw> {
+        fun seen(of: (Int, Int) -> Float) = { x: Int, y: Int -> of(x, y) / wb[(y and 1) * 2 + (x and 1)] }
+        return listOf(
+            frame(0.25f, 1, seen(shaken(5f, 1f, shake[0], shake[1], scene))), frame(1f, 2, seen(shaken(0f, 0f, shake[2], shake[3], scene))),
+            frame(1f, 3, seen(shaken(1.4f, 0.7f, shake[1], shake[0], scene))),
+        )
+    }
+
+    @Test fun aShakingHandPaintsNoColorsAlongAWindow() {
+        val wb = floatArrayOf(2f, 1f, 1f, 1.7f)
+        val lit = meta(gains = wb).copy(noiseS = m.noiseS, noiseO = m.noiseO)
+        for (native in listOf(false, true)) for (shake in shakes) {
+            val out = mergeBurst(shakenBurst(shake, wb) { x, y -> pane(1.6f, x, y) }.map { Direct(it) }, lit, 1, native, listOf(1f, 4f, 4f).map { FrameLight(it, m.noiseS, m.noiseO) })
+            val picture = develop(out, lit, DevelopParams(4f), native)
+            var tinted = 0
+            for (y in 16 until h - 16) for (x in 16 until w - 16) if (picture.rgb(x, y).let { it.max() - it.min() } > 0.12f) tinted++
+            assertTrue("native $native, shaken ${shake.toList()}: $tinted", tinted < 60)
+        }
+    }
+
+    /** A thin bar drowns in the light around it when the long frames shake. The short frame still has it. */
+    @Test fun thinBarsBeforeABrightSkyAreNotEatenUp() {
+        val wall = texture(300, 240).data
+        val scene = { x: Float, y: Float ->
+            val bar = (y - 0.08f * x + 400f) % 40f
+            if (x < 40f || x > 216f) 0.05f + 0.3f * wall[(y.toInt() + 20) * 300 + x.toInt() + 20] else if (bar < 5f) 0.3f else 6f
+        }
+        for (native in listOf(false, true)) {
+            val out = merge(shakenBurst(floatArrayOf(2f, 1f, 1f, 9f), FloatArray(4) { 1f }, scene), listOf(1f, 4f, 4f), native).image.data
+            var eaten = 0
+            var all = 0
+            for (x in 56 until 200) for (y in 20 until h - 20) {
+                val bar = (y - 0.08f * x + 400f) % 40f
+                if (bar !in 2f..3f) continue
+                all++
+                if ((-1..1).minOf { out[(y + it) * w + x] } > 0.7f) eaten++
+            }
+            assertTrue("native $native: $eaten of $all", eaten < all / 10)
+        }
+    }
+
     @Test fun nativeMatches() {
         val scene = { x: Int, y: Int -> 0.02f + 0.3f * ((x / 20 + y / 14) % 3) + if ((x / 40 + y / 40) % 5 == 0) 1.8f else 0f }
         val frames = List(4) { n -> frame(if (n == 0) 0.25f else 1f, 5L + n) { x, y -> scene(x + 2 * n + 60, y + 2 * (n % 2) + 60) } }
@@ -239,6 +290,13 @@ class BracketTest {
             assertTrue("reference $r", a.image.data.indices.sumOf { abs(a.image.data[it] - b.image.data[it]).toDouble() } / (w * h) < 1e-4)
             assertTrue("reference $r weights", a.weights!!.indices.count { abs(a.weights!![it] / b.weights!![it] - 1) > 0.02f } < a.weights!!.size / 500)
         }
+    }
+
+    @Test fun nativeMatchesAfterAShake() {
+        val frames = shakenBurst(shakes[0], floatArrayOf(2f, 1f, 1f, 1.7f)) { x, y -> pane(1.6f, x, y) }
+        val (a, b) = listOf(false, true).map { merge(frames, listOf(1f, 4f, 4f), it) }
+        assertTrue(a.image.data.indices.sumOf { abs(a.image.data[it] - b.image.data[it]).toDouble() } / (w * h) < 1e-4)
+        assertTrue(a.weights!!.indices.count { abs(a.weights!![it] / b.weights!![it] - 1) > 0.02f } < a.weights!!.size / 500)
     }
 
     @Test fun planKeepsTheMeteredBrightnessAndProtectsHighlights() {

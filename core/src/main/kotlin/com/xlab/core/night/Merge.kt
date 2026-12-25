@@ -10,6 +10,7 @@ import com.xlab.core.raw.RawSource
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.log2
 import kotlin.math.sqrt
 
 /** What white light looks like to each pixel of the 2x2 pattern when even the least sensitive color is just full. */
@@ -111,6 +112,15 @@ private fun open(value: Float) = ((0.95f - value) * 10f).coerceIn(0f, 1f)
 
 /** From this much of the sensor's range on, a pixel counts as blown out. */
 private const val BLOWN = 0.95f
+
+/** Whether four neighboring tiles went the same way, up to what turning the camera does. */
+private fun goTogether(p: Place, tiles: IntArray) = listOf(p.x, p.y).all { a -> tiles.maxOf { a[it] } - tiles.minOf { a[it] } <= 1f }
+
+/** How much two frames may differ about a block before they do not show the same. */
+private fun tolerance(seen: Float) = 0.15f * seen + 0.01f
+
+/** How many blocks around a place may show what a shaking hand smeared onto it. */
+private const val REACH = 3
 
 /** Where every tile of the darkest frame lies, to a fraction of a block. */
 private class Place(val x: FloatArray, val y: FloatArray)
@@ -406,6 +416,80 @@ fun mergeBurst(
         val altBlur = blur3(altGray)
         val tile = motion.tile
         val fade = FloatArray(tile) { 0.5f - 0.5f * cos(Math.PI.toFloat() * (it + 0.5f) / tile) }
+        val times = ref.ratio / ratio
+        /** Where the darkest frame shows a block, between the places of the four tiles around it. */
+        fun whereExactly(x: Int, y: Int, tiles: IntArray, fx: Float, fy: Float): Pair<Float, Float> {
+            fun between(a: FloatArray): Float {
+                val upper = a[tiles[0]] + (a[tiles[1]] - a[tiles[0]]) * fx
+                val lower = a[tiles[2]] + (a[tiles[3]] - a[tiles[2]]) * fx
+                return upper + (lower - upper) * fy
+            }
+            // between tiles that go different ways nothing lies halfway, so there the nearest one decides
+            val together = goTogether(place!!, tiles)
+            val nearest = tiles[(if (fx > 0.5f) 1 else 0) + (if (fy > 0.5f) 2 else 0)]
+            return (x + if (together) between(place.x) else place.x[nearest]).coerceIn(0f, w - 1f) to (y + if (together) between(place.y) else place.y[nearest]).coerceIn(0f, h - 1f)
+        }
+        /** The average of a block, every color cut off where the reference is full. */
+        fun shownRef(i: Int) = (0..3).sumOf { minOf(linear(refRaw, i, it), 1f).toDouble() }.toFloat() / 4f
+        fun shown(i: Int) = (0..3).sumOf { minOf(linear(raw, i, it) * times, 1f).toDouble() }.toFloat() / 4f
+        /** How far [seen] lies outside everything this frame shows up to [reach] blocks around a place. */
+        fun beyond(seen: Float, px: Float, py: Float, reach: Int): Float {
+            var low = Float.MAX_VALUE
+            var high = 0f
+            for (y in maxOf((py + 0.5f).toInt() - reach, 0)..minOf((py + 0.5f).toInt() + reach, h - 1)) for (x in maxOf((px + 0.5f).toInt() - reach, 0)..minOf((px + 0.5f).toInt() + reach, w - 1))
+                shown(2 * y * width + 2 * x).let {
+                    low = minOf(low, it)
+                    high = maxOf(high, it)
+                }
+            return maxOf(low - seen, seen - high, 0f)
+        }
+        // before anything is mended: did the hand shake differently in the two frames, and where did something really move?
+        val movedAt = place?.let { BooleanArray(motion.columns * motion.rows) }
+        var shaken = 0f
+        if (movedAt != null) {
+            // smearing an edge makes it less steep. Summed up per tile, upright edges first, then level ones: a hand that shakes
+            // sideways leaves the level ones as they are
+            val edges = IntArray(2 * movedAt.size)
+            val here = FloatArray(edges.size)
+            val there = FloatArray(edges.size)
+            val found = BooleanArray(movedAt.size)
+            val tiles = IntArray(4)
+            for (y in 1 until h - 1 step 2) for (x in 1 until w - 1 step 2) {
+                if (clear[y * w + x] >= 1f) continue
+                val ty = Math.floorDiv(y - tile / 2, tile)
+                val tx = Math.floorDiv(x - tile / 2, tile)
+                for (k in 0..3) tiles[k] = (ty + k / 2).coerceIn(0, motion.rows - 1) * motion.columns + (tx + k % 2).coerceIn(0, motion.columns - 1)
+                val (px, py) = whereExactly(x, y, tiles, fade[x - tile / 2 - tx * tile], fade[y - tile / 2 - ty * tile])
+                val i = 2 * y * width + 2 * x
+                val t = minOf(y / tile, motion.rows - 1) * motion.columns + minOf(x / tile, motion.columns - 1)
+                val seen = shownRef(i)
+                val at = 2 * (py + 0.5f).toInt().coerceIn(1, h - 2) * width + 2 * (px + 0.5f).toInt().coerceIn(1, w - 2)
+                val own = shown(at)
+                if (abs(own - seen) > tolerance(seen) && beyond(seen, px, py, REACH) > 0.3f * seen + 0.02f) found[t] = true
+                // between tiles that went different ways something moved, which says nothing about the hand
+                if (goTogether(place, tiles)) for (way in 0..1) {
+                    val step = if (way == 0) 2 else 2 * width
+                    val a = shownRef(i + step) - shownRef(i - step)
+                    val b = shown(at + step) - shown(at - step)
+                    if (maxOf(abs(a), abs(b)) <= tolerance(seen)) continue
+                    edges[t + way * movedAt.size]++
+                    here[t + way * movedAt.size] += a * a
+                    there[t + way * movedAt.size] += b * b
+                }
+            }
+            for (t in found.indices) movedAt[t] = (-1..1).any { j -> (-1..1).any { i ->
+                val x = t % motion.columns + i
+                val y = t / motion.columns + j
+                x in 0 until motion.columns && y in 0 until motion.rows && found[y * motion.columns + x]
+            } }
+            // a shake is everywhere and makes one frame the softer one, so the middle one of all tiles tells. What moved by itself fills only
+            // a few, and what is a matter of chance goes either way
+            val middle = (0..1).maxOf { way ->
+                val steeper = movedAt.indices.filter { !movedAt[it] }.map { it + way * movedAt.size }.filter { edges[it] >= 4 }.map { log2((there[it] + 1e-3f) / (here[it] + 1e-3f)) }.sorted()
+                if (steeper.isEmpty()) 0f else abs(steeper[steeper.size / 2])
+            }
+            shaken = ((middle - 0.22f) / 0.12f).coerceIn(0f, 1f)
+        }
         parallelChunks(h, 32) { from, until ->
             val part = FloatArray(4)
             val tileAt = IntArray(4)
@@ -462,16 +546,10 @@ fun mergeBurst(
                     }
 
                     // what blew out the reference comes from the darkest frame, from exactly where it shows that place
+                    if (place == null || clear[q] >= 1f) continue
                     val to = 2 * y * width + 2 * x
                     val least = open(most(refRaw, to))
-                    if (place == null || least >= 1f) continue
-                    for (k in 0..3) part[k] = (if (k and 1 == 0) 1 - fx else fx) * (if (k < 2) 1 - fy else fy)
-                    // between tiles that go different ways nothing lies halfway, so there the nearest one decides
-                    val together = (0..3).maxOf { place.x[tileAt[it]] } - (0..3).minOf { place.x[tileAt[it]] } <= 1f &&
-                        (0..3).maxOf { place.y[tileAt[it]] } - (0..3).minOf { place.y[tileAt[it]] } <= 1f
-                    val nearest = tileAt[(if (fx > 0.5f) 1 else 0) + (if (fy > 0.5f) 2 else 0)]
-                    val px = (x + if (together) (0..3).sumOf { (part[it] * place.x[tileAt[it]]).toDouble() }.toFloat() else place.x[nearest]).coerceIn(0f, w - 1f)
-                    val py = (y + if (together) (0..3).sumOf { (part[it] * place.y[tileAt[it]]).toDouble() }.toFloat() else place.y[nearest]).coerceIn(0f, h - 1f)
+                    val (px, py) = whereExactly(x, y, tileAt, fx, fy)
                     val cx = minOf(px.toInt(), w - 2)
                     val cy = minOf(py.toInt(), h - 2)
                     val at = 2 * cy * width + 2 * cx
@@ -484,33 +562,41 @@ fun mergeBurst(
                         val lower = linear(raw, at + 2 * width, p) + (linear(raw, at + 2 * width + 2, p) - linear(raw, at + 2 * width, p)) * ax
                         value[p] = upper + (lower - upper) * ay
                     }
+                    // the hand shakes differently in every frame, and then an edge never quite agrees. Mixing colors there would paint it, so
+                    // all four come from this frame, as long as the reference shows something that lies around here
+                    var share = (1f - clear[q]) * shaken
+                    if (share > 0f) {
+                        val seen = shownRef(to)
+                        val own = (0..3).sumOf { minOf(value[it] * times, 1f).toDouble() }.toFloat() / 4f
+                        if (abs(own - seen) > tolerance(seen)) share *= (2f - beyond(seen, px, py, REACH) / tolerance(seen)).coerceIn(0f, 1f)
+                    }
                     // what blew out the reference was at least that bright. Where this frame is much darker, the edge of something may lie
                     // beside it, and the brightest block around tells more. If that is dark too, something was in the way that has moved
-                    // since, and white light is closest to the truth
-                    val times = ref.ratio / ratio
+                    // since, and white light is closest to the truth. After a shake it is simply the edge that was smeared
                     val full = (0..3).filter { linear(refRaw, to, it) >= BLOWN }
                     fun tooDark() = if (full.isEmpty()) 0f else ((0.7f - full.sumOf { value[it].toDouble() }.toFloat() / full.size * times) / 0.15f).coerceIn(0f, 1f)
-                    val beside = tooDark()
+                    val beside = tooDark() * if (movedAt!![minOf(y / tile, motion.rows - 1) * motion.columns + minOf(x / tile, motion.columns - 1)]) 1f else 1f - shaken
                     if (beside > 0f) {
                         val mx = (px + 0.5f).toInt().coerceIn(1, w - 2)
                         val my = (py + 0.5f).toInt().coerceIn(1, h - 2)
                         val best = (0..8).map { 2 * (my + it / 3 - 1) * width + 2 * (mx + it % 3 - 1) }.maxBy { i -> (0..3).sumOf { linear(raw, i, it).toDouble() }.toFloat() }
                         for (p in 0..3) value[p] += (linear(raw, best, p) - value[p]) * beside
-                        val moved = tooDark()
+                        val moved = tooDark() * beside
                         for (p in 0..3) value[p] += (minOf(whiteLight[p] / times, 1f) - value[p]) * moved
                     }
                     for (p in 0..3) {
-                        val seen = linear(refRaw, to, p)
+                        val was = linear(refRaw, to, p)
                         // where both show the same, all four colors come from one frame, or a small difference in brightness would be a tint.
                         // Beside an edge only the blown out pixels are replaced
-                        val apart = abs(value[p] * times - seen) / maxOf(seen, 0.02f)
-                        val sees = least + (open(seen) - least) * ((apart - 0.1f) * 10f).coerceIn(0f, 1f)
+                        val apart = abs(value[p] * times - was) / maxOf(was, 0.02f)
+                        val sees = least + (open(was) - least) * ((apart - 0.1f) * 10f).coerceIn(0f, 1f)
                         // what is full here but not in the reference lies elsewhere
-                        val mend = (1f - sees) * if (seen < BLOWN) open(value[p]) else 1f
-                        sum[to + (p shr 1) * width + (p and 1)] += mend * refWorth * (value[p] / ratio - seen / ref.ratio)
+                        val alone = (1f - sees) * if (was < BLOWN) open(value[p]) else 1f
+                        sum[to + (p shr 1) * width + (p and 1)] += (share + (1f - share) * alone) * refWorth * (value[p] / ratio - was / ref.ratio)
                     }
+                    val kept = (1f - share) * least
                     val light = maxOf(here, 0f)
-                    noise!![q] += refWorth * refWorth * ((1f - least) * (1f - least) * (altS * light + altO) - (1f - least * least) * (refS * light + refO))
+                    noise!![q] += refWorth * refWorth * ((1f - kept) * (1f - kept) * (altS * light + altO) - (1f - kept * kept) * (refS * light + refO))
                 }
             }
         }

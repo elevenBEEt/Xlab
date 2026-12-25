@@ -120,3 +120,23 @@ Why frames are not all equally dark, as in Google's first HDR+ (Hasinoff and oth
 frames at a quarter of the light leave two and a half to four times the noise in shade.
 
 ARM instructions per pixel, counted as above: developing 393 to 402, merging a scene full of blown out patches 127 to 141.
+
+## Edges after a shaking hand in version 0.13
+
+At 1/50 s every frame of a burst is smeared along its own way. Around blown out places 0.12 replaced only the colors that were full,
+so beside a window red could come from one frame and green and blue from the other, which painted cyan and green lines. Thin bars that
+drowned in the light of the long frames were taken for something that had moved, and removed.
+
+Now the steepness of edges near blown out places is compared between the reference and the darkest frame, tile by tile, upright and
+level edges separately. If the middle tile differs by more than about a quarter of a stop, the hand shook differently, and
+all four colors around a blown out place come from the darkest frame. Without a shake everything stays as in 0.12, which is sharper.
+Middle difference measured: 0.00 to 0.21 without a shake, 0.38 and more with one.
+
+Generated window with three frames, smeared by 1 to 10 pixels, from `BracketTest`, four different shakes:
+
+| | 0.12 | 0.13 |
+|---|---|---|
+| Colored pixels along gray edges | 222 to 667 | 0 to 29 |
+| Bar of 5 pixels before a bright sky, share that is gone | 34 % | 2 % |
+
+ARM instructions per pixel, merging a scene full of blown out patches: 142 to 158. Other scenes are unchanged.

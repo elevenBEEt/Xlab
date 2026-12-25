@@ -235,6 +235,13 @@ public:
         text += (text.empty() ? "" : ", ") + std::string(name) + " " + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count());
         last = now;
     }
+    /** Something found out on the way, as a share of 1. */
+    void note(const char* name, float share) {
+        std::lock_guard<std::mutex> hold(guard);
+        char number[32];
+        snprintf(number, sizeof number, " %.1f %%", share * 100);
+        text += (text.empty() ? "" : ", ") + std::string(name) + number;
+    }
     std::string read() {
         std::lock_guard<std::mutex> hold(guard);
         return text;
@@ -405,6 +412,7 @@ struct Frame {
 };
 
 static const float SHADE = 0.002f, SLACK = 0.1f, BLOWN = 0.95f;  // as in Merge.kt
+static const int REACH = 3;
 
 struct Merge {
     int width, height;
@@ -424,6 +432,8 @@ struct Merge {
         Floats placeX, placeY;  // where each tile of the darkest frame lies, to a fraction of a block
         float ratio = 1, inverse = 1, altS = 0, altO = 0, worth = 1;
         bool darkest = false;
+        float shaken = 0;            // 1 when the hand shook differently than in the reference
+        std::vector<uint8_t> moved;  // tiles in or beside which something moved by itself
     };
 
     // As in Merge.kt: single pixels far brighter than everything around them are the sensor's fault
@@ -869,6 +879,91 @@ struct Merge {
     /** Fades out before a pixel is blown out, as open() in Merge.kt. */
     static inline float open(float value) { return min(max((0.95f - value) * 10, 0.f), 1.f); }
 
+    static float tolerance(float seen) { return 0.15f * seen + 0.01f; }
+
+    /** The average of the block at [p], every color cut off where the reference is full. [times] is the light of the reference over this frame's. */
+    float shown(const uint16_t* p, float times) const {
+        return (min((p[0] - black[0]) * scale[0] * times, 1.f) + min((p[1] - black[1]) * scale[1] * times, 1.f) + min((p[width] - black[2]) * scale[2] * times, 1.f) +
+                min((p[width + 1] - black[3]) * scale[3] * times, 1.f)) / 4;
+    }
+
+    /** How far [seen] lies outside everything a frame shows up to [reach] blocks around a place. */
+    float beyond(const uint16_t* raw, float times, float seen, float px, float py, int reach) const {
+        const int mx = (int)(px + 0.5f), my = (int)(py + 0.5f);
+        float low = 1e9f, high = 0;
+        for (int y = max(my - reach, 0); y <= min(my + reach, height / 2 - 1); y++) for (int x = max(mx - reach, 0); x <= min(mx + reach, width / 2 - 1); x++) {
+            const float v = shown(raw + (size_t)2 * y * width + 2 * x, times);
+            low = min(low, v);
+            high = max(high, v);
+        }
+        return max(max(low - seen, seen - high), 0.f);
+    }
+
+    /** Finds out whether the hand shook differently in the reference and the darkest frame, and where something moved by itself. As in Merge.kt. */
+    void compare(const Loaded& ref, Loaded& l) const {
+        const int w = width / 2, h = height / 2, tile = TILE, columns = l.motion.columns, rows = l.motion.rows, n = columns * rows;
+        const float times = l.inverse / refInverse;
+        const float *X = l.placeX.data(), *Y = l.placeY.data();
+        // smearing an edge makes it less steep. Summed up per tile, upright edges first, then level ones
+        std::vector<int> edges((size_t)2 * n), still(n);
+        const int limit = (int)std::ceil(BLOWN / scale[0] + black[0]);
+        Floats here((size_t)2 * n), there((size_t)2 * n);
+        std::vector<uint8_t> found(n);
+        // every row of tiles by itself, so no two threads count for the same tile. The last one may be longer
+        parallel(rows, 1, [&](int from, int until) {
+            for (int y = from * tile + 1; y < (until == rows ? h - 1 : until * tile); y += 2) {
+                const float* c = &clear[(size_t)y * w];
+                const int yy = y + tile / 2, ty = yy / tile - 1, ty0 = min(max(ty, 0), rows - 1), ty1 = min(ty + 1, rows - 1);
+                const float fy = fade[yy % tile];
+                for (int x = 1; x < w - 1; x += 2) {
+                    if (c[x] >= 1) continue;
+                    const int xx = x + tile / 2, tx = xx / tile - 1, tx0 = min(max(tx, 0), columns - 1), tx1 = min(tx + 1, columns - 1);
+                    const float fx = fade[xx % tile];
+                    const int k[4] = {ty0 * columns + tx0, ty0 * columns + tx1, ty1 * columns + tx0, ty1 * columns + tx1}, near = k[(fx > 0.5f ? 1 : 0) + (fy > 0.5f ? 2 : 0)];
+                    auto range = [&](const float* p) { return max(max(p[k[0]], p[k[1]]), max(p[k[2]], p[k[3]])) - min(min(p[k[0]], p[k[1]]), min(p[k[2]], p[k[3]])); };
+                    auto between = [&](const float* p) {
+                        const float upper = p[k[0]] + (p[k[1]] - p[k[0]]) * fx, lower = p[k[2]] + (p[k[3]] - p[k[2]]) * fx;
+                        return upper + (lower - upper) * fy;
+                    };
+                    const bool together = range(X) <= 1 && range(Y) <= 1;
+                    const float px = clamp(x + (together ? between(X) : X[near]), 0, w - 1.f), py = clamp(y + (together ? between(Y) : Y[near]), 0, h - 1.f);
+                    const uint16_t* a = &ref.raw[(size_t)2 * y * width + 2 * x];
+                    const uint16_t* o = &l.raw[(size_t)2 * min(max((int)(py + 0.5f), 1), h - 2) * width + 2 * min(max((int)(px + 0.5f), 1), w - 2)];
+                    const float seen = shown(a, 1), own = shown(o, times);
+                    const int t = min(y / tile, rows - 1) * columns + min(x / tile, columns - 1);
+                    still[t] += max(max(o[0], o[1]), max(o[width], o[width + 1])) >= limit;
+                    if (std::fabs(own - seen) > tolerance(seen) && beyond(l.raw.data(), times, seen, px, py, REACH) > 0.3f * seen + 0.02f) found[t] = 1;
+                    // between tiles that went different ways something moved, which says nothing about the hand
+                    if (together) for (int way = 0; way < 2; way++) {
+                        const int step = way ? 2 * width : 2;
+                        const float p = shown(a + step, 1) - shown(a - step, 1), q = shown(o + step, times) - shown(o - step, times);
+                        if (max(std::fabs(p), std::fabs(q)) <= tolerance(seen)) continue;
+                        edges[t + way * n]++;
+                        here[t + way * n] += p * p;
+                        there[t + way * n] += q * q;
+                    }
+                }
+            }
+        });
+        l.moved.assign(n, 0);
+        for (int t = 0; t < n; t++) if (found[t]) for (int y = max(t / columns - 1, 0); y <= min(t / columns + 1, rows - 1); y++) for (int x = max(t % columns - 1, 0); x <= min(t % columns + 1, columns - 1); x++)
+            l.moved[y * columns + x] = 1;
+        // a shake is everywhere and makes one frame the softer one, so the middle one of all tiles tells
+        float middle = 0;
+        for (int way = 0; way < 2; way++) {
+            Floats steeper;
+            for (int t = 0; t < n; t++) if (!l.moved[t] && edges[t + way * n] >= 4) steeper.push_back(std::log2((there[t + way * n] + 1e-3f) / (here[t + way * n] + 1e-3f)));
+            if (steeper.empty()) continue;
+            std::nth_element(steeper.begin(), steeper.begin() + steeper.size() / 2, steeper.end());
+            middle = max(middle, std::fabs(steeper[steeper.size() / 2]));
+        }
+        l.shaken = clamp((middle - 0.22f) / 0.12f, 0, 1);
+        int full = 0;
+        for (int t : still) full += t;
+        watch.note("edges differ", middle);
+        watch.note("full in every frame", 4.f * full / (w * h));  // every second block of every second row was looked at
+    }
+
     /** Mends the blown out pixels of the reference in one row of blocks from exactly where the darkest frame shows them, as in Merge.kt. */
     void mendRow(const Loaded& ref, const Loaded& l, int y, const float* here) {
         const int w = width / 2, h = height / 2, tile = TILE;
@@ -879,7 +974,7 @@ struct Merge {
         const int at[4] = {0, 1, width, width + 1}, limit = (int)std::ceil(BLOWN / scale[0] + black[0]);
         auto linear = [&](const uint16_t* p, int k) { return (p[at[k]] - black[k]) * scale[k]; };
         auto most = [&](const uint16_t* p) { return max(max(p[0], p[1]), max(p[width], p[width + 1])); };
-        const int yy = y + tile / 2, ty = yy / tile - 1, ty0 = max(ty, 0), ty1 = min(ty + 1, m.rows - 1);
+        const int yy = y + tile / 2, ty = yy / tile - 1, ty0 = max(ty, 0), ty1 = min(ty + 1, m.rows - 1), row = min(y / tile, m.rows - 1) * m.columns;
         const float fy = fade[yy % tile];
         // what holds between two tile centers: the four tiles there, already mixed from top to bottom
         int nearest[2] = {0, 0}, until = 0;
@@ -889,7 +984,7 @@ struct Merge {
             if (c[x] >= 1) continue;
             const uint16_t* r = ra + 2 * x;
             const float least = open((most(r) - black[0]) * scale[0]);
-            if (least >= 1) continue;
+            if (least >= 1 && l.shaken <= 0) continue;
             const int xx = x + tile / 2;
             if (x >= until) {
                 const int tx = xx / tile - 1, tx0 = max(tx, 0), tx1 = min(tx + 1, m.columns - 1);
@@ -925,13 +1020,22 @@ struct Merge {
             }
             // what blew out the reference was at least that bright. Where this frame is much darker, the edge of something may lie
             // beside it, and the brightest block around tells more. If that is dark too, something was in the way that has moved
-            // since, and white light is closest to the truth
+            // since, and white light is closest to the truth. After a shake it is simply the edge that was smeared
             auto tooDark = [&] {
                 float total = 0;
                 for (int k = 0; k < 4; k++) if (seen[k] >= BLOWN) total += value[k];
                 return full > 0 ? clamp((0.7f - total / full / times) * (1 / 0.15f), 0, 1) : 0;
             };
-            const float beside = tooDark();
+            const float beside = (full > 0 ? tooDark() : 0) * (l.moved[row + min(x / tile, m.columns - 1)] ? 1 : 1 - l.shaken);
+            // the hand shakes differently in every frame, and then an edge never quite agrees. Mixing colors there would paint it, so
+            // all four come from this frame, as long as the reference shows something that lies around here
+            float share = (1 - c[x]) * l.shaken;
+            if (share > 0) {
+                float all = 0, own = 0;
+                for (int k = 0; k < 4; k++) all += min(seen[k], 1.f), own += min(value[k] / times, 1.f);
+                all /= 4;
+                if (std::fabs(own / 4 - all) > tolerance(all)) share *= clamp(2 - beyond(raw, 1 / times, all, px, py, REACH) / tolerance(all), 0, 1);
+            }
             if (beside > 0) {
                 const int mx = min(max((int)(px + 0.5f), 1), w - 2), my = min(max((int)(py + 0.5f), 1), h - 2);
                 const uint16_t* best = nullptr;
@@ -942,7 +1046,7 @@ struct Merge {
                     if (v > brightest) brightest = v, best = p;
                 }
                 for (int k = 0; k < 4; k++) value[k] += (linear(best, k) - value[k]) * beside;
-                const float moved = tooDark();
+                const float moved = tooDark() * beside;
                 for (int k = 0; k < 4; k++) value[k] += (min(whiteLight[k] * times, 1.f) - value[k]) * moved;
             }
             for (int k = 0; k < 4; k++) {
@@ -951,10 +1055,11 @@ struct Merge {
                 const float apart = std::fabs(value[k] / times - seen[k]) / max(seen[k], 0.02f);
                 const float sees = least + (open(seen[k]) - least) * clamp((apart - 0.1f) * 10, 0, 1);
                 // what is full here but not in the reference lies elsewhere
-                out[2 * x + at[k]] += (1 - sees) * (seen[k] < BLOWN ? open(value[k]) : 1) * ref.worth * (value[k] * l.inverse - seen[k] * refInverse);
+                const float alone = (1 - sees) * (seen[k] < BLOWN ? open(value[k]) : 1);
+                out[2 * x + at[k]] += (share + (1 - share) * alone) * ref.worth * (value[k] * l.inverse - seen[k] * refInverse);
             }
-            const float light = max(here[x], 0.f);
-            n[x] += ref.worth * ref.worth * ((1 - least) * (1 - least) * (l.altS * light + l.altO) - (1 - least * least) * (refS * light + refO));
+            const float light = max(here[x], 0.f), kept = (1 - share) * least;
+            n[x] += ref.worth * ref.worth * ((1 - kept) * (1 - kept) * (l.altS * light + l.altO) - (1 - kept * kept) * (refS * light + refO));
         }
     }
 
@@ -1001,7 +1106,6 @@ struct Merge {
     void combine(const Loaded& ref, const std::vector<Loaded*>& others, bool begin, bool end) {
         const int w = width / 2, h = height / 2;
         parallel(h, BAND, [&](int from, int until) {
-            if (begin && bracketed) clearBand(ref, from, until);
             Work rows((size_t)w * 3), allowed(w), alone(w);
             float *up = &rows[0], *here = &rows[w], *down = &rows[(size_t)2 * w];
             hereRow(ref, max(from - 1, 0), up);
@@ -1088,6 +1192,7 @@ struct Merge {
         Loaded ref;
         load(r, ref, brightest);
         ref.worth = worthOf(r);
+        if (bracketed) parallel(h, BAND, [&](int from, int until) { clearBand(ref, from, until); });
         watch.lap("load");
 
         std::vector<int> rest;
@@ -1108,7 +1213,10 @@ struct Merge {
                 // the darkest frame keeps its own numbers, or its blown out places would no longer read as full
                 l.ratio = bracketed ? measuredRatio(ref.gray, l.gray, l, own.ratio * refInverse) / refInverse : 1;
                 l.inverse = 1 / l.ratio;
-                if (l.darkest) anchor = l.ratio;
+                if (l.darkest) {
+                    anchor = l.ratio;
+                    compare(ref, l);
+                }
                 l.altS = bracketed ? own.noiseS / own.ratio : noiseS;
                 l.altO = bracketed ? own.noiseO / (own.ratio * own.ratio) : noiseO;
                 l.worth = worthOf(own);
