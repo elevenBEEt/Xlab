@@ -21,22 +21,64 @@ private fun load(frame: RawSource, into: ShortArray, m: RawMeta) {
     removeStuckPixels(into, frame.width, frame.height, m)
 }
 
+/**
+ * What the pixels around one at [x] and [y] say about it: their average, and how bright they are at most. Those of other colors tell
+ * by how much they stand out from the ones further away, as a small lamp shines on all of them. Just comparing them would not do: on
+ * skin a blue pixel is darker than its neighbors to begin with.
+ */
+private class Around(x: Int, y: Int, white: FloatArray, at: (Int, Int) -> Float) {
+    var average = 0f
+    var most = 0f
+
+    init {
+        val own = white[(y and 1) * 2 + (x and 1)]
+        var lit = 0f
+        for (j in -1..1) for (i in -1..1) if (i != 0 || j != 0) {
+            val far = at(x + 2 * i, y + 2 * j)
+            average += far / 8f
+            most = maxOf(most, far)
+            // from both sides, as one pixel alone may be noise
+            val away = (at(x + 3 * i, y + 3 * j) + at(x - 3 * i, y - 3 * j)) / 2f
+            lit = maxOf(lit, (at(x + i, y + j) - away) * own / white[(y + j and 1) * 2 + (x + i and 1)])
+        }
+        most = maxOf(most, average + lit)
+    }
+}
+
 /** Replaces single pixels far brighter than everything around them. No lens can draw a light that small. */
 private fun removeStuckPixels(raw: ShortArray, w: Int, h: Int, m: RawMeta) {
     val range = m.white - m.black.average().toFloat()
+    val white = brightestWhite(m)
     val found = ArrayList<Pair<Int, Short>>()
-    for (y in 2 until h - 2) for (x in 2 until w - 2) {
+    for (y in 3 until h - 3) for (x in 3 until w - 3) {
         fun at(i: Int, j: Int) = (raw[j * w + i].toInt() and 0xffff) - m.black[(j and 1) * 2 + (i and 1)]
         val v = at(x, y)
-        val sides = maxOf(at(x - 2, y), at(x + 2, y), 0f)
-        if (v <= 2f * sides + 6f * sqrt(m.noiseO) * range) continue
-        var top = sides
-        for (j in -1..1) for (i in -1..1) if (i != 0 || j != 0) top = maxOf(top, at(x + i, y + j), at(x + 2 * i, y + 2 * j))
+        if (v <= 2f * maxOf(at(x - 2, y), at(x + 2, y), 0f) + 6f * sqrt(m.noiseO) * range) continue
+        val top = Around(x, y, white, ::at).most
         if (v <= 2f * top + 6f * sqrt(m.noiseS * range * top + m.noiseO * range * range)) continue
         val i = y * w + x
         found += i to (((raw[i - 2].toInt() and 0xffff) + (raw[i + 2].toInt() and 0xffff) + (raw[i - 2 * w].toInt() and 0xffff) + (raw[i + 2 * w].toInt() and 0xffff) + 2) / 4).toShort()
     }
     for ((i, v) in found) raw[i] = v
+}
+
+/**
+ * The same once the frames are one picture. That has far less noise, so weaker ones stand out as well: more than twice as bright as
+ * the brightest pixel around, and by more than noise than the average one.
+ */
+private fun removeFaintStuckPixels(sum: FloatArray, w: Int, h: Int, m: RawMeta, frames: Float) {
+    val white = brightestWhite(m)
+    val least = 4f * sqrt(m.noiseO / frames)
+    val found = ArrayList<Pair<Int, Float>>()
+    for (y in 3 until h - 3) for (x in 3 until w - 3) {
+        val i = y * w + x
+        val v = sum[i]
+        if (v <= maxOf(2f * maxOf(sum[i - 2], sum[i + 2]), least)) continue
+        val around = Around(x, y, white) { a, b -> sum[b * w + a] }
+        if (v <= 2f * around.most || v <= 2f * around.average + 4f * sqrt((m.noiseS * maxOf(around.average, 0f) + m.noiseO) / frames)) continue
+        found += i to around.average
+    }
+    for ((i, v) in found) sum[i] = v
 }
 
 /**
@@ -667,5 +709,7 @@ fun mergeBurst(
     }
     // from here on a weight means: as clean as this many of the darkest frame
     if (noise != null) for (q in weight.indices) weight[q] = weight[q] * weight[q] * (meta.noiseS * maxOf(refBlur[q] / ref.ratio, 0f) + meta.noiseO) / noise[q]
-    return MergedRaw(BayerImage(width, height, sum), weight.average().toFloat(), weight)
+    val average = weight.average().toFloat()
+    removeFaintStuckPixels(sum, width, height, meta, average)
+    return MergedRaw(BayerImage(width, height, sum), average, weight)
 }

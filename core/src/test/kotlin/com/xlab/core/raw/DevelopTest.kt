@@ -478,11 +478,94 @@ class DevelopTest {
         assertTrue("$left", left < 0.008f) // was 0.023
     }
 
+    /** Five frames of a room so dark that ISO is at its limit, as they come from this phone: what the sensor sees before white balance. */
+    private fun darkRoom(noise: Boolean, stuck: Map<Int, Float> = emptyMap(), native: Boolean = false, scene: (Int, Int) -> FloatArray): Pair<MergedRaw, RawMeta> {
+        val real = noiseFor(6400, 0f, 0f)
+        val m = RawMeta(
+            Cfa.GRBG, FloatArray(4) { 64f }, 1023f, floatArrayOf(1.4f, 1f, 1f, 2.6f), floatArrayOf(1.46f, -0.56f, 0.1f, -0.36f, 1.12f, 0.24f, -0.04f, -1.45f, 2.49f),
+            null, real.first, real.second,
+        )
+        val light = FloatArray(512 * 384) { scene(it % 512, it / 512)[m.cfa.channel(it % 512, it / 512)] / m.wbGains[m.cfa.plane(it % 512, it / 512)] }
+        if (!noise) return MergedRaw(BayerImage(512, 384, light), 5f) to m
+        val frames = List(5) { n ->
+            val rnd = java.util.Random(n + 3L)
+            ArrayRaw(512, 384, ShortArray(512 * 384) {
+                val v = light[it] + (stuck[it] ?: 0f)
+                (64f + (v + rnd.nextGaussian().toFloat() * sqrt(real.first * v + real.second)) * 959f + 0.5f).toInt().coerceIn(0, 1023).toShort()
+            })
+        }
+        return mergeBurst(if (native) frames.map { com.xlab.core.NativeTest.Direct(it) } else frames, m, native = native) to m
+    }
+
+    /** How much red and blue differ from green, on average over a square, in levels of 255. */
+    private fun PackedImage.colorOf(x0: Int, y0: Int, size: Int): Pair<Double, Double> {
+        var r = 0.0
+        var b = 0.0
+        for (y in y0 until y0 + size) for (x in x0 until x0 + size) rgb(x, y).let { c -> r += c[0] - c[1]; b += c[2] - c[1] }
+        return r * 255 / (size * size) to b * 255 / (size * size)
+    }
+
+    @Test fun aDarkRoomHasNoColoredBlotches() {
+        // black cloth, an arm in the shade and a grey wall
+        val surfaces = listOf(floatArrayOf(0.0022f, 0.002f, 0.0021f), floatArrayOf(0.02f, 0.0125f, 0.0085f), floatArrayOf(0.04f, 0.04f, 0.038f))
+        val (merged, m) = darkRoom(true) { x, _ -> surfaces[minOf(x / 170, 2)] }
+        for (native in listOf(false, true)) {
+            val p = develop(merged, m, DevelopParams(4.7f, 0.35f, 0.6f, auto = 0.5f), native)
+            // was 14.3, 12.7 and 3.5
+            for ((i, most) in listOf(4.5, 5.0, 1.0).withIndex()) {
+                val blocks = (24..136 step 16).flatMap { x -> (24 until 350 step 16).map { y -> p.colorOf(170 * i + x, y, 16) } }
+                fun spread(of: (Pair<Double, Double>) -> Double) = blocks.map(of).let { v -> sqrt(v.sumOf { (it - v.average()).pow(2) } / v.size) }
+                val blotches = hypot(spread { it.first }, spread { it.second })
+                println("BLOTCH native $native surface $i: $blotches")
+                assertTrue("native $native, surface $i differs by $blotches from place to place", blotches < most)
+            }
+        }
+    }
+
+    @Test fun smallColoredThingsInADarkRoomKeepTheirColor() {
+        // spines of books, 16 and 8 pixels wide
+        val books = listOf(floatArrayOf(0.03f, 0.008f, 0.008f), floatArrayOf(0.008f, 0.012f, 0.03f), floatArrayOf(0.03f, 0.024f, 0.006f), floatArrayOf(0.007f, 0.02f, 0.01f))
+        for (wide in listOf(16, 8)) {
+            val scene = { x: Int, y: Int -> if (y < 100 || y >= 280) floatArrayOf(0.004f, 0.004f, 0.004f) else books[x / wide % 4] }
+            for (native in listOf(false, true)) {
+                fun shown(noise: Boolean) = darkRoom(noise, scene = scene).let { (merged, m) -> develop(merged, m, DevelopParams(4.7f, 0.35f, if (noise) 0.6f else 0f, auto = 0.5f), native) }
+                val clean = shown(false)
+                val noisy = shown(true)
+                for (k in 0 until 4) {
+                    fun color(p: PackedImage) = (64 / wide until 448 / wide step 4).flatMap { n -> (110 until 270 step 8).map { y -> p.colorOf((n + k) * wide + wide / 4, y, wide / 2) } }.let { c -> c.map { it.first }.average() to c.map { it.second }.average() }
+                    val (a, b) = color(clean) to color(noisy)
+                    val kept = (a.first * b.first + a.second * b.second) / (a.first * a.first + a.second * a.second)
+                    println("BOOKS native $native, $wide px, book $k: $a -> $b, kept $kept")
+                    assertTrue("native $native, $wide px, book $k kept $kept", kept > if (wide == 16) 0.86 else 0.78)
+                }
+            }
+        }
+    }
+
+    @Test fun faintStuckPixelsDoNotShineInADarkRoom() {
+        // too weak to be told from noise in a single frame, on cloth and on skin, one in each square of an uneven grid, of every color
+        val lines = listOf(3, 53, 117, 163, 239, 291, 343, 412, 450, 505)
+        val stuck = (0 until 48).associate { ((lines[it / 8] + 25 + it / 2 % 2) * 512 + lines[it % 8] + 20 + it / 8 % 2) to 0.02f + 0.005f * (it % 7) }
+        val scene = { x: Int, y: Int -> if (lines.any { x - it in 0..2 || y - it in 0..2 }) floatArrayOf(0.05f, 0.05f, 0.05f) else if (x < 239) floatArrayOf(0.0022f, 0.002f, 0.0021f) else floatArrayOf(0.02f, 0.0125f, 0.0085f) }
+        for (native in listOf(false, true)) {
+            fun shown(stuck: Map<Int, Float>) = darkRoom(true, stuck, native, scene).let { (merged, m) -> develop(merged, m, DevelopParams(4.7f, 0.35f, 0.6f, auto = 0.5f), native) }
+            val without = shown(emptyMap())
+            val with = shown(stuck)
+            // how much brighter any color is at most there or beside it, in levels of 255
+            val shines = stuck.keys.map { i ->
+                (0..8).maxOf { n -> (i % 512 + n % 3 - 1 to i / 512 + n / 3 - 1).let { (x, y) -> with.rgb(x, y).zip(without.rgb(x, y)).maxOf { (a, b) -> a - b } } } * 255
+            }.sorted()
+            val seen = shines.count { it > 25 }
+            println("DOTS native $native: ${shines.map { it.toInt() }}")
+            assertTrue("native $native: $seen of ${stuck.size} stuck pixels show", seen <= 6) // was 26
+        }
+    }
+
     @Test fun faintTextureInTheDarkSurvivesNoiseReduction() {
         val real = noiseFor(6400, 0f, 0f)
         val m = meta().copy(noiseS = real.first, noiseO = real.second)
-        // kept now: 0.41, 0.62 and 0.81. Until 0.11 the narrowest kept 0.45, but of stripes that were shown a quarter too strong
-        for ((width, least) in listOf(3 to 0.39, 4 to 0.59, 6 to 0.77)) {
+        // kept now: 0.39, 0.58 and 0.80. Until 0.18 it was 0.41, 0.62 and 0.81, with three to five times as much color noise
+        for ((width, least) in listOf(3 to 0.38, 4 to 0.56, 6 to 0.77)) {
             // stripes a quarter brighter and darker than a very dark surface, buried in the noise of a single frame
             val frames = List(15) { n ->
                 val rnd = java.util.Random(n + 9L)

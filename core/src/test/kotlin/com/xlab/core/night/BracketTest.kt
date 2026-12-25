@@ -389,7 +389,7 @@ class BracketTest {
             val metered = ns.toDouble() * iso
             assertTrue("$p", p[0].light <= metered / 4 * 1.05 || p[0] == Shot(100_000L, 50))
             for (s in p) {
-                assertTrue("$s", s.iso in 50..6400 && s.exposureNs in 100_000L..33_333_333L)
+                assertTrue("$s", s.iso in 50..6400 && s.exposureNs in 100_000L..50_000_000L)
                 // longer than metered only while that still freezes movement
                 assertTrue("$s", s.exposureNs <= maxOf(ns, 10_000_000L))
             }
@@ -404,6 +404,20 @@ class BracketTest {
     }
 
     @Test fun lampLightKeepsWholeFlickerPeriods() = assertEquals(10_000_000L, planBracket(10_000_000, 400, 50, 6400, 100_000L, 3, 2f)[1].exposureNs)
+
+    @Test fun dimRoomsGetALongerShutter() {
+        fun plan(ns: Long, iso: Int) = planBracket(ns, iso, 50, 6400, 100_000L, 5, 2f)
+        // far too dark for this sensor: as much light as there is, and no frame wasted on being darker
+        assertEquals(List(5) { Shot(50_000_000, 6400) }, plan(69_998_000, 21800))
+        assertEquals(List(5) { Shot(50_000_000, 6400) }, plan(60_000_000, 16700))
+        // a lamp in the picture: the short frame stays for it, the others get the same light with less gain
+        assertEquals(listOf(Shot(33_333_333, 1409)) + List(4) { Shot(50_000_000, 3757) }, plan(33_333_333, 5635))
+        // and where there is light enough, movement comes first
+        assertEquals(33_333_333L, plan(33_333_333, 3000).last().exposureNs)
+        // whole flicker periods, at 50 Hz and at 60 Hz
+        assertEquals(0L, plan(69_998_000, 21800)[0].exposureNs % 10_000_000)
+        assertEquals(0L, plan(69_998_000, 21800)[0].exposureNs * 120 % 1_000_000_000)
+    }
 
     @Test fun lightsComeFromWhatTheCameraReports() {
         val l = frameLights(listOf(Shot(1_000_000, 50), Shot(4_000_000, 50), Shot(4_000_000, 100))) { i -> i + 1f to i + 2f }

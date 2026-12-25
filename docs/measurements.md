@@ -235,3 +235,28 @@ away there, never added. Drawn scenes of 256 by 192 pixels, three frames up to 1
 | 8 | 1871 | 645 | 20280 | 77 |
 
 ARM instructions per pixel: develop 664 before and 679 now, merge unchanged. None of this has been tried on the phone yet.
+
+## Dim rooms in version 0.19
+
+First photos of 0.18 from the phone in dim rooms, all at ISO 6400 and 1/30 s and up to seven times darker than the phone's metering
+asked for. Cloth, hair and skin had blotches of color 10 to 30 pixels wide. The merged picture holds plain noise that differs from pixel
+to pixel, just as much as expected. But colors were averaged over 17 pixels at most, which is too little when it is this dark.
+
+Color is now also averaged in cells of 8x8 and of 32x32 pixels, and gives way to these where it differs by no more than noise would.
+Weak stuck pixels are found once more in the merged picture, where there is less noise to hide them. And a dim room gets 1/20 s.
+
+Strength of color noise (CIELAB, a and b together) in a dark room, rebuilt from a finished JPEG with the noise and the lens map of
+this phone, five frames that do not move:
+
+| | 0.18 | 0.19, 1/30 s | 0.19, 1/20 s |
+|---|---|---|---|
+| Black cloth | 21.9 | 6.0 | 4.9 |
+| Skin in the shade | 7.8 | 2.0 | 1.5 |
+| Wooden door | 4.9 | 1.9 | 1.7 |
+
+In drawn scenes: blotches on black cloth 14.3 of 255 before and 3.6 now. Weak stuck pixels more than 25 levels too bright: 26 of 48
+before, 5 now. Colored stripes of 16 pixels keep at least 88 % of their color as before, those of 8 pixels 80 % instead of 85 %. Stripes
+of 4 pixels that are buried in noise keep 58 % of their contrast instead of 62 %.
+
+ARM instructions per pixel: develop 679 before and 704 now, merge 251 and 255. Taking five frames of 1/20 s takes up to 83 ms longer
+than of 1/30 s, and nothing more on a warm phone, whose frames came 67 ms apart. None of this has been tried on the phone yet.
