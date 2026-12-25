@@ -178,6 +178,8 @@ private fun CameraPage(
         // once it has cooled down, the next time deserves a new warning
         if (condition.heat == Heat.FINE) model.warned.value = Heat.FINE
     }
+    val faces = settings.on(Keys.FACES)
+    LaunchedEffect(faces) { model.camera.setFaces(faces) }
     if (condition.heat > warned) HeatWarning(condition.heat, condition.batteryC) { model.warned.value = condition.heat }
 
     val ready = state == CameraState.Ready

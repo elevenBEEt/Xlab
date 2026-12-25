@@ -27,8 +27,12 @@ import com.xlab.camera.Diagnostics
 import com.xlab.core.camera.Limits
 import com.xlab.core.camera.Manual
 import com.xlab.core.camera.brighter
+import com.xlab.core.camera.misses
+import com.xlab.core.camera.nearnessOf
 import com.xlab.core.camera.previewShot
 import com.xlab.core.camera.settled
+import com.xlab.core.camera.skinOf
+import com.xlab.core.face.Area
 import com.xlab.core.night.Shot
 import com.xlab.core.raw.Spot
 import com.xlab.core.render.viewToSensor
@@ -42,6 +46,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -199,6 +204,10 @@ class CameraController(context: Context) {
     /** The exposure of the whole picture just before a tap, and when that was. */
     private var before: Held? = null
     private var beforeAt = 0L
+    /** A face the camera had missed, and that it focuses on until the photo is taken. */
+    @Volatile private var faceAt: MeteringRectangle? = null
+    private var leaving: Job? = null
+    private var seesFaces = false
     /** Looks for the tapped place, and [roaming] once that has failed: then the camera goes on focusing by itself. */
     private var focusing: Job? = null
     @Volatile private var roaming = false
@@ -295,6 +304,32 @@ class CameraController(context: Context) {
         refresh()
     }
 
+    /** Lets the camera look for faces, which its chip does beside the live picture. */
+    fun setFaces(value: Boolean) {
+        if (seesFaces == value) return
+        seesFaces = value
+        refresh()
+    }
+
+    private val faceMode: Int? by lazy {
+        val modes = characteristics.get(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES)
+        Diagnostics.log("Ways the camera can look for faces: ${modes?.joinToString()}")
+        CaptureRequest.STATISTICS_FACE_DETECT_MODE_SIMPLE.takeIf { modes?.contains(it) == true }
+    }
+
+    /** Whether this camera can look for faces at all. */
+    val knowsFaces: Boolean get() = faceMode != null
+
+    /** The largest face the camera sees in the live picture, each side from 0 to 1. */
+    fun liveFace(result: CaptureResult? = lastResult): Area? {
+        val array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return null
+        val all = result?.get(CaptureResult.STATISTICS_FACES) ?: return null
+        val b = all.maxByOrNull { it.bounds.width() * it.bounds.height() }?.bounds ?: return null
+        fun Int.of(whole: Int) = (this / whole.toFloat()).coerceIn(0f, 1f)
+        return Area(b.left.of(array.width()), b.top.of(array.height()), b.right.of(array.width()), b.bottom.of(array.height()))
+            .takeIf { it.right - it.left > 0.02f && it.bottom - it.top > 0.02f }
+    }
+
     /** Fewer preview pictures a second, which spares the camera chip and the graphics. Photos stay as they are. */
     fun setCalm(value: Boolean) {
         if (calm == value) return
@@ -320,6 +355,7 @@ class CameraController(context: Context) {
         val sharpAt = lastResult?.takeIf { focusAt == null }?.get(CaptureResult.LENS_FOCUS_DISTANCE)
         held = null
         roaming = false
+        faceAt = null
         photoWaits = false
         val array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
         focusAt = if (point == null || array == null) null else {
@@ -358,15 +394,7 @@ class CameraController(context: Context) {
     private suspend fun focusOnSpot(before: Float?) {
         if (manual?.focus != null) return trigger(CaptureRequest.CONTROL_AF_TRIGGER_START)
         val sharp = focusOnce(before, { photoWaits }) {
-            val since = MutableStateFlow(Long.MAX_VALUE)
-            trigger(CaptureRequest.CONTROL_AF_TRIGGER_START) { since.value = it }
-            // the first pictures after it may still tell of the focus from before
-            val r = withTimeoutOrNull(1_500) {
-                frames.map { lastResult }.first { r -> r != null && since.value != Long.MAX_VALUE && r.frameNumber > since.value + 2 && r.get(CaptureResult.CONTROL_AF_STATE) in ended }
-            }
-            val answer = r?.let { Sharpness(it.get(CaptureResult.CONTROL_AF_STATE) == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED, it.get(CaptureResult.LENS_FOCUS_DISTANCE)) }
-            Diagnostics.log("Focus after a tap: ${answer ?: "no answer"}, before $before${if (photoWaits) ", a photo waits" else ""}")
-            answer
+            lockFocus().also { Diagnostics.log("Focus after a tap: ${it ?: "no answer"}, before $before${if (photoWaits) ", a photo waits" else ""}") }
         }
         if (sharp) return
         // better sharp by itself than locked where it is not
@@ -374,6 +402,61 @@ class CameraController(context: Context) {
         trigger(CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
         refresh()
     }
+
+    /** Focuses once and tells where the lens stopped, or null if the camera does not say. */
+    private suspend fun lockFocus(): Sharpness? {
+        val since = MutableStateFlow(Long.MAX_VALUE)
+        trigger(CaptureRequest.CONTROL_AF_TRIGGER_START) { since.value = it }
+        // the first pictures after it may still tell of the focus from before
+        val r = withTimeoutOrNull(1_500) {
+            frames.map { lastResult }.first { r -> r != null && since.value != Long.MAX_VALUE && r.frameNumber > since.value + 2 && r.get(CaptureResult.CONTROL_AF_STATE) in ended }
+        }
+        return r?.let { Sharpness(it.get(CaptureResult.CONTROL_AF_STATE) == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED, it.get(CaptureResult.LENS_FOCUS_DISTANCE)) }
+    }
+
+    /**
+     * The camera sometimes calls it sharp with the lens far from where a face has to be, going by its size. Then it is told to focus
+     * on the face, until the photo is taken. Costs time only when that happens. Returns what was done, or null.
+     */
+    private suspend fun focusOnFace(): String? {
+        if (focusAt != null || held != null || manual?.focus != null) return null
+        val array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return null
+        if ((characteristics.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0) == 0) return null
+        val r = lastResult ?: return null
+        val face = liveFace(r) ?: return null
+        val near = nearnessOf(face, zoom)
+        val lens = r.get(CaptureResult.LENS_FOCUS_DISTANCE)
+        if (!misses(lens, near)) return null
+        val skin = skinOf(face)
+        faceAt = MeteringRectangle(
+            (skin.left * array.width()).toInt(), (skin.top * array.height()).toInt(),
+            ((skin.right - skin.left) * array.width()).toInt(), ((skin.bottom - skin.top) * array.height()).toInt(), MeteringRectangle.METERING_WEIGHT_MAX - 1,
+        )
+        refresh()
+        val answer = lockFocus()
+        val better = answer != null && !answer.failed && !misses(answer.distance, near)
+        // a photo that is never taken must not leave the lens where it is
+        leaving?.cancel()
+        if (better) leaving = scope.launch { delay(8_000); leaveFace() } else {
+            leaveFace()
+            val target = frames.value + 3
+            withTimeoutOrNull(700) { frames.first { it >= target }; awaitFocus() }
+        }
+        return "a face at about $near, the lens at $lens, then at ${answer?.distance}${if (better) "" else ", not better"}".also { Diagnostics.log("Focus on a face: $it") }
+    }
+
+    private fun leaveFace() {
+        leaving?.cancel()
+        leaving = null
+        if (faceAt == null) return
+        faceAt = null
+        trigger(CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
+        refresh()
+    }
+
+    /** What [focusOnFace] did for the last photo. */
+    @Volatile var faceFocus: String? = null
+        private set
 
     private val ended = setOf(CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED, CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED)
 
@@ -506,6 +589,7 @@ class CameraController(context: Context) {
             throw e
         } finally {
             collector = null
+            leaveFace()
         }
         val captured = wait.finish()
         if (captured.results.isEmpty()) {
@@ -520,14 +604,16 @@ class CameraController(context: Context) {
         withTimeoutOrNull(1_500) {
             // right after a tap the lens is still on its way
             focusing?.join()
-            withTimeoutOrNull(700) {
-                frames.first {
-                    when (lastResult?.get(CaptureResult.CONTROL_AF_STATE)) {
-                        CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN, CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN -> false
-                        else -> true
-                    }
-                }
-            }
+            withTimeoutOrNull(700) { awaitFocus() }
+        }
+        faceFocus = focusOnFace()
+    }
+
+    /** Until the camera no longer looks for the focus. */
+    private suspend fun awaitFocus() = frames.first {
+        when (lastResult?.get(CaptureResult.CONTROL_AF_STATE)) {
+            CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN, CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN -> false
+            else -> true
         }
     }
 
@@ -567,8 +653,14 @@ class CameraController(context: Context) {
         if (characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)?.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON) == true) {
             b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
         }
+        if (seesFaces) faceMode?.let { b.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, it) }
         val point = focusAt
-        if (point == null) {
+        val onFace = faceAt
+        if (point == null && onFace != null) {
+            // only the focus: the camera would take skin for grey
+            b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
+            b.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(onFace))
+        } else if (point == null) {
             b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
         } else {
             b.set(CaptureRequest.CONTROL_AF_MODE, if (roaming) CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE else CaptureRequest.CONTROL_AF_MODE_AUTO)
@@ -740,6 +832,8 @@ class CameraController(context: Context) {
         rawReader = null
         lastResult = null
         focusAt = null
+        faceAt = null
+        leaving?.cancel()
         before = null
         roaming = false
         focusing?.cancel()

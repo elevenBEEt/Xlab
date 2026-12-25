@@ -16,6 +16,7 @@ import com.xlab.core.camera.Crop
 import com.xlab.core.camera.Manual
 import com.xlab.core.camera.meteringFor
 import com.xlab.core.camera.planManual
+import com.xlab.core.camera.skinOf
 import com.xlab.core.camera.zoomCrop
 import com.xlab.core.face.Area
 import com.xlab.core.face.FaceFinder
@@ -103,13 +104,13 @@ class Shooter(private val app: App, private val camera: CameraController) {
     }
 
     /** What the camera measured, and where. They belong together: a tap ends by itself, maybe before the frames are taken. */
-    private class Reading(val result: CaptureResult, val spot: Spot?, val before: Shot?, val locked: Boolean) {
+    private class Reading(val result: CaptureResult, val spot: Spot?, val before: Shot?, val locked: Boolean, val face: Area?, val faceFocus: String?) {
         val exposureNs = checkNotNull(result.get(CaptureResult.SENSOR_EXPOSURE_TIME)) { "The camera gave no exposure reading" }
         val iso = checkNotNull(result.get(CaptureResult.SENSOR_SENSITIVITY)) { "The camera gave no ISO reading" } * (result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100) / 100
         val shot get() = Shot(exposureNs, iso)
     }
 
-    private suspend fun meter() = camera.metered().let { Reading(it, camera.spot, camera.readingBefore, camera.isLocked) }
+    private suspend fun meter() = camera.metered().let { Reading(it, camera.spot, camera.readingBefore, camera.isLocked, camera.liveFace(it), camera.faceFocus) }
 
     private suspend fun ordinary(recipe: Recipe, kind: String, facts: MutableMap<String, Any?>) {
         val m = meter()
@@ -205,6 +206,9 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val before = metered.before
         val tapped = metered.spot
         val locked = metered.locked
+        val live = metered.face
+        facts["the camera's own face"] = if (!camera.knowsFaces) "it cannot look for faces" else live?.let { "%.2f %.2f to %.2f %.2f".format(java.util.Locale.ROOT, it.left, it.top, it.right, it.bottom) } ?: "none"
+        metered.faceFocus?.let { facts["focus corrected"] = it }
         val correction = camera.characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f
         val asked = (metered.result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION) ?: 0) * correction + log2(brighter).toFloat()
         val all = camera.captureBurst(plan)
@@ -236,7 +240,8 @@ class Shooter(private val app: App, private val camera: CameraController) {
                 mergeBurst(frames.map { it.part(cut) }, raw, light = lights)
             } finally {
                 // it reads a frame too, so the frames may only be given back once it is done
-                face = seeing?.get()
+                // in the dark, or against the light, the camera sees faces that Xlab misses
+                face = seeing?.get()?.let { (found, ms) -> (found ?: live?.let(::skinOf)) to ms }
             }
             val between = System.nanoTime()
             val merging = steps()

@@ -49,6 +49,15 @@ class FaceFinderTest {
         }
     }
 
+    /** The search goes through sizes in steps, and each has to be found with votes to spare. Heads of 40 to 55 points got half of them. */
+    @Test fun findsFacesOfEverySizeWithVotesToSpare() {
+        for (r in 18..44 step 2) for (move in 0..3) {
+            val light = IntArray(200 * 150) { i -> (1023 * drawnFace((i % 200 - 100.5f - move) / r, (i / 200 - 74.5f - move / 2) / r, 0.2f, 0.5f)).toInt() }
+            val votes = FaceFinder.find(light, 200, 150, 24).firstOrNull()?.votes ?: 0
+            assertTrue("a radius of $r, moved by $move: $votes votes", votes >= 14) // was 0 to 14 up to a radius of 22
+        }
+    }
+
     @Test fun seesNoFaceWhereThereIsNone() {
         val t = texture(800, 600)
         assertNull(FaceFinder.skinIn(raw(800, 600, 6) { x, y -> 0.02f + 0.5f * t.data[y * 800 + x] }, meta(), 0))
