@@ -179,6 +179,13 @@ private class Haze(private val width: Int, private val height: Int, private val 
     private val columns = width / cell + 3
     private val rows = height / cell + 3
     private var nodes = FloatArray(columns * rows)
+    private var everywhere = 0f
+
+    /** How much more red and blue than green the light around lamps has, for each part of its light. */
+    var red = 0f
+        private set
+    var blue = 0f
+        private set
 
     /** Finds the haze in the [light] of every fourth pixel and takes it out there. */
     fun find(light: FloatArray, across: Int) {
@@ -220,6 +227,32 @@ private class Haze(private val width: Int, private val height: Int, private val 
             }
         }
         for (i in light.indices) light[i] -= at(i % across * 4, i / across * 4)
+        everywhere = nodes.min()
+    }
+
+    /** How much of the haze comes from lamps. */
+    fun glow(x: Int, y: Int) = maxOf(0f, at(x, y) - everywhere)
+
+    /**
+     * Finds the color of the light around lamps, where there is hardly anything else to see. [light] is without its haze already, [redder]
+     * and [bluer] say how much more of these it had than green.
+     */
+    fun findColor(light: FloatArray, redder: FloatArray, bluer: FloatArray, across: Int) {
+        var sum = 1e-9
+        var r = 0.0
+        var b = 0.0
+        for (y in 0 until light.size / across step 3) for (x in 0 until across step 3) {
+            val i = y * across + x
+            val haze = at(4 * x, 4 * y)
+            val all = light[i] + haze
+            if (haze < MOSTLY_HAZE * all) continue
+            val glow = glow(4 * x, 4 * y)
+            sum += glow
+            r += glow * redder[i] / all
+            b += glow * bluer[i] / all
+        }
+        red = (r / sum).toFloat()
+        blue = (b / sum).toFloat()
     }
 
     /** The average of [of] around every node. */
@@ -273,6 +306,9 @@ private class Haze(private val width: Int, private val height: Int, private val 
 
         /** A bit less than there can be, as the darkest places are rarely quite black. */
         const val SURE = 0.85f
+
+        /** From this share on a place shows the color of the haze and not its own. */
+        const val MOSTLY_HAZE = 0.6f
     }
 }
 
@@ -514,6 +550,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
             blue[i] = v[3] - (v[1] + v[2]) / 2f
         }
         haze?.find(light, columns)
+        haze?.findColor(light, red, blue, columns)
         if (haze != null && p.face != null && p.spot == null) person = Person(p.face, light, red, blue, columns, w, h, haze)
         for (y in 0 until h - 1 step 4) for (x in 0 until w - 1 step 4) {
             val s = stops(light[y / 4 * columns + x / 4])
@@ -561,6 +598,9 @@ private const val MOSTLY_NOISE = 16f
 private const val GENTLE = 1.5f
 
 private const val STRIP = 64
+
+/** [color] without the part that came from the [glow] of a lamp, but never with the opposite one. */
+private fun without(color: Float, glow: Float) = if (color > 0f) color - glow.coerceIn(0f, color) else color - glow.coerceIn(color, 0f)
 
 /** How much faster color comes back than light where haze was taken out. */
 private const val VIVID = 1.5f
@@ -615,6 +655,11 @@ private class Strip(
         for (row in from until until) for (x in 0 until w) {
             val i = (row - top) * w + x
             val full = fullAt(m, wb, x / (w - 1f), row / (merged.image.height - 1f))
+            if (haze != null) {
+                val glow = haze.glow(x, row) / p.exposureGain
+                red[i] = without(red[i], glow * haze.red)
+                blue[i] = without(blue[i], glow * haze.blue)
+            }
             // colors reach the sensor's limit one after another, so color has to fade out before the first one does
             val top = clean[i] - (red[i] + blue[i]) / 4f + maxOf(red[i], blue[i], 0f)
             val color = 1f - smooth(0.85f, 1f, top / full)
@@ -646,7 +691,7 @@ private class Strip(
                 lb = y + (lb - y) * k
             }
             val left = maxOf(0f, 1f - (range.black / gain + spread / p.exposureGain) * (1f - blown) / maxOf(y, 1e-6f))
-            // haze has no color, so what is left has more than it seemed. Next to black it is mostly noise and fades
+            // the color of the haze is gone already, so what is left has more than it seemed. Next to black it is mostly noise and fades
             val hue = minOf(1f, VIVID * left)
             px[0] = maxOf(0f, y * left + (lr - y) * hue) * gain
             px[1] = maxOf(0f, y * left + (lg - y) * hue) * gain

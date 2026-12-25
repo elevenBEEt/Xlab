@@ -369,8 +369,9 @@ class DevelopTest {
     /**
      * Someone with black hair and a black shirt before a pale wall, a lamp above and behind. The lens spreads a little of all light over
      * the whole picture and more of it around the lamp. [haze] 0 is a perfect lens. [near] is how much of the wall's light reaches what is close.
+     * [tint] is the color of the light around the lamp, red, green, green and blue.
      */
-    private fun lampBehind(haze: Float, near: Float = 0f): BayerImage {
+    private fun lampBehind(haze: Float, near: Float = 0f, tint: FloatArray = FloatArray(4) { 1f }): BayerImage {
         fun there(x: Int, y: Int) = when {
             hypot(x - 256f, y - 40f) < 16f -> 8f
             x in 200 until 312 && y in 120 until 170 -> 0.008f
@@ -393,7 +394,7 @@ class DevelopTest {
         return BayerImage(512, 384, FloatArray(512 * 384) {
             val x = it % 512
             val y = it / 512
-            (there(x, y) + near * spread[it] + haze * (0.016f + 0.09f / (1f + ((x - 256f).pow(2) + (y - 40f).pow(2)) / 90f.pow(2)))) / 4f
+            (there(x, y) + near * spread[it] + haze * (0.016f + tint[meta().cfa.plane(x, y)] * 0.09f / (1f + ((x - 256f).pow(2) + (y - 40f).pow(2)) / 90f.pow(2)))) / 4f
         })
     }
 
@@ -409,6 +410,22 @@ class DevelopTest {
             assertTrue("$all: the wall must be white", p(40, 200) > 0.72f)
             // and no light edge around the head
             assertEquals("$all: halo", p(120, 200), p(190, 200), 0.03f)
+        }
+    }
+
+    /** The light a lens spreads around a cold lamp in a warm room is blue. It was taken out as if it were grey, and what was left got bluer. */
+    @Test fun theGlowOfALampIsTakenOutInItsOwnColor() {
+        val blue = floatArrayOf(0.7f, 1f, 1f, 1.5f)
+        for (native in listOf(false, true)) {
+            fun shown(tint: FloatArray) = develop(MergedRaw(lampBehind(1f, tint = tint), 1f), quiet(), DevelopParams(4f, 0.35f, 0f), native)
+            val glow = shown(blue)
+            val grey = shown(FloatArray(4) { 1f })
+            fun tinted(p: PackedImage, x: Int, y: Int) = p.rgb(x, y).let { it[2] - it[0] }
+            for ((name, x, y) in listOf(Triple("hair", 256, 145), Triple("face", 256, 200), Triple("shirt", 256, 330), Triple("wall", 180, 100))) {
+                println("glow, native $native $name: ${glow.rgb(x, y).toList()}, grey ${grey.rgb(x, y).toList()}")
+                assertTrue("native $native: $name is ${tinted(glow, x, y)} too blue", tinted(glow, x, y) < 0.04f)
+                assertEquals("native $native: brightness of $name", grey.rgb(x, y)[1], glow.rgb(x, y)[1], 0.04f)
+            }
         }
     }
 
