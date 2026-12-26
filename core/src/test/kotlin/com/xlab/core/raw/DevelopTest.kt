@@ -370,7 +370,7 @@ class DevelopTest {
      * Someone with black hair and a black shirt before a pale wall, a lamp above and behind. The lens spreads a little of all light over
      * the whole picture and more of it around the lamp. [haze] 0 is a perfect lens. [near] is how much of the wall's light reaches what is close.
      */
-    private fun lampBehind(haze: Float, near: Float = 0f): BayerImage {
+    private fun lampBehind(haze: Float, near: Float = 0f, tint: Float = 0f): BayerImage {
         fun there(x: Int, y: Int) = when {
             hypot(x - 256f, y - 40f) < 16f -> 8f
             x in 200 until 312 && y in 120 until 170 -> 0.008f
@@ -393,7 +393,7 @@ class DevelopTest {
         return BayerImage(512, 384, FloatArray(512 * 384) {
             val x = it % 512
             val y = it / 512
-            (there(x, y) + near * spread[it] + haze * (0.016f + 0.09f / (1f + ((x - 256f).pow(2) + (y - 40f).pow(2)) / 90f.pow(2)))) / 4f
+            (there(x, y) + near * spread[it] + haze * (1f + tint * (Cfa.RGGB.channel(x, y) - 1)) * (0.016f + 0.09f / (1f + ((x - 256f).pow(2) + (y - 40f).pow(2)) / 90f.pow(2)))) / 4f
         })
     }
 
@@ -409,6 +409,20 @@ class DevelopTest {
             assertTrue("$all: the wall must be white", p(40, 200) > 0.72f)
             // and no light edge around the head
             assertEquals("$all: halo", p(120, 200), p(190, 200), 0.03f)
+        }
+    }
+
+    /** Daylight from a window is bluer than the lamps the picture is made for. Taken out as grey, its haze would leave black hair blue. */
+    @Test fun hazeIsTakenOutInItsOwnColor() {
+        for (native in listOf(false, true)) for (tint in listOf(-0.2f, 0f, 0.2f)) {
+            fun shown(tint: Float) = develop(MergedRaw(lampBehind(1f, tint = tint), 1f), quiet(), DevelopParams(4f, 0.35f, 0f), native)
+            val plain = shown(0f)
+            val p = shown(tint)
+            for ((name, x, y) in listOf(Triple("hair", 256, 145), Triple("shirt", 256, 330))) {
+                fun PackedImage.blueness() = rgb(x, y).let { it[2] - it[0] } * 255
+                println("HAZECOLOR native $native tint $tint: $name ${p.blueness()}, in grey haze ${plain.blueness()}")
+                assertTrue("native $native tint $tint: $name ${p.blueness()}", abs(p.blueness() - plain.blueness()) < 5f)
+            }
         }
     }
 
