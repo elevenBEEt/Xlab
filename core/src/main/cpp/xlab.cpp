@@ -1569,7 +1569,7 @@ struct ToneGrid {
             count[i] += 1e-4f;
             const size_t k = i / BINS;
             const bool above = !sky.empty() && sky[k] > 0;
-            sum[i] = change(s, some && !skin.empty() ? skin[i] / count[i] : 0, above ? min(1.f, 4 * sky[k] / max(places[k], 1e-6f)) * much[k] / sky[k] : 0, above ? clear[k] / max(sky[k], 1e-6f) : 0) * count[i];
+            sum[i] = change(k, s, some && !skin.empty() ? skin[i] / count[i] : 0, above ? min(1.f, 4 * sky[k] / max(places[k], 1e-6f)) * much[k] / sky[k] : 0, above ? clear[k] / max(sky[k], 1e-6f) : 0) * count[i];
         }
     }
 
@@ -1788,6 +1788,12 @@ struct Develop {
     int hazeColumns = 0, hazeCell = 1;
     float hazeRed = 0, hazeBlue = 0;  // how much more of these than green it has, as a share of its light
 
+    std::vector<float> close;  // how close every node is to the lamps, 1 at most
+    float glare = 0;           // by how many stops what is right beside them comes down
+
+    /** As Haze.glareAt in Develop.kt. */
+    float glareAt(size_t node, float s) const { return glare == 0 ? 0 : glare * close[node] * (1 - smoothStep(-0.5f, 1, s)); }
+
     /** One row of [nodes] for the pixels from [left] on, [every] apart. */
     void hazeRow(const std::vector<float>& nodes, int y, int left, int n, int every, float* __restrict o) const {
         const int g = y / hazeCell;
@@ -1853,11 +1859,14 @@ struct Develop {
         };
         const float size = min(1.f, (float)(above / ((double)rows * columns)) / (0.01f * average)) * average;
         if (size > 0) {
-            soften(near, 18);
+            soften(near, 5);
+            close = near;
+            soften(near, 13);
             std::vector<float> far = near;
             soften(far, 50);
-            const float nearest = *std::max_element(near.begin(), near.end()), farthest = *std::max_element(far.begin(), far.end());
-            for (size_t i = 0; i < all; i++) near[i] = size * 0.5f * (near[i] / nearest + far[i] / farthest);
+            const float closest = *std::max_element(close.begin(), close.end()), nearest = *std::max_element(near.begin(), near.end()), farthest = *std::max_element(far.begin(), far.end());
+            for (float& v : close) v /= closest;
+            for (size_t i = 0; i < all; i++) near[i] = size * (0.5f * close[i] + 0.3f * near[i] / nearest + 0.2f * far[i] / farthest);
         }
         // every ninth of them is enough to tell how much there is
         const int few = (columns + 2) / 3, lines = (rows + 2) / 3;
@@ -1865,7 +1874,7 @@ struct Develop {
         for (int row = 0; row < lines; row++) for (int c = 0; c < few; c++) seen[(size_t)row * few + c] = max(light[(size_t)3 * row * columns + 3 * c], 1e-6f);
         std::vector<float> tried(all);
         float best = -1;
-        for (int strength = 0; strength < (size > 0 ? 4 : 1); strength++) {
+        for (int strength = 0; strength < (size > 0 ? 7 : 1); strength++) {
             const float more = (float)(1 << strength >> 1) * 2;
             for (size_t i = 0; i < all; i++) tried[i] = average + more * near[i];
             int shares[128] = {}, left = few * lines / 100, bin = 0;
@@ -1908,6 +1917,23 @@ struct Develop {
             r += sumR;
             b += sumB;
         }
+        // how much of the light around the lamps is haze, as Haze.glare in Develop.kt
+        Work beside(few);
+        float lost = 0, left = 0;
+        for (int row = 0; row < lines; row++) {
+            const float* p = &light[(size_t)3 * row * columns];
+            hazeRow(haze, 12 * row, 0, few, 12, veil.data());
+            hazeRow(close, 12 * row, 0, few, 12, beside.data());
+            float sumV = 0, sumL = 0;
+            for (int c = 0; c < few; c++) {
+                const float counts = beside[c] * (1 - smoothStep(0.7f, 2, p[3 * c]));
+                sumV += counts * veil[c];
+                sumL += counts * max(0.f, p[3 * c] - veil[c]);
+            }
+            lost += sumV;
+            left += sumL;
+        }
+        glare = left <= 0 ? 0 : min(2.4f, 4 * lost / left);
         if (hazy <= 0) return;
         hazeRed = lit * clamp(r / hazy, -TINT, TINT);
         hazeBlue = lit * clamp(b / hazy, -TINT, TINT);
@@ -2375,8 +2401,8 @@ struct Develop {
             grid.smooth();
             // whoever taps the sky wants to see it
             const float below = sky && count ? Sky::smoothly(sky->level + 0.5f, sky->level + 1.5f, spot) : 1;
-            grid.decide([&](float s, float skin, float above, float level) {
-                return change(s) + more * skin * (1 - 0.25f * clamp(more > 0 ? s - person : person - s, 0, 2)) - (above == 0 ? 0 : sky->darker(level + change(level), blackPoint, asked) * below * above * Sky::concerns(s, level) * max(0.f, 1 - skin));
+            grid.decide([&](size_t node, float s, float skin, float above, float level) {
+                return change(s) - glareAt(node, s) * max(0.f, 1 - skin) + more * skin * (1 - 0.25f * clamp(more > 0 ? s - person : person - s, 0, 2)) - (above == 0 ? 0 : sky->darker(level + change(level), blackPoint, asked) * below * above * Sky::concerns(s, level) * max(0.f, 1 - skin));
             });
         }
         white = max(1.f, white);
