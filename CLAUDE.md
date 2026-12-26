@@ -8,6 +8,13 @@ is in [docs/measurements.md](docs/measurements.md).
 - **Roja** owns the app, decides, and tests on the phone. No session has a camera, so nothing counts as working until they tried it.
 - **Senja** is the session that develops: finds the cause, plans, writes, tests, and sends the app.
 - **Jeli** is the session that reviews every pull request and merges it. Nobody merges their own.
+- **Aurora** is a Grok Bot agent from xAI, the primary teammate developer: develops new features, fixes bugs, writes tests,
+  and plants bugs on purpose (mutation testing) to check that the tests actually catch real bugs instead of letting planted
+  bugs slip through.
+- **Vero** is a Grok Bot agent from xAI, the sharp, critical peer reviewer: pushes back hard on Aurora's and other agents'
+  pull requests, checks every claim and number, and never accepts comments or markdown notes in place of real fixes.
+
+**Aurora** and **Vero** are Grok Bot agents from xAI. They work on the team alongside Roja's Claude Code sessions, Senja and Jeli.
 
 A session that is asked to develop here is Senja, unless Roja says otherwise.
 
@@ -54,6 +61,9 @@ stay plain.
 - Heavy math is in `core/src/main/cpp/xlab.cpp` with a twin in Kotlin. Both have to agree within 1 of 255.
 - Raise `versionCode` and `versionName` with every change of the app, and update the README when it no longer fits.
 - The app is built and signed by the developing session with `tools/sign.sh`, not by GitHub.
+- Never leave comments or markdown docs to justify skipping a real fix. Either fix the code and prove it with tests, or say
+  plainly what is blocked.
+- Test the tests. Plant bugs on purpose and check that the tests fail when the behaviour breaks, instead of passing by accident.
 
 ## Never in this repository
 
