@@ -21,6 +21,10 @@ internal class Blotches(merged: MergedRaw, private val m: RawMeta, private val w
 
     private val cells: Level
 
+    /** How bright cells of 8x8 pixels are, [columns] in a row. */
+    val light get() = cells.light
+    val columns get() = cells.columns
+
     init {
         cells = measure(merged)
         val large = shrink(cells)
