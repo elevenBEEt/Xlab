@@ -513,3 +513,12 @@ What the code says: with the lens at rest nothing is waited for. While the camer
 most. Right after a tap it waits up to 1.5 s for the lens, and a second try on a face can take 1.5 s more. The brightness is never waited
 for. The slowest case so far is a tap the camera does not answer: a photo taken then waits the full 1.5 s. The log now tells what
 the camera said meanwhile, which has to be known before that can be made shorter without blurring a photo.
+
+## A tap on something dark in version 0.51
+
+A tap made the camera measure that one place only. In real photos it then asked for up to 2.5 times the light, and Xlab added up to
+one more stop to lift what was tapped. Together that washed out the room. Now a tap never asks for more light than there was before it,
+and brightens the photo by a third of a stop at most. A tap on something bright still darkens as before.
+
+In a drawn room with black wood, where the camera asks for 2.5 times the light, the wall is at 145 of 255 without a tap and at 163 with one. Before
+this change it was at 228. This has not been tried on the phone.

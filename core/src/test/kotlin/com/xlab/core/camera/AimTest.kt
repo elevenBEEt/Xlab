@@ -65,6 +65,16 @@ class AimTest {
         assertEquals(Metering(onSkin, null), meteringFor(onSkin, room, null, face))
     }
 
+    @Test fun aTapOnSomethingDarkAsksForNoMoreLightThanBefore() {
+        assertEquals(room, readingFor(onSkin, room))
+        // something bright, like a window, still counts, and so does the tap when nothing is known from before
+        assertEquals(room, readingFor(room, onSkin))
+        assertEquals(onSkin, readingFor(onSkin, null))
+        // less light does not have to mean a lower ISO
+        val short = Shot(10_000_000, 4000)
+        assertEquals(short, readingFor(Shot(40_000_000, 2000), short))
+    }
+
     @Test fun aFocusThatFailedOrSurprisesIsTriedAgain() {
         assertTrue(trusted(failed = false, distance = 1.9f, before = 1.6f, earlier = null))
         assertTrue("nothing to compare with", trusted(failed = false, distance = 3.8f, before = null, earlier = null))
@@ -75,5 +85,15 @@ class AimTest {
         assertFalse(trusted(failed = false, distance = 1.7f, before = 5f, earlier = 3.8f))
         assertTrue("a flower close by gives the same answer twice", trusted(failed = false, distance = 3.7f, before = 1.7f, earlier = 3.8f))
         assertTrue("the second try found what was sharp before", trusted(failed = false, distance = 1.8f, before = 1.7f, earlier = 3.8f))
+    }
+
+    /** The camera needs a moment to let go of a dark place. Whoever taps again within it must not make the room glare. */
+    @Test fun aTapRightAfterAnotherKeepsTheReadingFromBeforeBoth() {
+        assertEquals("first", readingBeforeTap("now", "first", sinceTap = 500, age = 5_500))
+        assertEquals("now", readingBeforeTap("now", "first", sinceTap = 2_500, age = 7_500))
+        assertEquals("nobody tapped yet", "now", readingBeforeTap("now", null, sinceTap = null, age = 0))
+        assertEquals("nothing older is known", "now", readingBeforeTap("now", null, sinceTap = 500, age = 0))
+        assertEquals("too old to tell of this place", "now", readingBeforeTap("now", "first", sinceTap = 500, age = 11_000))
+        assertEquals("the camera tells nothing now", "first", readingBeforeTap(null, "first", sinceTap = 500, age = 5_500))
     }
 }

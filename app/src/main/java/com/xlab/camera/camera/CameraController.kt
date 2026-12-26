@@ -27,10 +27,12 @@ import com.xlab.camera.Diagnostics
 import com.xlab.core.camera.FocusWait
 import com.xlab.core.camera.Limits
 import com.xlab.core.camera.Manual
+import com.xlab.core.camera.TOO_OLD
 import com.xlab.core.camera.brighter
 import com.xlab.core.camera.misses
 import com.xlab.core.camera.nearnessOf
 import com.xlab.core.camera.previewShot
+import com.xlab.core.camera.readingBeforeTap
 import com.xlab.core.camera.settled
 import com.xlab.core.camera.skinOf
 import com.xlab.core.face.Area
@@ -40,7 +42,6 @@ import com.xlab.core.render.viewToSensor
 import java.util.concurrent.Executor
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
-import kotlin.math.pow
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -278,7 +279,21 @@ class CameraController(context: Context) {
     }
 
     /** What the camera read before the tap, for the brightness asked for now. */
-    val readingBefore: Shot? get() = before?.takeIf { focusAt != null }?.let { Shot((it.shot.exposureNs * 2.0.pow((exposureStops - it.stops).toDouble())).toLong(), it.shot.iso) }
+    val readingBefore: Shot? get() = before?.takeIf { focusAt != null }?.let { it.shot.brighter(exposureStops - it.stops, limits) }
+
+    /** How bright the camera found the place tapped last, and since when that tap is over. Tells whether the camera lets go of it in time. */
+    private var tapRead: Shot? = null
+    private var tapOver = 0L
+
+    /** For the note of a photo: what the last tap did to the brightness, or null when there was none lately. */
+    fun tapFacts(r: CaptureResult): String? {
+        val over = focusAt == null
+        val ago = (System.nanoTime() - tapOver) / 1_000_000
+        if (over && (tapOver == 0L || ago > 20_000)) return null
+        val regions = r.get(CaptureResult.CONTROL_AE_REGIONS)?.joinToString { "${it.rect.toShortString()} by ${it.meteringWeight}" }
+        fun Shot?.told() = this?.let { "$exposureNs ns ISO $iso" } ?: "unknown"
+        return "${if (over) "over for $ago ms, the camera had read ${tapRead.told()} there" else "still on"}, before it ${before?.shot.told()} at ${before?.stops} stops, now ${readingOf(r)?.shot.told()}, the camera measures at ${regions ?: "no place it tells"}"
+    }
 
     fun setExposure(stops: Float) {
         exposureStops = stops
@@ -349,10 +364,17 @@ class CameraController(context: Context) {
         holding?.cancel()
         focusing?.cancel()
         // a second tap follows the reading of the first, which is of one place only. After a while nothing is known any more
+        val at = System.nanoTime()
+        val age = (at - beforeAt) / 1_000_000
         if (focusAt == null) {
-            before = lastResult?.let(::readingOf)
-            beforeAt = System.nanoTime()
-        } else if (System.nanoTime() - beforeAt > 10_000_000_000L) before = null
+            val older = before
+            before = readingBeforeTap(lastResult?.let(::readingOf), older, if (tapOver == 0L) null else (at - tapOver) / 1_000_000, age)
+            if (older == null || before !== older) beforeAt = at
+        } else if (age > TOO_OLD) before = null
+        if (point == null && focusAt != null) {
+            tapRead = lastResult?.let(::readingOf)?.shot
+            tapOver = System.nanoTime()
+        }
         val sharpAt = lastResult?.takeIf { focusAt == null }?.get(CaptureResult.LENS_FOCUS_DISTANCE)
         held = null
         roaming = false
@@ -716,6 +738,10 @@ class CameraController(context: Context) {
             b.set(CaptureRequest.CONTROL_AF_MODE, if (roaming) CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE else CaptureRequest.CONTROL_AF_MODE_AUTO)
             if ((characteristics.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0) > 0) b.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(point))
             if ((characteristics.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0) > 0) b.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(point))
+        }
+        // Said outright, as a camera may keep the place of the last tap when it is told nothing. A weight of 0 means no place in particular
+        if (point == null && (characteristics.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0) > 0) {
+            b.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(MeteringRectangle(0, 0, 0, 0, MeteringRectangle.METERING_WEIGHT_DONT_CARE)))
         }
         // the slowest allowed rate gives the preview the longest exposures in the dark
         characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)

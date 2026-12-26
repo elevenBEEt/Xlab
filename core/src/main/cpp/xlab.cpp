@@ -2454,7 +2454,7 @@ struct Develop {
                 const float scene = max(min(std::exp2(clamp(wish, -0.75f - dim, count ? 3.f : 1.15f)), max(1.f, 1.7f / now)), min((0.41f - 0.05f * dim) / now, 1.5f));
                 if (!count) return scene;
                 const float shown = spot - asked + pulled(spot) + std::log2(scene);
-                return scene * std::exp2(clamp(clamp(shown, -2.8f, -0.9f) - shown, -0.7f, 1));
+                return scene * std::exp2(clamp(clamp(shown, -2.8f, -0.9f) - shown, -0.7f, 0.35f));   // as LITTLE in Develop.kt
             };
             boost = boostBy(wish - indoors);
             const float kept = std::log2(boostBy(wish) / boost);

@@ -502,6 +502,9 @@ private const val INDOORS = 0.5f
 
 private fun indoors(dim: Float) = INDOORS * smooth(-2f, -1.3f, dim) * (1f - smooth(-1.1f, -0.3f, dim))
 
+/** By how many stops the picture gets brighter at most because something dark was tapped. A whole stop made a room glare for a bit of black wood. */
+private const val LITTLE = 0.35f
+
 /** From this quarter of a stop on, counted from -12, light is far brighter than white: 1.7 times. */
 private const val LAMP = 51
 
@@ -554,7 +557,7 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
             val scene = maxOf(minOf(2f.pow(wish.coerceIn(-0.75f - dim, if (spot == null) 1.15f else 3f)), maxOf(1f, 1.7f / now)), minOf((0.41f - 0.05f * dim) / now, 1.5f))
             // the tapped place has to end up between a dark coat and a light wall. Most already do, as people tap to focus
             val shown = if (spot == null) -2f else spot - asked + log2(pull(spot, lift, extra, squeeze, shade) * scene)
-            return scene * 2f.pow((shown.coerceIn(-2.8f, -0.9f) - shown).coerceIn(-0.7f, 1f))
+            return scene * 2f.pow((shown.coerceIn(-2.8f, -0.9f) - shown).coerceIn(-0.7f, LITTLE))
         }
         val aimed = aimedBy(wish - indoors)
         // whoever is in a room by day stays as light as without that

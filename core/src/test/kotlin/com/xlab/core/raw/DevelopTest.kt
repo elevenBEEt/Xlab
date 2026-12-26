@@ -403,10 +403,37 @@ class DevelopTest {
             // tapping the sky makes the camera read the whole scene three stops darker, which must not leave the shade black
             val shade = shown(roof(1f), 0.125f, Spot(0.93f, 0.5f), native, 150)
             assertTrue("native $native shade $shade", shade > 0.15f)
-            // what was tapped in deep shade comes up further than it would by itself
+            // what was tapped in deep shade comes up a little further than it would by itself
             val alone = shown(roof(0.4f), 1f, null, native, 150)
             val tapped = shown(roof(0.4f), 1f, Spot(0.3f, 0.5f), native, 150)
-            assertTrue("native $native $alone -> $tapped", tapped > alone + 0.05f)
+            assertTrue("native $native $alone -> $tapped", tapped - alone in 0.03f..0.08f)
+        }
+    }
+
+    /** A room by day: a pale wall, black wood below it, a bed and a small window. */
+    private fun roomWithBlackWood() = BayerImage(512, 384, FloatArray(512 * 384) {
+        val x = it % 512
+        val y = it / 512
+        if (x in 200 until 250 && y in 40 until 110) 1f else if (y < 160) 0.1f else if (y < 230) 0.015f else 0.07f
+    })
+
+    @Test fun aTapOnBlackWoodDoesNotWashOutTheRoom() {
+        val tap = Spot(0.6f, 0.5f)
+        // the camera reads only the black wood and asks for more than twice the light
+        val before = com.xlab.core.night.Shot(20_000_000, 950)
+        for (native in listOf(false, true)) for ((more, asked) in listOf(2.5f to 0f, 6f to 0f, 2.5f to 1f, 2.5f to -1f)) {
+            val by = Math.pow(2.0, asked.toDouble()).toFloat()
+            val now = com.xlab.core.night.Shot(40_000_000, (950 / 2 * more).toInt())
+            fun shown(light: com.xlab.core.night.Shot, spot: Spot?) = develop(
+                MergedRaw(roomWithBlackWood(), 1f), quiet(),
+                DevelopParams((2 * by * light.light / before.light).toFloat(), 0.35f, 0f, auto = autoFor(light.exposureNs, light.iso), asked = asked, spot = spot, dim = dimFor(light.exposureNs, light.iso)), native,
+            ).let { p -> listOf(400 to 80, 300 to 192, 400 to 300).map { (x, y) -> p.rgb(x, y)[1] * 255 } }
+            val alone = shown(before, null)
+            val was = shown(now, tap)
+            val tapped = shown(com.xlab.core.camera.readingFor(now, before), tap)
+            println("WOOD native $native, $more times the light, asked $asked: wall, wood, bed alone $alone, by the camera's reading $was, tapped $tapped")
+            for (i in 0..2) assertTrue("native $native $i: ${alone[i]} -> ${tapped[i]}", tapped[i] - alone[i] in -1f..22f)
+            assertTrue("native $native: what was tapped comes up a little, ${alone[1]} -> ${tapped[1]}", tapped[1] > alone[1])
         }
     }
 
