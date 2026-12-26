@@ -2,13 +2,15 @@ package com.xlab.core.raw
 
 import kotlin.math.abs
 import kotlin.math.log2
+import kotlin.math.pow
 
 /**
  * The night sky in a picture. A camera's reading aims at grey, so it comes out as light as a wall, and as next to no light comes from
  * it, that shows mostly noise. There is nothing in it to lose, so it may be darker and smoother than anything else.
  *
  * It is what is even, reaches the upper edge of the picture and has less light than [LIMIT]. The phone measured 17 to 98 millionths of
- * its own exposure from skies at night and never less than 230 from walls by lamplight. [light], [red] and [blue] are every fourth pixel,
+ * its own exposure from skies at night and never less than 230 from walls by lamplight. A sky that gets lighter toward the horizon may
+ * cross that, so what is done to it fades from [FADES] on. [light], [red] and [blue] are every fourth pixel,
  * [across] in a row, times the gain. [unit] is what one of that light would be, [noise] the variance of a place with so much light and
  * [veil] the haze before it.
  */
@@ -18,6 +20,10 @@ internal class Sky(light: FloatArray, red: FloatArray, blue: FloatArray, across:
 
     /** The cells with nothing but sky, and how many of all that is. */
     private val found = BooleanArray(columns * rows)
+
+    /** How much is done to each cell, and its light without the haze. */
+    private val much: FloatArray
+    private val clear: FloatArray
     val share: Float
 
     /** How many stops of light it has. */
@@ -67,6 +73,7 @@ internal class Sky(light: FloatArray, red: FloatArray, blue: FloatArray, across:
             270 -> for (y in 0 until rows) reach(columns - 1, y)
             else -> for (x in 0 until columns) reach(x, 0)
         }
+        val upper = open.toIntArray()
         while (open.isNotEmpty()) {
             val c = open.removeLast()
             val x = c % columns
@@ -76,9 +83,10 @@ internal class Sky(light: FloatArray, red: FloatArray, blue: FloatArray, across:
             reach(x, y - 1)
             reach(x, y + 1)
         }
-        fun middle(of: (Int) -> Float) = found.indices.filter { found[it] }.map(of).sorted().let { if (it.isEmpty()) 0f else it[it.size / 2] }
+        fun middle(from: List<Int> = found.indices.filter { found[it] }, of: (Int) -> Float) = from.map(of).sorted().let { if (it.isEmpty()) 0f else it[it.size / 2] }
         // the sky lies behind everything, so what is darker stands before it, however even it is
-        val usual = middle { cells[0][it] }
+        // At the upper edge it is darkest
+        val usual = minOf(middle { cells[0][it] }, middle(upper.toList()) { cells[0][it] })
         for (c in found.indices) if (cells[0][c] < BEFORE * usual) found[c] = false
         // a tree nearby makes a place look uneven, but what looks like the sky beside it is sky
         val sure = found.copyOf()
@@ -96,7 +104,9 @@ internal class Sky(light: FloatArray, red: FloatArray, blue: FloatArray, across:
         val many = found.count { it }
         share = many / (columns * rows).toFloat()
         // the middle one of all cells tells, so that no lamp, star or wire counts
-        level = stops(middle { cells[0][it] - veil(centre(it % columns), centre(it / columns)) })
+        clear = FloatArray(found.size) { if (found[it]) maxOf(0f, cells[0][it] - veil(centre(it % columns), centre(it / columns))) else 0f }
+        level = stops(middle { clear[it] })
+        much = FloatArray(found.size) { if (found[it]) 1f - smooth(FADES, FADES_OUT, stops(cells[0][it] / unit * 1e3f)) else 0f }
         rough = middle { c ->
             var squares = 0f
             for (j in 0 until EACH) for (i in 0 until EACH) squares += (light[minOf(c / columns * EACH + j, light.size / across - 1) * across + minOf(c % columns * EACH + i, across - 1)] - cells[0][c]).let { it * it }
@@ -106,7 +116,7 @@ internal class Sky(light: FloatArray, red: FloatArray, blue: FloatArray, across:
             val cx = (x - 1).coerceIn(0, columns - 1)
             val cy = (y - 1).coerceIn(0, rows - 1)
             val i = y * wide + x
-            inside[i] = if ((-1..1).all { j -> (-1..1).all { k -> found[(cy + j).coerceIn(0, rows - 1) * columns + (cx + k).coerceIn(0, columns - 1)] } }) 1f else 0f
+            inside[i] = if ((-1..1).all { j -> (-1..1).all { k -> found[(cy + j).coerceIn(0, rows - 1) * columns + (cx + k).coerceIn(0, columns - 1)] } }) much[cy * columns + cx] else 0f
             var n = 0
             near(cy * columns + cx) { k ->
                 if (found[k]) {
@@ -124,8 +134,8 @@ internal class Sky(light: FloatArray, red: FloatArray, blue: FloatArray, across:
         for (y in maxOf(0, c / columns - REACH)..minOf(rows - 1, c / columns + REACH)) for (x in maxOf(0, c % columns - REACH)..minOf(columns - 1, c % columns + REACH)) use(y * columns + x)
     }
 
-    /** Tells for every cell where its middle is and whether it is sky. */
-    fun each(use: (Int, Int, Boolean) -> Unit) = found.forEachIndexed { c, sky -> use(centre(c % columns), centre(c / columns), sky) }
+    /** Tells for every cell where its middle is, whether it is sky, how much is to be done to it and its light without the haze. */
+    fun each(use: (Int, Int, Boolean, Float, Float) -> Unit) = found.forEachIndexed { c, sky -> use(centre(c % columns), centre(c / columns), sky, much[c], clear[c]) }
 
     private var smooth = inside
     private var narrow = wide
@@ -139,7 +149,7 @@ internal class Sky(light: FloatArray, red: FloatArray, blue: FloatArray, across:
         val down = blocks.size / across
         val here = FloatArray(blocks.size) { between(inside, wide, CELL, it % across * BLOCK + BLOCK / 2, it / across * BLOCK + BLOCK / 2) }
         val apart = FloatArray(blocks.size) { if (here[it] == 0f) 0f else (blocks[it] * gain - look(0, it % across * BLOCK + BLOCK / 2, it / across * BLOCK + BLOCK / 2)).let { d -> d * d } }
-        val noise = here.indices.filter { here[it] == 1f }.map { apart[it] }.sorted().let { if (it.isEmpty()) 0f else it[it.size / 2] / MEDIAN } + 1e-12f
+        val noise = here.indices.filter { here[it] > 0.99f }.map { apart[it] }.sorted().let { if (it.isEmpty()) 0f else it[it.size / 2] / MEDIAN } + 1e-12f
         val stands = FloatArray(blocks.size) { smooth(STANDS * STANDS, 2.5f * STANDS * STANDS, apart[it] / noise) }
         narrow = across + 3
         step = BLOCK
@@ -167,11 +177,12 @@ internal class Sky(light: FloatArray, red: FloatArray, blue: FloatArray, across:
         return row(gy).let { it + (row(gy + 1) - it) * ay }
     }
 
-    /** By how many stops the sky gets darker that would have [shown] stops, of which [black] is taken away at the end. A small piece of it changes little. */
-    fun darker(shown: Float, black: Float) = (shown - log2(DARK + black)).coerceIn(0f, MOST) * smooth(0.03f, 0.1f, share)
+    /** By how many stops a piece of sky gets darker that would have [shown] stops, of which [black] is taken away at the end. What is dark already stays,
+     * and what is dark enough moves by the [asked] stops. */
+    fun darker(shown: Float, black: Float, asked: Float) = (shown - log2(DARK * 2f.pow(asked) + black)).coerceIn(0f, MOST) * smooth(0.03f, 0.1f, share)
 
-    /** How much of that goes for light of this many [stops] beside it. A dark tree gets darker as well, or it would melt into the sky. */
-    fun concerns(stops: Float) = 1f - smooth(level + 0.7f, level + 2.7f, stops)
+    /** How much of that goes for light of this many [stops] where the sky has [level]. A dark tree gets darker as well, or it would melt into the sky. */
+    fun concerns(stops: Float, level: Float) = 1f - smooth(level + 0.7f, level + 2.7f, stops)
 
     companion object {
         const val CELL = 16
@@ -185,6 +196,10 @@ internal class Sky(light: FloatArray, red: FloatArray, blue: FloatArray, across:
         private const val STANDS = 3f
         private const val REACH = 3
         private const val LIMIT = 150e-6f
+
+        /** In stops of a thousandth of the exposure: 60 and 150 millionths. */
+        private const val FADES = -4.06f
+        private const val FADES_OUT = -2.74f
 
         /** How much it may differ within seven cells, as a share of its light. */
         private const val EVEN = 0.12f

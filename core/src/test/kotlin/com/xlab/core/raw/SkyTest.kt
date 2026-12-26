@@ -154,6 +154,41 @@ class SkyTest {
         assertTrue("native $native: the tree gets darker by $inside", inside[0] < 6 && inside[1] < 1)
     }
 
+    /** Light of [millionths] of the measured exposure, as the sensor sees it when the photo is developed with [gain]. */
+    private fun light(millionths: Double, gain: Float, measured: Float) = (millionths * 1e-6 * measured / gain).toFloat()
+
+    /** Toward the horizon or a lamp a sky gets lighter. No line may run across it, and what was not black before may not turn black. */
+    @Test fun aSkyThatGetsLighterStaysOneSoftFade() = both { native ->
+        for ((darkest, stops) in listOf(45.0 to 2.4, 70.0 to 1.5, 20.0 to 3.5)) {
+            val fade = shot(3072, 256) { x, _ -> light(if (x < 2400) darkest * Math.pow(2.0, stops * x / 2400) else 800.0, 7f, 1792f) }
+            fun levels(p: DevelopParams) = develop(fade, m, p, native).let { out -> (40..2300 step 40).map { out.level(it - 15..it + 15, 20..235) } }
+            val before = levels(night.copy(measured = 0f))
+            val after = levels(night)
+            println("SKY native $native fade from $darkest: ${before.filterIndexed { i, _ -> i % 5 == 0 }.map { it.toInt() }} to ${after.filterIndexed { i, _ -> i % 5 == 0 }.map { it.toInt() }}")
+            val steps = after.zipWithNext { a, b -> b - a }
+            assertTrue("native $native, from $darkest: a step of ${steps.max()}", steps.max() < 5)
+            assertTrue("native $native, from $darkest: darker toward the light by ${steps.min()}", steps.min() > -1.5)
+            assertTrue("native $native, from $darkest: ${before[0]} to ${after[0]}", after[0] > minOf(before[0] - 2, 20.0))
+            assertTrue("native $native, from $darkest: nothing happened", before.zip(after).any { (a, b) -> b < a - 12 })
+        }
+    }
+
+    /** The camera's reading holds the exposure slider already: one stop up, it measures twice as much. */
+    @Test fun theExposureSliderMakesNoWallASkyAndNoSkyAWall() = both { native ->
+        for ((millionths, asked) in listOf(230.0 to 1f, 300.0 to 2f, 230.0 to 0f)) {
+            val more = Math.pow(2.0, asked.toDouble()).toFloat()
+            val p = night.copy(exposureGain = 7f * more, asked = asked, measured = 1792f * more)
+            val wall = shot { _, _ -> light(millionths, 7f, 1792f) }
+            same(native, develop(wall, m, p.copy(measured = 0f), native), develop(wall, m, p, native))
+        }
+        val p = night.copy(exposureGain = 3.5f, asked = -1f, measured = 896f)
+        val sky = shot { x, _ -> light(if (x < 700) 60.0 else 300.0, 7f, 1792f) }
+        val was = develop(sky, m, p.copy(measured = 0f), native).level(60..300, 100..400)
+        val now = develop(sky, m, p, native).level(60..300, 100..400)
+        println("SKY native $native one stop down: $was to $now")
+        assertTrue("native $native: $was to $now", now < was - 8 && now > 15)
+    }
+
     @Test fun aTapOnTheSkyKeepsItLight() = both { native ->
         val tapped = night.copy(spot = Spot(0.2f, 0.4f))
         val was = develop(raw, m, tapped.copy(measured = 0f), native).level(60..180, 150..270)
@@ -161,7 +196,7 @@ class SkyTest {
     }
 
     @Test fun bothWaysAgreeOnTheSky() {
-        for (p in listOf(night, night.copy(rotation = 0), night.copy(asked = 0.5f, exposureGain = 9.9f), night.copy(denoise = 0f), night.copy(face = com.xlab.core.face.Area(0.7f, 0.3f, 0.85f, 0.5f)), night.copy(spot = Spot(0.8f, 0.5f)))) {
+        for (p in listOf(night, night.copy(rotation = 0), night.copy(asked = 0.5f, exposureGain = 9.9f, measured = 2534f), night.copy(denoise = 0f), night.copy(face = com.xlab.core.face.Area(0.7f, 0.3f, 0.85f, 0.5f)), night.copy(spot = Spot(0.8f, 0.5f)))) {
             val most = apart(develop(raw, m, p, false), develop(raw, m, p, true))
             assertTrue("$p: $most of 1023", most <= 4)
         }

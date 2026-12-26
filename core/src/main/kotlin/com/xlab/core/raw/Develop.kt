@@ -27,7 +27,8 @@ data class DevelopParams(
     val face: Area? = null,
     /** How dim the place is, 0 to 1, see [dimFor]. */
     val dim: Float = 0f,
-    /** The exposure the camera measured, in seconds times ISO, see [measuredFor], or 0 when it is not known. Tells how much light there really is, see [Sky]. */
+    /** The exposure the camera measured, in seconds times ISO, see [measuredFor], times what the photo shall be brighter
+     * than that. 0 when it is not known. Tells how much light there really is, see [Sky]. */
     val measured: Float = 0f,
     /** By how many degrees the picture has to be turned clockwise to stand upright. */
     val rotation: Int = 0,
@@ -107,10 +108,16 @@ private class ToneGrid(private val width: Int, private val height: Int, private 
     private var sky = FloatArray(columns * rows)
     private var places = FloatArray(columns * rows)
 
-    /** Whether the place at [x] and [y] is night sky. */
-    fun mark(x: Int, y: Int, sky: Boolean) {
+    private var much = FloatArray(columns * rows)
+    private var clear = FloatArray(columns * rows)
+
+    /** Whether the place at [x] and [y] is night sky, how [much] is to be done to it and how much light it has. */
+    fun mark(x: Int, y: Int, sky: Boolean, much: Float, clear: Float) {
         val i = (y + cell / 2) / cell * columns + (x + cell / 2) / cell
         if (sky) this.sky[i] += 1f
+        this.much[i] += much
+        // in stops, or a lamp nearby counts for more than the sky
+        if (sky) this.clear[i] += stops(clear)
         places[i] += 1f
     }
 
@@ -133,20 +140,22 @@ private class ToneGrid(private val width: Int, private val height: Int, private 
         skin = blurBins(skin)
         for (stride in intArrayOf(1, columns)) {
             sky = blur(sky, stride)
+            much = blur(much, stride)
+            clear = blur(clear, stride)
             places = blur(places, stride)
         }
     }
 
     /** How much of a place counts as sky: all of it up to the very edge of a tree, or a light rim stays around the tree. */
-    private fun aboveAt(place: Int) = minOf(1f, FULL * sky[place] / maxOf(places[place], 1e-6f))
+    private fun aboveAt(place: Int) = if (sky[place] <= 0f) 0f else minOf(1f, FULL * sky[place] / maxOf(places[place], 1e-6f)) * much[place] / sky[place]
 
-    /** Works out once per node by how many stops the light there changes, given its average brightness, how much of it is skin and how much of the place is sky. */
-    fun decide(change: (Float, Float, Float) -> Float) {
+    /** Works out once per node by how many stops the light there changes, given its average brightness, how much of it is skin, how much of the place is sky and how many stops of light that has. */
+    fun decide(change: (Float, Float, Float, Float) -> Float) {
         for (i in sum.indices) {
             val some = count[i] > 1e-6f
             val stops = if (some) sum[i] / count[i] else i % BINS + LOWEST
             count[i] += 1e-4f
-            sum[i] = change(stops, if (some) skin[i] / count[i] else 0f, aboveAt(i / BINS)) * count[i]
+            sum[i] = change(stops, if (some) skin[i] / count[i] else 0f, aboveAt(i / BINS), clear[i / BINS] / maxOf(sky[i / BINS], 1e-6f)) * count[i]
         }
     }
 
@@ -351,8 +360,11 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
     private val shade: Float
     private val more: Float
 
-    /** By how many stops the night sky gets darker, see [dusk]. */
-    private var night = 0f
+    /** How much is taken away at the end, see [dusk]. */
+    private var black = 0f
+
+    /** Whoever taps the sky wants to see it. */
+    private val wanted = if (sky == null || spot == null) 1f else smooth(sky.level + 0.5f, sky.level + 1.5f, spot)
 
     init {
         // a few black or blown out places say little about the rest
@@ -384,14 +396,14 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         more = wanted - all
     }
 
-    /** Makes the night sky darker, given how much is taken away for [black]. Whoever taps the sky wants to see it. */
+    /** From now on the night sky gets darker, given how much is taken away for [black]. */
     fun dusk(black: Float) {
-        if (sky != null) night = sky.darker(sky.level - asked + usual(sky.level), black) * if (spot == null) 1f else smooth(sky.level + 0.5f, sky.level + 1.5f, spot)
+        this.black = black
     }
 
-    /** By how many stops to change what is [stops] light and belongs to a lit person by [skin], at a place that is night sky by [above]. */
-    fun change(stops: Float, skin: Float, above: Float): Float =
-        change(stops, skin) - if (sky == null || above == 0f) 0f else night * above * sky.concerns(stops) * maxOf(0f, 1f - skin)
+    /** By how many stops to change what is [stops] light and belongs to a lit person by [skin], at a place that is night sky by [above], which has [level] stops there. */
+    fun change(stops: Float, skin: Float, above: Float, level: Float): Float =
+        change(stops, skin) - if (sky == null || above == 0f) 0f else sky.darker(level + usual(level), black, asked) * wanted * above * sky.concerns(stops, level) * maxOf(0f, 1f - skin)
 
     // black cloth and hair reflect a little light, which in a dim room is hardly more than noise
     private fun usual(stops: Float) = log2(pull(stops, lift, extra, squeeze, shade) * boost) - 0.2f * dim * maxOf(0f, MIDDLE - 1f - stops)
@@ -553,7 +565,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
         }
         val whole = if (haze != null && p.measured > NIGHT) light.copyOf() else null
         haze?.find(light, columns)
-        if (haze != null && whole != null) sky = Sky(whole, red, blue, columns, p.measured * 2f.pow(p.asked), p.rotation, { x, y, v ->
+        if (haze != null && whole != null) sky = Sky(whole, red, blue, columns, p.measured, p.rotation, { x, y, v ->
             val k = (wb[0] + wb[1] + wb[2] + wb[3]) / 4f * p.exposureGain * (meta.shading?.gain(1, minOf(x, w - 1) / (w - 1f), minOf(y, h - 1) / (h - 1f)) ?: 1f)
             (meta.noiseS * v * k + meta.noiseO * k * k) / merged.frames / (Sky.CELL * Sky.CELL / 4)
         }, haze::at).takeIf { it.share > 0f }
@@ -585,7 +597,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
         val s = level(0.005f)
         black = minOf(0.025f, 2f.pow(s + e.change(s)))
         e.dusk(black)
-        grid.decide { stops, skin, above -> e.change(stops, skin, above) }
+        grid.decide(e::change)
         // room for the brightest light that is really there, plus a stop. The sensor's own limit lies far above it in the corners,
         // where the lens correction multiplies, and making room for that squeezes every highlight flat
         val top = minOf(peak, 2f.pow(level(0.998f) + 1f))
