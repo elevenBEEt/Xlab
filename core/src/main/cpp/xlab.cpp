@@ -1843,17 +1843,15 @@ struct Develop {
             sum += line;
         }
         const float average = (float)(sum / ((double)rows * columns)), lamp = max(1.5f, 6 * average);
-        std::vector<float> near(all), count(all), old(all), there(all);
+        std::vector<float> near(all), count(all), old(all);
         for (int row = 0; row < rows; row++) {
             const size_t line = (size_t)((4 * row + cell / 2) / cell) * wide;
             const float* p = &light[(size_t)row * columns];
             for (int c = 0; c < columns;) {
                 const int node = (4 * c + cell / 2) / cell, end = min(columns, ((node + 1) * cell - cell / 2 + 3) / 4);
-                float over = 0, whole = 0;
+                float over = 0;
                 for (int i = c; i < end; i++) over += max(p[i] - lamp, 0.f);
-                for (int i = c; i < end; i++) whole += p[i];
                 near[line + node] += over;
-                there[line + node] += whole;
                 count[line + node] += (float)(end - c);
                 c = end;
             }
@@ -1862,7 +1860,6 @@ struct Develop {
         for (float v : near) above += v;
         for (int y = 0; y < high; y++) for (int x = 0; x < wide; x++) {
             const size_t i = (size_t)y * wide + x;
-            there[i] = count[i] > 0 ? there[i] / count[i] : count[(size_t)y * wide] > 0 ? there[i - 1] : there[i - wide];
             near[i] = count[i] > 0 ? near[i] / count[i] : count[(size_t)y * wide] > 0 ? near[i - 1] : near[i - wide];
         }
         auto soften = [&](std::vector<float>& a, int times) {
@@ -1985,11 +1982,12 @@ struct Develop {
             for (int c = 0; c < few; c++) line += smoothStep(0.3f, 0.7f, veil[c] / p[c]);
             mostly += line;
         }
-        float most = 1;
-        const float strongest = *std::max_element(haze.begin(), haze.end());
-        for (size_t i = 0; i < all; i++) if (haze[i] > strongest / 4) most = min(most, there[i] / haze[i]);
-        const float plain = summed > 0 ? counted[0] / summed : 1, sure = max(0.f, most) * (1 - 0.5f * (1 - smoothStep(0.06f, 0.13f, mostly / (few * lines)))), less = (1 - plain) * (1 - sure);
-        for (float& v : haze) v *= 1 - less;
+        const float plain = summed > 0 ? counted[0] / summed : 1, doubt = (1 - plain) * 0.5f * (1 - smoothStep(0.06f, 0.13f, mostly / (few * lines)));
+        for (size_t i = 0; i < all; i++) {
+            const float x = i % hazeColumns * cell / (float)w, y = i / hazeColumns * cell / (float)h;
+            const float away = face[2] <= face[0] ? 2 : max(max(face[0] - x, x - face[2]) / (face[2] - face[0]), max(face[1] - y, y - face[3]) / (face[3] - face[1]));
+            haze[i] *= 1 - doubt * smoothStep(0.02f, 0.1f, close[i]) * smoothStep(0.5f, 1.5f, away);
+        }
         // its color, seen where there is little else, as Haze.color in Develop.kt
         const float lit = size / average, TINT = 0.3f;
         hazeBeside = lit / max(*std::max_element(haze.begin(), haze.end()), 1e-6f);

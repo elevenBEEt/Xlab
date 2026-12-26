@@ -270,7 +270,7 @@ private class Haze(private val width: Int, private val height: Int, private val 
     fun glareAt(node: Int, light: Float) = minOf(glare * close[node], maxOf(0f, light - usual))
 
     /** Finds the haze in the [light] of every fourth pixel and takes it out there. [reds] and [blues] are how much more of these it has than green. */
-    fun find(light: FloatArray, reds: FloatArray, blues: FloatArray, across: Int) {
+    fun find(light: FloatArray, reds: FloatArray, blues: FloatArray, across: Int, face: Area?) {
         val all = light.average().toFloat()
         // a lamp is far brighter than the sensor can tell, so how much light it spreads cannot be worked out from the lamp itself
         val lamp = maxOf(1.5f, 6f * all)
@@ -321,7 +321,7 @@ private class Haze(private val width: Int, private val height: Int, private val 
         val sum = counts.sum()
         nodes = if (sum <= 0f) tries[0] else FloatArray(near.size) { i -> (0 until steps).sumOf { (counts[it] * tries[it][i]).toDouble() }.toFloat() / sum }
         if (size > 0f) {
-            trust(light, across, if (sum > 0f) counts[0] / sum else 1f)
+            trust(light, across, if (sum > 0f) counts[0] / sum else 1f, face)
             color(light, reds, blues, across, size / all)
             glare(light, across)
         }
@@ -332,22 +332,25 @@ private class Haze(private val width: Int, private val height: Int, private val 
     /**
      * The light of a lamp on the wall around it looks just like haze. Around a window much of the picture is hazy and tells how strong it is.
      * Where that is only a small thing beside a lamp, all of its light could be taken for haze and it would turn into a black hole. So
-     * less is taken out then. And nowhere can there be more haze than light: if a whole cell has less, all of the haze was taken for too strong.
-     * That does not concern the part that is [plain], which lies on the whole picture alike.
+     * less is taken out then, but only right beside the lamp: further away black hair would turn grey. Hair right beside it looks the same
+     * as such a thing, so around a known [face] nothing changes. That does not concern the part that is [plain] either, which lies on the
+     * whole picture alike.
      */
-    private fun trust(light: FloatArray, across: Int, plain: Float) {
+    private fun trust(light: FloatArray, across: Int, plain: Float, face: Area?) {
         var hazy = 0f
         var count = 0
         for (y in 0 until light.size / across step 3) for (x in 0 until across step 3) {
             hazy += smooth(0.3f, 0.7f, at(4 * x, 4 * y) / maxOf(light[y * across + x], 1e-6f))
             count++
         }
-        val there = averages(light, across) { it }
-        // a black place far away holds only noise, which can be below 0 and tells nothing
-        val strongest = nodes.max()
-        val most = nodes.indices.minOf { if (nodes[it] > strongest / 4f) minOf(1f, there[it] / nodes[it]) else 1f }
-        val less = (1f - plain) * (1f - maxOf(0f, most) * (1f - DOUBTED * (1f - smooth(FEW, MANY, hazy / count))))
-        for (i in nodes.indices) nodes[i] *= 1f - less
+        val doubt = (1f - plain) * DOUBTED * (1f - smooth(FEW, MANY, hazy / count))
+        for (i in nodes.indices) {
+            val x = i % columns * cell / width.toFloat()
+            val y = i / columns * cell / height.toFloat()
+            // how far from the face, in its own size
+            val away = if (face == null) 2f else maxOf(maxOf(face.left - x, x - face.right) / (face.right - face.left), maxOf(face.top - y, y - face.bottom) / (face.bottom - face.top))
+            nodes[i] *= 1f - doubt * smooth(BESIDE, RIGHT_BESIDE, close[i]) * smooth(0.5f, 1.5f, away)
+        }
     }
 
     /**
@@ -488,10 +491,14 @@ private class Haze(private val width: Int, private val height: Int, private val 
         const val GLARE = 4f
         const val GLARE_MOST = 2.4f
 
-        /** When this share of the picture or less is mostly haze, [DOUBTED] of the haze stays. From the second on none does. */
+        /** When this share of the picture or less is mostly haze, [DOUBTED] of the haze right beside a lamp stays. From the second on none does. */
         const val FEW = 0.06f
         const val MANY = 0.13f
         const val DOUBTED = 0.5f
+
+        /** From where on a place counts as beside a lamp there, and from where on as right beside it, in [close]. */
+        const val BESIDE = 0.02f
+        const val RIGHT_BESIDE = 0.1f
 
         /** The color of the haze shows from where this share of the light is haze, and best from the second on. */
         const val CLEAR = 0.4f
@@ -794,7 +801,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
             blue[i] = v[3] - (v[1] + v[2]) / 2f
         }
         val whole = if (haze != null && p.measured > NIGHT) light.copyOf() else null
-        haze?.find(judged, red, blue, columns)
+        haze?.find(judged, red, blue, columns, p.face)
         if (haze != null && judged !== light) for (i in light.indices) light[i] -= haze.at(i % columns * 4, i / columns * 4)
         if (haze != null && whole != null) sky = Sky(whole, red, blue, columns, p.measured, p.rotation, { x, y, v ->
             val k = (wb[0] + wb[1] + wb[2] + wb[3]) / 4f * p.exposureGain * (meta.shading?.gain(1, minOf(x, w - 1) / (w - 1f), minOf(y, h - 1) / (h - 1f)) ?: 1f)

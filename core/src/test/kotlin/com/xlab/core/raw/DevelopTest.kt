@@ -652,7 +652,8 @@ class DevelopTest {
      * strong that glow is, and the lit wall looks just like it. So the box has to stay dark grey, as other cameras show it, not a black hole.
      */
     @Test fun theBoxOfALampIsNoBlackHole() {
-        fun lamp(x: Int, y: Int) = hypot(x - 512f, y - 300f)
+        // light comes out above and below the box
+        fun lamp(x: Int, y: Int) = minOf(hypot(x - 512f, y - 300f), hypot(x - 512f, y - 460f))
         val scene = BayerImage(1024, 768, FloatArray(1024 * 768) {
             val x = it % 1024
             val y = it / 1024
@@ -660,16 +661,38 @@ class DevelopTest {
                 lamp(x, y) < 24f -> 6f
                 x in 472 until 552 && y in 340 until 420 -> 0.002f
                 y > 680 -> 0.002f
-                else -> 0.01f + 0.35f * exp(-lamp(x, y) / 90f)
+                else -> 0.03f + 0.35f * exp(-lamp(x, y) / 90f)
             }
-            (there + 0.06f * exp(-lamp(x, y) / 110f)) / 6f
+            (there + 0.1f * exp(-lamp(x, y) / 110f)) / 6f
         })
         for (native in listOf(false, true)) {
             val p = develop(MergedRaw(scene, 30f), quiet(), DevelopParams(6f, 0.5f, 0f), native)
-            val (box, wall, wood) = listOf(p.rgb(512, 395), p.rgb(300, 380), p.rgb(100, 730)).map { it[1] * 255 }
+            val (box, wall, wood) = listOf(p.rgb(512, 380), p.rgb(300, 380), p.rgb(100, 730)).map { it[1] * 255 }
             println("LAMPHOLE native $native: box $box, wall $wall, wood $wood")
             assertTrue("native $native: the box is at $box", box in 40f..90f)
             assertTrue("native $native: the black wood is at $wood", wood < 25f)
+        }
+    }
+
+    /**
+     * Black hair in a dark room beside a small lamp. Only what is right at the lamp may keep some of its glow, hair a bit away has to stay
+     * black. Right at the lamp hair looks just like a black thing there, but a known face tells that it is hair.
+     */
+    @Test fun blackHairNearALampStaysBlack() {
+        for (native in listOf(false, true)) for (radius in listOf(6, 12)) for ((away, known) in listOf(60 to false, 40 to true)) {
+            val from = 200 + radius + away
+            val scene = BayerImage(512, 384, FloatArray(512 * 384) {
+                val x = it % 512
+                val y = it / 512
+                val lamp = hypot(x - 200f, y - 150f)
+                val out = maxOf(0f, lamp - radius)
+                val there = if (out == 0f) 8f else if (x in from until from + 90 && y in 110 until 190) 0.006f else 0.02f + 0.12f / (1f + (lamp / 50f).pow(2))
+                (there + 0.3f * (0.35f * exp(-out / 14f) + 0.1f * exp(-out / 45f))) / 8f
+            })
+            val face = if (known) com.xlab.core.face.Area((from + 15) / 512f, 0.37f, (from + 75) / 512f, 0.5f) else null
+            val hair = develop(MergedRaw(scene, 10f), quiet(), DevelopParams(16f, 0.5f, 0f, face = face), native).rgb(from + 4, 114)[1] * 255
+            println("LAMPHAIR native $native, lamp $radius, $away pixels away, face known $known: $hair")
+            assertTrue("native $native, lamp $radius, $away pixels away, face known $known: the hair is at $hair", hair < if (known) 50f else 35f)
         }
     }
 
