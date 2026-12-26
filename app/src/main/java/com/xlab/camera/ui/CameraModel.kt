@@ -13,6 +13,7 @@ import com.xlab.camera.SavedPhoto
 import com.xlab.camera.camera.BurstCapture
 import com.xlab.camera.camera.CameraController
 import com.xlab.camera.camera.CameraState
+import com.xlab.camera.camera.PatternTool
 import com.xlab.camera.camera.Recipe
 import com.xlab.camera.camera.Shooter
 import com.xlab.camera.camera.StillCapture
@@ -85,6 +86,7 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
     }
     private val stills = StillCapture(app, camera)
     private val bursts = BurstCapture(app, camera)
+    private val patterns = PatternTool(app, camera)
     private val sound = MediaActionSound().apply { Cue.entries.forEach { load(it.sound) } }
 
     val settings = app.settings.settings
@@ -267,6 +269,8 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
 
     fun compare(degrees: Int) = run("Compare") { stills.compare(degrees) { message.value = it } }
     fun recordBurst(degrees: Int) = run("The burst") { bursts.record(degrees) { message.value = it } }
+
+    fun measureSensor() = run("Measuring") { patterns.measure { message.value = it } }
 
     private fun run(name: String, block: suspend () -> Unit) {
         busy.value = true

@@ -6,12 +6,14 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.exifinterface.media.ExifInterface
 import com.xlab.camera.camera.testInfo
 import com.xlab.camera.save.LookStore
+import com.xlab.camera.save.PatternStore
 import com.xlab.camera.save.SettingsStore
 import com.xlab.camera.save.ShotMeta
 import com.xlab.camera.save.forExif
 import com.xlab.camera.save.renderBitmap
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
+import com.xlab.core.night.SensorPattern
 import com.xlab.core.raw.Cfa
 import com.xlab.core.raw.PackedImage
 import com.xlab.core.raw.RawMeta
@@ -35,6 +37,19 @@ class StoresTest {
     @Test fun settingsAreStillThereAfterARestart() {
         SettingsStore(app).set(Keys.GRID, "true")
         assertTrue(SettingsStore(app).settings.value.on(Keys.GRID))
+    }
+
+    @Test fun theSensorPatternIsStillThereAfterARestart() {
+        assertEquals(null, PatternStore(app).get())
+        val data = java.nio.ByteBuffer.allocateDirect(12).apply { put(5, -7) }
+        PatternStore(app).set(SensorPattern(4, 3, data, 0.9f))
+        val again = PatternStore(app).get()!!
+        assertEquals(listOf(4, 3, -7), listOf(again.width, again.height, again.at(1, 1)))
+        // a damaged file is as good as none
+        java.io.File(app.filesDir, "sensor-pattern.bin").writeBytes(ByteArray(20))
+        assertEquals(null, PatternStore(app).get())
+        PatternStore(app).clear()
+        assertEquals(null, PatternStore(app).get())
     }
 
     @Test fun changedLookSurvivesAndCanBeUndone() {

@@ -16,8 +16,9 @@ import kotlin.math.sqrt
 /** What white light looks like to each pixel of the 2x2 pattern when even the least sensitive color is just full. */
 private fun brightestWhite(m: RawMeta) = FloatArray(4) { m.wbGains.max() / maxOf(m.wbGains[m.cfa.plane(it % 2, it / 2)], 1e-3f) }
 
-private fun load(frame: RawSource, into: ShortArray, m: RawMeta) {
+private fun load(frame: RawSource, into: ShortArray, m: RawMeta, pattern: SensorPattern?, amount: Int, index: Int) {
     parallelChunks(frame.height, 32) { from, until -> for (y in from until until) frame.row(y, into, y * frame.width) }
+    if (amount != 0) pattern?.takeFrom(into, frame.width, minOf(frame.height, pattern.height), amount, index, m.white.toInt())
     removeStuckPixels(into, frame.width, frame.height, m)
 }
 
@@ -377,7 +378,8 @@ private fun measuredRatio(ref: GrayImage, alt: GrayImage, motion: MotionField, p
 
 /**
  * Averages a burst onto its sharpest early frame, leaving out whatever moved or does not line up to the pixel.
- * With [light] the frames may differ in brightness. The result then is as bright as the darkest one.
+ * With [light] the frames may differ in brightness. The result then is as bright as the darkest one. The [pattern] of the sensor is taken
+ * out of each frame first, times its number in [amounts], see [SensorPattern.amount].
  */
 fun mergeBurst(
     frames: List<RawSource>,
@@ -385,13 +387,17 @@ fun mergeBurst(
     reference: Int? = null,
     native: Boolean = NativeImage.available,
     light: List<FrameLight>? = null,
+    pattern: SensorPattern? = null,
+    amounts: IntArray? = null,
 ): MergedRaw {
+    require((pattern == null) == (amounts == null) && (amounts == null || amounts.size == frames.size)) { "Every frame needs to know how much of the pattern it holds" }
     require(light == null || light.size == frames.size) { "Every frame needs its light" }
     require(frames.isNotEmpty()) { "The burst is empty" }
     val width = frames[0].width and 1.inv()
     val height = frames[0].height and 1.inv()
     require(frames.all { it.width == frames[0].width && it.height == frames[0].height }) { "Frames differ in size" }
     require(width == frames[0].width) { "Odd RAW width is not supported" }
+    require(pattern == null || pattern.width == width && pattern.height >= height) { "The pattern does not fit the frames" }
     val direct = frames.filterIsInstance<DirectRaw>()
     if (native && direct.size == frames.size && direct.all { it.stride == direct[0].stride && it.buffer.isDirect }) {
         val sum = FloatArray(width * height)
@@ -399,6 +405,7 @@ fun mergeBurst(
         NativeImage.merge(
             Array(direct.size) { direct[it].buffer }, direct[0].stride, width, height, meta.black, meta.white, meta.noiseS, meta.noiseO, reference ?: -1, sum, weight,
             light?.let { l -> FloatArray(3 * l.size) { l[it / 3].run { if (it % 3 == 0) ratio else if (it % 3 == 1) noiseS else noiseO } } }, brightestWhite(meta),
+            pattern?.direct(), pattern?.stride ?: 0, amounts,
         )
         return MergedRaw(BayerImage(width, height, sum), weight.average().toFloat(), weight)
     }
@@ -410,7 +417,7 @@ fun mergeBurst(
     // all sums are in the light of the darkest frame
     val refS = ref.noiseS / ref.ratio
     val refO = ref.noiseO / (ref.ratio * ref.ratio)
-    load(frames[refIndex], raw, meta.copy(noiseS = ref.noiseS, noiseO = ref.noiseO))
+    load(frames[refIndex], raw, meta.copy(noiseS = ref.noiseS, noiseO = ref.noiseO), pattern, amounts?.get(refIndex) ?: 0, refIndex)
     val refGray = gray(raw, width, height, meta)
     val refBlur = blur3(refGray)
     val refPyramid = pyramid(if (ref.ratio == brightest) refGray else gray(raw, width, height, meta, brightest / ref.ratio))
@@ -449,7 +456,7 @@ fun mergeBurst(
     for ((index, frame) in frames.withIndex()) {
         if (index == refIndex) continue
         val own = light?.get(index)
-        load(frame, raw, if (own == null) meta else meta.copy(noiseS = own.noiseS, noiseO = own.noiseO))
+        load(frame, raw, if (own == null) meta else meta.copy(noiseS = own.noiseS, noiseO = own.noiseO), pattern, amounts?.get(index) ?: 0, index)
         val altGray = gray(raw, width, height, meta)
         val altPyramid = pyramid(if (own == null || own.ratio == brightest) altGray else gray(raw, width, height, meta, brightest / own.ratio))
         val motion = align(refPyramid, altPyramid)
