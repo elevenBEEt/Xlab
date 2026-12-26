@@ -1,0 +1,15 @@
+{
+  "about": "Helio G99 Ultra. Times are medians from the test notes of 26 December 2026, version 0.38 to 0.41, 12 megapixels.",
+  "pixels": 12533760,
+  "gpu": {"name": "Mali-G57", "cores": 2, "ghz": 1.0},
+  "memory_gb_per_s": 17.0,
+  "photo_ms": {
+    "eight cores": {"merge": 1200, "develop": 770, "look and JPEG": 240},
+    "two cores":   {"merge": 1450, "develop": 1250, "look and JPEG": 330}
+  },
+  "develop_instructions": {"all": 429, "luma.comp": 88, "color.comp": 43},
+  "steps": {
+    "luma.comp":  {"every": 1, "bytes": 6,  "what": "brightness denoiser"},
+    "color.comp": {"every": 4, "bytes": 16, "what": "color denoiser, at half size"}
+  }
+}

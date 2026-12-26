@@ -25,6 +25,7 @@
 
 #ifdef __linux__
 #include <sched.h>
+#include <unistd.h>
 #endif
 #ifdef __aarch64__
 #include <arm_neon.h>
@@ -111,12 +112,25 @@ class Crew {
     int wanted = 0, running = 0;
     std::atomic<int> size{0};
     std::atomic<bool> gentle{false};
+    std::atomic<int> fewest{CPUS};
+    static constexpr int CPUS = 1 << 20;
     static thread_local bool inside;
 
-    static int cores() { return min(max((int)std::thread::hardware_concurrency(), 1), 8); }
+    /** What the phone has, not what this thread may use: hardware_concurrency counts only those on some systems. */
+    static int present() {
+#ifdef __linux__
+        return max((int)sysconf(_SC_NPROCESSORS_CONF), 1);
+#else
+        return max((int)std::thread::hardware_concurrency(), 1);
+#endif
+    }
+    static int cores() { return min(present(), 8); }
 
-    /** Keeps this thread on the economical cores, or lets it run anywhere again. */
-    static void settle(bool gentle) {
+    /**
+     * Keeps this thread on the economical cores, or lets it run anywhere. A phone may hold threads to a few cores by itself, and a new
+     * thread inherits that from the one that made it, so what this thread may use is looked up each time and never assumed.
+     */
+    void settle(bool gentle) {
 #ifdef __linux__
         static const cpu_set_t frugal = [] {
             long speed[8] = {}, top = 0;
@@ -134,13 +148,15 @@ class Crew {
             for (int i = 0; i < cores(); i++) if (speed[i] > 0 && speed[i] < top) CPU_SET(i, &set);
             return set;
         }();
-        static thread_local bool now = false;
-        if (now == gentle) return;
-        now = gentle;
-        cpu_set_t all;
+        cpu_set_t all, now;
         CPU_ZERO(&all);
-        for (int i = 0; i < (int)std::thread::hardware_concurrency(); i++) CPU_SET(i, &all);
+        for (int i = 0; i < present(); i++) CPU_SET(i, &all);
         const cpu_set_t& set = gentle && CPU_COUNT(&frugal) > 0 ? frugal : all;
+        if (sched_getaffinity(0, sizeof now, &now) == 0) {
+            if (CPU_EQUAL(&now, &set)) return;
+            int few = fewest;
+            if (!CPU_EQUAL(&now, &frugal)) while (CPU_COUNT(&now) < few && !fewest.compare_exchange_weak(few, CPU_COUNT(&now))) {}
+        }
         sched_setaffinity(0, sizeof set, &set);  // a phone that refuses this is only less gentle
 #endif
     }
@@ -169,6 +185,12 @@ public:
     void pace(int threads, bool soft) {
         size = threads;
         gentle = soft;
+    }
+
+    /** To how many cores the phone had held a thread since the last call, or nothing if it had held none. */
+    std::string held() {
+        const int few = fewest.exchange(CPUS);
+        return few == CPUS ? "" : "held to " + std::to_string(few) + " of " + std::to_string(present()) + " cores";
     }
 
     void run(const std::function<void()>& body) {
@@ -237,11 +259,14 @@ public:
     void start() {
         std::lock_guard<std::mutex> hold(guard);
         text.clear();
+        crew.held();
         last = std::chrono::steady_clock::now();
         worked = work();
     }
     void lap(const char* name) {
         std::lock_guard<std::mutex> hold(guard);
+        const std::string held = crew.held();
+        if (!held.empty()) text += (text.empty() ? "" : ", ") + held;
         const auto now = std::chrono::steady_clock::now();
         const double took = std::chrono::duration<double, std::milli>(now - last).count(), all = work();
         text += (text.empty() ? "" : ", ") + std::string(name) + " " + std::to_string((int)took);

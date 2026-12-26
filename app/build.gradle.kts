@@ -18,8 +18,8 @@ android {
         applicationId = "com.xlab.camera"
         minSdk = 29
         targetSdk = 36
-        versionCode = 44
-        versionName = "0.41"
+        versionCode = 45
+        versionName = "0.42"
         ndk { abiFilters += "arm64-v8a" }
     }
     buildTypes {

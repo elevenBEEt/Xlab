@@ -1,0 +1,32 @@
+#version 450
+// The brightness denoiser of Develop.kt (cleanLuma) for the graphics chip: a pixel becomes the average of the 7x7 around it that look alike.
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(binding = 0) uniform sampler2D luma;
+layout(binding = 1) uniform sampler2D smoothed;
+layout(binding = 2, r16f) uniform writeonly image2D target;
+layout(push_constant) uniform Params { vec2 texel; float noiseS, noiseO, strength, mixed; } p;
+
+void main() {
+    const ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+    const vec2 uv = (vec2(at) + 0.5) * p.texel;
+    const float16_t own = float16_t(texelFetch(luma, at, 0).r), here = float16_t(texelFetch(smoothed, at, 0).r);
+    const float expected = p.noiseS * float(here) + p.noiseO;
+    const float lost = min(1.0, 4.0 * expected / (float(here) * float(here) + 1e-6)), lost4 = lost * lost * lost * lost;
+    // differences are measured in units where 1 is the limit, so that 16 bits are enough
+    const float16_t scale = float16_t(min(1.0 / sqrt((1.0 + lost4) * p.strength * expected + 1e-9), 4096.0));
+    float16_t sum = own, weights = float16_t(1.0);
+    // 8x8 in 16 reads of four, the last row and column weigh nothing
+    for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+        const vec2 where = uv + (vec2(2 * i - 3, 2 * j - 3) + 0.5) * p.texel;
+        const f16vec4 l = f16vec4(textureGather(luma, where)), d = (f16vec4(textureGather(smoothed, where)) - here) * scale;
+        f16vec4 t = max(float16_t(1.0) - d * d, f16vec4(0.0));
+        if (i == 3) t.yz = f16vec2(0.0);
+        if (j == 3) t.xy = f16vec2(0.0);
+        sum += dot(l, t);
+        weights += dot(t, f16vec4(1.0));
+    }
+    const float16_t much = float16_t(p.mixed + (1.0 - p.mixed) * lost);
+    // the pixel itself was counted twice
+    imageStore(target, at, vec4(own + ((sum - own) / (weights - float16_t(1.0)) - own) * much));
+}
