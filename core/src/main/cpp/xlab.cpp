@@ -1741,6 +1741,7 @@ struct Develop {
     /** The light the lens spreads over the picture, times [gain]: one number per node of the tone grid. See Haze in Develop.kt. */
     std::vector<float> haze;
     int hazeColumns = 0, hazeCell = 1;
+    float hazeRed = 0, hazeBlue = 0;  // how much more of these than green it has, as a share of its light
 
     /** One row of [nodes] for the pixels from [left] on, [every] apart. */
     void hazeRow(const std::vector<float>& nodes, int y, int left, int n, int every, float* __restrict o) const {
@@ -1755,7 +1756,7 @@ struct Develop {
     }
 
     /** Finds the haze in the [light] of every fourth pixel and takes it out there. As Haze in Develop.kt. */
-    void findHaze(Work& light, int rows, int columns, int cell) {
+    void findHaze(const Work& light, const Work& reds, const Work& blues, int rows, int columns, int cell) {
         const int wide = w / cell + 3, high = h / cell + 3;
         const size_t all = (size_t)wide * high;
         hazeColumns = wide;
@@ -1844,6 +1845,27 @@ struct Develop {
             haze = tried;
             for (float& v : haze) v *= k;
         }
+        if (size <= 0) return;
+        // its color, seen where there is little else, as Haze.color in Develop.kt
+        const float lit = size / average, TINT = 0.3f;
+        float hazy = 0, r = 0, b = 0;
+        for (int row = 0; row < lines; row++) {
+            hazeRow(haze, 12 * row, 0, few, 12, veil.data());
+            float sumV = 0, sumR = 0, sumB = 0;
+            for (int c = 0; c < few; c++) {
+                const size_t i = (size_t)3 * row * columns + 3 * c;
+                const float whole = max(light[i], 1e-6f), counts = smoothStep(0.4f, 0.8f, veil[c] / whole) / whole;
+                sumV += counts * veil[c];
+                sumR += counts * reds[i];
+                sumB += counts * blues[i];
+            }
+            hazy += sumV;
+            r += sumR;
+            b += sumB;
+        }
+        if (hazy <= 0) return;
+        hazeRed = lit * clamp(r / hazy, -TINT, TINT);
+        hazeBlue = lit * clamp(b / hazy, -TINT, TINT);
     }
 
     /** The night sky, as Sky.kt. */
@@ -2146,7 +2168,7 @@ struct Develop {
             const int rows = (h + 2) / 4, columns = (w + 2) / 4;
             Work levels((size_t)rows * columns);
             const bool lit = face[2] > face[0] && spotX < 0 && !fixed;
-            const bool night = measured > 150 && !fixed, colors = lit || night;
+            const bool night = measured > 150 && !fixed, colors = !fixed;
             Work redder(colors ? levels.size() : 0), bluer(colors ? levels.size() : 0), veils(lit ? levels.size() : 0), whole;
             parallel(rows, 16, [&](int from, int until) {
                 const Ramp ramp(*this, 0, columns, 4);
@@ -2171,7 +2193,7 @@ struct Develop {
                 }
             });
             if (night) whole = levels;
-            if (!fixed) findHaze(levels, rows, columns, grid.cell);
+            if (!fixed) findHaze(levels, redder, bluer, rows, columns, grid.cell);
             if (night) {
                 const Ramp ramp(*this, Sky::centre(0), max(1, columns / Sky::EACH), Sky::CELL);
                 Work green(ramp.n);
@@ -2883,10 +2905,12 @@ struct Develop {
             // copies, so the compiler knows they stay the same and can do several pixels at once
             const float *c = d.matrix, scale = 1 / d.white, brightest = d.white, darkest = d.blackPoint, least = 1 / d.gain, *fu = full.data(), *li = lift.data(), *ve = veil.data();
             const float c0 = c[0], c1 = c[1], c2 = c[2], c3 = c[3], c4 = c[4], c5 = c[5], c6 = c[6], c7 = c[7], c8 = c[8];
+            const float hr = d.hazeRed * least, hb = d.hazeBlue * least;
             for (int x = a; x < z; x++) {
-                float sum = (Cr[x] + Cb[x]) / 4, top = L[x] - sum + max(max(Cr[x], Cb[x]), 0.f), limit = 1 / fu[x];
+                const float dr = Cr[x] - hr * ve[x], db = Cb[x] - hb * ve[x];
+                float sum = (dr + db) / 4, top = L[x] - sum + max(max(dr, db), 0.f), limit = 1 / fu[x];
                 float color = 1 - smoothStep(0.85f, 1, top * limit);
-                float g = L[x] - sum * color, r = Cr[x] * color + g, b = Cb[x] * color + g;
+                float g = L[x] - sum * color, r = dr * color + g, b = db * color + g;
                 float lr = c0 * r + c1 * g + c2 * b, lg = c3 * r + c4 * g + c5 * b, lb = c6 * r + c7 * g + c8 * b;
                 // pull out-of-range colors toward grey instead of clipping them to a wrong hue
                 float y = max(0.f, 0.2126f * lr + 0.7152f * lg + 0.0722f * lb), low = min(lr, min(lg, lb));
@@ -2895,7 +2919,7 @@ struct Develop {
                 const float Y = y;
                 const float blown = smoothStep(0.9f, 1, L[x] * limit);
                 k *= 1 + max(0.f, brightest * limit / k - 1) * blown;
-                // as in Develop.kt: haze has no color, so what is left has more than it seemed
+                // as in Develop.kt: the color of the haze is gone already, so what is left has more than it seemed
                 const float rest = max(0.f, 1 - (darkest / k + ve[x] * least) * (1 - blown) / max(y, 1e-6f));
                 q *= min(1.f, 1.5f * rest);
                 y *= rest;

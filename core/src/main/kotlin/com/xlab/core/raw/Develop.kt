@@ -214,8 +214,14 @@ private class Haze(private val width: Int, private val height: Int, private val 
     private val rows = height / cell + 3
     private var nodes = FloatArray(columns * rows)
 
-    /** Finds the haze in the [light] of every fourth pixel and takes it out there. */
-    fun find(light: FloatArray, across: Int) {
+    /** How much more red and blue than green there is in the haze, as a share of its light. */
+    var red = 0f
+        private set
+    var blue = 0f
+        private set
+
+    /** Finds the haze in the [light] of every fourth pixel and takes it out there. [reds] and [blues] are how much more of these it has than green. */
+    fun find(light: FloatArray, reds: FloatArray, blues: FloatArray, across: Int) {
         val all = light.average().toFloat()
         // a lamp is far brighter than the sensor can tell, so how much light it spreads cannot be worked out from the lamp itself
         val lamp = maxOf(1.5f, 6f * all)
@@ -253,7 +259,30 @@ private class Haze(private val width: Int, private val height: Int, private val 
                 nodes = FloatArray(tried.size) { tried[it] * k }
             }
         }
+        if (size > 0f) color(light, reds, blues, across, size / all)
         for (i in light.indices) light[i] -= at(i % across * 4, i / across * 4)
+    }
+
+    /**
+     * The haze has the color of what shines so brightly, often daylight in a room with lamps. It shows where there is little else:
+     * the more of a place's light is haze, the more that place counts. Without a lamp, [lit] 0, there is only noise to be seen there.
+     */
+    private fun color(light: FloatArray, reds: FloatArray, blues: FloatArray, across: Int, lit: Float) {
+        var haze = 0f
+        var r = 0f
+        var b = 0f
+        for (y in 0 until light.size / across step 3) for (x in 0 until across step 3) {
+            val i = y * across + x
+            val v = at(4 * x, 4 * y)
+            val whole = maxOf(light[i], 1e-6f)
+            val counts = smooth(0.4f, 0.8f, v / whole) / whole
+            haze += counts * v
+            r += counts * reds[i]
+            b += counts * blues[i]
+        }
+        if (haze <= 0f) return
+        red = lit * (r / haze).coerceIn(-TINT, TINT)
+        blue = lit * (b / haze).coerceIn(-TINT, TINT)
     }
 
     /** The average of [of] around every node. */
@@ -304,6 +333,9 @@ private class Haze(private val width: Int, private val height: Int, private val 
 
         /** If the darkest places have this share of the light around them, they are grey, not hazy. */
         const val MOST = 0.16f
+
+        /** More color than this is not from the light. */
+        const val TINT = 0.3f
 
         /** A bit less than there can be, as the darkest places are rarely quite black. */
         const val SURE = 0.85f
@@ -574,7 +606,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
             blue[i] = v[3] - (v[1] + v[2]) / 2f
         }
         val whole = if (haze != null && p.measured > NIGHT) light.copyOf() else null
-        haze?.find(light, columns)
+        haze?.find(light, red, blue, columns)
         if (haze != null && whole != null) sky = Sky(whole, red, blue, columns, p.measured, p.rotation, { x, y, v ->
             val k = (wb[0] + wb[1] + wb[2] + wb[3]) / 4f * p.exposureGain * (meta.shading?.gain(1, minOf(x, w - 1) / (w - 1f), minOf(y, h - 1) / (h - 1f)) ?: 1f)
             (meta.noiseS * v * k + meta.noiseO * k * k) / merged.frames / (Sky.CELL * Sky.CELL / 4)
@@ -688,17 +720,19 @@ private class Strip(
         for (row in from until until) for (x in 0 until w) {
             val i = (row - top) * w + x
             val full = fullAt(m, wb, x / (w - 1f), row / (merged.image.height - 1f))
+            val spread = haze?.at(x, row) ?: 0f
+            val redder = red[i] - spread / p.exposureGain * (haze?.red ?: 0f)
+            val bluer = blue[i] - spread / p.exposureGain * (haze?.blue ?: 0f)
             // colors reach the sensor's limit one after another, so color has to fade out before the first one does
-            val top = clean[i] - (red[i] + blue[i]) / 4f + maxOf(red[i], blue[i], 0f)
+            val top = clean[i] - (redder + bluer) / 4f + maxOf(redder, bluer, 0f)
             val color = 1f - smooth(0.85f, 1f, top / full)
-            val g = clean[i] - (red[i] + blue[i]) * color / 4f
-            val r = red[i] * color + g
-            val b = blue[i] * color + g
+            val g = clean[i] - (redder + bluer) * color / 4f
+            val r = redder * color + g
+            val b = bluer * color + g
             var lr = c[0] * r + c[1] * g + c[2] * b
             var lg = c[3] * r + c[4] * g + c[5] * b
             var lb = c[6] * r + c[7] * g + c[8] * b
             var gain = p.exposureGain
-            val spread = haze?.at(x, row) ?: 0f
             if (grid != null) {
                 val own = stops(clean[i] * gain)
                 val level = stops(clean[i] * gain - spread)
@@ -719,7 +753,7 @@ private class Strip(
                 lb = y + (lb - y) * k
             }
             val left = maxOf(0f, 1f - (range.black / gain + spread / p.exposureGain) * (1f - blown) / maxOf(y, 1e-6f))
-            // haze has no color, so what is left has more than it seemed. Next to black it is mostly noise and fades
+            // the color of the haze is gone already, so what is left has more than it seemed. Next to black it is mostly noise and fades
             val hue = minOf(1f, VIVID * left)
             px[0] = maxOf(0f, y * left + (lr - y) * hue) * gain
             px[1] = maxOf(0f, y * left + (lg - y) * hue) * gain
