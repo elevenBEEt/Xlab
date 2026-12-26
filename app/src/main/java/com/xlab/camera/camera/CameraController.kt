@@ -27,10 +27,12 @@ import com.xlab.camera.Diagnostics
 import com.xlab.core.camera.FocusWait
 import com.xlab.core.camera.Limits
 import com.xlab.core.camera.Manual
+import com.xlab.core.camera.TOO_OLD
 import com.xlab.core.camera.brighter
 import com.xlab.core.camera.misses
 import com.xlab.core.camera.nearnessOf
 import com.xlab.core.camera.previewShot
+import com.xlab.core.camera.readingBeforeTap
 import com.xlab.core.camera.settled
 import com.xlab.core.camera.skinOf
 import com.xlab.core.face.Area
@@ -362,10 +364,13 @@ class CameraController(context: Context) {
         holding?.cancel()
         focusing?.cancel()
         // a second tap follows the reading of the first, which is of one place only. After a while nothing is known any more
+        val at = System.nanoTime()
+        val age = (at - beforeAt) / 1_000_000
         if (focusAt == null) {
-            before = lastResult?.let(::readingOf)
-            beforeAt = System.nanoTime()
-        } else if (System.nanoTime() - beforeAt > 10_000_000_000L) before = null
+            val older = before
+            before = readingBeforeTap(lastResult?.let(::readingOf), older, if (tapOver == 0L) null else (at - tapOver) / 1_000_000, age)
+            if (older == null || before !== older) beforeAt = at
+        } else if (age > TOO_OLD) before = null
         if (point == null && focusAt != null) {
             tapRead = lastResult?.let(::readingOf)?.shot
             tapOver = System.nanoTime()
