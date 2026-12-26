@@ -44,18 +44,18 @@ private const val SPOT = 0.05f
  * How much a photo may decide for itself, see [DevelopParams.auto], from what the camera measured. In the dark, dark is how
  * it should look, and lifting it shows more noise than scene.
  */
-fun autoFor(exposureNs: Long, iso: Int): Float {
+fun autoFor(exposureNs: Long, iso: Int, slider: Float = 0f): Float {
     // from an evening room to a street at night
-    val dark = log2(exposureNs * 1e-9 * iso / 16) / log2(106.0 / 16)
+    val dark = (log2(exposureNs * 1e-9 * iso / 16) - slider) / log2(106.0 / 16)
     return 1f - 0.5f * dark.toFloat().coerceIn(0f, 1f)
 }
 
 /**
  * How dim a place is, from a room with its lamps on, 0, to one with a single lamp, 1. There the picture may be dark: lifting the
  * background shows mostly noise and turns black grey. Whoever is in the picture comes first. Below 0 it is brighter than that room, down
- * to -2 for full daylight.
+ * to -2 for full daylight. The camera exposes longer when the [slider] asks for it, in stops, which says nothing about the place.
  */
-fun dimFor(exposureNs: Long, iso: Int): Float = (log2(exposureNs * 1e-9 * iso / 150) / log2(900.0 / 150)).toFloat().coerceIn(-2f, 1f)
+fun dimFor(exposureNs: Long, iso: Int, slider: Float = 0f): Float = ((log2(exposureNs * 1e-9 * iso / 150) - slider) / log2(900.0 / 150)).toFloat().coerceIn(-2f, 1f)
 
 /** The exposure the camera measured, for [DevelopParams.measured]. */
 fun measuredFor(exposureNs: Long, iso: Int): Float = (exposureNs * 1e-9 * iso).toFloat()
