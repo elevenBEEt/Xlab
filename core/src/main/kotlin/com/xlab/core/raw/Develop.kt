@@ -823,6 +823,10 @@ private const val STRIP = 64
 /** Where the camera measured less than this, in seconds times ISO, it is too bright for a night sky. */
 private const val NIGHT = 150f
 
+/** Color goes over into white in the last 1 / [FADES] below the sensor's limit, the palest warm light in the last 1 / ([FADES] - [FADES_EARLIER]). */
+private const val FADES = 1 / 0.15f
+private const val FADES_EARLIER = FADES - 2f
+
 /** How much faster color comes back than light where haze was taken out. */
 private const val VIVID = 1.5f
 private const val MARGIN = 12
@@ -883,7 +887,11 @@ private class Strip(
             val bluer = blue[i] - spread / p.exposureGain * (haze?.blue ?: 0f)
             // colors reach the sensor's limit one after another, so color has to fade out before the first one does
             val top = clean[i] - (redder + bluer) / 4f + maxOf(redder, bluer, 0f)
-            val color = 1f - smooth(0.85f, 1f, top / full)
+            // pale warm light, as on a wall beside a lamp, does so early, or a white shape with a hard edge lies on the wall. Blue sky and strong colors stay
+            val share = top / full
+            val warmth = (redder - bluer) / full
+            val pale = minOf(10f * warmth, 4f * share - 5f * warmth).coerceIn(0f, 1f)
+            val color = smooth(0f, 1f, (1f - share) * (FADES - FADES_EARLIER * pale))
             val g = clean[i] - (redder + bluer) * color / 4f
             val r = redder * color + g
             val b = bluer * color + g

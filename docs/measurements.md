@@ -539,3 +539,12 @@ A drawn box below a lamp, warm grey, with the haze grey and three patterns of no
 
 With a lamp in the picture developing takes 799 instead of 797 instructions per pixel, without one the same as before. Developed again from
 sensor data, the purple beside a lamp is gone. Not tried on the phone.
+
+## Where warm light turns white in version 0.53
+
+Colors reach the sensor's limit one after another, so color has to be gone before the first one does. It went within the last 15 % below that
+limit. On a wall lit by a warm lamp that is a step from warm to white with a hard edge, and white shapes lay around the lamp. Pale warm light
+now loses its color over the upper half. Blue sky and strong colors are treated as before.
+
+A drawn warm wall that gets 2 % brighter at every step: the color fell by 7.8 of 255 in one step, now by 2.8 at most. Developed again from
+sensor data of seven window scenes the average color moves by 0.03 or less. Not tried on the phone.

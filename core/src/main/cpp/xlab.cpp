@@ -3074,7 +3074,10 @@ struct Develop {
             for (int x = a; x < z; x++) {
                 const float dr = Cr[x] - hr * ve[x], db = Cb[x] - hb * ve[x];
                 float sum = (dr + db) / 4, top = L[x] - sum + max(max(dr, db), 0.f), limit = 1 / fu[x];
-                float color = 1 - smoothStep(0.85f, 1, top * limit);
+                // as FADES in Develop.kt: pale warm light goes over into white earlier
+                const float share = top * limit, warmth = (dr - db) * limit, pale = clamp(min(10 * warmth, 4 * share - 5 * warmth), 0, 1);
+                float color = clamp((1 - share) * (1 / 0.15f - (1 / 0.15f - 2) * pale), 0, 1);
+                color *= color * (3 - 2 * color);
                 float g = L[x] - sum * color, r = dr * color + g, b = db * color + g;
                 float lr = c0 * r + c1 * g + c2 * b, lg = c3 * r + c4 * g + c5 * b, lb = c6 * r + c7 * g + c8 * b;
                 // pull out-of-range colors toward grey instead of clipping them to a wrong hue
@@ -3083,7 +3086,7 @@ struct Develop {
                 float k = li[x];
                 const float Y = y;
                 const float blown = smoothStep(0.9f, 1, L[x] * limit);
-                k *= 1 + max(0.f, brightest * limit / k - 1) * blown;
+                k += max(0.f, brightest * limit - k) * blown;
                 // as in Develop.kt: the color of the haze is gone already, so what is left has more than it seemed
                 const float rest = max(0.f, 1 - (darkest / k + ve[x] * least) * (1 - blown) / max(y, 1e-6f));
                 q *= min(1.f, 1.5f * rest);

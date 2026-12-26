@@ -601,6 +601,28 @@ class DevelopTest {
     }
 
     /**
+     * The light of a lamp on a warm wall grows until the sensor is full. The warm color has to go over into white little by little, or a
+     * white shape with a hard edge lies on the wall. A quarter below full the color still has to be there: warm light stays warm.
+     */
+    @Test fun warmLightTurnsWhiteWithoutAnEdge() {
+        fun ramp(light: FloatArray) = BayerImage(1024, 128, FloatArray(1024 * 128) { minOf(1f, (0.05f + 1.2f * (it % 1024) / 1024f) * light[Cfa.RGGB.channel(it % 1024, it / 1024)]) })
+        for (native in listOf(false, true)) {
+            // how much more red than blue there is, every 16 pixels, which is 2 % more light
+            fun apart(vararg light: Float) = develop(MergedRaw(ramp(light), 5f), quiet(), DevelopParams(1.5f, 0.35f, 0f, auto = 0f), native).let { p ->
+                (2 until 62).map { k -> (0 until 16).map { p.rgb(k * 16 + it, 64).let { c -> (c[0] - c[2]) * 255 } }.average() }
+            }
+            val apart = apart(1.15f, 1f, 0.75f)
+            val step = apart.zipWithNext { a, b -> a - b }.max()
+            println("WARMEDGE native $native: largest step $step, ${apart.map { it.toInt() }}")
+            assertTrue("native $native: the color falls by $step at once", step < 4)
+            // red is at 1.15 times the light, so it is three quarters full in the 33rd of these
+            assertTrue("native $native: only ${apart[31]} of ${apart.max()} left", apart[31] > apart.max() / 3)
+            val sunset = apart(1.15f, 0.6f, 0.15f)
+            assertTrue("native $native: ${sunset[31]} of ${sunset.max()} left of an evening sky", sunset[31] > sunset.max() * 0.9)
+        }
+    }
+
+    /**
      * A dim wall with a small lamp on it, a dark box below the lamp and a black corner far away, with the sensor's noise. All of it is
      * warm and the haze is grey. The black corner is nothing but noise, and the color of the haze must not come from there.
      */
