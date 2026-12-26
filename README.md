@@ -86,8 +86,8 @@ memory is low or the flash fires.
 - **Photo, HDR and Manual** use one short frame, which keeps the highlights, and two or more long ones, which keep the shadows clean
   (`BracketPlan.kt`, `Merge.kt`). Manual takes a single frame when the shutter time is long.
 - **HDR** also takes one frame that is two stops darker than the short one. It takes the short one's place only when that is too bright
-  for the sensor in more than half a percent of the picture and the darker one is not (`leftOut` in `BracketPlan.kt`). Otherwise it is
-  dropped before any work is done.
+  for the sensor in more than half a percent of the picture and the darker one saves a good part of it, or a third of a percent of the
+  picture (`needsDarker` in `BracketPlan.kt`). Otherwise it is dropped before any work is done.
 - **Night** merges up to 15 frames that are all exposed alike, so nothing protects bright lamps there yet (`BurstPlan.kt`).
 - **In dim places** Xlab looks right after the button is pressed whether the phone and the scene hold still (`Stillness.kt`,
   `Steadiness.kt`). If so it takes frames of 1/10 s, in Night 1/5 s when the phone is propped up. Otherwise they stay short.
