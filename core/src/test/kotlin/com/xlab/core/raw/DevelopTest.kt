@@ -601,6 +601,53 @@ class DevelopTest {
     }
 
     /**
+     * The light of a lamp on a warm wall grows until the sensor is full. The warm color has to go over into white little by little, or a
+     * white shape with a hard edge lies on the wall. A quarter below full the color still has to be there: warm light stays warm.
+     */
+    @Test fun warmLightTurnsWhiteWithoutAnEdge() {
+        // a lamp in the middle of the left side, and the wall that gets darker away from it
+        fun wall(light: FloatArray) = BayerImage(1024, 768, FloatArray(1024 * 768) {
+            val away = hypot(it % 1024 - 0f, it / 1024 - 384f)
+            minOf(1f, (if (away < 24f) 8f else maxOf(0.02f, 1.25f - 1.2f * away / 280f)) * light[Cfa.RGGB.channel(it % 1024, it / 1024)])
+        })
+        for (native in listOf(false, true)) {
+            // how much more red than blue there is, every 4 pixels towards the lamp, which is 2 % more light
+            fun apart(vararg light: Float) = develop(MergedRaw(wall(light), 5f), quiet(), DevelopParams(3f, 0.35f, 0f), native).let { p ->
+                (60 downTo 8).map { k -> (0 until 16).map { p.rgb(k * 4 + it / 4, 382 + it % 4).let { c -> (c[0] - c[2]) * 255 } }.average() }
+            }
+            val apart = apart(1.15f, 1f, 0.75f)
+            val step = apart.zipWithNext { a, b -> a - b }.max()
+            println("WARMEDGE native $native: largest step $step, ${apart.map { it.toInt() }}")
+            assertTrue("native $native: the color falls by $step at once", step < 4)
+            // red is at 1.15 times the light, so it is three quarters full 140 pixels away
+            assertTrue("native $native: only ${apart[25]} of ${apart.max()} left", apart[25] > apart.max() / 3)
+            val sunset = apart(1.15f, 0.6f, 0.15f)
+            assertTrue("native $native: ${sunset[25]} of ${sunset.max()} left of an evening sky", sunset[25] > sunset.max() * 0.9)
+        }
+    }
+
+    /** Skin is pale and warm like a wall beside a lamp, but it is shown at a middle brightness. There is no white to go over into, only grey. */
+    @Test fun brightSkinKeepsItsColor() {
+        val face = com.xlab.core.face.Area(0.35f, 0.3f, 0.65f, 0.7f)
+        for (native in listOf(false, true)) for (known in listOf(true, false)) for (skin in listOf(floatArrayOf(1f, 0.75f, 0.62f), floatArrayOf(1f, 0.68f, 0.5f), floatArrayOf(1f, 0.55f, 0.33f))) {
+            fun shown(red: Float): Float {
+                val scene = BayerImage(512, 384, FloatArray(512 * 384) {
+                    val x = it % 512
+                    val y = it / 512
+                    if (x in 179 until 333 && y in 115 until 269) red * skin[Cfa.RGGB.channel(x, y)] else 0.12f
+                })
+                val c = develop(MergedRaw(scene, 5f), quiet(), DevelopParams(1f, 0.35f, 0f, face = if (known) face else null), native).rgb(256, 192)
+                return (c[0] - c[2]) / c[0]
+            }
+            val plain = shown(0.45f)
+            for (red in listOf(0.7f, 0.8f, 0.85f)) shown(red).let {
+                println("SKINFADE native $native known $known ${skin.toList()} at $red: $it of $plain")
+                assertTrue("native $native, face known $known, ${skin.toList()} at $red: $it of $plain left", it > 0.75f * plain)
+            }
+        }
+    }
+
+    /**
      * A dim wall with a small lamp on it, a dark box below the lamp and a black corner far away, with the sensor's noise. All of it is
      * warm and the haze is grey. The black corner is nothing but noise, and the color of the haze must not come from there.
      */

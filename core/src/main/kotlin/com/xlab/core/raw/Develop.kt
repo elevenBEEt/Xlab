@@ -258,6 +258,10 @@ private class Haze(private val width: Int, private val height: Int, private val 
     var usual = 0f
         private set
 
+    /** Times the haze of a place: how close that is to a lamp, 1 at most. 0 without a lamp. */
+    var beside = 0f
+        private set
+
     /**
      * By how many stops this [node] has to come down, because a lamp or a window glows on it and makes it [light] stops light. The lens
      * spreads more light around them than can be proven, as it spreads more to some sides than to others. Taking that out as well would
@@ -320,6 +324,7 @@ private class Haze(private val width: Int, private val height: Int, private val 
             color(light, reds, blues, across, size / all)
             glare(light, across)
         }
+        beside = if (size > 0f) size / all / maxOf(nodes.max(), 1e-6f) else 0f
         for (i in light.indices) light[i] -= at(i % across * 4, i / across * 4)
     }
 
@@ -823,6 +828,13 @@ private const val STRIP = 64
 /** Where the camera measured less than this, in seconds times ISO, it is too bright for a night sky. */
 private const val NIGHT = 150f
 
+/** Color goes over into white in the last 1 / [FADES] below the sensor's limit, the palest warm light in the last 1 / ([FADES] - [FADES_EARLIER]). */
+private const val FADES = 1 / 0.15f
+private const val FADES_EARLIER = FADES - 2f
+
+/** Warm light only fades earlier where it is shown brighter than this. 1 is white in a picture without anything brighter. */
+private const val ALMOST_WHITE = 0.45f
+
 /** How much faster color comes back than light where haze was taken out. */
 private const val VIVID = 1.5f
 private const val MARGIN = 12
@@ -881,15 +893,6 @@ private class Strip(
             val spread = haze?.at(x, row) ?: 0f
             val redder = red[i] - spread / p.exposureGain * (haze?.red ?: 0f)
             val bluer = blue[i] - spread / p.exposureGain * (haze?.blue ?: 0f)
-            // colors reach the sensor's limit one after another, so color has to fade out before the first one does
-            val top = clean[i] - (redder + bluer) / 4f + maxOf(redder, bluer, 0f)
-            val color = 1f - smooth(0.85f, 1f, top / full)
-            val g = clean[i] - (redder + bluer) * color / 4f
-            val r = redder * color + g
-            val b = bluer * color + g
-            var lr = c[0] * r + c[1] * g + c[2] * b
-            var lg = c[3] * r + c[4] * g + c[5] * b
-            var lb = c[6] * r + c[7] * g + c[8] * b
             var gain = p.exposureGain
             if (grid != null) {
                 val own = stops(clean[i] * gain)
@@ -898,6 +901,22 @@ private class Strip(
                 val crisp = range.crisp * smooth(-1f, range.whiteStops, level + change)
                 gain *= 2f.pow(change + crisp * (if (around == null) 0f else texture(around, x, i / w, own)).coerceIn(-1.5f, 1f))
             }
+            // colors reach the sensor's limit one after another, so color has to fade out before the first one does
+            val top = clean[i] - (redder + bluer) / 4f + maxOf(redder, bluer, 0f)
+            // pale warm light, as on a wall beside a lamp, does so early, or a white shape with a hard edge lies on the wall. Blue sky and strong colors stay
+            val share = top / full
+            val warmth = (redder - bluer) / full
+            // away from a lamp, or shown at a middle brightness as a face is, it would turn grey and not white
+            val shown = 4f * (clean[i] * gain - ALMOST_WHITE)
+            val beside = 12f * spread * (haze?.beside ?: 0f) - 0.6f
+            val pale = minOf(minOf(shown, beside), minOf(10f * warmth, 4f * share - 5f * warmth)).coerceIn(0f, 1f)
+            val color = smooth(0f, 1f, (1f - share) * (FADES - FADES_EARLIER * pale))
+            val g = clean[i] - (redder + bluer) * color / 4f
+            val r = redder * color + g
+            val b = bluer * color + g
+            var lr = c[0] * r + c[1] * g + c[2] * b
+            var lg = c[3] * r + c[4] * g + c[5] * b
+            var lb = c[6] * r + c[7] * g + c[8] * b
             // where the sensor was full the picture is white, however bright the rest of it is
             val blown = smooth(0.9f, 1f, clean[i] / full)
             gain *= 1f + maxOf(0f, range.white / (gain * full) - 1f) * blown
