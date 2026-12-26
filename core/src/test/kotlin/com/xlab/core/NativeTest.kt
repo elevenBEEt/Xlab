@@ -17,6 +17,7 @@ import com.xlab.core.render.encodePhoto
 import com.xlab.core.render.renderPhoto
 import com.xlab.core.render.yuvToPacked
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Random
@@ -24,7 +25,9 @@ import javax.imageio.ImageIO
 import kotlin.math.abs
 import kotlin.math.sin
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /** The fast C++ must make the same picture as the readable Kotlin. */
@@ -204,6 +207,28 @@ class NativeTest {
             if (quality != 100 || src !== grey) continue
             val mean = src.data.indices.sumOf { i -> abs((src.data[i] and 1023) / 1023.0 * 255 - (shown.getRGB(i % 640, i / 640) and 255)) } / src.data.size
             assertTrue("mean $mean", mean < 1)
+        }
+    }
+
+    /** A phone may keep the thread that starts the work on two of its cores, and every thread made from there inherits that. */
+    @Test fun workLeavesTheCoresItWasBornOn() {
+        fun tasks() = File("/proc/self/task").listFiles()!!.associate { it.name to (runCatching { File(it, "status").readText() }.getOrNull()?.substringAfter("Cpus_allowed_list:")?.lines()?.first()?.trim() ?: "gone") }
+        fun hold(cores: String) = assertEquals(0, ProcessBuilder("taskset", "-apc", cores, ProcessHandle.current().pid().toString()).redirectErrorStream(true).start().also { it.inputStream.readBytes() }.waitFor())
+        val before = tasks().values.first()
+        val cores = Runtime.getRuntime().availableProcessors()
+        assumeTrue("this computer already holds the tests to $before", cores > 1 && before == "0-${cores - 1}")
+        val m = shaded(Cfa.GRBG)
+        val merged = mergeBurst(burst(), m, native = true)
+        try {
+            hold("0")
+            develop(merged, m, DevelopParams(2f, 0.4f), native = true)
+            val free = tasks().values.count { it == before }
+            assertTrue("$free of $cores threads may use every core: ${tasks()}", free >= cores)
+            assertTrue(NativeImage.timing(), "held to 1 of $cores cores" in NativeImage.timing())
+            develop(merged, m, DevelopParams(2f, 0.4f), native = true)
+            assertFalse(NativeImage.timing(), "held to" in NativeImage.timing())
+        } finally {
+            hold(before)
         }
     }
 
