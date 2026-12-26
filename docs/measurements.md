@@ -395,3 +395,23 @@ Notes of 55 photos from version 0.25: with 20 to 33 ms of exposure a frame came 
 All were asked for with the best sharpening and noise reduction, which sensor frames should not use and which Android says may slow
 the camera down. Now they ask for the fast ones, which may not. Whether the camera gets faster has not been tried on the phone:
 the notes now also hold the pace the camera itself claims for sensor frames ("the camera's own pace").
+
+## The night sky in version 0.40
+
+A night sky came out at 40 to 59 of 255, as a camera's reading aims at grey, and next to no light comes from it, so it showed mostly
+noise. Most of that is coarse, wider than 8 pixels. In twelve photos a night sky had 17 to 98 millionths of the exposure the phone
+measured, and walls by lamplight 230 and more. So what is even, reaches the upper edge and has less than 150 millionths counts as sky. It
+gets darker, to about 30 of 255, and smoother. Four real skies, developed again from light worked out from the finished photos:
+
+| | before | now |
+|---|---|---|
+| level | 57, 59, 41, 40 | 28, 25, 26, 20 |
+| grain | 3.4, 3.3, 2.6, 3.5 | 1.3, 1.4, 1.8, 0.6 |
+| blotches, over 8 pixels | 2.4, 2.3, 2.3, 2.6 | 0.5, 0.7, 1.7, 0.3 |
+
+Nothing else is smoothed. Two rooms did not change in a single pixel. Dark things right beside the sky, like the edge of a tree, get
+darker with it, or they would melt into it. A first version left a light rim around trees, 37 beside the tree and 27 further away. Now
+it is 27 and 28. Part of a dark shed roof, 0.2 % of the picture, was taken for sky.
+
+Very thin or faint wires can break up where they hardly differ from the sky. Without a sky it costs 5 of 711 instructions per pixel.
+None of this has been tried on the phone.

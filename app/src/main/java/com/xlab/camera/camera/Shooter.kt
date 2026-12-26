@@ -44,6 +44,7 @@ import com.xlab.core.raw.Spot
 import com.xlab.core.raw.autoFor
 import com.xlab.core.raw.develop
 import com.xlab.core.raw.dimFor
+import com.xlab.core.raw.measuredFor
 import com.xlab.core.raw.keepWarm
 import com.xlab.core.raw.part
 import com.xlab.core.raw.smallCopy
@@ -261,7 +262,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
             // the phone brightens its own pictures after the sensor; RAW needs the same help
             val gain = ((chosen ?: light).light / taken[darkest].light * brighter).toFloat().coerceIn(0.5f, 32f)
             val developing = System.nanoTime()
-            val picture = develop(merged, raw, DevelopParams(gain, maxOf(localTone, LEAST_TONE), s.number(Keys.DENOISE), s.number(Keys.RAW_CONTRAST), auto, asked, spot, fixed = chosen != null, face = face?.first, dim = dim))
+            val picture = develop(merged, raw, DevelopParams(gain, maxOf(localTone, LEAST_TONE), s.number(Keys.DENOISE), s.number(Keys.RAW_CONTRAST), auto, asked, spot, fixed = chosen != null, face = face?.first, dim = dim, measured = measuredFor(light.exposureNs, light.iso), rotation = meta.rotation))
             facts["work"] = "${shot.raw.size} frames, merge ${(between - start) / 1_000_000} ms$merging, develop ${since(developing)} ms${steps()}, average kept ${merged.frames}, gain $gain, own exposure $auto, dim $dim, asked $asked stops, tapped ${tapped?.let { "%.2f %.2f".format(java.util.Locale.ROOT, it.x, it.y) } ?: "nowhere"}${if (tapped != null && spot == null) ", on the face, so lit as measured before: ${light.exposureNs} ns, ISO ${light.iso}" else ""}"
             if (face != null) facts["face"] = (face.first?.let { "%.2f %.2f to %.2f %.2f".format(java.util.Locale.ROOT, it.left, it.top, it.right, it.bottom) } ?: "none") + ", ${face.second} ms"
             Diagnostics.log("$kind: ${facts["work"]}, face ${facts["face"]}")

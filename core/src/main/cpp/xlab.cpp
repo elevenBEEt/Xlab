@@ -1478,8 +1478,16 @@ static const float KEEP = 0.7f, MIDDLE = -2.47f, BRIGHT = -0.515f;  // as in Dev
 struct ToneGrid {
     static const int BINS = 17;
     int cell, columns, rows;
-    Floats sum, count, skin;
+    Floats sum, count, skin, sky, places;
     ToneGrid(int w, int h, int cell) : cell(cell), columns(w / cell + 3), rows(h / cell + 3), sum(columns * rows * BINS), count(sum.size()) {}
+
+    /** Whether the place at [x] and [y] is night sky. */
+    void mark(int x, int y, bool is) {
+        if (sky.empty()) for (Floats* a : {&sky, &places}) a->resize((size_t)columns * rows);
+        const size_t i = (size_t)((y + cell / 2) / cell) * columns + (x + cell / 2) / cell;
+        sky[i] += is;
+        places[i] += 1;
+    }
 
     size_t add(int x, int y, float s) {
         int bin = min(max((int)(s + 12.5f), 0), BINS - 1);
@@ -1504,15 +1512,16 @@ struct ToneGrid {
             for (int stride : {BINS, columns * BINS}) for (int k = 0; k < 2; k++) *a = blur(*a, stride, false);
             *a = blur(*a, 1, true);
         }
+        for (Floats* a : {&sky, &places}) if (!a->empty()) for (int stride : {1, columns}) *a = blur(*a, stride, false);
     }
 
-    /** Works out once per node by how many stops the light there changes, given its average brightness and how much of it is skin. */
+    /** As decide() in Develop.kt: by how many stops light changes, given its average brightness, how much is skin and how much of the place is sky. */
     template <class F> void decide(F change) {
         for (size_t i = 0; i < sum.size(); i++) {
             const bool some = count[i] > 1e-6f;
             const float s = some ? sum[i] / count[i] : (float)(i % BINS) - 12;
             count[i] += 1e-4f;
-            sum[i] = change(s, some && !skin.empty() ? skin[i] / count[i] : 0) * count[i];
+            sum[i] = change(s, some && !skin.empty() ? skin[i] / count[i] : 0, sky.empty() ? 0 : min(1.f, 4 * sky[i / BINS] / max(places[i / BINS], 1e-6f))) * count[i];
         }
     }
 
@@ -1695,6 +1704,8 @@ struct Develop {
     float gain, localTone, denoise, contrast, automatic, asked, spotX = -1, spotY = -1;
     float face[4] = {0, 0, 0, 0};  // left, top, right and bottom, 0 to 1. Empty when there is none
     float dim = 0;  // how dim the place is, 0 to 1
+    float measured = 0;  // the exposure the camera measured, in seconds times ISO
+    int rotation = 0;    // degrees clockwise until the picture stands upright
     bool fixed = false;  // the exposure was set by hand and stays as it is
     int32_t* out;
 
@@ -1831,6 +1842,189 @@ struct Develop {
         }
     }
 
+    /** The night sky, as Sky.kt. */
+    struct Sky {
+        static constexpr int CELL = 16, EACH = CELL / 4, REACH = 3;
+        int columns, rows, wide, high;
+        float share = 0, level = 0, rough = 0;
+        std::vector<char> found;
+        std::vector<float> inside, maps[3];  // one more cell around the picture
+
+        static int centre(int cell) { return cell * CELL + CELL / 2; }
+        static float smoothly(float from, float to, float x) {
+            const float t = clamp((x - from) / (to - from), 0, 1);
+            return t * t * (3 - 2 * t);
+        }
+
+        template <class F> void near(int cx, int cy, F use) const {
+            for (int y = max(0, cy - REACH); y <= min(rows - 1, cy + REACH); y++) for (int x = max(0, cx - REACH); x <= min(columns - 1, cx + REACH); x++) use((size_t)y * columns + x);
+        }
+
+        template <class N, class V>
+        Sky(const Work& light, const Work& red, const Work& blue, int across, int down, float unit, int rotation, N noise, V veil)
+            : columns(max(1, across / EACH)), rows(max(1, down / EACH)), wide(across * 4 / CELL + 4), high(down * 4 / CELL + 4), found((size_t)columns * rows) {
+            const Work* from[] = {&light, &red, &blue};
+            std::vector<float> cells[3];
+            auto sample = [&](int cx, int cy, int i, int j) { return (size_t)min(cy * EACH + j, down - 1) * across + min(cx * EACH + i, across - 1); };
+            for (int m = 0; m < 3; m++) {
+                cells[m].resize(found.size());
+                for (int y = 0; y < rows; y++) for (int x = 0; x < columns; x++) {
+                    float sum = 0;
+                    for (int j = 0; j < EACH; j++) for (int i = 0; i < EACH; i++) sum += (*from[m])[sample(x, y, i, j)];
+                    cells[m][(size_t)y * columns + x] = sum / (EACH * EACH);
+                }
+            }
+            std::vector<char> even(found.size());
+            for (int y = 0; y < rows; y++) for (int x = 0; x < columns; x++) {
+                float sum = 0, squares = 0;
+                int n = 0;
+                near(x, y, [&](size_t k) {
+                    sum += cells[0][k];
+                    squares += cells[0][k] * cells[0][k];
+                    n++;
+                });
+                const float middle = sum / n;
+                even[(size_t)y * columns + x] = middle < 150e-6f * unit && squares / n - middle * middle < 0.12f * 0.12f * middle * middle + 2 * noise(centre(x), centre(y), middle);
+            }
+            std::vector<int> open;
+            auto reach = [&](int x, int y) {
+                if (x < 0 || x >= columns || y < 0 || y >= rows) return;
+                const int c = y * columns + x;
+                if (!even[c] || found[c]) return;
+                found[c] = 1;
+                open.push_back(c);
+            };
+            if (rotation == 90 || rotation == 270) for (int y = 0; y < rows; y++) reach(rotation == 90 ? 0 : columns - 1, y);
+            else for (int x = 0; x < columns; x++) reach(x, rotation == 180 ? rows - 1 : 0);
+            while (!open.empty()) {
+                const int x = open.back() % columns, y = open.back() / columns;
+                open.pop_back();
+                reach(x - 1, y);
+                reach(x + 1, y);
+                reach(x, y - 1);
+                reach(x, y + 1);
+            }
+            std::vector<float> apart, clear;
+            for (size_t c = 0; c < found.size(); c++) if (found[c]) apart.push_back(cells[0][c]);
+            if (apart.empty()) return;
+            // what is darker stands before the sky, and what looks like it beside it belongs to it
+            std::nth_element(apart.begin(), apart.begin() + apart.size() / 2, apart.end());
+            const float usual = apart[apart.size() / 2];
+            apart.clear();
+            for (size_t c = 0; c < found.size(); c++) if (cells[0][c] < 0.6f * usual) found[c] = 0;
+            const std::vector<char> sure = found;
+            for (int y = 0; y < rows; y++) for (int x = 0; x < columns; x++) {
+                const size_t c = (size_t)y * columns + x;
+                if (sure[c]) continue;
+                float sum = 0;
+                int n = 0;
+                near(x, y, [&](size_t k) {
+                    if (!sure[k]) return;
+                    sum += cells[0][k];
+                    n++;
+                });
+                found[c] = n > 0 && std::fabs(cells[0][c] - sum / n) < 0.12f * sum / n;
+            }
+            for (int y = 0; y < rows; y++) for (int x = 0; x < columns; x++) {
+                const size_t c = (size_t)y * columns + x;
+                if (!found[c]) continue;
+                clear.push_back(cells[0][c] - veil(centre(x), centre(y)));
+                float squares = 0;
+                for (int j = 0; j < EACH; j++) for (int i = 0; i < EACH; i++) {
+                    const float v = light[sample(x, y, i, j)] - cells[0][c];
+                    squares += v * v;
+                }
+                apart.push_back(squares / (EACH * EACH));
+            }
+            const size_t many = apart.size();
+            share = (float)many / found.size();
+            if (many == 0) return;
+            std::nth_element(clear.begin(), clear.begin() + many / 2, clear.end());
+            level = stops(clear[many / 2]);
+            std::nth_element(apart.begin(), apart.begin() + many / 2, apart.end());
+            rough = apart[many / 2];
+            inside.resize((size_t)wide * high);
+            for (auto& m : maps) m.resize(inside.size());
+            for (int y = 0; y < high; y++) for (int x = 0; x < wide; x++) {
+                const int cx = min(max(x - 1, 0), columns - 1), cy = min(max(y - 1, 0), rows - 1);
+                const size_t i = (size_t)y * wide + x;
+                bool well = true;
+                for (int j = max(0, cy - 1); j <= min(rows - 1, cy + 1); j++) for (int k = max(0, cx - 1); k <= min(columns - 1, cx + 1); k++) well = well && found[(size_t)j * columns + k];
+                inside[i] = well;
+                int n = 0;
+                near(cx, cy, [&](size_t k) {
+                    if (!found[k]) return;
+                    for (int m = 0; m < 3; m++) maps[m][i] += cells[m][k];
+                    n++;
+                });
+                for (auto& m : maps) m[i] /= max(n, 1);
+            }
+        }
+
+        std::vector<float> smooth;  // as [inside], in blocks of 8x8 and without what stands before the sky
+        int narrow = 0;
+
+        /** As leaveOut() in Sky.kt. */
+        void leaveOut(const Floats& blocks, int across, int down, float gain) {
+            std::vector<float> here(blocks.size()), stands(blocks.size()), look(across), all;
+            for (int y = 0; y < down; y++) {
+                float *o = &here[(size_t)y * across], *t = &stands[(size_t)y * across];
+                spots(inside, wide, CELL, y * 8 + 4, across, o);
+                spots(maps[0], wide, CELL, y * 8 + 4, across, look.data());
+                for (int x = 0; x < across; x++) {
+                    const float d = blocks[(size_t)y * across + x] * gain - look[x];
+                    t[x] = o[x] == 0 ? 0 : d * d;
+                    if (o[x] == 1) all.push_back(t[x]);
+                }
+            }
+            if (!all.empty()) std::nth_element(all.begin(), all.begin() + all.size() / 2, all.end());
+            const float noise = (all.empty() ? 0 : all[all.size() / 2] / 0.455f) + 1e-12f;
+            for (float& t : stands) t = smoothly(9, 22.5f, t / noise);
+            narrow = across + 3;
+            smooth.resize((size_t)narrow * (down + 3));
+            for (int row = 0; row < down + 3; row++) for (int c = 0; c < narrow; c++) {
+                const int x = min(max(c - 1, 0), across - 1), y = min(max(row - 1, 0), down - 1);
+                float most = 0;
+                for (int j = max(0, y - 1); j <= min(down - 1, y + 1); j++) for (int k = max(0, x - 1); k <= min(across - 1, x + 1); k++) most = max(most, stands[(size_t)j * across + k]);
+                smooth[(size_t)row * narrow + c] = here[(size_t)y * across + x] * (1 - most);
+            }
+        }
+
+        /** A map at the middle of [n] blocks of 8x8 pixels. */
+        static void spots(const std::vector<float>& map, int wide, int cell, int y, int n, float* __restrict o) {
+            const int g = (y + cell / 2) / cell;
+            const float ay = (y + cell / 2) / (float)cell - g, *a = &map[(size_t)g * wide], *b = a + wide;
+            for (int i = 0; i < n; i++) {
+                const int x = i * 8 + 4 + cell / 2, c = x / cell;
+                const float from = a[c] + (b[c] - a[c]) * ay, to = a[c + 1] + (b[c + 1] - a[c + 1]) * ay;
+                o[i] = from + (to - from) * (x / (float)cell - c);
+            }
+        }
+
+        /** One row of a map for [n] pixels from [left] on. */
+        template <int CELL> static void row(const std::vector<float>& map, int wide, int y, int left, int n, float* __restrict o) {
+            const int g = (y + CELL / 2) / CELL;
+            const float ay = (y + CELL / 2) / (float)CELL - g, *a = &map[(size_t)g * wide], *b = a + wide;
+            for (int x = 0; x < n;) {
+                const int c = (left + x + CELL / 2) / CELL, end = min(n, (c + 1) * CELL - CELL / 2 - left);
+                const float from = a[c] + (b[c] - a[c]) * ay, to = a[c + 1] + (b[c + 1] - a[c + 1]) * ay, step = (to - from) / CELL;
+                for (int i = x; i < end; i++) o[i] = from + step * (float)(left + i + CELL / 2 - c * CELL);
+                x = end;
+            }
+        }
+
+        /** Whether any of [n] pixels from [left] on lies in the sky. */
+        bool touches(int y, int left, int n) const {
+            const float *a = &smooth[(size_t)((y + 4) / 8) * narrow], *b = a + narrow;
+            for (int c = (left + 4) / 8; c <= (left + n - 1 + 4) / 8 + 1; c++) if (a[c] > 0 || b[c] > 0) return true;
+            return false;
+        }
+
+        float darker(float shown, float black) const { return clamp(shown - std::log2(0.0146f + black), 0, 1.3f) * smoothly(0.03f, 0.1f, share); }
+        float concerns(float s) const { return 1 - smoothly(level + 0.7f, level + 2.7f, s); }
+    };
+    std::unique_ptr<Sky> sky;
+
     int first;  // the color that reaches the sensor's limit first, usually green
     int firstPlanes[2], otherPlanes[3], others;
 
@@ -1937,7 +2131,8 @@ struct Develop {
             const int rows = (h + 2) / 4, columns = (w + 2) / 4;
             Work levels((size_t)rows * columns);
             const bool lit = face[2] > face[0] && spotX < 0 && !fixed;
-            Work redder(lit ? levels.size() : 0), bluer(lit ? levels.size() : 0), veils(lit ? levels.size() : 0);
+            const bool night = measured > 150 && !fixed, colors = lit || night;
+            Work redder(colors ? levels.size() : 0), bluer(colors ? levels.size() : 0), veils(lit ? levels.size() : 0), whole;
             parallel(rows, 16, [&](int from, int until) {
                 const Ramp ramp(*this, 0, columns, 4);
                 Work shade((size_t)4 * columns), full(columns);
@@ -1954,13 +2149,30 @@ struct Develop {
                             v[p] = min(full[c], image[(size_t)(y + k / 2) * w + x + k % 2] * wb[p] * shade[(size_t)p * columns + c]) * gain;
                         }
                         o[c] = (v[0] + v[1] + v[2] + v[3]) * 0.25f;
-                        if (!lit) continue;
+                        if (!colors) continue;
                         redder[(size_t)row * columns + c] = v[0] - (v[1] + v[2]) / 2;
                         bluer[(size_t)row * columns + c] = v[3] - (v[1] + v[2]) / 2;
                     }
                 }
             });
+            if (night) whole = levels;
             if (!fixed) findHaze(levels, rows, columns, grid.cell);
+            if (night) {
+                const Ramp ramp(*this, Sky::centre(0), max(1, columns / Sky::EACH), Sky::CELL);
+                Work green(ramp.n);
+                int greens = -1;
+                sky.reset(new Sky(whole, redder, bluer, columns, rows, measured * std::exp2(asked), rotation, [&](int x, int y, float v) {
+                    if (greens != y) shadePlane(min(greens = y, h - 1), 1, ramp, green.data());
+                    const float k = noiseGain * gain * green[x / Sky::CELL];
+                    return (noiseS * v * k + noiseO * k * k) / frames / (Sky::CELL * Sky::CELL / 4);
+                }, [&](int x, int y) {
+                    float v;
+                    hazeRow(haze, y, x, 1, 1, &v);
+                    return v;
+                }));
+                if (sky->share == 0) sky.reset();
+                else for (int y = 0; y < sky->rows; y++) for (int x = 0; x < sky->columns; x++) grid.mark(Sky::centre(x), Sky::centre(y), sky->found[(size_t)y * sky->columns + x]);
+            }
             parallel(rows, 16, [&](int from, int until) {
                 float* __restrict o = levels.data();
                 Work veil(columns, 0.f);
@@ -2065,7 +2277,10 @@ struct Develop {
             float top = min(peak, fastExp2(level(0.998f) + 1));
             white = top * fastExp2(change(stops(top)));
             grid.smooth();
-            grid.decide([&](float s, float skin) { return change(s) + more * skin * (1 - 0.25f * clamp(more > 0 ? s - person : person - s, 0, 2)); });
+            const float below = !sky ? 0 : sky->darker(sky->level - asked + change(sky->level), blackPoint) * (count ? Sky::smoothly(sky->level + 0.5f, sky->level + 1.5f, spot) : 1);
+            grid.decide([&](float s, float skin, float above) {
+                return change(s) + more * skin * (1 - 0.25f * clamp(more > 0 ? s - person : person - s, 0, 2)) - (below == 0 || above == 0 ? 0 : below * above * sky->concerns(s) * max(0.f, 1 - skin));
+            });
         }
         white = max(1.f, white);
         const float bend = bendFor(white);
@@ -2091,6 +2306,7 @@ struct Develop {
         }
         watch.lap("measure");
         if (denoise > 0) findBlotches();
+        if (denoise > 0 && sky) sky->leaveOut(cells->light, cells->columns, cells->rows, gain);
         watch.lap("blotches");
         const int down = max(1, (h + HEIGHT / 2) / HEIGHT), across = max(1, (w + WIDTH / 2) / WIDTH);
         parallel(down * across, 1, [&](int job, int) {
@@ -2564,6 +2780,25 @@ struct Develop {
             for (int x = 0; x < w; x++) o[x] = luma[x] + change[x] * (mix + (1 - mix) * lost[x]);
         }
 
+        /** Takes the noise out of the night sky, as calm() in Develop.kt. */
+        void calm(int row, int a, int z) {
+            const Sky& s = *d.sky;
+            const int n = z - a;
+            Sky::row<8>(s.smooth, s.narrow, row, left, n, &expected[a]);
+            Sky::row<Sky::CELL>(s.maps[0], s.wide, row, left, n, &own[a]);
+            Sky::row<Sky::CELL>(s.maps[1], s.wide, row, left, n, &change[a]);
+            Sky::row<Sky::CELL>(s.maps[2], s.wide, row, left, n, &change2[a]);
+            const float least = 1 / d.gain, same = d.gain * d.gain / (s.rough + 1e-12f);
+            const float *__restrict here = expected.data(), *__restrict light = own.data(), *__restrict red = change.data(), *__restrict blue = change2.data();
+            float *__restrict L = line.data(), *__restrict Cr = cr.data(), *__restrict Cb = cb.data();
+            for (int x = a; x < z; x++) {
+                const float apart = light[x] * least - L[x], most = min(apart, 0.f), k = 0.85f * here[x] * (1 - smoothStep(9, 16, most * most * same));
+                L[x] += apart * k;
+                Cr[x] += (red[x] * least - Cr[x]) * k;
+                Cb[x] += (blue[x] * least - Cb[x]) * k;
+            }
+        }
+
         /** Local tone: how much to brighten every pixel of a row. */
         void tone(int row, const float* L, int a, int z) {
             const float gain = d.gain;
@@ -2617,6 +2852,7 @@ struct Develop {
                 widen(cleanR, row, cr.data());
                 widen(cleanB, row, cb.data());
                 cleanLuma(row, line.data());
+                if (d.sky && d.sky->touches(row, left, right - left)) calm(row, a, z);
             } else {
                 Cr = red[row];
                 Cb = blue[row];
@@ -3286,6 +3522,8 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_develop(
         d.asked = pr.p[5];
         d.fixed = pr.p[8] > 0;
         d.dim = d.fixed ? 0 : pr.p[13];
+        d.measured = pr.p[14];
+        d.rotation = (int)pr.p[15];
         for (int i = 0; i < 4; i++) d.face[i] = pr.p[9 + i];
         d.out = o.p;
         d.run();
