@@ -647,6 +647,32 @@ class DevelopTest {
         }
     }
 
+    /** A known face right beside a lamp, where the wall may turn white early: the face keeps its color, however much brighter the picture is made. */
+    @Test fun aFaceBesideALampKeepsItsColor() {
+        val skin = floatArrayOf(1f, 0.68f, 0.5f)
+        for (native in listOf(false, true)) for (gain in listOf(2f, 4f, 16f)) {
+            fun shown(red: Float): Float {
+                val scene = BayerImage(512, 384, FloatArray(512 * 384) {
+                    val x = it % 512
+                    val y = it / 512
+                    val lamp = hypot(x - 200f, y - 150f)
+                    val out = maxOf(0f, lamp - 12f)
+                    val there = if (out == 0f) 8f else 0.02f + 0.12f / (1f + (lamp / 50f).pow(2))
+                    if (x in 226 until 286 && y in 115 until 185) red * skin[Cfa.RGGB.channel(x, y)] else (there + 0.3f * (0.35f * exp(-out / 14f) + 0.1f * exp(-out / 45f))) / 8f
+                })
+                val face = com.xlab.core.face.Area(226 / 512f, 115 / 384f, 286 / 512f, 185 / 384f)
+                val c = develop(MergedRaw(scene, 10f), quiet(), DevelopParams(gain, 0.5f, 0f, face = face), native).rgb(240, 150)
+                return (c[0] - c[2]) / c[0]
+            }
+            val plain = shown(0.45f)
+            val bright = shown(0.8f)
+            println("SKINFADE beside a lamp, native $native, gain $gain: $bright of $plain")
+            assertTrue("native $native, gain $gain: $bright of $plain left", bright > 0.7f * plain)
+        }
+    }
+
+    /** A known face right beside a lamp, where the wall may turn white early: the face keeps its color, however much brighter the picture is made. */
+
     /**
      * A wall lit by nothing but the lamp on it, whose black box is small and full of the lens' glow. Nothing else in the picture tells how
      * strong that glow is, and the lit wall looks just like it. So the box has to stay dark grey, as other cameras show it, not a black hole.
