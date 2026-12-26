@@ -441,3 +441,12 @@ Finished photos of 0.21, turned back into raw light and developed again, beside 
 
 The numbers behind it come from three photos with lamps, so they may not fit every room. Night mode takes no darker frame, so there the
 lamp cannot be told from a white wall and nothing changes. It has not been tried on the phone.
+
+## Would the graphics chip help? (26 December 2026)
+
+`tools/phone/estimate.py` puts the phone's own step times next to what Arm's compiler says a shader takes on its Mali-G57. The two
+denoisers, about 30 % of developing, are the best candidates: 93 ms at best on the graphics chip, 235 ms on eight cores.
+
+With both working at once a whole photo would take between 10 % less and 3 % more time. Where in that range the phone lands depends on
+waiting for memory, which cannot be worked out here. For comparison: photos developed on two cores instead of eight took about 60 % longer
+to develop. Heat was not estimated.
