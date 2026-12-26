@@ -24,7 +24,8 @@ class BurstCapture(private val context: Context, private val camera: CameraContr
 
     suspend fun record(deviceDegrees: Int, progress: (String) -> Unit) {
         val c = camera.characteristics
-        val metered = checkNotNull(camera.lastResult) { "Wait for the preview to settle" }
+        progress("Measuring the light")
+        val metered = camera.meteredFromStart()
         val meteredExposure = checkNotNull(metered.get(CaptureResult.SENSOR_EXPOSURE_TIME)) { "No exposure reading" }
         // RAW does not receive the digital boost the preview used, so fold it into the ISO
         val boost = metered.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100
