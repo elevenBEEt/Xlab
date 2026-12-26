@@ -623,6 +623,32 @@ class DevelopTest {
     }
 
     /**
+     * A wall lit by nothing but the lamp on it, whose black box is small and full of the lens' glow. Nothing else in the picture tells how
+     * strong that glow is, and the lit wall looks just like it. So the box has to stay dark grey, as other cameras show it, not a black hole.
+     */
+    @Test fun theBoxOfALampIsNoBlackHole() {
+        fun lamp(x: Int, y: Int) = hypot(x - 512f, y - 300f)
+        val scene = BayerImage(1024, 768, FloatArray(1024 * 768) {
+            val x = it % 1024
+            val y = it / 1024
+            val there = when {
+                lamp(x, y) < 24f -> 6f
+                x in 472 until 552 && y in 340 until 420 -> 0.002f
+                y > 680 -> 0.002f
+                else -> 0.01f + 0.35f * exp(-lamp(x, y) / 90f)
+            }
+            (there + 0.06f * exp(-lamp(x, y) / 110f)) / 6f
+        })
+        for (native in listOf(false, true)) {
+            val p = develop(MergedRaw(scene, 30f), quiet(), DevelopParams(6f, 0.5f, 0f), native)
+            val (box, wall, wood) = listOf(p.rgb(512, 395), p.rgb(300, 380), p.rgb(100, 730)).map { it[1] * 255 }
+            println("LAMPHOLE native $native: box $box, wall $wall, wood $wood")
+            assertTrue("native $native: the box is at $box", box in 40f..90f)
+            assertTrue("native $native: the black wood is at $wood", wood < 25f)
+        }
+    }
+
+    /**
      * A dim wall with a small lamp on it, a dark box below the lamp and a black corner far away, with the sensor's noise. All of it is
      * warm and the haze is grey. The black corner is nothing but noise, and the color of the haze must not come from there.
      */
@@ -651,6 +677,7 @@ class DevelopTest {
                 val c = FloatArray(3)
                 for (y in 360 until 400) for (x in 492 until 532) p.rgb(x, y).forEachIndexed { i, v -> c[i] += v * 255 / 1600 }
                 println("LAMPBOX seed $seed native $native: ${c.toList()}")
+                assertTrue("seed $seed native $native: all of the haze is left, ${c.toList()}", c[1] < 90f)
                 assertTrue("seed $seed native $native: the box is not warm, ${c.toList()}", c[0] > c[1] - 1.5f && c[2] < c[1] + 1.5f)
             }
         }

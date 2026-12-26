@@ -548,3 +548,19 @@ now loses its color over the upper half. Blue sky and strong colors are treated 
 
 A drawn warm wall that gets 2 % brighter at every step: the color fell by 7.8 of 255 in one step, now by 2.8 at most. Developed again from
 sensor data of seven window scenes the average color moves by 0.03 or less. Not tried on the phone.
+
+## The black box of a lamp in version 0.54
+
+With only a wall lamp on, its box was at 0 of 255 where the phone's own camera showed about 72, and the shadows beside it were too dark. The
+lens' glow is measured so that the darkest 1 % of the picture may turn black, and the box is about that large. The lit wall also looks
+just like glow. Now less is taken out when little of the picture tells how strong the glow is (6 % or less: half, 13 % or more: all), and
+near the lamp no small area can have more glow than light.
+
+| | Before | Now |
+|---|---|---|
+| Drawn wall with a lamp, the box | 0 | 84 |
+| Lamp from sensor data, highlights cut off as in Photo mode, the box | 33 | 70 |
+| Share of the picture that is mostly glow: lamps | 1 to 7 % | |
+| The same: windows | 14 to 28 % | |
+
+Seven window scenes developed from sensor data came out exactly as before. Not tried on the phone.

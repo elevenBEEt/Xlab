@@ -317,10 +317,32 @@ private class Haze(private val width: Int, private val height: Int, private val 
         val sum = counts.sum()
         nodes = if (sum <= 0f) tries[0] else FloatArray(near.size) { i -> (0 until steps).sumOf { (counts[it] * tries[it][i]).toDouble() }.toFloat() / sum }
         if (size > 0f) {
+            trust(light, across, if (sum > 0f) counts[0] / sum else 1f)
             color(light, reds, blues, across, size / all)
             glare(light, across)
         }
         for (i in light.indices) light[i] -= at(i % across * 4, i / across * 4)
+    }
+
+    /**
+     * The light of a lamp on the wall around it looks just like haze. Around a window much of the picture is hazy and tells how strong it is.
+     * Where that is only a small thing beside a lamp, all of its light could be taken for haze and it would turn into a black hole. So
+     * less is taken out then. And nowhere can there be more haze than light: if a whole cell has less, all of the haze was taken for too strong.
+     * That does not concern the part that is [plain], which lies on the whole picture alike.
+     */
+    private fun trust(light: FloatArray, across: Int, plain: Float) {
+        var hazy = 0f
+        var count = 0
+        for (y in 0 until light.size / across step 3) for (x in 0 until across step 3) {
+            hazy += smooth(0.3f, 0.7f, at(4 * x, 4 * y) / maxOf(light[y * across + x], 1e-6f))
+            count++
+        }
+        val there = averages(light, across) { it }
+        // a black place far away holds only noise, which can be below 0 and tells nothing
+        val strongest = nodes.max()
+        val most = nodes.indices.minOf { if (nodes[it] > strongest / 4f) minOf(1f, there[it] / nodes[it]) else 1f }
+        val less = (1f - plain) * (1f - maxOf(0f, most) * (1f - DOUBTED * (1f - smooth(FEW, MANY, hazy / count))))
+        for (i in nodes.indices) nodes[i] *= 1f - less
     }
 
     /**
@@ -460,6 +482,11 @@ private class Haze(private val width: Int, private val height: Int, private val 
         /** How many stops darker a place gets if half of its light is haze, and how many at most. Set by photos of a window by day. */
         const val GLARE = 4f
         const val GLARE_MOST = 2.4f
+
+        /** When this share of the picture or less is mostly haze, [DOUBTED] of the haze stays. From the second on none does. */
+        const val FEW = 0.06f
+        const val MANY = 0.13f
+        const val DOUBTED = 0.5f
 
         /** The color of the haze shows from where this share of the light is haze, and best from the second on. */
         const val CLEAR = 0.4f
