@@ -89,6 +89,8 @@ memory is low or the flash fires.
   for the sensor in more than half a percent of the picture and the darker one saves a good part of it, or a third of a percent of the
   picture (`needsDarker` in `BracketPlan.kt`). Otherwise it is dropped before any work is done.
 - **Night** merges up to 15 frames that are all exposed alike, so nothing protects bright lamps there yet (`BurstPlan.kt`).
+- **People** get a shutter of 1/50 s in Photo and HDR where there is light enough, as by day in a room, and 1/30 s where it is a bit
+  darker (`shutterForPeople` in `BracketPlan.kt`). By lamplight, where the picture needs the light more, nothing changes.
 - **In dim places** Xlab looks right after the button is pressed whether the phone and the scene hold still (`Stillness.kt`,
   `Steadiness.kt`). If so it takes frames of 1/10 s, in Night 1/5 s when the phone is propped up. Otherwise they stay short.
 - **The sensor's own pattern:** each pixel reads a little too high or too low, the same in every frame, so merging cannot remove it. After
