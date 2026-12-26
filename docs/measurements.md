@@ -549,3 +549,21 @@ as before: at a middle brightness there is no white for a face to go over into, 
 
 A drawn warm wall that gets 2 % brighter at every step: the color fell by about 7 of 255 in one step, now by 1.9 at most. Developed again from
 sensor data of seven window scenes the average color moves by 0.03 or less. Not tried on the phone.
+
+## The black box of a lamp in version 0.54
+
+With only a wall lamp on, its box was at 0 of 255 where the phone's own camera showed about 72. The lens' glow is measured so that the
+darkest 1 % of the picture may turn black, and the box is about that large. The lit wall also looks just like glow. Now half of the glow
+stays right beside a lamp when little of the picture tells how strong it is (6 % or less: half, 13 % or more: none).
+
+Black hair in the glow of a lamp looks just like the box. So nothing changes further away from the lamp, nor around a face that was found.
+
+| Brightness, 0 to 255 | 0.53 | 0.54 |
+|---|---|---|
+| Drawn wall with a lamp, the box | 0 | 69 |
+| Lamp from sensor data, highlights cut off as in Photo mode, middle of the box | 26 | 78 |
+| Black hair 60 pixels from a drawn lamp, picture 512 wide, no face found | 4 and 24 | 8 and 23 |
+| Black hair 40 pixels away, face found | 15 and 46 | 17 and 46 |
+
+Hair within about 40 pixels of a lamp gets clearly paler when no face is found. The lower part of the box is still darker and bluer than
+the rest. Seven window scenes developed from sensor data came out exactly as before. Not tried on the phone.

@@ -1973,6 +1973,21 @@ struct Develop {
             haze[i] = v / summed;
         }
         if (size <= 0) return;
+        // less of it is taken out when little of the picture tells how strong it is, as Haze.trust in Develop.kt
+        float mostly = 0;
+        for (int row = 0; row < lines; row++) {
+            const float* p = &seen[(size_t)row * few];
+            hazeRow(haze, 12 * row, 0, few, 12, veil.data());
+            float line = 0;
+            for (int c = 0; c < few; c++) line += smoothStep(0.3f, 0.7f, veil[c] / p[c]);
+            mostly += line;
+        }
+        const float plain = summed > 0 ? counted[0] / summed : 1, doubt = (1 - plain) * 0.5f * (1 - smoothStep(0.06f, 0.13f, mostly / (few * lines)));
+        for (size_t i = 0; i < all; i++) {
+            const float x = i % hazeColumns * cell / (float)w, y = i / hazeColumns * cell / (float)h;
+            const float away = face[2] <= face[0] ? 2 : max(max(face[0] - x, x - face[2]) / (face[2] - face[0]), max(face[1] - y, y - face[3]) / (face[3] - face[1]));
+            haze[i] *= 1 - doubt * smoothStep(0.02f, 0.1f, close[i]) * smoothStep(0.5f, 1.5f, away);
+        }
         // its color, seen where there is little else, as Haze.color in Develop.kt
         const float lit = size / average, TINT = 0.3f;
         hazeBeside = lit / max(*std::max_element(haze.begin(), haze.end()), 1e-6f);
