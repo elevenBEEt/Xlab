@@ -474,3 +474,32 @@ second. Fine contrast in levels of 255, in smooth skin (grain, part of it from t
 
 The smear is 40 % shorter by day, not gone. Night and lamplight are as before. It needs a face the camera itself sees before the photo.
 None of this has been tried on the phone.
+
+## The glow around windows in version 0.49
+
+In a room by day the wall beside a window came out brighter the closer to the window it was, about 197 of 255 against 157 further away.
+In the phone's own photos it was 130 against 148. The light is in the sensor's data already, on the black frame of the window as well as
+on the wall, so it comes from the lens. The app took out only about a fifth of it beside the frame: the search for its strength ended too
+early in all windows by day, and the darkest places forbid more than about half, as this lens spreads more light to some sides than others.
+
+Now the search goes on to eight times the strength it had to stop at before, with a spread that is narrower at the lamp. The more of the
+light there is haze for sure, the darker the places around the lamp get as a whole, 2.4 stops at most. That is part of the local tone, so
+it costs nothing per pixel. People and what is seen through the window are left out.
+
+If the only dark things are far from a lamp, they do not tell how much it glows, and the first version of this painted a dark ring around a
+small lamp on a pale ceiling. So pale places beside a lamp may lose half a stop, and more only as long as they stay as light as those
+further out. In 960 drawn ceilings, with no glow up to what this lens does, the darkest place beside the lamp is at most 11 levels darker than
+the ceiling further out. With 0.48 it was up to 79, in 41 of the 192 without glow more than 12.
+
+Strengths that explain the picture almost as well count together, so nothing jumps between two photos of the same place.
+
+Drawn wall with a window, levels of 255, 16 and 36 pixels from the glass and far away:
+
+| | Beside | Next | Away |
+|---|---|---|---|
+| Before | 199 | 165 | 156 |
+| Now | 174 | 161 | 156 |
+| A perfect lens, now | 155 | 155 | 155 |
+
+A little glow stays, most of all right at the frame. The wall beside it can be slightly yellower than before.
+Developed again from sensor data. Not tried on the phone.

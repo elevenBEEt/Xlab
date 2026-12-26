@@ -5,6 +5,7 @@ import com.xlab.core.night.meta
 import com.xlab.core.night.mergeBurst
 import com.xlab.core.night.raw
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.log2
 import kotlin.math.hypot
 import kotlin.math.pow
@@ -480,6 +481,73 @@ class DevelopTest {
             assertTrue("$all: the wall must be white", p(40, 200) > 0.72f)
             // and no light edge around the head
             assertEquals("$all: halo", p(120, 200), p(190, 200), 0.03f)
+        }
+    }
+
+    /**
+     * A pale wall with a bright window in a black frame and black panels below it. The lens spreads the window's light: most of it close by.
+     * [glow] 1 is about what this phone's camera does, 0 a perfect lens.
+     */
+    private fun windowInAWall(glow: Float, frame: Float = 0.006f): BayerImage {
+        val wall = 0.12f
+        fun beyond(at: Int, from: Int, until: Int) = maxOf(from - at, at - until + 1, 0).toFloat()
+        return BayerImage(512, 384, FloatArray(512 * 384) {
+            val x = it % 512
+            val y = it / 512
+            val out = hypot(beyond(x, 216, 296), beyond(y, 90, 190))
+            val there = if (out == 0f) 8f else if (out < 10f) frame else if (y > 270) 0.01f else wall
+            (there + glow * (0.35f * exp(-out / 14f) + 0.1f * exp(-out / 45f))) / 8f
+        })
+    }
+
+    /** The wall is lit by the room, not by the window in it. What lies on it there is the lens, and the phone's own camera does not show it. */
+    @Test fun aWindowDoesNotGlowOnTheWallAroundIt() {
+        for (native in listOf(false, true)) {
+            fun shown(glow: Float) = develop(MergedRaw(windowInAWall(glow), 1f), quiet(), DevelopParams(8f, 0.35f, 0f), native).let { p -> { x: Int, y: Int -> p.rgb(x, y)[1] * 255 } }
+            val p = shown(1f)
+            val clear = shown(0f)
+            val all = "WINDOWGLOW native $native beside ${p(200, 140)} next ${p(180, 140)} away ${p(60, 140)} frame ${p(211, 140)} panel ${p(256, 280)}, perfect lens ${clear(200, 140)} ${clear(180, 140)} ${clear(60, 140)} ${clear(211, 140)} ${clear(256, 280)}"
+            println(all)
+            // without looking for the glow itself it was 44 brighter
+            assertTrue(all, p(200, 140) < p(60, 140) + 20f && p(180, 140) < p(60, 140) + 8f)
+            assertTrue("$all: no dark hole around the window", p(200, 140) > p(60, 140) - 35f && p(180, 140) > p(60, 140) - 35f)
+            assertEquals("$all: without glow the wall is even", clear(60, 140), clear(200, 140), 12f)
+            assertTrue("$all: the window is white", p(256, 140) > 245f)
+        }
+    }
+
+    /** A lamp on a pale ceiling that is a bit lighter around it. Dark things are only far below, so nothing tells how much the lamp glows. */
+    private fun lampOnACeiling(glow: Float, ceiling: Float, lighter: Float, radius: Float, lamp: Float = 8f, floor: Int = 300) = BayerImage(512, 384, FloatArray(512 * 384) {
+        val away = hypot(it % 512 - 256f, it / 512 - 120f)
+        val out = maxOf(0f, away - radius)
+        val there = if (out == 0f) lamp else if (it / 512 > floor) 0.01f else ceiling + lighter / (1f + (away / 50f).pow(2))
+        (there + glow * (0.35f * exp(-out / 14f) + 0.1f * exp(-out / 45f))) / 8f
+    })
+
+    @Test fun aLampOnACeilingGetsNoDarkRing() {
+        for (native in listOf(false, true)) for (glow in listOf(0f, 0.15f, 0.3f, 1f)) for (ceiling in listOf(0.02f, 0.04f, 0.12f)) for (radius in listOf(8f, 20f)) for (lighter in listOf(0f, 0.05f)) {
+            val p = develop(MergedRaw(lampOnACeiling(glow, ceiling, lighter, radius), 1f), quiet(), DevelopParams(8f, 0.35f, 0f), native)
+            fun at(out: Int) = p.rgb((256 + radius + out).toInt(), 120)[1] * 255
+            val darkest = (4..24 step 4).minOf { at(it) }
+            assertTrue("native $native glow $glow ceiling $ceiling radius $radius lighter $lighter: $darkest beside the lamp, ${at(86)} further out", darkest > at(86) - 12f)
+        }
+    }
+
+    @Test fun leavesAroundAGapStayAsLightAsTheOthers() {
+        for (native in listOf(false, true)) for (glow in listOf(0f, 0.12f, 0.4f)) {
+            val p = develop(MergedRaw(lampOnACeiling(glow, 0.08f, 0f, 20f, lamp = 3f), 1f), quiet(), DevelopParams(8f, 0.35f, 0f), native)
+            assertTrue("native $native glow $glow: ${p.rgb(288, 120)[1] * 255} beside the gap, ${p.rgb(370, 120)[1] * 255} further out", p.rgb(288, 120)[1] > p.rgb(370, 120)[1] - 12f / 255)
+        }
+    }
+
+    @Test fun theGlowOfAWindowIsTakenOutAlikeInBothLanguages() {
+        for (glow in listOf(0f, 0.3f, 1f, 2f)) for (tone in listOf(0.35f, 0.5f)) {
+            val (a, b) = listOf(false, true).map { develop(MergedRaw(windowInAWall(glow), 1f), quiet(), DevelopParams(8f, tone, 0f), it) }
+            val apart = (0 until 384 step 3).maxOf { y -> (0 until 512 step 3).maxOf { x -> (0..2).maxOf { c -> abs(a.rgb(x, y)[c] - b.rgb(x, y)[c]) } } }
+            assertTrue("glow $glow, tone $tone: $apart", apart < 1.5f / 255)
+            val (c, d) = listOf(false, true).map { develop(MergedRaw(lampOnACeiling(glow, 0.04f, 0.02f, 14f), 1f), quiet(), DevelopParams(8f, tone, 0f), it) }
+            val other = (0 until 384 step 3).maxOf { y -> (0 until 512 step 3).maxOf { x -> (0..2).maxOf { k -> abs(c.rgb(x, y)[k] - d.rgb(x, y)[k]) } } }
+            assertTrue("a lamp, glow $glow, tone $tone: $other", other < 1.5f / 255)
         }
     }
 
