@@ -530,6 +530,26 @@ class BracketTest {
         assertEquals(0f, share(4f, 1 / 5.66f), 0.001f)
     }
 
+    /** Most windows show the sun or a white sky above, which nothing holds, and roofs and walls below, which are worth holding. */
+    @Test fun aWindowIsWorthADarkerFrameEvenIfItsSkyStaysWhite() {
+        // measured in rooms with such a window
+        for ((spare, short) in listOf(0.0159f to 0.0209f, 0.0182f to 0.0218f, 0.0152f to 0.0189f, 0.0122f to 0.0170f)) assertTrue("$spare of $short", needsDarker(short, spare))
+        // too little is saved for the noise it costs
+        assertEquals(false, needsDarker(0.0218f, 0.0210f))
+        assertEquals(false, needsDarker(0.004f, 0f))
+        assertEquals(false, needsDarker(0.13f, 0.127f))
+    }
+
+    /** What it costs: things as bright as white paper outside are then taken from a frame with a quarter of the light. */
+    @Test fun aDarkerFrameLeavesHardlyAnyNoiseInWhatBothCanHold() {
+        for (window in listOf(1.5f, 3f)) for (darkest in listOf(1 / 5.66f, 1 / 22.6f)) {
+            val (a, b) = listOf(1L, 50L).map { shown(window, darkest, it).over(156..215, 46..123) }
+            val noise = sqrt(a.indices.sumOf { ((a[it] - b[it]) * (a[it] - b[it])).toDouble() } / a.size / 2) / a.average()
+            println("SPARE window $window, darkest $darkest: noise $noise")
+            assertTrue("window $window, darkest $darkest: $noise", noise < 0.03)
+        }
+    }
+
     @Test fun aSpareDarkerFrameIsPlannedWhenTheSensorCanTakeIt() {
         val plan = planBracket(10_000_000, 167, 50, 6400, 100_000L, 4, 2.5f, spare = 2f)
         val usual = planBracket(10_000_000, 167, 50, 6400, 100_000L, 4, 2.5f)
