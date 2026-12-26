@@ -1,0 +1,21 @@
+#version 450
+// The color denoiser of Develop.kt (cleanColor) at half size: the 9x9 around each block of 2x2 pixels, compared by brightness, red and blue.
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(binding = 0) uniform sampler2D source; // brightness, red - green, blue - green
+layout(binding = 1, rgba16f) uniform writeonly image2D target;
+layout(push_constant) uniform Params { float noiseS, noiseO, strength; } p;
+
+void main() {
+    const ivec2 at = ivec2(gl_GlobalInvocationID.xy), last = textureSize(source, 0) - 1;
+    const f16vec3 here = f16vec3(texelFetch(source, at, 0).rgb);
+    const float16_t limit = float16_t(min(1.0 / sqrt(p.strength * (p.noiseS * float(here.r) + p.noiseO) + 1e-9), 4096.0));
+    const f16vec3 scale = f16vec3(1.0, 0.5916, 0.5916) * limit;
+    f16vec3 sum = f16vec3(0.0);
+    for (int j = -4; j <= 4; j++) for (int i = -4; i <= 4; i++) {
+        const f16vec3 v = f16vec3(texelFetch(source, clamp(at + ivec2(i, j), ivec2(0), last), 0).rgb), d = (v - here) * scale;
+        const float16_t t = max(float16_t(1.0) - dot(d, d), float16_t(0.0));
+        sum += f16vec3(v.gb, 1.0) * t;
+    }
+    imageStore(target, at, vec4(here.r, sum.xy / sum.z, 1.0));
+}
