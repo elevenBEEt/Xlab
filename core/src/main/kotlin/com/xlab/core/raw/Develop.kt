@@ -32,6 +32,9 @@ data class DevelopParams(
     val measured: Float = 0f,
     /** By how many degrees the picture has to be turned clockwise to stand upright. */
     val rotation: Int = 0,
+    /** What part of the brightest light the frames can hold counts for how bright the room becomes and how much haze is in it.
+     * The darker of the two dark frames in HDR sees more of the sky in a window, and the room must not depend on that. */
+    val counted: Float = 1f,
 )
 
 /** A place on the picture as the sensor sees it, each from 0 to 1. */
@@ -573,13 +576,14 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
         NativeImage.develop(
             src.data, w, h, merged.frames, merged.weights, IntArray(4) { meta.cfa.channel(it % 2, it / 2) }, IntArray(4) { meta.cfa.plane(it % 2, it / 2) }, wb,
             meta.colorMatrix, meta.noiseS, meta.noiseO, meta.shading?.columns ?: 0, meta.shading?.rows ?: 0, meta.shading?.gains,
-            floatArrayOf(p.exposureGain, p.localTone, p.denoise, p.contrast, p.auto, p.asked, p.spot?.x ?: -1f, p.spot?.y ?: -1f, if (p.fixed) 1f else 0f, p.face?.left ?: 0f, p.face?.top ?: 0f, p.face?.right ?: 0f, p.face?.bottom ?: 0f, p.dim, p.measured, p.rotation.toFloat()), out.data,
+            floatArrayOf(p.exposureGain, p.localTone, p.denoise, p.contrast, p.auto, p.asked, p.spot?.x ?: -1f, p.spot?.y ?: -1f, if (p.fixed) 1f else 0f, p.face?.left ?: 0f, p.face?.top ?: 0f, p.face?.right ?: 0f, p.face?.bottom ?: 0f, p.dim, p.measured, p.rotation.toFloat(), p.counted), out.data,
         )
         return out
     }
     val map = meta.shading
     val peak = p.exposureGain * if (map == null) fullAt(meta, wb, 0f, 0f) else (0 until map.columns * map.rows).maxOf { i -> (0..3).filter { it !in planesOf[firstFull(wb)] }.minOf { wb[it] * map.gains[i * 4 + it] } }
-    val dark = IntArray(68)
+    val tops = IntArray(68)
+    val dark = if (p.counted < 1f) IntArray(68) else tops
     var spotSum = 0.0
     var spotCount = 0
     var person: Person? = null
@@ -592,6 +596,8 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
         val light = FloatArray((h + 2) / 4 * columns)
         val red = FloatArray(light.size)
         val blue = FloatArray(light.size)
+        // the room is judged by this, the view through a window is made from [light]
+        val judged = if (p.counted < 1f) FloatArray(light.size) else light
         for (y in 0 until h - 1 step 4) for (x in 0 until w - 1 step 4) {
             val v = FloatArray(4)
             val full = fullAt(meta, wb, x / (w - 1f), y / (h - 1f))
@@ -602,11 +608,13 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
             }
             val i = y / 4 * columns + x / 4
             light[i] = v.sum() / 4f
+            if (judged !== light) judged[i] = minOf(light[i], full * p.exposureGain * p.counted)
             red[i] = v[0] - (v[1] + v[2]) / 2f
             blue[i] = v[3] - (v[1] + v[2]) / 2f
         }
         val whole = if (haze != null && p.measured > NIGHT) light.copyOf() else null
-        haze?.find(light, red, blue, columns)
+        haze?.find(judged, red, blue, columns)
+        if (haze != null && judged !== light) for (i in light.indices) light[i] -= haze.at(i % columns * 4, i / columns * 4)
         if (haze != null && whole != null) sky = Sky(whole, red, blue, columns, p.measured, p.rotation, { x, y, v ->
             val k = (wb[0] + wb[1] + wb[2] + wb[3]) / 4f * p.exposureGain * (meta.shading?.gain(1, minOf(x, w - 1) / (w - 1f), minOf(y, h - 1) / (h - 1f)) ?: 1f)
             (meta.noiseS * v * k + meta.noiseO * k * k) / merged.frames / (Sky.CELL * Sky.CELL / 4)
@@ -616,7 +624,8 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
         for (y in 0 until h - 1 step 4) for (x in 0 until w - 1 step 4) {
             val s = stops(light[y / 4 * columns + x / 4])
             add(x, y, s, person?.has(y / 4 * columns + x / 4) ?: 0f)
-            dark[((s + 12f) * 4f).toInt().coerceIn(0, 67)]++
+            tops[((s + 12f) * 4f).toInt().coerceIn(0, 67)]++
+            if (judged !== light) dark[((stops(judged[y / 4 * columns + x / 4]) + 12f) * 4f).toInt().coerceIn(0, 67)]++
             if (p.spot != null && abs(x - p.spot.x * w) <= SPOT * w && abs(y - p.spot.y * h) <= SPOT * w) {
                 spotSum += s
                 spotCount++
@@ -629,10 +638,10 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
     var black = 0f
     var white = peak
     if (grid != null) {
-        fun level(share: Float): Float {
-            var left = (dark.sum() * share).toInt()
+        fun level(share: Float, of: IntArray = dark): Float {
+            var left = (of.sum() * share).toInt()
             var bin = 0
-            while (bin < 67 && left >= dark[bin]) left -= dark[bin++]
+            while (bin < 67 && left >= of[bin]) left -= of[bin++]
             return bin / 4f - 12f
         }
         val e = Exposure(dark, level(0.95f), p.localTone, p.auto, p.asked, if (spotCount > 0) (spotSum / spotCount).toFloat() else null, person, p.fixed, p.dim, sky)
@@ -642,7 +651,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
         grid.decide(e::change)
         // room for the brightest light that is really there, plus a stop. The sensor's own limit lies far above it in the corners,
         // where the lens correction multiplies, and making room for that squeezes every highlight flat
-        val top = minOf(peak, 2f.pow(level(0.998f) + 1f))
+        val top = minOf(peak, 2f.pow(level(0.998f, tops) + 1f))
         white = top * 2f.pow(e.change(stops(top)))
     }
     val range = Range(maxOf(1f, white), black)

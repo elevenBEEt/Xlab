@@ -7,6 +7,7 @@ import com.xlab.core.raw.ArrayRaw
 import com.xlab.core.raw.Cfa
 import com.xlab.core.raw.DevelopParams
 import com.xlab.core.raw.MergedRaw
+import com.xlab.core.raw.PackedImage
 import com.xlab.core.raw.RawMeta
 import com.xlab.core.raw.develop
 import com.xlab.core.raw.noiseFor
@@ -515,6 +516,36 @@ class BracketTest {
         val noise = sqrt(view.indices.sumOf { ((view[it] - again[it]) * (view[it] - again[it])).toDouble() } / view.size / 2) / view.average()
         println("noise in the view $noise")
         assertTrue("noise $noise", noise < 0.03)
+    }
+
+    /** A pale wall over a dark floor and a window [size] points high, with a white sky above and roofs below. */
+    private fun roomBelowASky(size: Int) = { x: Int, y: Int ->
+        when {
+            x in 150 until 150 + size * 5 / 4 && y in 20 until 20 + size -> if (y < 20 + size * 3 / 4) 60f else if ((x / 3 + y / 3) % 2 == 0) 9f else 4f
+            y > 150 -> 0.05f
+            x < 50 -> 0.05f
+            else -> 0.4f
+        }
+    }
+
+    /** Which of the two dark frames is used depends on a few points of sky. The room must not. */
+    @Test fun theRoomLooksTheSameWhicheverDarkFrameIsUsed() {
+        // 2, 4.5 and 10 % of the picture
+        for (size in listOf(28, 42, 63)) for (native in listOf(false, true)) {
+            fun shown(darkest: Float): PackedImage {
+                val ratio = 1f / darkest
+                val merged = merge(listOf(frame(darkest, 1, roomBelowASky(size))) + List(3) { frame(1f, 2L + it, roomBelowASky(size)) }, listOf(1f, ratio, ratio, ratio), native)
+                return develop(merged, m, DevelopParams(ratio, 0.5f, auto = 0.8f, counted = 5.66f / ratio), native)
+            }
+            fun PackedImage.at(xs: IntRange, ys: IntRange) = ys.flatMap { y -> xs.map { rgb(it, y)[1] * 255 } }.average()
+            val (short, spare) = listOf(1 / 5.66f, 1 / 22.6f).map(::shown)
+            val places = mapOf("wall" to (70..130 to 40..130), "corner" to (5..40 to 40..130), "floor" to (20..230 to 160..185))
+            val seen = places.mapValues { (_, at) -> short.at(at.first, at.second) to spare.at(at.first, at.second) }
+            val roofs = (150 + 3..150 + size) to (20 + size * 3 / 4 + 2..20 + size - 2)
+            println("ROOM native $native window $size: $seen, roofs ${short.at(roofs.first, roofs.second)} -> ${spare.at(roofs.first, roofs.second)}")
+            for ((name, v) in seen) assertEquals("native $native window $size: $name", v.first, v.second, 5.0)
+            assertTrue("native $native window $size: roofs", spare.at(roofs.first, roofs.second) < short.at(roofs.first, roofs.second) - 5)
+        }
     }
 
     @Test fun theDarkerFrameIsOnlyUsedWhereItHelps() {

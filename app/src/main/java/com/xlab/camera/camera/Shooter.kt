@@ -217,7 +217,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val correction = camera.characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f
         val asked = (metered.result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION) ?: 0) * correction + log2(brighter).toFloat()
         val all = camera.captureBurst(plan)
-        val shot = if (hasSpare) withoutSpare(all, facts) else all
+        val (shot, counted) = if (hasSpare) withoutSpare(all, facts) else all to 1f
         facts["measured"] = "${metered.exposureNs} ns, ISO ${metered.iso}"
         facts["plan"] = plan.groupingBy { it }.eachCount().entries.joinToString(" + ") { (s, n) -> "$n of ${s.exposureNs} ns ISO ${s.iso}" }
         facts["taking the frames"] = "${since(pressed)} ms"
@@ -270,7 +270,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
             // the phone brightens its own pictures after the sensor; RAW needs the same help
             val gain = ((chosen ?: light).light / taken[darkest].light * brighter).toFloat().coerceIn(0.5f, 32f)
             val developing = System.nanoTime()
-            val picture = develop(merged, raw, DevelopParams(gain, maxOf(localTone, LEAST_TONE), s.number(Keys.DENOISE), s.number(Keys.RAW_CONTRAST), auto, asked, spot, fixed = chosen != null, face = face?.first, dim = dim, measured = measuredFor(light.exposureNs, light.iso) * brighter.toFloat(), rotation = meta.rotation))
+            val picture = develop(merged, raw, DevelopParams(gain, maxOf(localTone, LEAST_TONE), s.number(Keys.DENOISE), s.number(Keys.RAW_CONTRAST), auto, asked, spot, fixed = chosen != null, face = face?.first, dim = dim, measured = measuredFor(light.exposureNs, light.iso) * brighter.toFloat(), rotation = meta.rotation, counted = counted))
             facts["work"] = "${shot.raw.size} frames, merge ${(between - start) / 1_000_000} ms$merging, develop ${since(developing)} ms${steps()}, average kept ${merged.frames}, gain $gain, own exposure $auto, dim $dim, asked $asked stops, tapped ${tapped?.let { "%.2f %.2f".format(java.util.Locale.ROOT, it.x, it.y) } ?: "nowhere"}${if (tapped != null && spot == null) ", on the face, so lit as measured before: ${light.exposureNs} ns, ISO ${light.iso}" else ""}"
             if (face != null) facts["face"] = (face.first?.let { "%.2f %.2f to %.2f %.2f".format(java.util.Locale.ROOT, it.left, it.top, it.right, it.bottom) } ?: "none") + ", ${face.second} ms"
             Diagnostics.log("$kind: ${facts["work"]}, face ${facts["face"]}")
@@ -290,17 +290,20 @@ class Shooter(private val app: App, private val camera: CameraController) {
         found to since(start)
     }.also { Thread(it, "faces").start() }
 
-    /** Of the two dark frames only the one that is needed stays, so the spare costs neither work nor heat. */
-    private fun withoutSpare(all: Captured, facts: MutableMap<String, Any?>): Captured {
+    /**
+     * Of the two dark frames only the one that is needed stays, so the spare costs neither work nor heat. Also tells how much light the
+     * one that stays got, compared with the short one, see [DevelopParams.counted].
+     */
+    private fun withoutSpare(all: Captured, facts: MutableMap<String, Any?>): Pair<Captured, Float> {
         val lights = all.results.map { (it.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0).toDouble() * (it.get(CaptureResult.SENSOR_SENSITIVITY) ?: 0) }
         val seen = sortedMapOf<Int, Float>()
         val drop = leftOut(lights) { i -> fullShare(ImageRaw(all.raw[i].image), rawMeta(camera.characteristics, all.results[i])).also { seen[i] = it } }
         facts["too bright for the sensor"] = if (drop == null) "a frame got lost" else
             seen.entries.joinToString { (i, share) -> "%.2f %% of the frame with %.0f %% light%s".format(java.util.Locale.ROOT, share * 100, 100 * lights[i] / lights.max(), if (i == drop) ", left out" else "") }
-        if (drop == null) return all
+        if (drop == null) return all to 1f
         all.raw[drop].close()
         fun <T> List<T>.rest() = filterIndexed { i, _ -> i != drop }
-        return Captured(all.results.rest(), all.yuv, all.raw.rest())
+        return Captured(all.results.rest(), all.yuv, all.raw.rest()) to minOf(1.0, lights.rest().min() / lights[drop]).toFloat()
     }
 
     private fun cutByThePhone(r: CaptureResult): Boolean {
