@@ -522,3 +522,20 @@ and brightens the photo by a third of a stop at most. A tap on something bright 
 
 In a drawn room with black wood, where the camera asks for 2.5 times the light, the wall is at 145 of 255 without a tap and at 163 with one. Before
 this change it was at 228. This has not been tried on the phone.
+
+## The color of the haze in version 0.52
+
+With only warm lamps on, dark things beside a lamp turned purple. The color of the haze was read from single points, and the darker a point
+the more it counted. In a dark room those were a few black points with nothing but noise. Now it is read from whole squares, the ones with
+the most haze count most, and when too little of the picture shows the haze it counts as grey.
+
+A drawn box below a lamp, warm grey, with the haze grey and three patterns of noise (red, green, blue of 255, C++):
+
+| Noise | Before | Now |
+|---|---|---|
+| 1 | 75, 81, 61 | 73, 71, 71 |
+| 2 | 30, 35, 40 | 39, 39, 38 |
+| 3 | 30, 35, 23 | 23, 23, 22 |
+
+With a lamp in the picture developing takes 799 instead of 797 instructions per pixel, without one the same as before. Developed again from
+sensor data, the purple beside a lamp is gone. Not tried on the phone.

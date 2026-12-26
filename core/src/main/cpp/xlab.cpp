@@ -1974,16 +1974,26 @@ struct Develop {
         if (size <= 0) return;
         // its color, seen where there is little else, as Haze.color in Develop.kt
         const float lit = size / average, TINT = 0.3f;
+        const int side = max(1, cell / 8), down = rows / side, over = columns / side;
         float hazy = 0, r = 0, b = 0;
-        for (int row = 0; row < lines; row++) {
-            hazeRow(haze, 12 * row, 0, few, 12, veil.data());
+        Work middle(over);
+        for (int y = 0; y < down; y++) {
+            hazeRow(haze, (2 * (y * side) + side - 1) * 2, (side - 1) * 2, over, 4 * side, middle.data());
             float sumV = 0, sumR = 0, sumB = 0;
-            for (int c = 0; c < few; c++) {
-                const size_t i = (size_t)3 * row * columns + 3 * c;
-                const float whole = max(light[i], 1e-6f), counts = smoothStep(0.4f, 0.8f, veil[c] / whole) / whole;
-                sumV += counts * veil[c];
-                sumR += counts * reds[i];
-                sumB += counts * blues[i];
+            for (int x = 0; x < over; x++) {
+                float whole = 1e-6f, red = 0, blue = 0;
+                for (int j = 0; j < side; j++) {
+                    const size_t line = (size_t)(y * side + j) * columns + x * side;
+                    for (int i = 0; i < side; i++) {
+                        whole += light[line + i];
+                        red += reds[line + i];
+                        blue += blues[line + i];
+                    }
+                }
+                const float v = middle[x] * side * side, sure = smoothStep(0.4f, 0.8f, v / whole);
+                sumV += sure * v;
+                sumR += sure * red;
+                sumB += sure * blue;
             }
             hazy += sumV;
             r += sumR;
@@ -2008,8 +2018,9 @@ struct Develop {
         glare = left <= 0 ? 0 : min(2.4f, 4 * lost / left);
         beyond(haze);
         if (hazy <= 0) return;
-        hazeRed = lit * clamp(r / hazy, -TINT, TINT);
-        hazeBlue = lit * clamp(b / hazy, -TINT, TINT);
+        const float known = lit * min(1.f, hazy / (0.001f * *std::max_element(haze.begin(), haze.end()) * down * side * over * side));
+        hazeRed = known * clamp(r / hazy, -TINT, TINT);
+        hazeBlue = known * clamp(b / hazy, -TINT, TINT);
     }
 
     /** The night sky, as Sky.kt. */
