@@ -155,16 +155,38 @@ private class ToneGrid(private val width: Int, private val height: Int, private 
 
     /** Works out once per node by how many stops the light there changes, given its average brightness, how much of it is skin, how much of the place is sky and how many stops of light that has. */
     fun decide(haze: Haze?, change: (Float, Float, Float, Float) -> Float) {
+        var glare = 0f
         for (i in sum.indices) {
+            if (haze != null && i % BINS == 0) glare = haze.glareAt(i / BINS, paleAt(i, haze.usual))
             val some = count[i] > 1e-6f
             val stops = if (some) sum[i] / count[i] else i % BINS + LOWEST
             count[i] += 1e-4f
             val person = if (some) skin[i] / count[i] else 0f
             // whoever is before a window was lit on purpose already
-            val glare = if (haze == null) 0f else haze.glareAt(i / BINS, stops) * maxOf(0f, 1f - person)
-            sum[i] = (change(stops, person, aboveAt(i / BINS), clear[i / BINS] / maxOf(sky[i / BINS], 1e-6f)) - glare) * count[i]
+            val less = glare * besideLamp(stops) * maxOf(0f, 1f - person)
+            sum[i] = (change(stops, person, aboveAt(i / BINS), clear[i / BINS] / maxOf(sky[i / BINS], 1e-6f)) - less) * count[i]
         }
     }
+
+    /** How light the place whose first bin is [from] is on average, without lamps and without what is far darker than [usual]. */
+    private fun paleAt(from: Int, usual: Float): Float {
+        var light = 0f
+        var spread = 0f
+        var all = 1e-6f
+        for (i in from until from + BINS) {
+            if (count[i] <= 1e-6f) continue
+            val stops = sum[i] / count[i]
+            val counts = count[i] * besideLamp(stops) * smooth(usual - 2f, usual - 1f, stops)
+            light += counts * (stops - usual)
+            spread += counts * (stops - usual).pow(2)
+            all += counts
+        }
+        // the darker ones of them, as all of them come down alike
+        return usual + light / all - sqrt(maxOf(0f, spread / all - (light / all).pow(2)))
+    }
+
+    /** The lamp itself and what is seen through a window are lighter than what they shine on. */
+    private fun besideLamp(stops: Float) = 1f - smooth(-0.5f, 1f, stops)
 
     private fun blur(a: FloatArray, stride: Int): FloatArray {
         val out = FloatArray(a.size)
@@ -229,15 +251,19 @@ private class Haze(private val width: Int, private val height: Int, private val 
     /** How close every node is to the lamps, 1 at most. */
     private var close = FloatArray(columns * rows)
 
-    /** By how many stops what is right beside the lamps has to come down, see [glareAt]. */
+    /** By how many stops what is right beside the lamps comes down at most. */
     private var glare = 0f
 
+    /** How light the pale places a bit further out from the lamps are, in stops. */
+    var usual = 0f
+        private set
+
     /**
-     * By how many stops light of [stops] at this [node] has to come down, because a lamp or a window glows on it. The lens spreads more
-     * light around them than can be proven, as it spreads more to some sides than to others. Taking that out as well would leave
-     * holes where it did not, but making the place darker as a whole harms nothing. The lamp itself and what is seen through a window stay.
+     * By how many stops this [node] has to come down, because a lamp or a window glows on it and makes it [light] stops light. The lens
+     * spreads more light around them than can be proven, as it spreads more to some sides than to others. Taking that out as well would
+     * leave holes where it did not, but making the place darker as a whole harms nothing, as long as it stays as light as what lies further out.
      */
-    fun glareAt(node: Int, stops: Float) = glare * close[node] * (1f - smooth(-0.5f, 1f, stops))
+    fun glareAt(node: Int, light: Float) = minOf(glare * close[node], maxOf(0f, light - usual))
 
     /** Finds the haze in the [light] of every fourth pixel and takes it out there. [reds] and [blues] are how much more of these it has than green. */
     fun find(light: FloatArray, reds: FloatArray, blues: FloatArray, across: Int) {
@@ -256,9 +282,10 @@ private class Haze(private val width: Int, private val height: Int, private val 
         for (i in near.indices) near[i] = if (nearest <= 0f) 0f else size * (0.5f * close[i] + 0.3f * near[i] / nearest + 0.2f * far[i] / farthest)
 
         // the light around lamps is as strong as explains the dark places best
-        var best = -1f
-        for (strength in if (size > 0f) 0..STRONGEST else 0..0) {
-            val tried = FloatArray(near.size) { all + (1 shl strength shr 1) * 2f * near[it] }
+        val steps = if (size > 0f) STRONGEST + 1 else 1
+        val tries = Array(steps) { strength -> FloatArray(near.size) { all + (1 shl strength shr 1) * 2f * near[it] } }
+        val explained = FloatArray(steps)
+        for ((strength, tried) in tries.withIndex()) {
             // eighths of a stop, from -12 on
             val shares = IntArray(128)
             var count = 0
@@ -272,15 +299,23 @@ private class Haze(private val width: Int, private val height: Int, private val 
             val share = 2f.pow((bin + left / maxOf(1f, shares[bin].toFloat())) / 8f - 12f)
             // where nothing is dark there is nothing to tell haze from grey
             val k = SURE * maxOf(0f, minOf(share, MOST - share))
-            var explained = 0f
+            for (i in tried.indices) tried[i] *= k
             for (y in 0 until light.size / across step 3) for (x in 0 until across step 3) {
-                explained += minOf(1f, k * at(tried, 4 * x, 4 * y) / maxOf(light[y * across + x], 1e-6f))
-            }
-            if (explained > best) {
-                best = explained
-                nodes = FloatArray(tried.size) { tried[it] * k }
+                explained[strength] += minOf(1f, at(tried, 4 * x, 4 * y) / maxOf(light[y * across + x], 1e-6f))
             }
         }
+        // Dark things far from a lamp say nothing about how much it glows. So what is beside it never gets darker than what lies further out,
+        // unless it is so light that taking the haze out hardly changes it
+        val before = beyond(light, across, tries[0])
+        val allowed = FloatArray(steps) {
+            val after = if (it == 0) before else beyond(light, across, tries[it])
+            if (it == 0) 1f else smooth(0.1f, 0.5f, after + maxOf(0f, HARMLESS - 2f * (before - after)))
+        }
+        val best = (0 until steps).maxOf { if (allowed[it] > 0f) explained[it] else 0f }
+        // what explains nearly as much counts as well, or the strength would jump between two photos of the same place
+        val counts = FloatArray(steps) { allowed[it] * maxOf(0f, 1f - (best - explained[it]) / maxOf(NEARLY * best, 1e-6f)).pow(2) }
+        val sum = counts.sum()
+        nodes = if (sum <= 0f) tries[0] else FloatArray(near.size) { i -> (0 until steps).sumOf { (counts[it] * tries[it][i]).toDouble() }.toFloat() / sum }
         if (size > 0f) {
             color(light, reds, blues, across, size / all)
             glare(light, across)
@@ -322,6 +357,30 @@ private class Haze(private val width: Int, private val height: Int, private val 
             left += counts * maxOf(0f, whole - v)
         }
         glare = if (left <= 0f) 0f else minOf(GLARE_MOST, GLARE * haze / left)
+        beyond(light, across, nodes)
+    }
+
+    /** By how many stops the pale places close to the lamps are lighter than those further out, once [haze] is taken out. */
+    private fun beyond(light: FloatArray, across: Int, haze: FloatArray): Float {
+        val beside = FloatArray(128)
+        val further = FloatArray(128)
+        for (y in 0 until light.size / across step 3) for (x in 0 until across step 3) {
+            val whole = light[y * across + x]
+            val near = at(close, 4 * x, 4 * y)
+            val counts = 1f - smooth(0.7f, 2f, whole)
+            val bin = ((stops(whole - at(haze, 4 * x, 4 * y)) + 12f) * 8f).toInt().coerceIn(0, 127)
+            beside[bin] += counts * smooth(0.2f, 0.5f, near)
+            further[bin] += counts * smooth(0.002f, 0.01f, near) * (1f - smooth(0.05f, 0.15f, near))
+        }
+        fun pale(of: FloatArray, share: Float): Float {
+            var left = of.sum() * share
+            if (left <= 0f) return 0f
+            var bin = 0
+            while (bin < 127 && left >= of[bin]) left -= of[bin++]
+            return (bin + left / maxOf(of[bin], 1e-6f)) / 8f - 12f
+        }
+        usual = pale(further, PALE)
+        return pale(beside, PALE_BESIDE) - usual
     }
 
     /** The average of [of] around every node. */
@@ -376,6 +435,16 @@ private class Haze(private val width: Int, private val height: Int, private val 
 
         /** If the darkest places have this share of the light around them, they are grey, not hazy. */
         const val MOST = 0.16f
+
+        /** Of two strengths, one that explains this share less does not count at all. */
+        const val NEARLY = 0.05f
+
+        /** Twice as many stops as the places beside a lamp may lose in any case. Less and less of it counts the more they lose. */
+        const val HARMLESS = 1f
+
+        /** This share of the places somewhere is darker than what counts as pale there. */
+        const val PALE = 0.6f
+        const val PALE_BESIDE = 0.2f
 
         /** How many stops darker a place gets if half of its light is haze, and how many at most. Set by photos of a window by day. */
         const val GLARE = 4f

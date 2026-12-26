@@ -543,11 +543,38 @@ class DevelopTest {
         }
     }
 
+    /** A lamp on a pale ceiling that is a bit lighter around it. Dark things are only far below, so nothing tells how much the lamp glows. */
+    private fun lampOnACeiling(glow: Float, ceiling: Float, lighter: Float, radius: Float, lamp: Float = 8f, floor: Int = 300) = BayerImage(512, 384, FloatArray(512 * 384) {
+        val away = hypot(it % 512 - 256f, it / 512 - 120f)
+        val out = maxOf(0f, away - radius)
+        val there = if (out == 0f) lamp else if (it / 512 > floor) 0.01f else ceiling + lighter / (1f + (away / 50f).pow(2))
+        (there + glow * (0.35f * exp(-out / 14f) + 0.1f * exp(-out / 45f))) / 8f
+    })
+
+    @Test fun aLampOnACeilingGetsNoDarkRing() {
+        for (native in listOf(false, true)) for (glow in listOf(0f, 0.15f, 0.3f, 1f)) for (ceiling in listOf(0.02f, 0.04f, 0.12f)) for (radius in listOf(8f, 20f)) for (lighter in listOf(0f, 0.05f)) {
+            val p = develop(MergedRaw(lampOnACeiling(glow, ceiling, lighter, radius), 1f), quiet(), DevelopParams(8f, 0.35f, 0f), native)
+            fun at(out: Int) = p.rgb((256 + radius + out).toInt(), 120)[1] * 255
+            val darkest = (4..24 step 4).minOf { at(it) }
+            assertTrue("native $native glow $glow ceiling $ceiling radius $radius lighter $lighter: $darkest beside the lamp, ${at(86)} further out", darkest > at(86) - 12f)
+        }
+    }
+
+    @Test fun leavesAroundAGapStayAsLightAsTheOthers() {
+        for (native in listOf(false, true)) for (glow in listOf(0f, 0.12f, 0.4f)) {
+            val p = develop(MergedRaw(lampOnACeiling(glow, 0.08f, 0f, 20f, lamp = 3f), 1f), quiet(), DevelopParams(8f, 0.35f, 0f), native)
+            assertTrue("native $native glow $glow: ${p.rgb(288, 120)[1] * 255} beside the gap, ${p.rgb(370, 120)[1] * 255} further out", p.rgb(288, 120)[1] > p.rgb(370, 120)[1] - 12f / 255)
+        }
+    }
+
     @Test fun theGlowOfAWindowIsTakenOutAlikeInBothLanguages() {
         for (glow in listOf(0f, 0.3f, 1f, 2f)) for (tone in listOf(0.35f, 0.5f)) {
             val (a, b) = listOf(false, true).map { develop(MergedRaw(windowInAWall(glow), 1f), quiet(), DevelopParams(8f, tone, 0f), it) }
             val apart = (0 until 384 step 3).maxOf { y -> (0 until 512 step 3).maxOf { x -> (0..2).maxOf { c -> abs(a.rgb(x, y)[c] - b.rgb(x, y)[c]) } } }
             assertTrue("glow $glow, tone $tone: $apart", apart < 1.5f / 255)
+            val (c, d) = listOf(false, true).map { develop(MergedRaw(lampOnACeiling(glow, 0.04f, 0.02f, 14f), 1f), quiet(), DevelopParams(8f, tone, 0f), it) }
+            val other = (0 until 384 step 3).maxOf { y -> (0 until 512 step 3).maxOf { x -> (0..2).maxOf { k -> abs(c.rgb(x, y)[k] - d.rgb(x, y)[k]) } } }
+            assertTrue("a lamp, glow $glow, tone $tone: $other", other < 1.5f / 255)
         }
     }
 
