@@ -605,20 +605,45 @@ class DevelopTest {
      * white shape with a hard edge lies on the wall. A quarter below full the color still has to be there: warm light stays warm.
      */
     @Test fun warmLightTurnsWhiteWithoutAnEdge() {
-        fun ramp(light: FloatArray) = BayerImage(1024, 128, FloatArray(1024 * 128) { minOf(1f, (0.05f + 1.2f * (it % 1024) / 1024f) * light[Cfa.RGGB.channel(it % 1024, it / 1024)]) })
+        // a lamp in the middle of the left side, and the wall that gets darker away from it
+        fun wall(light: FloatArray) = BayerImage(1024, 768, FloatArray(1024 * 768) {
+            val away = hypot(it % 1024 - 0f, it / 1024 - 384f)
+            minOf(1f, (if (away < 24f) 8f else maxOf(0.02f, 1.25f - 1.2f * away / 280f)) * light[Cfa.RGGB.channel(it % 1024, it / 1024)])
+        })
         for (native in listOf(false, true)) {
-            // how much more red than blue there is, every 16 pixels, which is 2 % more light
-            fun apart(vararg light: Float) = develop(MergedRaw(ramp(light), 5f), quiet(), DevelopParams(1.5f, 0.35f, 0f, auto = 0f), native).let { p ->
-                (2 until 62).map { k -> (0 until 16).map { p.rgb(k * 16 + it, 64).let { c -> (c[0] - c[2]) * 255 } }.average() }
+            // how much more red than blue there is, every 4 pixels towards the lamp, which is 2 % more light
+            fun apart(vararg light: Float) = develop(MergedRaw(wall(light), 5f), quiet(), DevelopParams(3f, 0.35f, 0f), native).let { p ->
+                (60 downTo 8).map { k -> (0 until 16).map { p.rgb(k * 4 + it / 4, 382 + it % 4).let { c -> (c[0] - c[2]) * 255 } }.average() }
             }
             val apart = apart(1.15f, 1f, 0.75f)
             val step = apart.zipWithNext { a, b -> a - b }.max()
             println("WARMEDGE native $native: largest step $step, ${apart.map { it.toInt() }}")
             assertTrue("native $native: the color falls by $step at once", step < 4)
-            // red is at 1.15 times the light, so it is three quarters full in the 33rd of these
-            assertTrue("native $native: only ${apart[31]} of ${apart.max()} left", apart[31] > apart.max() / 3)
+            // red is at 1.15 times the light, so it is three quarters full 140 pixels away
+            assertTrue("native $native: only ${apart[25]} of ${apart.max()} left", apart[25] > apart.max() / 3)
             val sunset = apart(1.15f, 0.6f, 0.15f)
-            assertTrue("native $native: ${sunset[31]} of ${sunset.max()} left of an evening sky", sunset[31] > sunset.max() * 0.9)
+            assertTrue("native $native: ${sunset[25]} of ${sunset.max()} left of an evening sky", sunset[25] > sunset.max() * 0.9)
+        }
+    }
+
+    /** Skin is pale and warm like a wall beside a lamp, but it is shown at a middle brightness. There is no white to go over into, only grey. */
+    @Test fun brightSkinKeepsItsColor() {
+        val face = com.xlab.core.face.Area(0.35f, 0.3f, 0.65f, 0.7f)
+        for (native in listOf(false, true)) for (known in listOf(true, false)) for (skin in listOf(floatArrayOf(1f, 0.75f, 0.62f), floatArrayOf(1f, 0.68f, 0.5f), floatArrayOf(1f, 0.55f, 0.33f))) {
+            fun shown(red: Float): Float {
+                val scene = BayerImage(512, 384, FloatArray(512 * 384) {
+                    val x = it % 512
+                    val y = it / 512
+                    if (x in 179 until 333 && y in 115 until 269) red * skin[Cfa.RGGB.channel(x, y)] else 0.12f
+                })
+                val c = develop(MergedRaw(scene, 5f), quiet(), DevelopParams(1f, 0.35f, 0f, face = if (known) face else null), native).rgb(256, 192)
+                return (c[0] - c[2]) / c[0]
+            }
+            val plain = shown(0.45f)
+            for (red in listOf(0.7f, 0.8f, 0.85f)) shown(red).let {
+                println("SKINFADE native $native known $known ${skin.toList()} at $red: $it of $plain")
+                assertTrue("native $native, face known $known, ${skin.toList()} at $red: $it of $plain left", it > 0.75f * plain)
+            }
         }
     }
 

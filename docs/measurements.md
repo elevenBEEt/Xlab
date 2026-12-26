@@ -544,9 +544,10 @@ sensor data, the purple beside a lamp is gone. Not tried on the phone.
 
 Colors reach the sensor's limit one after another, so color has to be gone before the first one does. It went within the last 15 % below that
 limit. On a wall lit by a warm lamp that is a step from warm to white with a hard edge, and white shapes lay around the lamp. Pale warm light
-now loses its color over the upper half. Blue sky and strong colors are treated as before.
+beside a lamp now loses its color over the upper half, but only where it comes out bright. Blue sky, strong colors and skin are treated
+as before: at a middle brightness there is no white for a face to go over into, and it would turn grey.
 
-A drawn warm wall that gets 2 % brighter at every step: the color fell by 7.8 of 255 in one step, now by 2.8 at most. Developed again from
+A drawn warm wall that gets 2 % brighter at every step: the color fell by about 7 of 255 in one step, now by 1.9 at most. Developed again from
 sensor data of seven window scenes the average color moves by 0.03 or less. Not tried on the phone.
 
 ## The black box of a lamp in version 0.54
