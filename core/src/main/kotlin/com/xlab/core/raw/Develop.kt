@@ -27,6 +27,11 @@ data class DevelopParams(
     val face: Area? = null,
     /** How dim the place is as far as the camera can tell, see [dimFor]. Without a word about it: by day. */
     val dim: Float = -2f,
+    /** The exposure the camera measured, in seconds times ISO, see [measuredFor], times what the photo shall be brighter
+     * than that. 0 when it is not known. Tells how much light there really is, see [Sky]. */
+    val measured: Float = 0f,
+    /** By how many degrees the picture has to be turned clockwise to stand upright. */
+    val rotation: Int = 0,
 )
 
 /** A place on the picture as the sensor sees it, each from 0 to 1. */
@@ -51,6 +56,9 @@ fun autoFor(exposureNs: Long, iso: Int): Float {
  * to -2 for full daylight.
  */
 fun dimFor(exposureNs: Long, iso: Int): Float = (log2(exposureNs * 1e-9 * iso / 150) / log2(900.0 / 150)).toFloat().coerceIn(-2f, 1f)
+
+/** The exposure the camera measured, for [DevelopParams.measured]. */
+fun measuredFor(exposureNs: Long, iso: Int): Float = (exposureNs * 1e-9 * iso).toFloat()
 
 private const val KNEE = 0.6f
 
@@ -98,6 +106,21 @@ private class ToneGrid(private val width: Int, private val height: Int, private 
     private var sum = FloatArray(columns * rows * BINS)
     private var count = FloatArray(columns * rows * BINS)
     private var skin = FloatArray(columns * rows * BINS)
+    private var sky = FloatArray(columns * rows)
+    private var places = FloatArray(columns * rows)
+
+    private var much = FloatArray(columns * rows)
+    private var clear = FloatArray(columns * rows)
+
+    /** Whether the place at [x] and [y] is night sky, how [much] is to be done to it and how much light it has. */
+    fun mark(x: Int, y: Int, sky: Boolean, much: Float, clear: Float) {
+        val i = (y + cell / 2) / cell * columns + (x + cell / 2) / cell
+        if (sky) this.sky[i] += 1f
+        this.much[i] += much
+        // in stops, or a lamp nearby counts for more than the sky
+        if (sky) this.clear[i] += stops(clear)
+        places[i] += 1f
+    }
 
     /** [skin] is how much this place belongs to a person whose face is to be lit, 0 to 1. */
     fun add(x: Int, y: Int, stops: Float, skin: Float) {
@@ -116,15 +139,24 @@ private class ToneGrid(private val width: Int, private val height: Int, private 
         sum = blurBins(sum)
         count = blurBins(count)
         skin = blurBins(skin)
+        for (stride in intArrayOf(1, columns)) {
+            sky = blur(sky, stride)
+            much = blur(much, stride)
+            clear = blur(clear, stride)
+            places = blur(places, stride)
+        }
     }
 
-    /** Works out once per node by how many stops the light there changes, given its average brightness and how much of it is skin. */
-    fun decide(change: (Float, Float) -> Float) {
+    /** How much of a place counts as sky: all of it up to the very edge of a tree, or a light rim stays around the tree. */
+    private fun aboveAt(place: Int) = if (sky[place] <= 0f) 0f else minOf(1f, FULL * sky[place] / maxOf(places[place], 1e-6f)) * much[place] / sky[place]
+
+    /** Works out once per node by how many stops the light there changes, given its average brightness, how much of it is skin, how much of the place is sky and how many stops of light that has. */
+    fun decide(change: (Float, Float, Float, Float) -> Float) {
         for (i in sum.indices) {
             val some = count[i] > 1e-6f
             val stops = if (some) sum[i] / count[i] else i % BINS + LOWEST
             count[i] += 1e-4f
-            sum[i] = change(stops, if (some) skin[i] / count[i] else 0f) * count[i]
+            sum[i] = change(stops, if (some) skin[i] / count[i] else 0f, aboveAt(i / BINS), clear[i / BINS] / maxOf(sky[i / BINS], 1e-6f)) * count[i]
         }
     }
 
@@ -168,6 +200,7 @@ private class ToneGrid(private val width: Int, private val height: Int, private 
     companion object {
         const val LOWEST = -12f
         const val BINS = 17
+        private const val FULL = 4f
     }
 }
 
@@ -321,7 +354,7 @@ private const val LAMP = 51
  * A camera's reading aims at grey, so it makes a pale hall glare and leaves what stands before a bright sky black. A third of
  * how much a scene differs from an ordinary one stays, or snow and night would both turn grey.
  */
-private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Float, asked: Float, spot: Float?, private val person: Person?, fixed: Boolean, dim: Float) {
+private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Float, private val asked: Float, private val spot: Float?, private val person: Person?, fixed: Boolean, dim: Float, private val sky: Sky?) {
     private val dim: Float
     private val lift: Float
     private val extra: Float
@@ -329,6 +362,12 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
     private val boost: Float
     private val shade: Float
     private val more: Float
+
+    /** How much is taken away at the end, see [dusk]. */
+    private var black = 0f
+
+    /** Whoever taps the sky wants to see it. */
+    private val wanted = if (sky == null || spot == null) 1f else smooth(sky.level + 0.5f, sky.level + 1.5f, spot)
 
     init {
         // a few black or blown out places say little about the rest
@@ -367,10 +406,20 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         more = wanted - all
     }
 
-    /** By how many stops to change what is [stops] light and belongs to a lit person by [skin]. */
+    /** From now on the night sky gets darker, given how much is taken away for [black]. */
+    fun dusk(black: Float) {
+        this.black = black
+    }
+
+    /** By how many stops to change what is [stops] light and belongs to a lit person by [skin], at a place that is night sky by [above], which has [level] stops there. */
+    fun change(stops: Float, skin: Float, above: Float, level: Float): Float =
+        change(stops, skin) - if (sky == null || above == 0f) 0f else sky.darker(level + usual(level), black, asked) * wanted * above * sky.concerns(stops, level) * maxOf(0f, 1f - skin)
+
+    // black cloth and hair reflect a little light, which in a dim room is hardly more than noise
+    private fun usual(stops: Float) = log2(pull(stops, lift, extra, squeeze, shade) * boost) - 0.2f * dim * maxOf(0f, MIDDLE - 1f - stops)
+
     fun change(stops: Float, skin: Float = 0f): Float {
-        // black cloth and hair reflect a little light, which in a dim room is hardly more than noise
-        val all = log2(pull(stops, lift, extra, squeeze, shade) * boost) - 0.2f * dim * maxOf(0f, MIDDLE - 1f - stops)
+        val all = usual(stops)
         if (person == null || skin == 0f) return all
         // the side of a face that is right already, by a window, changes half as much
         val beyond = if (more > 0f) stops - person.light else person.light - stops
@@ -453,7 +502,7 @@ private fun crispFor(white: Float, bend: Float): Float {
     return (TEXTURE * (1f / slope - 1f)).coerceIn(0f, 1.5f)
 }
 
-private fun smooth(from: Float, to: Float, x: Float): Float {
+internal fun smooth(from: Float, to: Float, x: Float): Float {
     val t = ((x - from) / (to - from)).coerceIn(0f, 1f)
     return t * t * (3f - 2f * t)
 }
@@ -492,7 +541,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
         NativeImage.develop(
             src.data, w, h, merged.frames, merged.weights, IntArray(4) { meta.cfa.channel(it % 2, it / 2) }, IntArray(4) { meta.cfa.plane(it % 2, it / 2) }, wb,
             meta.colorMatrix, meta.noiseS, meta.noiseO, meta.shading?.columns ?: 0, meta.shading?.rows ?: 0, meta.shading?.gains,
-            floatArrayOf(p.exposureGain, p.localTone, p.denoise, p.contrast, p.auto, p.asked, p.spot?.x ?: -1f, p.spot?.y ?: -1f, if (p.fixed) 1f else 0f, p.face?.left ?: 0f, p.face?.top ?: 0f, p.face?.right ?: 0f, p.face?.bottom ?: 0f, p.dim), out.data,
+            floatArrayOf(p.exposureGain, p.localTone, p.denoise, p.contrast, p.auto, p.asked, p.spot?.x ?: -1f, p.spot?.y ?: -1f, if (p.fixed) 1f else 0f, p.face?.left ?: 0f, p.face?.top ?: 0f, p.face?.right ?: 0f, p.face?.bottom ?: 0f, p.dim, p.measured, p.rotation.toFloat()), out.data,
         )
         return out
     }
@@ -502,6 +551,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
     var spotSum = 0.0
     var spotCount = 0
     var person: Person? = null
+    var sky: Sky? = null
 
     val cell = maxOf(16, maxOf(w, h) / 48)
     val haze = if (p.localTone <= 0f || p.fixed) null else Haze(w, h, cell)
@@ -523,7 +573,13 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
             red[i] = v[0] - (v[1] + v[2]) / 2f
             blue[i] = v[3] - (v[1] + v[2]) / 2f
         }
+        val whole = if (haze != null && p.measured > NIGHT) light.copyOf() else null
         haze?.find(light, columns)
+        if (haze != null && whole != null) sky = Sky(whole, red, blue, columns, p.measured, p.rotation, { x, y, v ->
+            val k = (wb[0] + wb[1] + wb[2] + wb[3]) / 4f * p.exposureGain * (meta.shading?.gain(1, minOf(x, w - 1) / (w - 1f), minOf(y, h - 1) / (h - 1f)) ?: 1f)
+            (meta.noiseS * v * k + meta.noiseO * k * k) / merged.frames / (Sky.CELL * Sky.CELL / 4)
+        }, haze::at).takeIf { it.share > 0f }
+        sky?.each(::mark)
         if (haze != null && p.face != null && p.spot == null) person = Person(p.face, light, red, blue, columns, w, h, haze)
         for (y in 0 until h - 1 step 4) for (x in 0 until w - 1 step 4) {
             val s = stops(light[y / 4 * columns + x / 4])
@@ -547,10 +603,11 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
             while (bin < 67 && left >= dark[bin]) left -= dark[bin++]
             return bin / 4f - 12f
         }
-        val e = Exposure(dark, level(0.95f), p.localTone, p.auto, p.asked, if (spotCount > 0) (spotSum / spotCount).toFloat() else null, person, p.fixed, p.dim)
-        grid.decide(e::change)
+        val e = Exposure(dark, level(0.95f), p.localTone, p.auto, p.asked, if (spotCount > 0) (spotSum / spotCount).toFloat() else null, person, p.fixed, p.dim, sky)
         val s = level(0.005f)
         black = minOf(0.025f, 2f.pow(s + e.change(s)))
+        e.dusk(black)
+        grid.decide(e::change)
         // room for the brightest light that is really there, plus a stop. The sensor's own limit lies far above it in the corners,
         // where the lens correction multiplies, and making room for that squeezes every highlight flat
         val top = minOf(peak, 2f.pow(level(0.998f) + 1f))
@@ -558,11 +615,12 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
     }
     val range = Range(maxOf(1f, white), black)
     val blotches = if (p.denoise > 0f) Blotches(merged, meta, wb, p.denoise) else null
-    parallelChunks(h, STRIP) { from, until -> Strip(merged, meta, p, wb, from, until).run(out, grid, haze, range, blotches) }
+    if (blotches != null) sky?.leaveOut(blotches.light, blotches.columns, p.exposureGain)
+    parallelChunks(h, STRIP) { from, until -> Strip(merged, meta, p, wb, from, until).run(out, grid, haze, range, blotches, sky) }
     return out
 }
 
-private fun stops(v: Float) = log2(maxOf(v, 2.5e-4f))
+internal fun stops(v: Float) = log2(maxOf(v, 2.5e-4f))
 
 /** Noise above a quarter of the light leaves nothing worth keeping: 4 x 4, as variance is squared. */
 private const val MOSTLY_NOISE = 16f
@@ -571,6 +629,9 @@ private const val MOSTLY_NOISE = 16f
 private const val GENTLE = 1.5f
 
 private const val STRIP = 64
+
+/** Where the camera measured less than this, in seconds times ISO, it is too bright for a night sky. */
+private const val NIGHT = 150f
 
 /** How much faster color comes back than light where haze was taken out. */
 private const val VIVID = 1.5f
@@ -597,7 +658,7 @@ private class Strip(
 
     private val first = firstFull(wb)
 
-    fun run(out: PackedImage, grid: ToneGrid?, haze: Haze?, range: Range, blotches: Blotches?) {
+    fun run(out: PackedImage, grid: ToneGrid?, haze: Haze?, range: Range, blotches: Blotches?, sky: Sky?) {
         val bayer = balanced()
         val luma = FloatArray(w * h)
         val red = FloatArray(w * h)
@@ -618,6 +679,8 @@ private class Strip(
         }
         val clean = if (p.denoise > 0f) cleanLuma(luma) else luma
         if (blotches != null) cleanColor(luma, red, blue, blotches)
+
+        if (sky != null && p.denoise > 0f) calm(sky, clean, red, blue)
 
         val around = if (grid != null && range.crisp > 0f) surroundings(luma, p.exposureGain) else null
 
@@ -663,6 +726,21 @@ private class Strip(
             px[2] = maxOf(0f, y * left + (lb - y) * hue) * gain
             displayColor(px, range.white, p.contrast, range.bend)
             out.data[row * w + x] = PackedImage.pack(px[0], px[1], px[2])
+        }
+    }
+
+    /** Takes the noise out of the night sky. A star is far brighter than noise and stays. */
+    private fun calm(sky: Sky, clean: FloatArray, red: FloatArray, blue: FloatArray) {
+        for (y in from - top until until - top) for (x in 0 until w) {
+            val here = sky.at(x, y + top)
+            if (here == 0f) continue
+            val i = y * w + x
+            val apart = sky.look(0, x, y + top) / p.exposureGain - clean[i]
+            val star = if (apart < 0f) smooth(9f, 16f, apart * apart * p.exposureGain * p.exposureGain / (sky.rough + 1e-12f)) else 0f
+            val k = Sky.CALM * here * (1f - star)
+            clean[i] += apart * k
+            red[i] += (sky.look(1, x, y + top) / p.exposureGain - red[i]) * k
+            blue[i] += (sky.look(2, x, y + top) / p.exposureGain - blue[i]) * k
         }
     }
 

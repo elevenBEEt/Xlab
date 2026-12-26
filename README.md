@@ -1,53 +1,192 @@
-# Xlab
+<h1 align="center">Xlab</h1>
 
-A personal camera app for one phone (Redmi Note 13 Pro 4G). Film-inspired looks, and HDR, Night and
-Manual modes that merge RAW bursts on the phone. It has no internet permission.
+<p align="center">
+  <b>A camera app made for one phone.</b><br>
+  It merges several sensor frames into one photo and finishes it with a film look, all on the phone.
+</p>
 
-- `core`: all image math, tested without a phone. The heavy parts run in C++ (`core/src/main/cpp`); the Kotlin
-  versions are the reference that `NativeTest` compares them with
-- `app`: camera, preview, saving and screens
-- Looks: `app/src/main/assets/looks/*.properties`. Adding a file adds a look.
-  Sources and licenses: `LOOKS_LICENSES.md`
+<p align="center">
+  <img alt="Android 10 and up" src="https://img.shields.io/badge/Android-10_and_up-3a7d44">
+  <img alt="Kotlin and C++" src="https://img.shields.io/badge/Kotlin-and_C++-6b4fbb">
+  <img alt="No internet permission" src="https://img.shields.io/badge/internet-no_permission-b3541e">
+</p>
 
-What was measured, with which script and how well: `docs/measurements.md`.
+<p align="center">
+  <img src="docs/images/screens.png" width="100%" alt="Four screens of Xlab: the camera with its films, Manual mode, tuning a film, and the settings">
+</p>
 
-Build and check: `./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleRelease`
+<p align="center">
+  <a href="#what-it-does">What it does</a> ·
+  <a href="#the-looks">Looks</a> ·
+  <a href="#how-a-photo-is-made">How a photo is made</a> ·
+  <a href="#privacy">Privacy</a> ·
+  <a href="#build-it">Build it</a> ·
+  <a href="#find-your-way-around">Code</a>
+</p>
+
+Xlab is a personal project for the **Redmi Note 13 Pro 4G**. Its colors, noise values and speed are tuned for that phone.
+It may start on other 64-bit phones, but nobody has tuned it for them.
+
+What it aims for:
+
+- **Natural photos.** Black stays black, skin looks like skin, and fine detail is not smoothed into mush.
+- **Quick to use.** The next photo can be taken while the last one is still being finished.
+- **Kind to the phone.** When it gets hot the work slows down. Photos never get smaller or worse because of heat.
+
+## What it does
+
+| Mode | Best for | Sensor frames |
+|---|---|---|
+| **Photo** | Everyday | 3, or 5 in the dark |
+| **HDR** | Bright sky and dark shadows in one picture | 3 to 8, you choose |
+| **Night** | Dark places, when you can hold still for a moment | 4 to 15, you choose |
+| **Manual** | Your own shutter time, ISO, light and focus | Several, or one when the shutter time is long |
+
+- **Edit later.** Xlab keeps a clean original, so you can change the film, light, cut or angle and get a new photo.
+- **Film extras.** Red glow around lamps, light leaks, a border and a printed date. You can turn each of them off.
+- **Lock.** Hold a finger on the picture to lock focus and exposure.
+- **Faces lit well.** Faces are kept from turning out black or white.
+- **Warm light stays warm.** Some of the golden color of lamps is left in the photo. This can be turned off.
+
+## The looks
+
+There are 18, and each can be tuned: strength, grain and more.
+
+<p align="center">
+  <img src="docs/images/looks.jpg" width="720" alt="The same photo of two parrots in all 18 looks: Neutral, eleven after Fuji, three after Kodak, and one each after Leica, Hasselblad and Canon">
+</p>
+
+The names say what each look follows. None of these companies made or endorsed this app. Where the looks and the picture come from, and
+under which licenses, is in [LOOKS_LICENSES.md](LOOKS_LICENSES.md).
+
+## How a photo is made
+
+```mermaid
+flowchart TD
+    A[Press the shutter] --> B[Take a burst of RAW frames]
+    B --> C[Line them up and merge them<br>less noise, safer highlights]
+    B --> D[Look for a face]
+    C --> E[Develop<br>color, light, noise]
+    D --> E
+    E --> F[Add film glow and look]
+    F --> G[Sharpen, add border and date]
+    G --> H([Finished photo])
+    E --> I([Clean original])
+    I -. Edit .-> F
+```
+
+This is the usual way. "Fast 8 MP" skips the burst and uses the camera chip's own picture. Photo mode switches to it by itself when
+memory is low or the flash fires.
+
+<details>
+<summary><b>Which frames are taken</b></summary>
+
+<br>
+
+- **Photo, HDR and Manual** use one short frame, which keeps the highlights, and two or more long ones, which keep the shadows clean
+  (`BracketPlan.kt`, `Merge.kt`). Manual takes a single frame when the shutter time is long.
+- **HDR** also takes one frame that is two stops darker than the short one. It takes the short one's place only when that is too bright
+  for the sensor in more than half a percent of the picture and the darker one is not (`leftOut` in `BracketPlan.kt`). Otherwise it is
+  dropped before any work is done.
+- **Night** merges up to 15 frames that are all exposed alike, so nothing protects bright lamps there yet (`BurstPlan.kt`).
+- **In dim places** Xlab looks right after the button is pressed whether the phone and the scene hold still (`Stillness.kt`,
+  `Steadiness.kt`). If so it takes frames of 1/10 s, in Night 1/5 s when the phone is propped up. Otherwise they stay short.
+
+</details>
+
+<details>
+<summary><b>Zoom, lock and Manual</b></summary>
+
+<br>
+
+- **Zoom** is cut out of the sensor frames before they are merged (`zoomCrop`). The photo holds real pixels only, 3 MP at 2x, and is
+  finished sooner.
+- **Lock** holds focus and exposure where your finger was (`Aim.kt`).
+- **Manual:** a chosen shutter time or ISO also decides how bright the photo is, and Xlab adds nothing of its own (`Manual.kt`).
+
+</details>
+
+<details>
+<summary><b>Film glow, extras and Edit</b></summary>
+
+<br>
+
+- Bright spots glow red as on real film. How much depends on the look.
+- The glow and the light leak are one small map that is added to the picture before the look (`Light.kt`). Date and border come with it
+  (`Extras.kt`).
+- The kept original has none of them, so Edit can make a new photo from it with another film, brightness, cut or angle (`Turn.kt`,
+  `EditScreen.kt`).
+
+</details>
+
+<details>
+<summary><b>Heat</b></summary>
+
+<br>
+
+Heat never makes a photo smaller or takes frames away, in any mode. A phone that is really hot shows a warning, works on photos with
+fewer threads on its economical cores, and draws the preview less often (`Heat.kt`, `PhoneState.kt`, `Crew` in `xlab.cpp`).
+
+</details>
+
+## Privacy
+
+- **No internet permission.** The app cannot send anything anywhere. It asks for the camera, vibration, and finishing photos in the
+  background.
+- **Faces** are found on the phone, only to light them well. Xlab looks for where they are, never who they are.
+
+## Where your files go
+
+- **Photos:** `Pictures/Xlab`
+- **Clean originals:** `Download/Xlab/Originals`, ending in `_Original.jpg.bin`
+- **Test files:** `Download/Xlab`, ending in `_TEST.dng.bin`
+
+```
+XLAB_20261225_064056_123_HDR_Fuji-Velvia.jpg
+```
+
+A name says when, how and with which look the photo was taken. Galleries show picture files from every folder, so originals and test
+files end in `.bin`. Remove that ending to open them.
+
+**Test mode** (Settings, Testing) writes how each photo was taken into its EXIF comment. HDR, Night and Manual photos made from sensor
+frames also get a test file: the merged sensor data at a sixteenth of the size. Think of both before you share a file.
+
+## Build it
+
+You need the Android SDK with the NDK version named in [`app/build.gradle.kts`](app/build.gradle.kts).
+
+```sh
+# test, check and build
+./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
+
+# sign
+tools/sign.sh xlab.apk
+```
 
 Install the release build. Android runs debug builds many times slower.
 
-Sign it with `tools/sign.sh xlab.apk`. The key is not in this repository and never may be: the script reads it from `~/.xlab-key`
-(`xlab.p12` and `password.txt`). Up to version 0.22 the key was in here for everyone to see. `app/key-history.bin` is the old key's
-signature under the new one, so newer versions install over those, and a phone that has one of them refuses anything signed
-with the old key. It holds no secret.
+<details>
+<summary><b>About the signing key</b></summary>
 
-File names say when, how and with which look: `XLAB_20261225_064056_123_HDR_Fuji-Velvia.jpg`.
+<br>
 
-Photo, HDR and Manual are made from one short sensor frame, which keeps the highlights, and two or more long ones, which keep the
-shadows clean (`BracketPlan.kt`, `Merge.kt`). "Fast 8 MP" is the exception, and low memory or the flash switch Photo mode to it by
-itself. Manual takes a single frame when the shutter time is long. Night merges up to 15 frames that
-are all exposed alike, so nothing protects bright lamps there yet (`BurstPlan.kt`).
+- The key is not in this repository and never may be. `tools/sign.sh` reads it from `~/.xlab-key` (`xlab.p12` and `password.txt`), and
+  accepts only this app's own key. For a build of your own, sign with your own key.
+- Up to version 0.22 the key was in here for everyone to see. `app/key-history.bin` is the old key's signature under the new one, so
+  newer versions install over those, and a phone that has one of them refuses anything signed with the old key. It holds no secret.
 
-In dim places Xlab looks right after the button is pressed whether the phone and the scene hold still (`Stillness.kt`,
-`Steadiness.kt`), and then takes frames of 1/10 s, in Night 1/5 s when the phone is propped up. Otherwise they stay short.
+</details>
 
-HDR also takes one frame that is two stops darker than the short one. It takes the short one's place only when that is too bright for
-the sensor in more than half a percent of the picture and the darker one is not (`leftOut` in `BracketPlan.kt`). Otherwise it is
-dropped before any work is done.
+## Find your way around
 
-A zoomed photo is cut out of the sensor frames before they are merged (`zoomCrop`), so it holds real pixels only, 3 MP at 2x, and is
-finished sooner. Holding a finger on the picture locks focus and exposure (`Aim.kt`). In Manual mode a chosen shutter time or ISO
-also decides how bright the photo is, and Xlab adds nothing of its own (`Manual.kt`).
+- [`core`](core/src/main/kotlin/com/xlab/core): all image math, tested without a phone
+- [`core/src/main/cpp`](core/src/main/cpp): the heavy parts again in C++, for speed. `NativeTest` compares them with the Kotlin versions
+- [`app`](app/src/main/java/com/xlab/camera): camera, preview, saving and screens
+- [`app/src/main/assets/looks`](app/src/main/assets/looks): the looks. Adding a `.properties` file adds a look
+- [`tools`](tools): signing, measuring noise, making the look tables
+- [`docs/measurements.md`](docs/measurements.md): what was measured, with which script and how well
 
-Bright spots glow red as on real film, how much depends on the look. The glow and the light leak are one small map that is added to
-the picture before the look (`Light.kt`). Date and border come with it (`Extras.kt`). The kept original has none of them, so Edit can
-make a new photo from it with another film, brightness, cut or angle (`Turn.kt`, `EditScreen.kt`).
+## Licenses
 
-Heat never makes a photo smaller or takes frames away, in any mode. A phone that is really hot shows a warning, works on
-photos with fewer threads on its economical cores, and draws the preview less often (`Heat.kt`, `PhoneState.kt`, `Crew` in
-`xlab.cpp`).
-
-Test mode (Settings, Testing) writes how each photo was taken into its EXIF comment. HDR and Night also save the
-merged sensor data at a sixteenth of the size, as `..._TEST.dng.bin` in Download/Xlab.
-
-Originals are kept in Download/Xlab/Originals as `..._Original.jpg.bin`. Galleries show picture files from every folder,
-so these two kinds end in `.bin`. Remove that ending to open them.
+The Fuji tables are [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): name the source, share alike, and do not sell
+them. Everything borrowed is listed in [LOOKS_LICENSES.md](LOOKS_LICENSES.md).

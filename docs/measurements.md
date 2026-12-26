@@ -396,7 +396,29 @@ All were asked for with the best sharpening and noise reduction, which sensor fr
 the camera down. Now they ask for the fast ones, which may not. Whether the camera gets faster has not been tried on the phone:
 the notes now also hold the pace the camera itself claims for sensor frames ("the camera's own pace").
 
-## Rooms with a lamp in the picture in version 0.39
+## The night sky in version 0.40
+
+A night sky came out at 40 to 59 of 255, as a camera's reading aims at grey, and next to no light comes from it, so it showed mostly
+noise. Most of that is coarse, wider than 8 pixels. In twelve photos a night sky had 17 to 98 millionths of the exposure the phone
+measured, and walls by lamplight 230 and more. So what is even, reaches the upper edge and has less than 150 millionths counts as sky. It
+gets darker, to 18 to 30 of 255, and smoother. Every place in it is judged by its own light: what is dark already stays, and from 60
+millionths on the effect fades. So a sky that gets lighter toward a lamp stays one soft fade. The exposure slider needs no correction, as the
+phone's reading holds it already. Four real skies, developed again from light worked out from the finished photos:
+
+| | before | now |
+|---|---|---|
+| level | 57, 59, 41, 40 | 24, 18, 23, 20 |
+| grain | 3.4, 3.3, 2.6, 3.5 | 1.3, 1.5, 1.5, 0.6 |
+| blotches, over 8 pixels | 2.4, 2.3, 2.3, 2.6 | 0.5, 0.8, 1.3, 0.3 |
+
+Nothing else is smoothed. Two rooms did not change in a single pixel. Dark things right beside the sky, like the edge of a tree, get
+darker with it, or they would melt into it. A first version left a light rim around trees, 37 beside the tree and 27 further away. Now
+both are 26.
+
+Very thin or faint wires can break up where they hardly differ from the sky. Without a sky it costs 8 of 711 instructions per pixel.
+None of this has been tried on the phone.
+
+## Rooms with a lamp in the picture in version 0.41
 
 A lamp in the picture makes the camera measure a bright place, so the room around it was treated as one with all its lamps on. How dark the
 rest of the picture is now tells how dim it really is there. This only counts where the rest is more than 3.2 stops below white on average, nothing was tapped and no
