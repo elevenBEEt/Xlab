@@ -410,6 +410,16 @@ class DevelopTest {
         }
     }
 
+    @Test fun aTapOnSomethingTooLightMakesThePhotoDarker() {
+        for (native in listOf(false, true)) {
+            fun shown(spot: Spot?) = develop(MergedRaw(roof(1f), 1f), quiet(), DevelopParams(1f, 0.35f, 0f, spot = spot), native).let { p -> listOf(150, 450).map { p.rgb(it, 200)[1] * 255 } }
+            val (shade, sky) = shown(null)
+            val (darker, tapped) = shown(Spot(0.93f, 0.5f))
+            assertTrue("native $native: what was tapped, $sky -> $tapped", tapped < sky - 20f && tapped > 180f)
+            assertTrue("native $native: the rest, $shade -> $darker", darker < shade - 8f && darker > 50f)
+        }
+    }
+
     /** A room by day: a pale wall, black wood below it, a bed and a small window. */
     private fun roomWithBlackWood() = BayerImage(512, 384, FloatArray(512 * 384) {
         val x = it % 512
@@ -528,6 +538,18 @@ class DevelopTest {
     }
 
     /** The wall is lit by the room, not by the window in it. What lies on it there is the lens, and the phone's own camera does not show it. */
+    /** The glow of a window is taken out of the wall beside it, but whoever stands there was lit on purpose. */
+    @Test fun aFaceBesideAWindowStaysLight() {
+        val room = windowInAWall(1f)
+        for (native in listOf(false, true)) {
+            val scene = BayerImage(512, 384, FloatArray(512 * 384) { if (it % 512 in 306 until 386 && it / 512 in 80 until 200) room.data[it] + 0.03f / 8f else room.data[it] })
+            val p = develop(MergedRaw(scene, 1f), quiet(), DevelopParams(8f, 0.35f, 0f, face = com.xlab.core.face.Area(0.61f, 0.25f, 0.74f, 0.48f)), native)
+            val (beside, away) = listOf(312, 345).map { p.rgb(it, 140)[1] * 255 }
+            // it came out at 165 with the glow taken out of the skin as well, and at 181 without
+            assertTrue("native $native: beside the window $beside, away from it $away", beside > 174f && away in 135f..160f)
+        }
+    }
+
     @Test fun aWindowDoesNotGlowOnTheWallAroundIt() {
         for (native in listOf(false, true)) {
             fun shown(glow: Float) = develop(MergedRaw(windowInAWall(glow), 1f), quiet(), DevelopParams(8f, 0.35f, 0f), native).let { p -> { x: Int, y: Int -> p.rgb(x, y)[1] * 255 } }

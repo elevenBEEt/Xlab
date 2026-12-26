@@ -30,6 +30,13 @@ class HeatTest {
         assertEquals(Heat.VERY_HOT, heatFor(3, unknown, 47.5f, Heat.VERY_HOT))
     }
 
+    @Test fun itStaysHotUntilBothHaveCooledDown() {
+        assertEquals(Heat.HOT, heatFor(2, 0.97f, 40f, Heat.HOT))
+        assertEquals(Heat.HOT, heatFor(2, 0.8f, 44.5f, Heat.HOT))
+        assertEquals(Heat.HOT, heatFor(2, unknown, 44.5f, Heat.HOT))
+        assertEquals(Heat.HOT, heatFor(2, 0.97f, unknown, Heat.HOT))
+    }
+
     @Test fun hotterMeansGentler() {
         assertEquals(0, Heat.FINE.threads)
         assertTrue(!Heat.FINE.gentle && Heat.HOT.gentle && Heat.VERY_HOT.gentle)

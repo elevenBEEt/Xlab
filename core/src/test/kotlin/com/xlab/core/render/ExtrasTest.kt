@@ -54,6 +54,26 @@ class ExtrasTest {
         assertTrue(c.toList().toString(), c[0] > 0.9f && c[1] in 0.3f..0.7f && c[2] < 0.35f)
     }
 
+    /** An eight has three level lines, each about a third as long as the digit is high. */
+    @Test fun theLevelLinesOfADigitAreWhole() {
+        val src = grey(1600, 1200)
+        var rows = emptyList<Int>()
+        src.withStamp("8", Frame(0, 0, 1600, 1200), 0) {
+            fun ink(x: Int, y: Int) = src.data[y * 1600 + x] ushr 20 > 900
+            // how long the longest line of ink is in each row
+            val runs = (0 until 1200).map { y ->
+                var most = 0
+                var now = 0
+                for (x in 0 until 1600) { now = if (ink(x, y)) now + 1 else 0; most = maxOf(most, now) }
+                most
+            }
+            rows = runs.indices.filter { runs[it] >= 16 }
+        }
+        val starts = rows.filter { it - 1 !in rows }
+        assertEquals("$rows", 3, starts.size)
+        assertEquals("$rows: the middle one is in the middle", (starts[0] + starts[2]) / 2f, starts[1].toFloat(), 1.5f)
+    }
+
     @Test fun afterTheStampThePictureIsAsBefore() {
         val rnd = Random(3)
         val src = PackedImage(400, 300, IntArray(120_000) { rnd.nextInt() and 0x3fffffff })
