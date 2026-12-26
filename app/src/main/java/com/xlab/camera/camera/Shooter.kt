@@ -35,6 +35,7 @@ import com.xlab.core.night.nightWantsMore
 import com.xlab.core.night.planBracket
 import com.xlab.core.night.planBurst
 import com.xlab.core.night.planNight
+import com.xlab.core.night.strengthIn
 import com.xlab.core.raw.DevelopParams
 import com.xlab.core.raw.PHOTO_TONE
 import com.xlab.core.raw.PackedImage
@@ -245,11 +246,15 @@ class Shooter(private val app: App, private val camera: CameraController) {
             // looked for while the frames are put together, so it takes no extra time
             val seeing = if (s.on(Keys.FACES) && chosen == null) faceIn(frames[main].part(cut), raw, meta.rotation) else null
             var face: Pair<Area?, Long>? = null
-            val pattern = app.pattern.get()?.takeIf { it.width == whole.width && it.height == whole.height }
-            val amounts = pattern?.let { p -> IntArray(frames.size) { p.amount(taken[it].iso) } }?.takeIf { a -> a.any { it > 0 } }
-            facts["sensor pattern"] = if (pattern == null) "not measured" else if (amounts == null) "too light to matter" else "taken out, ${amounts.toList().distinct().joinToString(" and ")} of 256"
+            val pattern = if (s.on(Keys.PATTERN)) app.pattern.get()?.takeIf { it.width == whole.width && it.height == whole.height }?.part(cut) else null
+            val expected = pattern?.amount(taken[main].iso) ?: 0
+            val seen = if (pattern == null || expected == 0) null else
+                runCatching { strengthIn(frames[main].part(cut), pattern, metas[main]) }.onFailure { Diagnostics.log("The sensor pattern could not be looked for", it) }.getOrNull()
+            val amounts = pattern?.amounts(taken.map { it.iso }, taken[main].iso, seen)
+            facts["sensor pattern"] = if (!s.on(Keys.PATTERN)) "switched off" else if (pattern == null) "not measured" else if (expected == 0) "too light to matter" else
+                "${seen ?: "nothing"} seen, ${expected / 256f} expected at this ISO, ${if (amounts == null) "left in" else "taken out"}"
             val merged = try {
-                mergeBurst(frames.map { it.part(cut) }, raw, light = lights, pattern = if (amounts == null) null else pattern?.part(cut), amounts = amounts)
+                mergeBurst(frames.map { it.part(cut) }, raw, light = lights, pattern = pattern.takeIf { amounts != null }, amounts = amounts)
             } finally {
                 // it reads a frame too, so the frames may only be given back once it is done
                 // in the dark, or against the light, the camera sees faces that Xlab misses

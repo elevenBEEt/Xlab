@@ -2,6 +2,7 @@ package com.xlab.core.night
 
 import com.xlab.core.camera.Crop
 import com.xlab.core.parallelChunks
+import com.xlab.core.raw.RawMeta
 import com.xlab.core.raw.RawSource
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -17,6 +18,16 @@ import kotlin.math.roundToInt
 class SensorPattern(val width: Int, val height: Int, val data: ByteBuffer, val slope: Float, private val from: Int = 0, val stride: Int = width) {
     /** How much of [data] a frame at [iso] holds, from 0 to 256. Where there is light its own noise is far larger, so there it is left alone. */
     fun amount(iso: Int): Int = if (iso < LEAST_ISO) 0 else (256f * (iso.toFloat() / ISO).pow(slope)).roundToInt().coerceIn(0, 512)
+
+    /**
+     * What to take out of frames at these [isos] when the one at [seenAt] holds [strength] of the pattern, see [strengthIn]. ISO only says how
+     * the others compare with it. Null when there is nothing to do.
+     */
+    fun amounts(isos: List<Int>, seenAt: Int, strength: Float?): IntArray? {
+        val expected = amount(seenAt)
+        if (strength == null || strength < LEAST || expected == 0) return null
+        return IntArray(isos.size) { (256 * strength * amount(isos[it]) / expected).roundToInt().coerceIn(0, 512) }
+    }
 
     fun at(x: Int, y: Int) = data.get(from + y * stride + x).toInt()
 
@@ -40,6 +51,9 @@ class SensorPattern(val width: Int, val height: Int, val data: ByteBuffer, val s
 
         /** Below this the light in a photo has far more noise than the pattern. */
         const val LEAST_ISO = 800
+
+        /** With less than this in a photo nobody sees a difference. */
+        private const val LEAST = 0.1f
 
         /** Steps per number of the sensor. */
         const val STEPS = 16
@@ -70,6 +84,54 @@ internal fun SensorPattern.takeFrom(raw: ShortArray, w: Int, h: Int, amount: Int
         if (v < white - 16) raw[y * w + x] = maxOf(0, v - ((at(x, y) * amount + spread(x, y, frame)) shr 12)).toShort()
     }
 }
+
+/**
+ * How much of the [pattern] this [frame] holds, 1 for all of it. It changes with ISO, and maybe with heat and shutter time, and taking out
+ * more than there is would add noise. Every pixel is compared with the two beside it of the same color, in the frame and in the pattern.
+ * Only even places count. The pixels between tell where those are, as judging by the pixel itself would leave out the very ones that
+ * the pattern moves most. Null when there are too few of them to be [sure], in the same measure.
+ */
+fun strengthIn(frame: RawSource, pattern: SensorPattern, m: RawMeta, sure: Float = 0.05f): Float? {
+    val range = m.white - m.black.average().toFloat()
+    val w = minOf(frame.width, pattern.width)
+    var both = 0.0
+    var own = 0.0
+    var noise = 0.0
+    var count = 0L
+    val lock = Any()
+    // one row in eight, in turn from both kinds, is plenty, and camera memory is slow to read
+    parallelChunks(minOf(frame.height, pattern.height) / 8, 16) { from, until ->
+        val row = ShortArray(frame.width)
+        val apart = FloatArray(w)
+        var ab = 0.0
+        var bb = 0.0
+        var aa = 0.0
+        var n = 0L
+        for (k in from until until) {
+            val y = 8 * k + (k and 1)
+            frame.row(y, row, 0)
+            fun at(x: Int) = (row[x].toInt() and 0xffff).toFloat()
+            for (x in 2 until w - 2) apart[x] = at(x) - (at(x - 2) + at(x + 2)) / 2f
+            for (x in 3 until w - 3) {
+                val light = maxOf(0f, (at(x - 1) + at(x + 1)) / 2f - m.black[0])
+                val most = EVEN * (m.noiseS * light * range + m.noiseO * range * range)
+                if (apart[x - 1] * apart[x - 1] > most || apart[x + 1] * apart[x + 1] > most || apart[x] * apart[x] > 10f * most) continue
+                val p = (pattern.at(x, y) - (pattern.at(x - 2, y) + pattern.at(x + 2, y)) / 2f) / SensorPattern.STEPS
+                ab += apart[x] * p
+                bb += p * p
+                aa += apart[x] * apart[x]
+                n++
+            }
+        }
+        synchronized(lock) { both += ab; own += bb; noise += aa; count += n }
+    }
+    if (count < 100 || own <= 0.0) return null
+    if (kotlin.math.sqrt(noise / count / own) > sure) return null
+    return (both / own).toFloat()
+}
+
+/** Three times the noise of a pixel less its two neighbors, squared. */
+private const val EVEN = 9f * 1.5f
 
 /** What went wrong while measuring, in words for the person holding the phone. */
 class NotDark(message: String) : Exception(message)

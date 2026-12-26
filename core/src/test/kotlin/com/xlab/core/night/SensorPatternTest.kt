@@ -90,8 +90,7 @@ class SensorPatternTest {
     @Test fun nightPhotosLoseIt() {
         val m = meta().copy(noiseS = 0.0029f, noiseO = 2.1e-5f)
         // things to line up by, none like the other: frames that lie a little apart would hide what is left of the pattern
-        val ground = texture(w, h)
-        val scene = { x: Int, y: Int -> 30f + 200f * ground.data[y * w + x] }
+        val scene = things(200f)
         val frames = List(12) { frame(1000 + it, light = scene) }
         val cut = Crop(32, 16, 256, 224)
         val flat = HashMap<Boolean, FloatArray>()
@@ -108,6 +107,63 @@ class SensorPatternTest {
             assertTrue("native $native: $before to $after", before > 1.4 && after < 1.35)
         }
         assertArrayEquals("both languages", flat[false]!!, flat[true]!!, 2e-3f)
+    }
+
+    private val ground by lazy { texture(2 * w, 2 * h) }
+
+    /** Another part of the same place for each [n]. */
+    private fun things(amount: Float, n: Int = 0) = { x: Int, y: Int -> 30f + amount * ground.data[(y + n * 37 % h) * 2 * w + x + n * 71 % w] }
+
+    /** How much of the pattern is in a frame depends on more than ISO, so it is looked up in the photo itself. */
+    @Test fun aPhotoTellsHowMuchOfThePatternItHolds() {
+        val m = meta().copy(noiseS = 0f, noiseO = 2.1e-5f)
+        for ((name, amount) in listOf("even" to 0f, "with things in it" to 200f)) for (share in listOf(0f, 0.25f, 0.5f, 1f, 2f)) {
+            val r = Random(5)
+            // many small frames of different places stand for one of the phone's, which is 150 times as large
+            val seen = (0 until 80).mapNotNull { n ->
+                val scene = things(amount, n)
+                strengthIn(ArrayRaw(w, h, ShortArray(w * h) { (64.5f + scene(it % w, it / w) + offsets[it] * share + r.nextGaussian().toFloat() * 4.4f).toInt().toShort() }), found.pattern, m, sure = 1f)
+            }.average()
+            println("PATTERN $name: $share is seen as $seen")
+            assertEquals("$name, $share in it", share.toDouble(), seen, 0.12)
+        }
+    }
+
+    @Test fun everyFrameLosesWhatThePhotoShowed() {
+        val p = SensorPattern(4, 4, ByteBuffer.allocateDirect(16), 1f)
+        // the long frames hold half of what their ISO says, so the ones between do as well, and the darkest is left alone
+        assertArrayEquals(intArrayOf(0, 32, 128, 128), p.amounts(listOf(200, 1600, 6400, 6400), 6400, 0.5f))
+        assertNull("too little to be worth it", p.amounts(listOf(6400), 6400, 0.05f))
+        assertNull("nothing to be seen", p.amounts(listOf(6400), 6400, null))
+        assertArrayEquals("never without end", intArrayOf(512), p.amounts(listOf(6400), 6400, 9f))
+    }
+
+    @Test fun whereNothingIsToldNothingIsTaken() {
+        // a fence everywhere, no even place
+        val fence = frame(7) { x, _ -> if (x % 4 < 2) 40f else 400f }
+        assertNull(strengthIn(fence, found.pattern, meta().copy(noiseS = 0f, noiseO = 2.1e-5f)))
+    }
+
+    /** The pattern was measured strong and the photo holds a quarter of it: taken out in full it would add more than it removes. */
+    @Test fun aWeakPatternNeverMakesAPhotoNoisier() {
+        val m = meta().copy(noiseS = 0f, noiseO = 2.1e-5f)
+        val scene = things(200f)
+        for (share in listOf(0f, 0.25f)) {
+            val r = Random(9)
+            val frames = List(12) { Direct(ArrayRaw(w, h, ShortArray(w * h) { (64.5f + scene(it % w, it / w) + offsets[it] * share + r.nextGaussian().toFloat() * 4.4f).toInt().toShort() })) }
+            fun left(amount: Int): Double {
+                val got = mergeBurst(frames, m, 0, true, pattern = found.pattern, amounts = IntArray(12) { amount }).image.data
+                return sqrt(got.indices.sumOf { i -> (got[i] * 959.0 - scene(i % w, i / w)).let { it * it } } / got.size)
+            }
+            val seen = (0 until 80).mapNotNull { n ->
+                val there = things(200f, n)
+                strengthIn(ArrayRaw(w, h, ShortArray(w * h) { (64.5f + there(it % w, it / w) + offsets[it] * share + r.nextGaussian().toFloat() * 4.4f).toInt().toShort() }), found.pattern, m, sure = 1f)
+            }.average().toFloat()
+            val (without, all, right) = listOf(0, 256, (256 * seen.coerceAtLeast(0f)).toInt()).map(::left)
+            println("PATTERN $share in the photo, seen $seen: $without without, $all with all of it, $right with as much as was seen")
+            assertTrue("taking all of it out must hurt here, or this shows nothing", all > without + 0.03)
+            assertTrue("$right against $without", right < without + 0.01)
+        }
     }
 
     /** Whole numbers lose what is behind the point. Over the frames of a photo it has to come back. */

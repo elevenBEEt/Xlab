@@ -92,8 +92,8 @@ memory is low or the flash fires.
 - **In dim places** Xlab looks right after the button is pressed whether the phone and the scene hold still (`Stillness.kt`,
   `Steadiness.kt`). If so it takes frames of 1/10 s, in Night 1/5 s when the phone is propped up. Otherwise they stay short.
 - **The sensor's own pattern:** each pixel reads a little too high or too low, the same in every frame, so merging cannot remove it. After
-  "Clean up sensor noise" in the settings, measured once with the lens covered, it is taken out of every frame from ISO 800 on
-  (`SensorPattern.kt`).
+  "Measure sensor noise" in the settings, done with the lens covered, it is taken out of every frame from ISO 800 on. Each photo shows by
+  itself how much of it there is (`SensorPattern.kt`).
 
 </details>
 

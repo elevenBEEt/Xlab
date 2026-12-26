@@ -39,6 +39,6 @@ class PatternTool(private val app: App, private val camera: CameraController) {
         val found = patternFrom(a, b, low, black)
         app.pattern.set(found.pattern)
         Diagnostics.log("Sensor pattern: strength ${found.strength}, ${found.share} of the average, grows with ISO to the power of ${found.pattern.slope}, ${a.frames} + ${b.frames} + ${low.frames} frames, ${(System.nanoTime() - start) / 1_000_000} ms")
-        progress("Done. Dark photos will be cleaner from now on.")
+        progress("Done. The sensor was measured.")
     }
 }

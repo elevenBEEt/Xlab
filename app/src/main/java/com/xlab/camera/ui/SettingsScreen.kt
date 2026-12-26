@@ -145,7 +145,7 @@ fun SettingsScreen(settings: Settings, looks: List<Look>, act: SettingsActions) 
                         APP -> {
                             ActionRow("Camera report", "What your phone's camera can do.", onClick = act.phone)
                             RowLine()
-                            ActionRow("Clean up sensor noise", "Tap, then keep the main lens covered for about half a minute. Makes dark photos cleaner. Once is enough.", onClick = act.sensor)
+                            ActionRow("Measure sensor noise", "Tap, then keep the main lens covered for about half a minute. Helps against grain in dark photos.", onClick = act.sensor)
                             RowLine()
                             ActionRow("Compare shots", "Saves the same scene several ways, to judge the processing.", onClick = act.compare)
                             RowLine()

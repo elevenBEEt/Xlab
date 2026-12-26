@@ -68,6 +68,7 @@ object Keys {
     const val SHOW_MODES = "showModes"
     const val HAND = "hand"
     const val KEEP_AWAKE = "keepAwake"
+    const val PATTERN = "sensorPattern"
     const val TEST_MODE = "testMode"
     const val LAST_LOOK = "lastLook"
     const val DEFAULT_LOOK = "defaultLook"
@@ -107,6 +108,7 @@ val specs: List<Spec> = listOf(
     slider(Keys.DENOISE, "Processing", "Xlab noise reduction", "For everything but Fast 8 MP photos. Too much looks like plastic.", 0.6f, 0f, 1f),
     slider(Keys.RAW_CONTRAST, "Processing", "Xlab contrast", "Contrast before the look is applied, for everything but Fast 8 MP photos.", 0.3f, 0f, 1f),
     toggle(Keys.FACES, "Processing", "Light faces well", "Finds faces in a photo and keeps them from coming out black or white. Only where they are, never who, and nothing leaves the phone.", true),
+    toggle(Keys.PATTERN, "Processing", "Remove sensor noise", "Takes out the grain that sits in the same places in every dark photo. Needs \"Measure sensor noise\" once, at the end of the settings.", true),
     toggle(Keys.WARM, "Processing", "Keep warm light warm", "Leaves some of the golden color of lamps in a photo. Off makes white walls white in any light. Fast 8 MP photos and the live picture stay as the phone makes them.", true),
 
     slider(Keys.HDR_STRENGTH, "HDR and Night", "HDR strength", "How far dark areas are lifted. High values look unnatural.", 0.5f, 0f, 1f),
