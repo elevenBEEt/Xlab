@@ -2324,6 +2324,8 @@ struct Develop {
             int beyond = 0;
             for (int i = 51; i < 68; i++) beyond += dark[i];
             const float lamps = spotX < 0 && !lit ? clamp(std::log2((float)beyond / max(all, 1) + 1e-6f) / 4.9f + 2.5f, 0, 1) : 0;
+            // as indoors() in Develop.kt
+            const float indoors = 0.5f * automatic * smoothStep(-2, -1.3f, this->dim) * (1 - smoothStep(-1.1f, -0.3f, this->dim));
             const float dim = fixed ? 0 : clamp(this->dim + lamps * clamp(-3.2f - seen, 0, 1.3f), 0, 1);
             // as lit in Develop.kt
             const float t = lit ? clamp((person - asked - seen - 0.5f) / 1.5f, 0, 1) : 0, window = t * t * (3 - 2 * t);
@@ -2342,25 +2344,23 @@ struct Develop {
                 count++;
             }
             const float spot = count ? (float)(tapped / count) : 0;
-            boost = max(min(std::exp2(clamp(wish, -0.75f - dim, count ? 3.f : 1.15f)), max(1.f, 1.7f / now)), min((0.41f - 0.05f * dim) / now, 1.5f));
-            if (count) {
-                const float shown = spot - asked + pulled(spot) + std::log2(boost);
-                boost *= std::exp2(clamp(clamp(shown, -2.8f, -0.9f) - shown, -0.7f, 1));
-            }
-            if (fixed) boost = 1;
+            auto boostBy = [&](float wish) {
+                if (fixed) return 1.f;
+                const float scene = max(min(std::exp2(clamp(wish, -0.75f - dim, count ? 3.f : 1.15f)), max(1.f, 1.7f / now)), min((0.41f - 0.05f * dim) / now, 1.5f));
+                if (!count) return scene;
+                const float shown = spot - asked + pulled(spot) + std::log2(scene);
+                return scene * std::exp2(clamp(clamp(shown, -2.8f, -0.9f) - shown, -0.7f, 1));
+            };
+            boost = boostBy(wish - indoors);
+            const float kept = std::log2(boostBy(wish) / boost);
             // only skin changes for the sake of a face, see Exposure in Develop.kt
             float moved = std::log2(boost);
             auto usual = [&](float s) { return pulled(s) + moved; };
             auto change = [&](float s) { return usual(s) - 0.2f * dim * max(0.f, MIDDLE - 1 - s); };
-            const float shown = person - asked + usual(person), wanted = lit ? clamp(clamp(shown, -2.4f + 0.1f * dim, -1.7f - 0.4f * dim) - shown, -0.9f - window, 1.2f - 0.6f * hazy + 1.4f * dim) : 0;
-            const float down = min(0.f, wanted) * window;
+            const float shown = person - asked + kept + usual(person), wanted = lit ? clamp(clamp(shown, -2.4f + 0.1f * dim, -1.7f - 0.4f * dim) - shown, -0.9f - window, 1.2f - 0.6f * hazy + 1.4f * dim) + kept : 0;
+            const float down = min(0.f, wanted) * window, more = wanted - down;
             moved += down;
             boost *= std::exp2(down);
-            // a pale sheet comes down further when the room is brightened, see Develop.kt
-            const float before = squeeze;
-            const float further = min(0.6f, (bright - asked + moved + 1.1f) / max(bright - MIDDLE, 1.f)) - before;
-            if (!fixed) squeeze += max(0.f, further) * automatic * clamp(-this->dim, 0, 1) * (1 - Sky::smoothly(2.6f, 3.6f, bright - asked - seen));
-            const float more = wanted - down + (lit ? (squeeze - before) * max(0.f, person - MIDDLE) : 0);
             float s = level(0.005f);
             blackPoint = min(0.025f, fastExp2(s + change(s)));
             // room for the brightest light that is really there, see Develop.kt
