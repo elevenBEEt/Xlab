@@ -462,8 +462,8 @@ class DevelopTest {
     }
 
     @Test fun howDimARoomIsComesFromWhatTheCameraMeasured() {
-        assertEquals("a room by day", 0f, dimFor(20_000_000, 457), 0f)
-        assertEquals("a room with its lamps on", 0f, dimFor(33_333_333, 2468), 0f)
+        assertTrue("a room by day", dimFor(20_000_000, 457) < -1f)
+        assertTrue("a room with its lamps on", dimFor(33_333_333, 2468) in -0.5f..0f)
         assertTrue("fewer lamps", dimFor(33_333_333, 11_500) in 0.4f..0.6f)
         assertEquals("one lamp", 1f, dimFor(69_998_000, 16187), 0f)
     }
@@ -493,6 +493,54 @@ class DevelopTest {
             assertTrue("$all: the wall must keep its color", dim(450, 60) in 160f..200f)
             assertTrue("$all: the shirt must be black", dim(256, 320) < 30f)
             assertTrue("$all: the face must stay well lit", dim(256, 190) in 105f..150f)
+        }
+    }
+
+    /** A dark room with things in it, and maybe a lamp of [size] by [size] points that is far too bright for the sensor. */
+    private fun darkRoom(lamp: Boolean, size: Int = 32) = BayerImage(512, 384, FloatArray(512 * 384) {
+        val x = it % 512
+        val y = it / 512
+        when {
+            lamp && x in 300 until 300 + size && y in 40 until 40 + size -> 2f
+            y > 300 -> 0.004f
+            x < 280 -> 0.012f
+            else -> 0.2f
+        }
+    })
+
+    /** With a lamp in the picture the camera measures a bright place. The room around it is as dim as without. */
+    @Test fun aLampInThePictureDoesNotMakeTheRoomBright() {
+        for (native in listOf(false, true)) {
+            fun shown(lamp: Boolean, dim: Float) = develop(MergedRaw(darkRoom(lamp), 1f), quiet(), DevelopParams(2f, 0.35f, 0f, auto = 0.7f, dim = dim), native).rgb(400, 200)[1] * 255
+            val lit = shown(true, -2f)
+            val dim = shown(true, -0.3f)
+            println("LAMPROOM native $native: by day $lit, measured as a lit room $dim, dim ${shown(true, 1f)}, no lamp ${shown(false, -2f)} ${shown(false, -0.3f)}")
+            assertTrue("native $native: the wall beside the lamp $lit $dim", lit - dim > 12f)
+            assertEquals("native $native: as in a room that is known to be dim", shown(true, 1f), dim, 3f)
+            assertEquals("native $native: without a lamp nothing changes", shown(false, -2f), shown(false, -0.3f), 0f)
+            fun someone(dim: Float) = develop(MergedRaw(darkRoom(true), 1f), quiet(), DevelopParams(2f, 0.35f, 0f, auto = 0.7f, dim = dim, face = com.xlab.core.face.Area(0.6f, 0.4f, 0.7f, 0.6f)), native).data.toList()
+            assertEquals("native $native: with someone in it neither", someone(-2f), someone(-0.3f))
+        }
+    }
+
+    /** The same room must not look like another one because a little more of the lamp is in the picture. */
+    @Test fun nothingJumpsWhenALampEntersThePicture() {
+        for (native in listOf(false, true)) {
+            // from 0.01 to 3 % of the picture. Every fourth pixel is looked at, so other sizes would count as one of these
+            val sizes = listOf(4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 60, 76)
+            for ((name, x) in listOf("shade" to 100, "wall" to 450)) {
+                val seen = sizes.map { develop(MergedRaw(darkRoom(true, it), 1f), quiet(), DevelopParams(2f, 0.35f, 0f, auto = 0.7f, dim = -0.3f), native).rgb(x, 250)[1] * 255 }
+                println("LAMPGROWS native $native $name: ${seen.map { it.toInt() }}")
+                val steps = seen.zipWithNext { a, b -> abs(a - b) }.zip(sizes.zipWithNext { a, b -> 2f * kotlin.math.log2(b.toFloat() / a) }) { change, doublings -> change / doublings }
+                assertTrue("native $native: the $name jumps, by $steps each time the lamp doubles", steps.all { it < 12f })
+            }
+        }
+    }
+
+    @Test fun bothWaysAgreeOnARoomWithALamp() {
+        for (dim in floatArrayOf(-2f, -0.7f, -0.3f, 0.2f)) {
+            val (a, b) = listOf(false, true).map { develop(MergedRaw(darkRoom(true), 1f), quiet(), DevelopParams(2f, 0.35f, 0f, auto = 0.7f, dim = dim), it) }
+            for ((x, y) in listOf(400 to 200, 100 to 200, 400 to 350)) assertEquals("dim $dim at $x $y", a.rgb(x, y)[1], b.rgb(x, y)[1], 1.5f / 255)
         }
     }
 

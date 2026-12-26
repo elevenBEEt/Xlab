@@ -25,8 +25,8 @@ data class DevelopParams(
     val fixed: Boolean = false,
     /** Where someone's face is, which has to come out neither black nor white. What was tapped counts more. */
     val face: Area? = null,
-    /** How dim the place is, 0 to 1, see [dimFor]. */
-    val dim: Float = 0f,
+    /** How dim the place is as far as the camera can tell, see [dimFor]. Without a word about it: by day. */
+    val dim: Float = -2f,
     /** The exposure the camera measured, in seconds times ISO, see [measuredFor], times what the photo shall be brighter
      * than that. 0 when it is not known. Tells how much light there really is, see [Sky]. */
     val measured: Float = 0f,
@@ -52,9 +52,10 @@ fun autoFor(exposureNs: Long, iso: Int): Float {
 
 /**
  * How dim a place is, from a room with its lamps on, 0, to one with a single lamp, 1. There the picture may be dark: lifting the
- * background shows mostly noise and turns black grey. Whoever is in the picture comes first.
+ * background shows mostly noise and turns black grey. Whoever is in the picture comes first. Below 0 it is brighter than that room, down
+ * to -2 for full daylight.
  */
-fun dimFor(exposureNs: Long, iso: Int): Float = (log2(exposureNs * 1e-9 * iso / 150) / log2(900.0 / 150)).toFloat().coerceIn(0f, 1f)
+fun dimFor(exposureNs: Long, iso: Int): Float = (log2(exposureNs * 1e-9 * iso / 150) / log2(900.0 / 150)).toFloat().coerceIn(-2f, 1f)
 
 /** The exposure the camera measured, for [DevelopParams.measured]. */
 fun measuredFor(exposureNs: Long, iso: Int): Float = (exposureNs * 1e-9 * iso).toFloat()
@@ -345,14 +346,16 @@ private const val BRIGHT = -0.515f // 0.7, in stops: where the brightest large a
 private fun squeezeFor(bright: Float, localTone: Float) =
     minOf(0.8f, 2f * localTone * (1f - (BRIGHT - MIDDLE) / maxOf(bright - MIDDLE, 1e-3f)).coerceIn(0.15f, 0.55f))
 
+/** From this quarter of a stop on, counted from -12, light is far brighter than white: 1.7 times. */
+private const val LAMP = 51
+
 /**
  * Decides how bright the picture becomes from the light in it, [dark] being how many samples lie in each quarter of a stop from -12 on.
  * A camera's reading aims at grey, so it makes a pale hall glare and leaves what stands before a bright sky black. A third of
  * how much a scene differs from an ordinary one stays, or snow and night would both turn grey.
  */
 private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Float, private val asked: Float, private val spot: Float?, private val person: Person?, fixed: Boolean, dim: Float, private val sky: Sky?) {
-    /** An exposure set by hand is as dark as it was meant to be. */
-    private val dim = if (fixed) 0f else dim
+    private val dim: Float
     private val lift: Float
     private val extra: Float
     private val squeeze = squeezeFor(bright, localTone)
@@ -371,6 +374,13 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         fun average(of: (Float) -> Float) = dark.indices.sumOf { (of(((it + 0.5f) / 4f - 12f - asked).coerceIn(-8f, 0f)) * dark[it]).toDouble() }.toFloat() / dark.sum()
         val seen = average { it }
         shade = shadeFor(seen)
+        // A lamp in the picture makes the camera measure a bright place. How dark the rest is tells how dim it really is there.
+        // But whoever is in the picture comes first, and would get darker with it.
+        // It counts by how often it doubles in size, from 0.02 to 0.6 % of the picture, so nothing jumps when it enters the picture
+        val lamps = if (spot == null && person == null) (log2((LAMP until dark.size).sumOf { dark[it] } / dark.sum().toFloat() + 1e-6f) / 4.9f + 2.5f).coerceIn(0f, 1f) else 0f
+        // An exposure set by hand is as dark as it was meant to be
+        val dim = if (fixed) 0f else (dim + lamps * (-3.2f - seen).coerceIn(0f, 1.3f)).coerceIn(0f, 1f)
+        this.dim = dim
         // someone in the light of a window has more light than the room behind: that is the picture, and its shade may stay shade
         val lit = if (person == null) 0f else smooth(0.5f, 2f, person.light - asked - seen)
         // the darker the scene is for its bright parts, the more its shadows need. But in a dim room that shows their noise

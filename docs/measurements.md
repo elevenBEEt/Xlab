@@ -417,3 +417,27 @@ both are 26.
 
 Very thin or faint wires can break up where they hardly differ from the sky. Without a sky it costs 8 of 711 instructions per pixel.
 None of this has been tried on the phone.
+
+## Rooms with a lamp in the picture in version 0.41
+
+A lamp in the picture makes the camera measure a bright place, so the room around it was treated as one with all its lamps on. How dark the
+rest of the picture is now tells how dim it really is there. This only counts where the rest is more than 3.2 stops below white on average, nothing was tapped and no
+face was found: whoever is in the picture comes first, and got darker with it. It counts more with every doubling of the part that is far
+brighter than white, from 0.02 to 0.6 % of the picture. A first version did all of it between 0.1 and 0.3 %, and the shade of a drawn
+room fell from 67 to 32 when a little more of the lamp came into view. Now it changes by at most 12 each time the lamp doubles.
+
+Finished photos of 0.21, turned back into raw light and developed again, beside the phone's app within two minutes. Levels of 255:
+
+| | Before | Now | Phone's app |
+|---|---|---|---|
+| One lamp, whole picture | 110 | 86 | 99 |
+| lit wall | 183 | 151 | 149 |
+| wall in the shade | 107 | 78 | 87 |
+| black | 10 | 5 | 16 |
+| Two lamps, whole picture | 103 | 80 | 62 |
+| wall | 130 | 104 | 99 |
+| wall in the shade | 127 | 98 | 73 |
+| black | 5 | 2 | 9 |
+
+The numbers behind it come from three photos with lamps, so they may not fit every room. Night mode takes no darker frame, so there the
+lamp cannot be told from a white wall and nothing changes. It has not been tried on the phone.
