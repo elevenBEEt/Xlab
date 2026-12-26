@@ -1751,6 +1751,7 @@ struct Develop {
     const float* map = nullptr;
     float gain, localTone, denoise, contrast, automatic, asked, spotX = -1, spotY = -1;
     float face[4] = {0, 0, 0, 0};  // left, top, right and bottom, 0 to 1. Empty when there is none
+    float counted = 1;  // what part of the brightest light counts for the room, see DevelopParams
     float dim = 0;  // how dim the place is as far as the camera can tell, see dimFor() in Develop.kt
     float measured = 0;  // the exposure the camera measured, in seconds times ISO
     int rotation = 0;    // degrees clockwise until the picture stands upright
@@ -2213,6 +2214,8 @@ struct Develop {
             Work levels((size_t)rows * columns);
             const bool lit = face[2] > face[0] && spotX < 0 && !fixed;
             const bool night = measured > 150 && !fixed, colors = !fixed;
+            // the room is judged by this, the view through a window is made from [levels]
+            Work judged(counted < 1 ? levels.size() : 0);
             Work redder(colors ? levels.size() : 0), bluer(colors ? levels.size() : 0), veils(lit ? levels.size() : 0), whole;
             parallel(rows, 16, [&](int from, int until) {
                 const Ramp ramp(*this, 0, columns, 4);
@@ -2230,6 +2233,7 @@ struct Develop {
                             v[p] = min(full[c], image[(size_t)(y + k / 2) * w + x + k % 2] * wb[p] * shade[(size_t)p * columns + c]) * gain;
                         }
                         o[c] = (v[0] + v[1] + v[2] + v[3]) * 0.25f;
+                        if (!judged.empty()) judged[(size_t)row * columns + c] = min(o[c], full[c] * gain * counted);
                         if (!colors) continue;
                         redder[(size_t)row * columns + c] = v[0] - (v[1] + v[2]) / 2;
                         bluer[(size_t)row * columns + c] = v[3] - (v[1] + v[2]) / 2;
@@ -2237,7 +2241,7 @@ struct Develop {
                 }
             });
             if (night) whole = levels;
-            if (!fixed) findHaze(levels, redder, bluer, rows, columns, grid.cell);
+            if (!fixed) findHaze(judged.empty() ? levels : judged, redder, bluer, rows, columns, grid.cell);
             if (night) {
                 const Ramp ramp(*this, Sky::centre(0), max(1, columns / Sky::EACH), Sky::CELL);
                 Work green(ramp.n);
@@ -2261,6 +2265,7 @@ struct Develop {
                     float* __restrict p = o + (size_t)row * columns;
                     if (!haze.empty()) hazeRow(haze, 4 * row, 0, columns, 4, veil.data());
                     for (int c = 0; c < columns; c++) p[c] = stops(p[c] - veil[c]);
+                    if (!judged.empty()) for (int c = 0; c < columns; c++) judged[(size_t)row * columns + c] = stops(judged[(size_t)row * columns + c] - veil[c]);
                     if (lit) std::copy(veil.begin(), veil.end(), veils.begin() + (size_t)row * columns);
                 }
             });
@@ -2299,19 +2304,20 @@ struct Develop {
                     }
                 });
             }
-            int dark[68] = {}, all = rows * columns;
+            int dark[68] = {}, tops[68] = {}, all = rows * columns;
             for (int row = 0; row < rows; row++) for (int c = 0; c < columns; c++) {
                 const float s = levels[(size_t)row * columns + c];
                 const size_t node = grid.add(4 * c, 4 * row, s);
                 if (lit) grid.skin[node] += veils[(size_t)row * columns + c];
-                dark[min(max((int)((s + 12) * 4), 0), 67)]++;
+                tops[min(max((int)((s + 12) * 4), 0), 67)]++;
+                dark[min(max((int)(((judged.empty() ? s : judged[(size_t)row * columns + c]) + 12) * 4), 0), 67)]++;
             }
-            auto level = [&](float share) {
+            auto level = [&](float share, const int* of) {
                 int left = (int)(all * share), bin = 0;
-                while (bin < 67 && left >= dark[bin]) left -= dark[bin++];
+                while (bin < 67 && left >= of[bin]) left -= of[bin++];
                 return bin / 4.f - 12;
             };
-            const float bright = level(0.95f);
+            const float bright = level(0.95f, dark);
             squeeze = min(0.8f, 2 * localTone * clamp(1 - (BRIGHT - MIDDLE) / max(bright - MIDDLE, 1e-3f), 0.15f, 0.55f));
             // as Exposure in Develop.kt
             auto average = [&](auto of) {
@@ -2361,10 +2367,10 @@ struct Develop {
             const float down = min(0.f, wanted) * window, more = wanted - down;
             moved += down;
             boost *= std::exp2(down);
-            float s = level(0.005f);
+            float s = level(0.005f, dark);
             blackPoint = min(0.025f, fastExp2(s + change(s)));
             // room for the brightest light that is really there, see Develop.kt
-            float top = min(peak, fastExp2(level(0.998f) + 1));
+            float top = min(peak, fastExp2(level(0.998f, tops) + 1));
             white = top * fastExp2(change(stops(top)));
             grid.smooth();
             // whoever taps the sky wants to see it
@@ -3629,6 +3635,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_develop(
         d.dim = d.fixed ? 0 : pr.p[13];
         d.measured = pr.p[14];
         d.rotation = (int)pr.p[15];
+        d.counted = pr.p[16];
         for (int i = 0; i < 4; i++) d.face[i] = pr.p[9 + i];
         d.out = o.p;
         d.run();

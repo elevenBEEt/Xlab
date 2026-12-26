@@ -7,6 +7,7 @@ import com.xlab.core.raw.ArrayRaw
 import com.xlab.core.raw.Cfa
 import com.xlab.core.raw.DevelopParams
 import com.xlab.core.raw.MergedRaw
+import com.xlab.core.raw.PackedImage
 import com.xlab.core.raw.RawMeta
 import com.xlab.core.raw.develop
 import com.xlab.core.raw.noiseFor
@@ -517,6 +518,36 @@ class BracketTest {
         assertTrue("noise $noise", noise < 0.03)
     }
 
+    /** A pale wall over a dark floor and a window [size] points high, with a white sky above and roofs below. */
+    private fun roomBelowASky(size: Int) = { x: Int, y: Int ->
+        when {
+            x in 150 until 150 + size * 5 / 4 && y in 20 until 20 + size -> if (y < 20 + size * 3 / 4) 60f else if ((x / 3 + y / 3) % 2 == 0) 9f else 4f
+            y > 150 -> 0.05f
+            x < 50 -> 0.05f
+            else -> 0.4f
+        }
+    }
+
+    /** Which of the two dark frames is used depends on a few points of sky. The room must not. */
+    @Test fun theRoomLooksTheSameWhicheverDarkFrameIsUsed() {
+        // 2, 4.5 and 10 % of the picture
+        for (size in listOf(28, 42, 63)) for (native in listOf(false, true)) {
+            fun shown(darkest: Float): PackedImage {
+                val ratio = 1f / darkest
+                val merged = merge(listOf(frame(darkest, 1, roomBelowASky(size))) + List(3) { frame(1f, 2L + it, roomBelowASky(size)) }, listOf(1f, ratio, ratio, ratio), native)
+                return develop(merged, m, DevelopParams(ratio, 0.5f, auto = 0.8f, counted = 5.66f / ratio), native)
+            }
+            fun PackedImage.at(xs: IntRange, ys: IntRange) = ys.flatMap { y -> xs.map { rgb(it, y)[1] * 255 } }.average()
+            val (short, spare) = listOf(1 / 5.66f, 1 / 22.6f).map(::shown)
+            val places = mapOf("wall" to (70..130 to 40..130), "corner" to (5..40 to 40..130), "floor" to (20..230 to 160..185))
+            val seen = places.mapValues { (_, at) -> short.at(at.first, at.second) to spare.at(at.first, at.second) }
+            val roofs = (150 + 3..150 + size) to (20 + size * 3 / 4 + 2..20 + size - 2)
+            println("ROOM native $native window $size: $seen, roofs ${short.at(roofs.first, roofs.second)} -> ${spare.at(roofs.first, roofs.second)}")
+            for ((name, v) in seen) assertEquals("native $native window $size: $name", v.first, v.second, 5.0)
+            assertTrue("native $native window $size: roofs", spare.at(roofs.first, roofs.second) < short.at(roofs.first, roofs.second) - 5)
+        }
+    }
+
     @Test fun theDarkerFrameIsOnlyUsedWhereItHelps() {
         fun share(window: Float, light: Float) = fullShare(frame(light, 3, room(window)), m)
         // 72 by 90 pixels of the picture
@@ -528,6 +559,26 @@ class BracketTest {
         assertEquals(false, needsDarker(share(200f, 1 / 5.66f), share(200f, 1 / 22.6f)))
         // up to 0.9 of what the sensor can take is bright, but not too bright
         assertEquals(0f, share(4f, 1 / 5.66f), 0.001f)
+    }
+
+    /** Most windows show the sun or a white sky above, which nothing holds, and roofs and walls below, which are worth holding. */
+    @Test fun aWindowIsWorthADarkerFrameEvenIfItsSkyStaysWhite() {
+        // measured in rooms with such a window
+        for ((spare, short) in listOf(0.0159f to 0.0209f, 0.0182f to 0.0218f, 0.0152f to 0.0189f, 0.0122f to 0.0170f)) assertTrue("$spare of $short", needsDarker(short, spare))
+        // too little is saved for the noise it costs
+        assertEquals(false, needsDarker(0.0218f, 0.0210f))
+        assertEquals(false, needsDarker(0.004f, 0f))
+        assertEquals(false, needsDarker(0.13f, 0.127f))
+    }
+
+    /** What it costs: things as bright as white paper outside are then taken from a frame with a quarter of the light. */
+    @Test fun aDarkerFrameLeavesHardlyAnyNoiseInWhatBothCanHold() {
+        for (window in listOf(1.5f, 3f)) for (darkest in listOf(1 / 5.66f, 1 / 22.6f)) {
+            val (a, b) = listOf(1L, 50L).map { shown(window, darkest, it).over(156..215, 46..123) }
+            val noise = sqrt(a.indices.sumOf { ((a[it] - b[it]) * (a[it] - b[it])).toDouble() } / a.size / 2) / a.average()
+            println("SPARE window $window, darkest $darkest: noise $noise")
+            assertTrue("window $window, darkest $darkest: $noise", noise < 0.03)
+        }
     }
 
     @Test fun aSpareDarkerFrameIsPlannedWhenTheSensorCanTakeIt() {

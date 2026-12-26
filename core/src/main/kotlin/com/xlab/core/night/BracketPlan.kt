@@ -69,8 +69,14 @@ fun fullShare(frame: RawSource, m: RawMeta): Float {
 
 private const val FULL = 0.95f
 
-/** Whether the spare frame should take the place of the short one, given how much of each is full. */
-fun needsDarker(short: Float, spare: Float): Boolean = short > 0.005f && spare < 0.7f * short
+/**
+ * Whether the spare frame should take the place of the short one, given how much of each is full. Either it saves a good part of that, or
+ * enough of the picture to be seen: the roofs in a window are worth it even if the sky above them stays white.
+ */
+fun needsDarker(short: Float, spare: Float): Boolean = short > 0.005f && (spare < 0.7f * short || short - spare > WORTH)
+
+/** Of the picture. A window often fills only two percent of it. The sun and its glare differ by less. */
+private const val WORTH = 0.0033f
 
 /**
  * Which of the two dark frames is not needed, or null when one of them got lost. [lights] says how much light each frame received,
