@@ -119,7 +119,7 @@ class Crew {
     /** What the phone has, not what this thread may use: hardware_concurrency counts only those on some systems. */
     static int present() {
 #ifdef __linux__
-        return max((int)sysconf(_SC_NPROCESSORS_CONF), 1);
+        return max((int)sysconf(_SC_NPROCESSORS_CONF), max((int)std::thread::hardware_concurrency(), 1));
 #else
         return max((int)std::thread::hardware_concurrency(), 1);
 #endif
@@ -155,7 +155,8 @@ class Crew {
         if (sched_getaffinity(0, sizeof now, &now) == 0) {
             if (CPU_EQUAL(&now, &set)) return;
             int few = fewest;
-            if (!CPU_EQUAL(&now, &frugal)) while (CPU_COUNT(&now) < few && !fewest.compare_exchange_weak(few, CPU_COUNT(&now))) {}
+            // on every core or on those this app chose itself, nobody else holds it
+            if (!CPU_EQUAL(&now, &all) && !CPU_EQUAL(&now, &frugal)) while (CPU_COUNT(&now) < few && !fewest.compare_exchange_weak(few, CPU_COUNT(&now))) {}
         }
         sched_setaffinity(0, sizeof set, &set);  // a phone that refuses this is only less gentle
 #endif
