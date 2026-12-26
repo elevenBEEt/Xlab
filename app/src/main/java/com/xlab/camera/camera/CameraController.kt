@@ -24,6 +24,7 @@ import android.util.Range
 import android.util.Size
 import android.view.Surface
 import com.xlab.camera.Diagnostics
+import com.xlab.core.camera.FocusWait
 import com.xlab.core.camera.Limits
 import com.xlab.core.camera.Manual
 import com.xlab.core.camera.brighter
@@ -50,6 +51,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -429,11 +431,13 @@ class CameraController(context: Context) {
     /** Focuses once and tells where the lens stopped, or null if the camera does not say. */
     private suspend fun lockFocus(): Sharpness? {
         val since = MutableStateFlow(Long.MAX_VALUE)
+        val states = linkedSetOf<Int?>()
         trigger(CaptureRequest.CONTROL_AF_TRIGGER_START) { since.value = it }
         // the first pictures after it may still tell of the focus from before
         val r = withTimeoutOrNull(1_500) {
-            frames.map { lastResult }.first { r -> r != null && since.value != Long.MAX_VALUE && r.frameNumber > since.value + 2 && r.get(CaptureResult.CONTROL_AF_STATE) in ended }
+            frames.map { lastResult }.onEach { states += it?.get(CaptureResult.CONTROL_AF_STATE) }.first { r -> r != null && since.value != Long.MAX_VALUE && r.frameNumber > since.value + 2 && r.get(CaptureResult.CONTROL_AF_STATE) in ended }
         }
+        if (r == null) Diagnostics.log("The focus gave no answer, states ${states.joinToString()}, the order ${if (since.value == Long.MAX_VALUE) "was never carried out" else "was carried out"}")
         return r?.let { Sharpness(it.get(CaptureResult.CONTROL_AF_STATE) == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED, it.get(CaptureResult.LENS_FOCUS_DISTANCE)) }
     }
 
@@ -513,17 +517,20 @@ class CameraController(context: Context) {
     }
 
     /** One photo with the phone's own processing, plus RAW when asked. */
-    suspend fun capturePhoto(withRaw: Boolean, edge: String, noise: String): Captured = lock.withLock {
-        settleFocus()
-        if (flash != "off") meterFlash()
-        capture(1, wantYuv = true, wantRaw = withRaw && rawReader != null) { _ ->
-            applyControls(this)
-            val edges = characteristics.get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)
-            pick(edges, edge, CaptureRequest.EDGE_MODE_OFF, CaptureRequest.EDGE_MODE_FAST, CaptureRequest.EDGE_MODE_HIGH_QUALITY)
-                ?.let { set(CaptureRequest.EDGE_MODE, it) }
-            val noises = characteristics.get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES)
-            pick(noises, noise, CaptureRequest.NOISE_REDUCTION_MODE_OFF, CaptureRequest.NOISE_REDUCTION_MODE_FAST, CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY)
-                ?.let { set(CaptureRequest.NOISE_REDUCTION_MODE, it) }
+    suspend fun capturePhoto(withRaw: Boolean, edge: String, noise: String): Captured {
+        val asked = System.nanoTime()
+        return lock.withLock {
+            settleFocus(asked)
+            if (flash != "off") meterFlash()
+            capture(1, wantYuv = true, wantRaw = withRaw && rawReader != null) { _ ->
+                applyControls(this)
+                val edges = characteristics.get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)
+                pick(edges, edge, CaptureRequest.EDGE_MODE_OFF, CaptureRequest.EDGE_MODE_FAST, CaptureRequest.EDGE_MODE_HIGH_QUALITY)
+                    ?.let { set(CaptureRequest.EDGE_MODE, it) }
+                val noises = characteristics.get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES)
+                pick(noises, noise, CaptureRequest.NOISE_REDUCTION_MODE_OFF, CaptureRequest.NOISE_REDUCTION_MODE_FAST, CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY)
+                    ?.let { set(CaptureRequest.NOISE_REDUCTION_MODE, it) }
+            }
         }
     }
 
@@ -533,9 +540,12 @@ class CameraController(context: Context) {
     fun wantsFlash() = flash == "on" || flash == "auto" && lastResult?.get(CaptureResult.CONTROL_AE_STATE) == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED
 
     /** What the preview measured, once the focus has settled. */
-    suspend fun metered(): TotalCaptureResult = lock.withLock {
-        settleFocus()
-        checkNotNull(lastResult) { "Wait for the picture to settle" }
+    suspend fun metered(): TotalCaptureResult {
+        val asked = System.nanoTime()
+        return lock.withLock {
+            settleFocus(asked)
+            checkNotNull(lastResult) { "Wait for the picture to settle" }
+        }
     }
 
     /** RAW frames in one go, each with its own exposure. */
@@ -606,8 +616,12 @@ class CameraController(context: Context) {
         }
         val wait = Collector(shots, wantYuv, wantRaw)
         collector = wait
+        firstFrameAt = null
         try {
             current.captureBurst(requests, object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureStarted(s: CameraCaptureSession, r: CaptureRequest, timestamp: Long, frameNumber: Long) {
+                    if (firstFrameAt == null) firstFrameAt = System.nanoTime()
+                }
                 override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) = wait.result(result)
                 override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, failure: CaptureFailure) {
                     Diagnostics.log("A frame failed (${failure.reason})")
@@ -632,14 +646,33 @@ class CameraController(context: Context) {
         return captured
     }
 
-    private suspend fun settleFocus() {
+    /** How long the last photo waited for the focus, and what ended that. */
+    @Volatile var focusWait: FocusWait? = null
+        private set
+
+    /** When the camera began with the first frame of the last photo, by [System.nanoTime]. */
+    @Volatile var firstFrameAt: Long? = null
+        private set
+
+    /** [asked] is when the photo asked for the camera, which may have been busy since. */
+    private suspend fun settleFocus(asked: Long) {
+        val free = System.nanoTime()
         tap.photoStarts()
-        withTimeoutOrNull(1_500) {
+        var rested: Long? = null
+        val inTime = withTimeoutOrNull(1_500) {
             // right after a tap the lens is still on its way
             focusing?.join()
-            withTimeoutOrNull(700) { awaitFocus() }
-        }
+            rested = System.nanoTime()
+            withTimeoutOrNull(700) { awaitFocus() } != null
+        } == true
+        val done = System.nanoTime()
+        val state = lastResult?.get(CaptureResult.CONTROL_AF_STATE)
         faceFocus = focusOnFace()
+        fun ms(from: Long, to: Long) = (to - from) / 1_000_000
+        focusWait = FocusWait(
+            ms(asked, free), ms(free, rested ?: done), ms(rested ?: done, done), if (faceFocus == null) 0 else ms(done, System.nanoTime()),
+            if (faceFocus == null) state else lastResult?.get(CaptureResult.CONTROL_AF_STATE), !inTime,
+        )
     }
 
     /** Until the camera no longer looks for the focus. */

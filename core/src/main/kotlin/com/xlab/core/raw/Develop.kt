@@ -154,12 +154,15 @@ private class ToneGrid(private val width: Int, private val height: Int, private 
     private fun aboveAt(place: Int) = if (sky[place] <= 0f) 0f else minOf(1f, FULL * sky[place] / maxOf(places[place], 1e-6f)) * much[place] / sky[place]
 
     /** Works out once per node by how many stops the light there changes, given its average brightness, how much of it is skin, how much of the place is sky and how many stops of light that has. */
-    fun decide(change: (Float, Float, Float, Float) -> Float) {
+    fun decide(haze: Haze?, change: (Float, Float, Float, Float) -> Float) {
         for (i in sum.indices) {
             val some = count[i] > 1e-6f
             val stops = if (some) sum[i] / count[i] else i % BINS + LOWEST
             count[i] += 1e-4f
-            sum[i] = change(stops, if (some) skin[i] / count[i] else 0f, aboveAt(i / BINS), clear[i / BINS] / maxOf(sky[i / BINS], 1e-6f)) * count[i]
+            val person = if (some) skin[i] / count[i] else 0f
+            // whoever is before a window was lit on purpose already
+            val glare = if (haze == null) 0f else haze.glareAt(i / BINS, stops) * maxOf(0f, 1f - person)
+            sum[i] = (change(stops, person, aboveAt(i / BINS), clear[i / BINS] / maxOf(sky[i / BINS], 1e-6f)) - glare) * count[i]
         }
     }
 
@@ -223,22 +226,38 @@ private class Haze(private val width: Int, private val height: Int, private val 
     var blue = 0f
         private set
 
+    /** How close every node is to the lamps, 1 at most. */
+    private var close = FloatArray(columns * rows)
+
+    /** By how many stops what is right beside the lamps has to come down, see [glareAt]. */
+    private var glare = 0f
+
+    /**
+     * By how many stops light of [stops] at this [node] has to come down, because a lamp or a window glows on it. The lens spreads more
+     * light around them than can be proven, as it spreads more to some sides than to others. Taking that out as well would leave
+     * holes where it did not, but making the place darker as a whole harms nothing. The lamp itself and what is seen through a window stay.
+     */
+    fun glareAt(node: Int, stops: Float) = glare * close[node] * (1f - smooth(-0.5f, 1f, stops))
+
     /** Finds the haze in the [light] of every fourth pixel and takes it out there. [reds] and [blues] are how much more of these it has than green. */
     fun find(light: FloatArray, reds: FloatArray, blues: FloatArray, across: Int) {
         val all = light.average().toFloat()
         // a lamp is far brighter than the sensor can tell, so how much light it spreads cannot be worked out from the lamp itself
         val lamp = maxOf(1.5f, 6f * all)
-        val near = averages(light, across) { maxOf(it - lamp, 0f) }.also { soften(it, NEAR) }
+        close = averages(light, across) { maxOf(it - lamp, 0f) }.also { soften(it, CLOSE) }
+        val near = close.copyOf().also { soften(it, NEAR) }
         val far = near.copyOf().also { soften(it, FAR) }
         // glints and small reflections are no lamps
         val size = minOf(1f, light.sumOf { maxOf(it - lamp, 0f).toDouble() }.toFloat() / light.size / (0.01f * all)) * all
+        val closest = close.max()
+        if (closest > 0f) for (i in close.indices) close[i] /= closest
         val nearest = near.max()
         val farthest = far.max()
-        for (i in near.indices) near[i] = if (nearest <= 0f) 0f else size * 0.5f * (near[i] / nearest + far[i] / farthest)
+        for (i in near.indices) near[i] = if (nearest <= 0f) 0f else size * (0.5f * close[i] + 0.3f * near[i] / nearest + 0.2f * far[i] / farthest)
 
         // the light around lamps is as strong as explains the dark places best
         var best = -1f
-        for (strength in if (size > 0f) 0..3 else 0..0) {
+        for (strength in if (size > 0f) 0..STRONGEST else 0..0) {
             val tried = FloatArray(near.size) { all + (1 shl strength shr 1) * 2f * near[it] }
             // eighths of a stop, from -12 on
             val shares = IntArray(128)
@@ -262,7 +281,10 @@ private class Haze(private val width: Int, private val height: Int, private val 
                 nodes = FloatArray(tried.size) { tried[it] * k }
             }
         }
-        if (size > 0f) color(light, reds, blues, across, size / all)
+        if (size > 0f) {
+            color(light, reds, blues, across, size / all)
+            glare(light, across)
+        }
         for (i in light.indices) light[i] -= at(i % across * 4, i / across * 4)
     }
 
@@ -286,6 +308,20 @@ private class Haze(private val width: Int, private val height: Int, private val 
         if (haze <= 0f) return
         red = lit * (r / haze).coerceIn(-TINT, TINT)
         blue = lit * (b / haze).coerceIn(-TINT, TINT)
+    }
+
+    /** The larger the part of the light around the lamps that is haze for sure, the more of what is left there is likely haze too. */
+    private fun glare(light: FloatArray, across: Int) {
+        var haze = 0f
+        var left = 0f
+        for (y in 0 until light.size / across step 3) for (x in 0 until across step 3) {
+            val v = at(4 * x, 4 * y)
+            val whole = light[y * across + x]
+            val counts = at(close, 4 * x, 4 * y) * (1f - smooth(0.7f, 2f, whole))
+            haze += counts * v
+            left += counts * maxOf(0f, whole - v)
+        }
+        glare = if (left <= 0f) 0f else minOf(GLARE_MOST, GLARE * haze / left)
     }
 
     /** The average of [of] around every node. */
@@ -331,11 +367,19 @@ private class Haze(private val width: Int, private val height: Int, private val 
 
     companion object {
         /** How often light is softened, each time by 0.7 cells or 1.5 % of the picture's long side. */
-        const val NEAR = 18
+        const val CLOSE = 5
+        const val NEAR = 13
         const val FAR = 50
+
+        /** How often the light around lamps may double. Around a window by day this phone's lens needs five of them. */
+        const val STRONGEST = 6
 
         /** If the darkest places have this share of the light around them, they are grey, not hazy. */
         const val MOST = 0.16f
+
+        /** How many stops darker a place gets if half of its light is haze, and how many at most. Set by photos of a window by day. */
+        const val GLARE = 4f
+        const val GLARE_MOST = 2.4f
 
         /** More color than this is not from the light. */
         const val TINT = 0.3f
@@ -666,7 +710,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
         val s = level(0.005f)
         black = minOf(0.025f, 2f.pow(s + e.change(s)))
         e.dusk(black)
-        grid.decide(e::change)
+        grid.decide(haze, e::change)
         // room for the brightest light that is really there, plus a stop. The sensor's own limit lies far above it in the corners,
         // where the lens correction multiplies, and making room for that squeezes every highlight flat
         val top = minOf(peak, 2f.pow(level(0.998f, tops) + 1f))
