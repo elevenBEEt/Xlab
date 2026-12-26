@@ -45,6 +45,13 @@ private const val STEADY = 6
 data class Metering(val light: Shot, val spot: Spot?)
 
 /**
+ * The reading a photo is planned by after a tap. The camera then looks at that one place only, so something black makes it ask for
+ * several times the light and the whole room glares. A tap mostly means focus: it never asks for more light than there was [before] it.
+ * Less is fine, that keeps a sky or a lamp. What was tapped comes up a little when the photo is developed.
+ */
+fun readingFor(now: Shot, before: Shot?): Shot = if (before != null && before.light < now.light) before else now
+
+/**
  * After a tap the camera reads that one place and takes skin for grey, which washes out a face and the room around it. Xlab knows
  * how light a face has to be, so a tap on one only focuses: the reading from [before] it counts, not the one of [now].
  */

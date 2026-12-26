@@ -65,6 +65,16 @@ class AimTest {
         assertEquals(Metering(onSkin, null), meteringFor(onSkin, room, null, face))
     }
 
+    @Test fun aTapOnSomethingDarkAsksForNoMoreLightThanBefore() {
+        assertEquals(room, readingFor(onSkin, room))
+        // something bright, like a window, still counts, and so does the tap when nothing is known from before
+        assertEquals(room, readingFor(room, onSkin))
+        assertEquals(onSkin, readingFor(onSkin, null))
+        // less light does not have to mean a lower ISO
+        val short = Shot(10_000_000, 4000)
+        assertEquals(short, readingFor(Shot(40_000_000, 2000), short))
+    }
+
     @Test fun aFocusThatFailedOrSurprisesIsTriedAgain() {
         assertTrue(trusted(failed = false, distance = 1.9f, before = 1.6f, earlier = null))
         assertTrue("nothing to compare with", trusted(failed = false, distance = 3.8f, before = null, earlier = null))

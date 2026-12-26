@@ -474,3 +474,12 @@ second. Fine contrast in levels of 255, in smooth skin (grain, part of it from t
 
 The smear is 40 % shorter by day, not gone. Night and lamplight are as before. It needs a face the camera itself sees before the photo.
 None of this has been tried on the phone.
+
+## A tap on something dark
+
+A tap made the camera measure that one place only. In real photos it then asked for up to 2.5 times the light, and Xlab added up to
+one more stop to lift what was tapped. Together that washed out the room. Now a tap never asks for more light than there was before it,
+and brightens the photo by a third of a stop at most. A tap on something bright still darkens as before.
+
+In a drawn room with black wood, where the camera asks for 2.5 times the light, the wall is at 145 of 255 without a tap and at 163 with one. Before
+this change it was at 228. This has not been tried on the phone.

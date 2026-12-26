@@ -17,6 +17,7 @@ import com.xlab.core.camera.Crop
 import com.xlab.core.camera.Manual
 import com.xlab.core.camera.meteringFor
 import com.xlab.core.camera.planManual
+import com.xlab.core.camera.readingFor
 import com.xlab.core.camera.skinOf
 import com.xlab.core.camera.zoomCrop
 import com.xlab.core.face.Area
@@ -107,13 +108,18 @@ class Shooter(private val app: App, private val camera: CameraController) {
     }
 
     /** What the camera measured, and where. They belong together: a tap ends by itself, maybe before the frames are taken. */
-    private class Reading(val result: CaptureResult, val spot: Spot?, val before: Shot?, val locked: Boolean, val face: Area?, val faceFocus: String?) {
-        val exposureNs = checkNotNull(result.get(CaptureResult.SENSOR_EXPOSURE_TIME)) { "The camera gave no exposure reading" }
-        val iso = checkNotNull(result.get(CaptureResult.SENSOR_SENSITIVITY)) { "The camera gave no ISO reading" } * (result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100) / 100
-        val shot get() = Shot(exposureNs, iso)
+    private class Reading(val result: CaptureResult, val spot: Spot?, val before: Shot?, val locked: Boolean, val face: Area?, val faceFocus: String?, val tap: String?, asRead: Boolean) {
+        private val ns = checkNotNull(result.get(CaptureResult.SENSOR_EXPOSURE_TIME)) { "The camera gave no exposure reading" }
+        private val sensitivity = checkNotNull(result.get(CaptureResult.SENSOR_SENSITIVITY)) { "The camera gave no ISO reading" } * (result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100) / 100
+
+        /** What the photo is planned by. [asRead] keeps it as bright as the live picture, which is what counts when something is set by hand. */
+        val shot = Shot(ns, sensitivity).let { if (asRead) it else readingFor(it, before) }
+        val exposureNs get() = shot.exposureNs
+        val iso get() = shot.iso
     }
 
-    private suspend fun meter() = camera.metered().let { Reading(it, camera.spot, camera.readingBefore, camera.isLocked, camera.liveFace(it), camera.faceFocus) }
+    private suspend fun meter(asRead: Boolean = false) =
+        camera.metered().let { Reading(it, camera.spot, camera.readingBefore, camera.isLocked, camera.liveFace(it), camera.faceFocus, camera.tapFacts(it), asRead) }
 
     private suspend fun ordinary(recipe: Recipe, kind: String, facts: MutableMap<String, Any?>) {
         val m = meter()
@@ -127,7 +133,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val m = recipe.manual
         val facts = linkedMapOf<String, Any?>("phone" to phone.read().facts, "set by hand" to m)
         if (!m.fixesBrightness) return ordinary(recipe, "Manual", facts)
-        val r = meter()
+        val r = meter(asRead = true)
         val plan = planManual(m, r.exposureNs, r.iso, camera.limits)
         burst(recipe, r, plan, 1.0, PHOTO_TONE, "Manual", facts, chosen = plan.maxBy { it.light })
     }
@@ -223,6 +229,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val all = camera.captureBurst(plan)
         val (shot, counted) = if (hasSpare) withoutSpare(all, facts) else all to 1f
         facts["measured"] = "${metered.exposureNs} ns, ISO ${metered.iso}"
+        metered.tap?.let { facts["last tap"] = it }
         facts["plan"] = plan.groupingBy { it }.eachCount().entries.joinToString(" + ") { (s, n) -> "$n of ${s.exposureNs} ns ISO ${s.iso}" }
         facts["taking the frames"] = "${since(pressed)} ms"
         shot.raw.firstOrNull()?.image?.let { facts["the camera's own pace"] = rawPace(camera.characteristics, Size(it.width, it.height)) }
