@@ -36,6 +36,14 @@ object NativeImage {
         from: Int, until: Int, target: IntArray,
     )
 
+    /**
+     * Glow and leak map of [source], as [com.xlab.core.render.lightFor]. Null when there is nothing to add.
+     * Reads the packed frame in place; the map is three planes of the small cell grid.
+     */
+    @JvmStatic external fun lightFor(
+        source: IntArray, srcW: Int, srcH: Int, frameX: Int, frameY: Int, frameW: Int, frameH: Int, glow: Float, leak: Float, seed: Int,
+    ): FloatArray?
+
     /** Applies the look and writes the JPEG file in one go. */
     @JvmStatic external fun encode(
         source: IntArray, srcW: Int, srcH: Int, table: FloatArray, tableSize: Int, frameX: Int, frameY: Int, frameW: Int, frameH: Int,

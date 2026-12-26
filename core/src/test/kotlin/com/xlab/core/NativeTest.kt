@@ -13,7 +13,9 @@ import com.xlab.core.raw.PackedImage
 import com.xlab.core.raw.ShadingMap
 import com.xlab.core.raw.develop
 import com.xlab.core.render.Frame
+import com.xlab.core.render.LightMap
 import com.xlab.core.render.encodePhoto
+import com.xlab.core.render.lightFor
 import com.xlab.core.render.renderPhoto
 import com.xlab.core.render.yuvToPacked
 import java.io.ByteArrayInputStream
@@ -23,9 +25,13 @@ import java.nio.ByteOrder
 import java.util.Random
 import javax.imageio.ImageIO
 import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -249,6 +255,122 @@ class NativeTest {
         assertTrue(NativeImage.timing(), Regex("measure \\d+$cores, blotches \\d+$cores, develop \\d+$cores").matches(NativeImage.timing()))
     }
 
+    private fun mapOf(frame: Frame, data: FloatArray): LightMap {
+        val cell = maxOf(1, (maxOf(frame.width, frame.height) / 510f).roundToInt())
+        return LightMap(cell, (frame.width + cell - 1) / cell, (frame.height + cell - 1) / cell, data)
+    }
+
+    private fun nativeLight(src: PackedImage, frame: Frame, glow: Float, leak: Float, seed: Int): LightMap? {
+        val data = NativeImage.lightFor(src.data, src.width, src.height, frame.x, frame.y, frame.width, frame.height, glow, leak, seed) ?: return null
+        return mapOf(frame, data)
+    }
+
+    private fun picture(w: Int, h: Int, of: (Int, Int) -> Triple<Float, Float, Float>) =
+        PackedImage(w, h, IntArray(w * h) { i -> of(i % w, i / w).let { PackedImage.pack(it.first, it.second, it.third) } })
+
+    private fun grey(w: Int, h: Int, of: (Int, Int) -> Float) = picture(w, h) { x, y -> of(x, y).let { Triple(it, it, it) } }
+
+    private fun compareLight(name: String, a: LightMap?, b: LightMap?) {
+        if (a == null || b == null) {
+            assertEquals("$name: one map is missing", a == null, b == null)
+            return
+        }
+        assertEquals("$name cell", a.cell, b.cell)
+        assertEquals("$name width", a.width, b.width)
+        assertEquals("$name height", a.height, b.height)
+        var sum = 0.0
+        var top = 0f
+        for (i in a.data.indices) {
+            val d = abs(a.data[i] - b.data[i])
+            sum += d
+            top = maxOf(top, d)
+        }
+        val mean = sum / a.data.size
+        println("$name: glow map average $mean, largest $top")
+        assertTrue("$name average $mean", mean < 1e-6)
+        assertTrue("$name largest $top", top <= 1e-5f)
+    }
+
+    private fun drawn(src: PackedImage, light: LightMap?, frame: Frame) = IntArray(frame.width * frame.height).also { out ->
+        renderPhoto(src, CubeLut.identity(33), Look("x", "X", glow = 0.5f), frame, 0f, 1, true, light) { y, rows, px ->
+            px.copyInto(out, y * frame.width, 0, rows * frame.width)
+        }
+    }
+
+    private fun assertPixels(name: String, a: IntArray, b: IntArray) {
+        var top = 0
+        for (i in a.indices) for (shift in intArrayOf(0, 8, 16)) {
+            top = maxOf(top, abs((a[i] ushr shift and 255) - (b[i] ushr shift and 255)))
+        }
+        println("$name: largest pixel difference $top of 255")
+        assertTrue("$name largest $top", top <= 1)
+    }
+
+    /** Kotlin lightFor is the readable twin. C++ has to make the same glow map, and the same finished photo. */
+    @Test fun lightMatches() {
+        val w = 1020
+        val h = 765
+        val whole = Frame(0, 0, w, h)
+        val lamp = grey(w, h) { x, y -> if (hypot(x - 500f, y - 380f) < 12f) 1f else 0.2f }
+        val yellowLamp = picture(w, h) { x, y -> if (hypot(x - 240f, y - 180f) < 10f) Triple(1f, 0.98f, 0.7f) else Triple(0.18f, 0.16f, 0.12f) }
+        val window = grey(w, h) { x, y -> if (x in 300..700 && y in 200..500) 1f else 0.45f }
+        val dark = grey(w, h) { _, _ -> 0.08f }
+        val walls = grey(w, h) { x, _ -> if (x < 500) 180 / 255f else 0.2f }
+        val normal = picture(w, h) { x, y ->
+            Triple(0.25f + 0.4f * x / w, 0.22f + 0.35f * y / h, 0.2f + 0.3f * ((x + y) % 80) / 80f)
+        }
+        val spots = grey(w, h) { x, y -> if ((x / 60 + y / 50) % 7 == 0) 1f else 0.1f + 0.5f * x / w }
+        val scenes = listOf(
+            "lamp" to lamp, "yellow lamp" to yellowLamp, "window" to window, "dark" to dark,
+            "walls" to walls, "normal" to normal, "spots" to spots,
+        )
+        val frames = listOf(whole, Frame(30, 41, 901, 603), Frame(0, 0, 510, 382), Frame(4, 2, 200, 150))
+        for ((name, src) in scenes) for (frame in frames) {
+            if (frame.x + frame.width > src.width || frame.y + frame.height > src.height) continue
+            for ((glow, leak, seed) in listOf(Triple(0.5f, 0f, 3), Triple(0f, 0.6f, 5), Triple(0.35f, 0.3f, 9), Triple(0f, 0f, 1), Triple(1f, 0.8f, 6))) {
+                val kotlin = lightFor(src, frame, glow, leak, seed, native = false)
+                val cpp = nativeLight(src, frame, glow, leak, seed)
+                compareLight("$name ${frame.width}x${frame.height} glow $glow leak $leak seed $seed", kotlin, cpp)
+            }
+        }
+        // dark and ordinary walls must stay without a glow map
+        assertNull(nativeLight(dark, whole, 1f, 0f, 1))
+        assertNull(nativeLight(walls, whole, 1f, 0f, 1))
+        assertNull(nativeLight(normal, whole, 1f, 0f, 1))
+        assertNotNull(nativeLight(lamp, whole, 0.35f, 0f, 1))
+        assertNotNull(nativeLight(yellowLamp, whole, 0.35f, 0f, 1))
+        assertNull(nativeLight(lamp, whole, 0f, 0f, 1))
+    }
+
+    /** The glow map from C++ has to finish the same photo as the Kotlin map, drawn and written as JPEG. */
+    @Test fun lightPhotoMatches() {
+        val w = 1020
+        val h = 765
+        val frame = Frame(0, 0, w, h)
+        val look = Look("x", "X", glow = 0.5f, grain = 0.2f, vignette = 0.2f)
+        val lut = CubeLut.identity(33)
+        val scenes = listOf(
+            grey(w, h) { x, y -> if (hypot(x - 500f, y - 380f) < 12f) 1f else 0.2f },
+            grey(w, h) { _, _ -> 0.08f },
+            picture(w, h) { x, y -> Triple(0.25f + 0.4f * x / w, 0.22f + 0.35f * y / h, 0.2f + 0.3f * ((x + y) % 80) / 80f) },
+            grey(w, h) { x, y -> if (x in 300..700 && y in 200..500) 1f else 0.45f },
+        )
+        for ((n, src) in scenes.withIndex()) {
+            val kotlin = lightFor(src, frame, 0.5f, 0.3f, 3, native = false)
+            val cpp = nativeLight(src, frame, 0.5f, 0.3f, 3)
+            compareLight("photo $n map", kotlin, cpp)
+            assertPixels("photo $n drawn", drawn(src, kotlin, frame), drawn(src, cpp, frame))
+            val a = encodePhoto(src, lut, look, frame, 0.1f, 3, 97, kotlin)
+            val b = encodePhoto(src, lut, look, frame, 0.1f, 3, 97, cpp)
+            val shownA = ImageIO.read(ByteArrayInputStream(a))
+            val shownB = ImageIO.read(ByteArrayInputStream(b))
+            assertEquals(w to h, shownA.width to shownA.height)
+            val pa = IntArray(w * h) { shownA.getRGB(it % w, it / w) }
+            val pb = IntArray(w * h) { shownB.getRGB(it % w, it / w) }
+            assertPixels("photo $n jpeg", pa, pb)
+        }
+    }
+
     @Test fun yuvMatches() {
         val rnd = Random(5)
         fun bytes(n: Int) = ByteBuffer.allocateDirect(n).also { b -> repeat(n) { i -> b.put(i, rnd.nextInt().toByte()) } }
@@ -257,6 +379,46 @@ class NativeTest {
         val v = uv.duplicate().apply { position(1) }.slice()
         fun make(native: Boolean) = yuvToPacked(64, 48, y, 80, uv, v, 80, 2, native)
         compare("yuv", make(false), make(true), 0.1, 1)
+    }
+
+    @Test fun lightSpeed() {
+        val w = 4080
+        val h = 3060
+        val src = PackedImage(w, h, IntArray(w * h) { i ->
+            val x = i % w
+            val y = i / w
+            val dx = x - w * 0.5f
+            val dy = y - h * 0.5f
+            val v = if (dx * dx + dy * dy < 18f * 18f) 1f else 0.18f + 0.25f * x / w
+            PackedImage.pack(v, v * 0.97f, v * 0.9f)
+        })
+        val frame = Frame(0, 0, w, h)
+        val look = Look("x", "X", glow = 0.5f, grain = 0.2f, vignette = 0.2f)
+        val lut = CubeLut.identity(17)
+        repeat(3) {
+            lightFor(src, frame, 0.5f, 0.3f, 3, native = false)
+            lightFor(src, frame, 0.5f, 0.3f, 3, native = true)
+        }
+        fun ms(block: () -> Unit): Long {
+            val t = System.nanoTime()
+            block()
+            return (System.nanoTime() - t) / 1_000_000
+        }
+        val rounds = 8
+        var kLight = 0L
+        var nLight = 0L
+        var kEnc = 0L
+        var nEnc = 0L
+        repeat(rounds) {
+            lateinit var kMap: LightMap
+            lateinit var nMap: LightMap
+            kLight += ms { kMap = lightFor(src, frame, 0.5f, 0.3f, 3, native = false)!! }
+            nLight += ms { nMap = lightFor(src, frame, 0.5f, 0.3f, 3, native = true)!! }
+            kEnc += ms { encodePhoto(src, lut, look, frame, 0.1f, 3, 97, kMap) }
+            nEnc += ms { encodePhoto(src, lut, look, frame, 0.1f, 3, 97, nMap) }
+        }
+        println("lightSpeed ${w}x$h: Kotlin lightFor ${kLight / rounds.toDouble()} ms, C++ lightFor ${nLight / rounds.toDouble()} ms, " +
+            "Kotlin lightFor+encode ${(kLight + kEnc) / rounds.toDouble()} ms, C++ lightFor+encode ${(nLight + nEnc) / rounds.toDouble()} ms")
     }
 
     @Test fun fullSizeSpeed() {
