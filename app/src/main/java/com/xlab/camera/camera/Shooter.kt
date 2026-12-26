@@ -215,7 +215,8 @@ class Shooter(private val app: App, private val camera: CameraController) {
         facts["the camera's own face"] = if (!camera.knowsFaces) "it cannot look for faces" else live?.let { "%.2f %.2f to %.2f %.2f".format(java.util.Locale.ROOT, it.left, it.top, it.right, it.bottom) } ?: "none"
         metered.faceFocus?.let { facts["focus corrected"] = it }
         val correction = camera.characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f
-        val asked = (metered.result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION) ?: 0) * correction + log2(brighter).toFloat()
+        val slider = (metered.result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION) ?: 0) * correction
+        val asked = slider + log2(brighter).toFloat()
         val all = camera.captureBurst(plan)
         val (shot, counted) = if (hasSpare) withoutSpare(all, facts) else all to 1f
         facts["measured"] = "${metered.exposureNs} ns, ISO ${metered.iso}"
@@ -265,8 +266,8 @@ class Shooter(private val app: App, private val camera: CameraController) {
             val rawProblem = if (kind == "Photo" && s.on(Keys.SAVE_RAW)) saveRaw(shot.raw[main], metas[main], meta) else null
             shot.close()
             val (light, spot) = meteringFor(now, before, tapped, face?.first)
-            val auto = autoFor(light.exposureNs, light.iso)
-            val dim = dimFor(light.exposureNs, light.iso)
+            val auto = autoFor(light.exposureNs, light.iso, slider)
+            val dim = dimFor(light.exposureNs, light.iso, slider)
             // the phone brightens its own pictures after the sensor; RAW needs the same help
             val gain = ((chosen ?: light).light / taken[darkest].light * brighter).toFloat().coerceIn(0.5f, 32f)
             val developing = System.nanoTime()

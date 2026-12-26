@@ -738,6 +738,21 @@ class DevelopTest {
         }
     }
 
+    /** Moving the slider makes the camera expose longer. That does not make the place any darker. */
+    @Test fun theExposureSliderIsEvenInEveryRoom() {
+        for (native in listOf(false, true)) for ((place, iso) in listOf("outdoors" to 50, "by day" to 1000, "at dusk" to 2400, "by lamplight" to 9000)) {
+            val wall = List(5) { i ->
+                val asked = (i - 2) / 2f
+                val brighter = 2f.pow(asked)
+                val (ns, sensitivity) = (20_000_000 * brighter).toLong() to iso
+                develop(MergedRaw(bedroom(2.5f), 1f), quiet(), DevelopParams(4f * brighter, 0.35f, 0f, 0.3f, auto = autoFor(ns, sensitivity, asked), asked = asked, dim = dimFor(ns, sensitivity, asked)), native).rgb(150, 60)[1] * 255
+            }
+            val steps = wall.zipWithNext { a, b -> b - a }
+            println("SLIDER native $native $place: $wall")
+            assertTrue("native $native $place: $steps", steps.min() > 0.6f * steps.max())
+        }
+    }
+
     @Test fun theExposureSliderKeepsItsFullEffect() {
         for (native in listOf(false, true)) for (scene in listOf(hall(0.5f), roof(0.5f))) {
             // the camera's reading already holds what was asked for, so the gain changes along with it
