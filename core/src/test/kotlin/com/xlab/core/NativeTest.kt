@@ -9,6 +9,8 @@ import com.xlab.core.raw.ArrayRaw
 import com.xlab.core.raw.Cfa
 import com.xlab.core.raw.DevelopParams
 import com.xlab.core.raw.DirectRaw
+import com.xlab.core.NativeImage.toFloatArray
+import com.xlab.core.NativeImage.toIntArray
 import com.xlab.core.raw.PackedImage
 import com.xlab.core.raw.ShadingMap
 import com.xlab.core.raw.develop
@@ -78,6 +80,11 @@ class NativeTest {
         println("merge: average $average, largest $worst")
         assertTrue("$average", average < 1e-4)
         assertTrue("$worst", worst < 0.02f)
+        assertEquals(a.frames, b.frames, 1e-5f)
+        assertTrue(b.image.direct != null && b.image.direct!!.isDirect)
+        assertTrue(b.weightDirect != null && b.weightDirect!!.isDirect)
+        val fromBuffer = b.image.direct!!.toFloatArray(b.image.data.size)
+        assertTrue(fromBuffer.indices.all { abs(fromBuffer[it] - b.image.data[it]) == 0f })
     }
 
     /** Tiles that show another color than the reference count for less, which must fade from tile to tile the same way. */
@@ -166,6 +173,42 @@ class NativeTest {
         val a = draw(false)
         val b = draw(true)
         assertTrue(a.indices.all { i -> listOf(0, 8, 16, 24).all { abs((a[i] ushr it and 255) - (b[i] ushr it and 255)) <= 1 } })
+    }
+
+    /** Native develop leaves the packed picture in a direct buffer, and encode has to read that buffer, not a blank copy. */
+    @Test fun nativeDevelopedPictureEncodesFromItsBuffer() {
+        val m = shaded(Cfa.GRBG)
+        val merged = mergeBurst(burst(), m, native = true)
+        val picture = develop(merged, m, DevelopParams(1.2f, 0.3f), native = true)
+        assertTrue(picture.direct != null && picture.direct!!.isDirect)
+        val fromBuffer = picture.direct!!.toIntArray(picture.data.size)
+        assertTrue(fromBuffer.contentEquals(picture.data))
+        val look = Look("x", "X", grain = 0.4f, grainSize = 2f, vignette = 0.5f, sharpen = 0.2f)
+        val lut = CubeLut.identity(17)
+        val frame = Frame(0, 0, picture.width, picture.height)
+        val drawn = IntArray(picture.width * picture.height)
+        renderPhoto(picture, lut, look, frame, 0.1f, 3, native = false) { y, rows, px -> px.copyInto(drawn, y * picture.width, 0, rows * picture.width) }
+        val file = encodePhoto(picture, lut, look, frame, 0.1f, 3, 97)
+        val fromArray = encodePhoto(PackedImage(picture.width, picture.height, picture.data), lut, look, frame, 0.1f, 3, 97)
+        assertTrue("buffer encode ${file.size} B, array encode ${fromArray.size} B", file.contentEquals(fromArray))
+        val shown = ImageIO.read(ByteArrayInputStream(file))
+        assertEquals(picture.width to picture.height, shown.width to shown.height)
+        var total = 0.0
+        var worst = 0
+        for (i in drawn.indices) for (shift in listOf(0, 8, 16)) {
+            val d = abs((drawn[i] ushr shift and 255) - (shown.getRGB(i % picture.width, i / picture.width) ushr shift and 255))
+            total += d
+            worst = maxOf(worst, d)
+        }
+        assertTrue("mean ${total / drawn.size / 3}, worst $worst", total / drawn.size / 3 < 2 && worst <= 24)
+        val blank = PackedImage(picture.width, picture.height, picture.data, NativeImage.directBytes(picture.data.size * 4))
+        val blankFile = encodePhoto(blank, lut, look, frame, 0.1f, 3, 97)
+        assertFalse(blankFile.contentEquals(file))
+        val blankShown = ImageIO.read(ByteArrayInputStream(blankFile))
+        var blankMean = 0.0
+        for (i in drawn.indices) blankMean += abs((drawn[i] and 255) - (blankShown.getRGB(i % picture.width, i / picture.width) and 255))
+        blankMean /= drawn.size
+        assertTrue("encode read the array instead of the buffer, blank mean $blankMean", blankMean > 5)
     }
 
     @Test fun writtenFileShowsThePicture() {

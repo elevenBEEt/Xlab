@@ -111,17 +111,18 @@ class RawMeta(
         RawMeta(cfa, black, white, wbGains, colorMatrix, shading, noiseS, noiseO)
 }
 
-/** Sensor values scaled so black is 0 and full is 1. */
-class BayerImage(val width: Int, val height: Int, val data: FloatArray)
+/** Sensor values scaled so black is 0 and full is 1. [direct] is the same picture off the Java heap, when C++ wrote it. */
+class BayerImage(val width: Int, val height: Int, val data: FloatArray, val direct: ByteBuffer? = null)
 
 /**
  * @param frames how many frames were averaged, for the noise estimate
  * @param weights the same per 2x2 block, when it varies because something moved
+ * @param weightDirect the same weights off the Java heap, when C++ wrote them
  */
-class MergedRaw(val image: BayerImage, val frames: Float, val weights: FloatArray? = null)
+class MergedRaw(val image: BayerImage, val frames: Float, val weights: FloatArray? = null, val weightDirect: ByteBuffer? = null)
 
-/** Finished display colors, 10 bits per channel. */
-class PackedImage(val width: Int, val height: Int, val data: IntArray = IntArray(width * height)) {
+/** Finished display colors, 10 bits per channel. [direct] is the same picture off the Java heap, when C++ wrote it. */
+class PackedImage(val width: Int, val height: Int, val data: IntArray = IntArray(width * height), val direct: ByteBuffer? = null) {
     fun rgb(x: Int, y: Int): FloatArray {
         val v = data[y * width + x]
         return floatArrayOf((v ushr 20) / 1023f, (v shr 10 and 1023) / 1023f, (v and 1023) / 1023f)

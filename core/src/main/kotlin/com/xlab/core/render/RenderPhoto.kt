@@ -65,11 +65,21 @@ const val GRAIN = 0.42f
 fun grainCell(size: Float, longSide: Int) = maxOf(1.01f, size * longSide / 1300f)
 
 /** The look applied and written as a JPEG file at once, much faster than one after the other. Only with [NativeImage]. */
-fun encodePhoto(src: PackedImage, lut: CubeLut, look: Look, frame: Frame, sharpen: Float, seed: Int, quality: Int, light: LightMap? = null, border: Border = Border.NONE): ByteArray = NativeImage.encode(
-    src.data, src.width, src.height, lut.data, lut.size, frame.x, frame.y, frame.width, frame.height,
-    1.2f * (sharpen + look.sharpen), grainCell(look.grainSize, maxOf(frame.width, frame.height)), look.vignette, look.grain, seed,
-    light?.data, light?.width ?: 0, light?.height ?: 0, light?.cell ?: 1, border.width, border.level, quality,
-)
+fun encodePhoto(src: PackedImage, lut: CubeLut, look: Look, frame: Frame, sharpen: Float, seed: Int, quality: Int, light: LightMap? = null, border: Border = Border.NONE): ByteArray {
+    val amount = 1.2f * (sharpen + look.sharpen)
+    val cell = grainCell(look.grainSize, maxOf(frame.width, frame.height))
+    val lightData = light?.data
+    val lightW = light?.width ?: 0
+    val lightH = light?.height ?: 0
+    val lightCell = light?.cell ?: 1
+    return if (src.direct != null) NativeImage.encodeDirect(
+        src.direct, src.width, src.height, lut.data, lut.size, frame.x, frame.y, frame.width, frame.height,
+        amount, cell, look.vignette, look.grain, seed, lightData, lightW, lightH, lightCell, border.width, border.level, quality,
+    ) else NativeImage.encode(
+        src.data, src.width, src.height, lut.data, lut.size, frame.x, frame.y, frame.width, frame.height,
+        amount, cell, look.vignette, look.grain, seed, lightData, lightW, lightH, lightCell, border.width, border.level, quality,
+    )
+}
 
 /** A small copy of the middle square, for the last-photo button. */
 fun smallSquare(src: PackedImage, side: Int): PackedImage {

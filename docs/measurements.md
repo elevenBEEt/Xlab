@@ -581,3 +581,22 @@ glow lies on the whole picture alike.
 | 0.55 | 0.28 | 0.21 | 0.18 |
 
 The wall lamp developed from sensor data came out exactly as in 0.54. Not tried on the phone.
+
+## Less copying across JNI
+
+On a 12 MP photo, merge, develop and encode used to pass about 50 MB `float[]` / `int[]` arrays through `GetFloatArrayElements` /
+`GetIntArrayElements`. On ART those calls can copy the arrays. `GetPrimitiveArrayCritical` would avoid the copy, but merge and develop
+run for hundreds of milliseconds on several threads, and the JNI rules say a critical hold must be short: no blocking, and the VM may
+stop GC meanwhile. The large pictures now live in direct `ByteBuffer`s. C++ reads them with `GetDirectBufferAddress`. The Kotlin arrays
+stay, filled from those buffers, so the readable twins and `NativeTest` still compare the same numbers. Merge also returns the average
+weight, which it already sums, so Kotlin no longer walks `weight` again.
+
+Host, `NativeTest.fullSizeSpeed`, picture 4080×3060, three runs, C++ path:
+
+| | merge of 4 | develop | look |
+|---|---|---|---|
+| before | 139, 163, 147 ms | 324, 326, 322 ms | 80, 81, 76 ms |
+| after | 146, 131, 132 ms | 280, 286, 276 ms | 79, 78, 87 ms |
+
+ARM instructions per pixel (`tools/arm/count.sh`): merge of 6: 268 before and after, merge of a normal photo 249 and 249, develop 733
+and 732, develop without denoise 537 and 536. The math did not change. Not tried on the phone.

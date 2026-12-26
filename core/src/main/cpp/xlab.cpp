@@ -3690,9 +3690,17 @@ struct Pinned {
     ~Pinned() { if (p) env->ReleasePrimitiveArrayCritical(array, p, mode); }
 };
 
-extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_merge(
+/** Address of a direct ByteBuffer that holds at least [bytes]. GetDirectBufferAddress does not copy and does not pin the Java heap. */
+static void* direct(JNIEnv* env, jobject buf, jlong bytes, const char* tooSmall) {
+    if (!buf) return nullptr;
+    void* p = env->GetDirectBufferAddress(buf);
+    if (!p || env->GetDirectBufferCapacity(buf) < bytes) throw std::runtime_error(tooSmall);
+    return p;
+}
+
+extern "C" JNIEXPORT jfloat JNICALL Java_com_xlab_core_NativeImage_merge(
     JNIEnv* env, jclass, jobjectArray buffers, jint stride, jint width, jint height, jfloatArray black, jfloat white, jfloat noiseS, jfloat noiseO,
-    jint reference, jfloatArray sum, jfloatArray weight, jfloatArray light, jfloatArray whiteLight,
+    jint reference, jobject sum, jobject weight, jfloatArray light, jfloatArray whiteLight,
     jobject pattern, jint patternStride, jintArray amounts) {
     try {
         PoolUser user;
@@ -3715,7 +3723,9 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_merge(
                 frames[i].amount = much.p[i];
             }
         }
-        FloatArg k(env, black), s(env, sum, true), w(env, weight, true), l(env, whiteLight);
+        FloatArg k(env, black), l(env, whiteLight);
+        auto* s = (float*)direct(env, sum, (jlong)width * height * 4, "The merged picture is too small");
+        auto* w = (float*)direct(env, weight, (jlong)(width / 2) * (height / 2) * 4, "The weights are too small");
         Merge m;
         for (int i = 0; i < 4; i++) m.whiteLight[i] = l.p[i];
         // where all colors fill up at the same light, a blown out pixel has no tint to get rid of
@@ -3726,29 +3736,34 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_merge(
         m.white = white;
         m.noiseS = noiseS;
         m.noiseO = noiseO;
-        m.sum = s.p;
-        m.weight = w.p;
+        m.sum = s;
+        m.weight = w;
         m.bracketed = each.p != nullptr;
         m.pattern = offsets;
         m.patternStride = patternStride;
         m.run(frames, reference);
+        const int blocks = (width / 2) * (height / 2);
+        double all = 0;
+        for (int i = 0; i < blocks; i++) all += w[i];
+        return (jfloat)(all / blocks);
     } catch (...) {
         raise(env);
+        return 0;
     }
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_develop(
-    JNIEnv* env, jclass, jfloatArray image, jint width, jint height, jfloat frames, jfloatArray weights, jintArray cfa, jintArray plane, jfloatArray wb,
-    jfloatArray matrix, jfloat noiseS, jfloat noiseO, jint mapColumns, jint mapRows, jfloatArray map, jfloatArray params, jintArray out) {
+    JNIEnv* env, jclass, jobject image, jint width, jint height, jfloat frames, jobject weights, jintArray cfa, jintArray plane, jfloatArray wb,
+    jfloatArray matrix, jfloat noiseS, jfloat noiseO, jint mapColumns, jint mapRows, jfloatArray map, jfloatArray params, jobject out) {
     try {
         PoolUser user;
-        FloatArg im(env, image), we(env, weights), w(env, wb), mx(env, matrix), mp(env, map), pr(env, params);
-        IntArg c(env, cfa), pl(env, plane), o(env, out, true);
+        FloatArg w(env, wb), mx(env, matrix), mp(env, map), pr(env, params);
+        IntArg c(env, cfa), pl(env, plane);
         Develop d;
         d.w = width;
         d.h = height;
-        d.image = im.p;
-        d.weights = we.p;
+        d.image = (const float*)direct(env, image, (jlong)width * height * 4, "The merged picture is too small");
+        d.weights = weights ? (const float*)direct(env, weights, (jlong)(width / 2) * (height / 2) * 4, "The weights are too small") : nullptr;
         d.frames = frames;
         for (int i = 0; i < 4; i++) {
             d.cfa[i] = c.p[i];
@@ -3775,7 +3790,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_develop(
         d.rotation = (int)pr.p[15];
         d.counted = pr.p[16];
         for (int i = 0; i < 4; i++) d.face[i] = pr.p[9 + i];
-        d.out = o.p;
+        d.out = (int32_t*)direct(env, out, (jlong)width * height * 4, "The developed picture is too small");
         d.run();
     } catch (...) {
         raise(env);
@@ -3808,32 +3823,52 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_renderRows(
     }
 }
 
+static jbyteArray jpegOf(JNIEnv* env, const int32_t* source, jint srcW, jint srcH, jfloatArray table, jint tableSize, jint frameX, jint frameY, jint frameW, jint frameH,
+    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
+    jint border, jint borderLevel, jint quality) {
+    PoolUser user;
+    const int numbers = env->GetArrayLength(table);
+    Work lut(numbers + 1);
+    env->GetFloatArrayRegion(table, 0, numbers, lut.data());
+    FloatArg li(env, light);
+    const Render r{source, srcW, srcH, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, lut.data(), Render::isPlain(lut.data(), tableSize), li.p, lightW, lightH, lightCell, border, borderLevel};
+    std::vector<uint8_t> header;
+    const auto parts = Jpeg::encode(r, quality, header);
+    size_t total = header.size();
+    for (auto& part : parts) total += part.used;
+    jbyteArray file = env->NewByteArray((jsize)total);
+    if (!file) return nullptr;
+    env->SetByteArrayRegion(file, 0, (jsize)header.size(), (const jbyte*)header.data());
+    jsize at = (jsize)header.size();
+    for (auto& part : parts) {
+        env->SetByteArrayRegion(file, at, (jsize)part.used, (const jbyte*)part.data.data());
+        at += (jsize)part.used;
+    }
+    return file;
+}
+
 /** The finished JPEG file, without any notes about the photo. */
 extern "C" JNIEXPORT jbyteArray JNICALL Java_com_xlab_core_NativeImage_encode(
     JNIEnv* env, jclass, jintArray source, jint srcW, jint srcH, jfloatArray table, jint tableSize, jint frameX, jint frameY, jint frameW, jint frameH,
     jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
     jint border, jint borderLevel, jint quality) {
     try {
-        PoolUser user;
-        const int numbers = env->GetArrayLength(table);
-        Work lut(numbers + 1);
-        env->GetFloatArrayRegion(table, 0, numbers, lut.data());
         IntArg s(env, source);
-        FloatArg li(env, light);
-        const Render r{s.p, srcW, srcH, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, lut.data(), Render::isPlain(lut.data(), tableSize), li.p, lightW, lightH, lightCell, border, borderLevel};
-        std::vector<uint8_t> header;
-        const auto parts = Jpeg::encode(r, quality, header);
-        size_t total = header.size();
-        for (auto& part : parts) total += part.used;
-        jbyteArray file = env->NewByteArray((jsize)total);
-        if (!file) return nullptr;
-        env->SetByteArrayRegion(file, 0, (jsize)header.size(), (const jbyte*)header.data());
-        jsize at = (jsize)header.size();
-        for (auto& part : parts) {
-            env->SetByteArrayRegion(file, at, (jsize)part.used, (const jbyte*)part.data.data());
-            at += (jsize)part.used;
-        }
-        return file;
+        return jpegOf(env, s.p, srcW, srcH, table, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, light, lightW, lightH, lightCell, border, borderLevel, quality);
+    } catch (...) {
+        raise(env);
+        return nullptr;
+    }
+}
+
+/** As encode(), with the packed picture already off the Java heap. */
+extern "C" JNIEXPORT jbyteArray JNICALL Java_com_xlab_core_NativeImage_encodeDirect(
+    JNIEnv* env, jclass, jobject source, jint srcW, jint srcH, jfloatArray table, jint tableSize, jint frameX, jint frameY, jint frameW, jint frameH,
+    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
+    jint border, jint borderLevel, jint quality) {
+    try {
+        auto* s = (const int32_t*)direct(env, source, (jlong)srcW * srcH * 4, "The picture to write is too small");
+        return jpegOf(env, s, srcW, srcH, table, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, light, lightW, lightH, lightCell, border, borderLevel, quality);
     } catch (...) {
         raise(env);
         return nullptr;
