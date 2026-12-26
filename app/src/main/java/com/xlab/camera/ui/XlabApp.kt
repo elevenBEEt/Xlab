@@ -264,11 +264,13 @@ private fun SettingsPage(model: CameraModel, settings: Settings, looks: List<Loo
         SettingsActions(
             back = { go("camera") }, set = model::set, openLook = openLook, phone = { go("phone") },
             compare = { onCamera { model.compare(input.degrees()) } }, burst = { onCamera { model.recordBurst(input.degrees()) } },
+            sensor = { onCamera { model.measureSensor() } },
             shareLog = { context.shareText("Xlab log", Diagnostics.read().ifEmpty { "The log is empty." }) },
             export = { export.launch("xlab-settings.txt") }, import = { import.launch(arrayOf("text/*", "application/octet-stream")) },
             resetAll = {
                 app.settings.replace(Settings())
                 app.looks.resetAll()
+                app.pattern.clear()
                 model.lookId.value = "neutral"
             },
         ),

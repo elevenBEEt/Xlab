@@ -5,6 +5,7 @@ import com.xlab.camera.Diagnostics
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.look.parseLook
+import com.xlab.core.night.SensorPattern
 import com.xlab.core.settings.Settings
 import com.xlab.core.settings.parseSettings
 import java.io.File
@@ -88,5 +89,35 @@ class LookStore(private val context: Context) {
                 }.onFailure { Diagnostics.log("Color table $name could not be read", it) }.getOrNull(),
             )
         }.orElse(null)
+    }
+}
+
+/** The pattern of this phone's sensor, once it was measured. Read when the first dark photo needs it. */
+class PatternStore(context: Context) {
+    private val file = File(context.filesDir, "sensor-pattern.bin")
+    private var read = false
+    private var kept: SensorPattern? = null
+
+    @Synchronized fun get(): SensorPattern? {
+        if (!read) {
+            kept = runCatching { if (file.exists()) SensorPattern.of(file.readBytes()) else null }.onFailure { Diagnostics.log("The sensor pattern could not be read", it) }.getOrNull()
+            read = true
+        }
+        return kept
+    }
+
+    @Synchronized fun set(pattern: SensorPattern) {
+        // a half written file must never take the place of a good one
+        val part = File(file.path + ".part")
+        part.writeBytes(pattern.toBytes())
+        check(part.renameTo(file)) { "The measurement could not be saved" }
+        kept = pattern
+        read = true
+    }
+
+    @Synchronized fun clear() {
+        file.delete()
+        kept = null
+        read = true
     }
 }

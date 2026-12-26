@@ -245,8 +245,11 @@ class Shooter(private val app: App, private val camera: CameraController) {
             // looked for while the frames are put together, so it takes no extra time
             val seeing = if (s.on(Keys.FACES) && chosen == null) faceIn(frames[main].part(cut), raw, meta.rotation) else null
             var face: Pair<Area?, Long>? = null
+            val pattern = app.pattern.get()?.takeIf { it.width == whole.width && it.height == whole.height }
+            val amounts = pattern?.let { p -> IntArray(frames.size) { p.amount(taken[it].iso) } }?.takeIf { a -> a.any { it > 0 } }
+            facts["sensor pattern"] = if (pattern == null) "not measured" else if (amounts == null) "too light to matter" else "taken out, ${amounts.toList().distinct().joinToString(" and ")} of 256"
             val merged = try {
-                mergeBurst(frames.map { it.part(cut) }, raw, light = lights)
+                mergeBurst(frames.map { it.part(cut) }, raw, light = lights, pattern = if (amounts == null) null else pattern?.part(cut), amounts = amounts)
             } finally {
                 // it reads a frame too, so the frames may only be given back once it is done
                 // in the dark, or against the light, the camera sees faces that Xlab misses

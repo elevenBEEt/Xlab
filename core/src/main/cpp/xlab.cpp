@@ -119,7 +119,9 @@ class Crew {
     /** What the phone has, not what this thread may use: hardware_concurrency counts only those on some systems. */
     static int present() {
 #ifdef __linux__
-        return max((int)sysconf(_SC_NPROCESSORS_CONF), max((int)std::thread::hardware_concurrency(), 1));
+        // asked once, as the answer is read from files each time
+        static const int all = max((int)sysconf(_SC_NPROCESSORS_CONF), max((int)std::thread::hardware_concurrency(), 1));
+        return all;
 #else
         return max((int)std::thread::hardware_concurrency(), 1);
 #endif
@@ -454,6 +456,7 @@ struct Frame {
     const uint8_t* data;
     int stride;
     float ratio = 1, noiseS = 0, noiseO = 0;  // as FrameLight in Merge.kt
+    int index = 0, amount = 0;  // which one it is, and how much of the sensor's pattern it holds
 };
 
 static const float SHADE = 0.002f, SLACK = 0.1f, BLOWN = 0.95f, TINT = 0.03f;  // as in Merge.kt
@@ -464,6 +467,8 @@ struct Merge {
     float black[4], white, noiseS, noiseO, whiteLight[4], tints = 0;
     float *sum, *weight;
     bool bracketed = false;
+    const int8_t* pattern = nullptr;  // as SensorPattern.kt
+    int patternStride = 0;
 
     typedef std::vector<uint16_t, Reuse<uint16_t>> Numbers;
 
@@ -563,6 +568,16 @@ struct Merge {
         else for (int x = from; x < until; x++) o[x] = (uint16_t)min((a[2 * x] + a[2 * x + 1] + b[2 * x] + b[2 * x + 1]) >> drop, 4095);
     }
 
+    /** As takeFrom in SensorPattern.kt. */
+    void takePattern(uint16_t* __restrict v, int y, const Frame& f) const {
+        const int8_t* __restrict p = pattern + (size_t)y * patternStride;
+        const int32_t much = f.amount, from = y * 2584 + f.index * 2531, high = (int)white - 16, n = width;
+        for (int32_t x = 0; x < n; x++) {
+            const int32_t now = v[x], less = max(0, now - ((p[x] * much + ((x * 1597 + from) & 4095)) >> 12));
+            v[x] = (uint16_t)(now < high ? less : now);
+        }
+    }
+
     /**
      * Copies a frame out of the camera's memory, which is slow to read, and prepares it for lining up. Each band of rows goes
      * through all steps while it is still in the processor's cache.
@@ -577,7 +592,10 @@ struct Merge {
         std::vector<std::pair<size_t, uint16_t>> found;
         std::mutex guard;
         parallel(height, band, [&](int from, int until) {
-            for (int y = from; y < until; y++) memcpy(&l.raw[(size_t)y * width], f.data + (size_t)y * f.stride, (size_t)width * 2);
+            for (int y = from; y < until; y++) {
+                memcpy(&l.raw[(size_t)y * width], f.data + (size_t)y * f.stride, (size_t)width * 2);
+                if (pattern && f.amount) takePattern(&l.raw[(size_t)y * width], y, f);
+            }
             std::vector<uint16_t> odd(width);
             std::vector<std::pair<size_t, uint16_t>> mine;
             // the first and last three rows of a band need the next band's rows, so they wait
@@ -3525,7 +3543,8 @@ struct Pinned {
 
 extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_merge(
     JNIEnv* env, jclass, jobjectArray buffers, jint stride, jint width, jint height, jfloatArray black, jfloat white, jfloat noiseS, jfloat noiseO,
-    jint reference, jfloatArray sum, jfloatArray weight, jfloatArray light, jfloatArray whiteLight) {
+    jint reference, jfloatArray sum, jfloatArray weight, jfloatArray light, jfloatArray whiteLight,
+    jobject pattern, jint patternStride, jintArray amounts) {
     try {
         PoolUser user;
         FloatArg each(env, light);
@@ -3537,6 +3556,15 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_merge(
             frames.push_back({p, stride});
             if (each.p) frames.back() = {p, stride, each.p[3 * i], each.p[3 * i + 1], each.p[3 * i + 2]};
             env->DeleteLocalRef(b);
+        }
+        const int8_t* offsets = pattern ? (const int8_t*)env->GetDirectBufferAddress(pattern) : nullptr;
+        if (offsets) {
+            if (env->GetDirectBufferCapacity(pattern) < (jlong)patternStride * (height - 1) + width) throw std::runtime_error("The sensor's pattern is too small");
+            IntArg much(env, amounts);
+            for (int i = 0; i < (int)frames.size(); i++) {
+                frames[i].index = i;
+                frames[i].amount = much.p[i];
+            }
         }
         FloatArg k(env, black), s(env, sum, true), w(env, weight, true), l(env, whiteLight);
         Merge m;
@@ -3552,6 +3580,8 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_merge(
         m.sum = s.p;
         m.weight = w.p;
         m.bracketed = each.p != nullptr;
+        m.pattern = offsets;
+        m.patternStride = patternStride;
         m.run(frames, reference);
     } catch (...) {
         raise(env);
