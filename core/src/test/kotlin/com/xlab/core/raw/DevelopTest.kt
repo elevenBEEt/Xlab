@@ -419,9 +419,10 @@ class DevelopTest {
             val plain = shown(0f)
             val p = shown(tint)
             for ((name, x, y) in listOf(Triple("hair", 256, 145), Triple("shirt", 256, 330))) {
-                fun PackedImage.blueness() = rgb(x, y).let { it[2] - it[0] } * 255
-                println("HAZECOLOR native $native tint $tint: $name ${p.blueness()}, in grey haze ${plain.blueness()}")
-                assertTrue("native $native tint $tint: $name ${p.blueness()}", abs(p.blueness() - plain.blueness()) < 5f)
+                // each on its own: too much of one must not make up for too little of the other
+                fun PackedImage.apart() = rgb(x, y).let { listOf(it[0] - it[1], it[2] - it[1]) }.map { it * 255 }
+                println("HAZECOLOR native $native tint $tint: $name ${p.apart()}, in grey haze ${plain.apart()}")
+                p.apart().zip(plain.apart()).forEach { (now, grey) -> assertEquals("native $native tint $tint: $name ${p.apart()}", grey, now, 2.5f) }
             }
         }
     }
