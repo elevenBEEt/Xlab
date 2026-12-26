@@ -474,3 +474,13 @@ second. Fine contrast in levels of 255, in smooth skin (grain, part of it from t
 
 The smear is 40 % shorter by day, not gone. Night and lamplight are as before. It needs a face the camera itself sees before the photo.
 None of this has been tried on the phone.
+
+## The wait before the first frame
+
+Until now "taking the frames" began once the camera had been measured, so nobody saw how long the focus kept a photo waiting. The test note
+now has the time from the button to the first frame, and how much of it went to which part of the focus and what ended that.
+
+What the code says: with the lens at rest nothing is waited for. While the camera looks by itself a photo waits until it is done, 0.7 s at
+most. Right after a tap it waits up to 1.5 s for the lens, and a second try on a face can take 1.5 s more. The brightness is never waited
+for. The slowest case so far is a tap the camera does not answer: a photo taken then waits the full 1.5 s. The log now tells what
+the camera said meanwhile, which has to be known before that can be made shorter without blurring a photo.
