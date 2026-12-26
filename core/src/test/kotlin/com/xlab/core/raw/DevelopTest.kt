@@ -671,8 +671,6 @@ class DevelopTest {
         }
     }
 
-    /** A known face right beside a lamp, where the wall may turn white early: the face keeps its color, however much brighter the picture is made. */
-
     /**
      * A wall lit by nothing but the lamp on it, whose black box is small and full of the lens' glow. Nothing else in the picture tells how
      * strong that glow is, and the lit wall looks just like it. So the box has to stay dark grey, as other cameras show it, not a black hole.
