@@ -173,6 +173,19 @@ class SkyTest {
         }
     }
 
+    /** A tiny even patch at the upper edge may be anything. One of 2 % of the picture stays as it was, one of 11 % is a sky. */
+    @Test fun aTinyPatchIsNotDarkenedLikeASky() = both { native ->
+        for ((wide, change) in listOf(190 to -3.0..3.0, 420 to -40.0..-20.0)) {
+            val patch = shot(1536, 1024) { x, y ->
+                if (x < wide && y in 512 - wide / 2 until 512 + wide / 2) 0.0072f else if ((x / 96 + y / 96) % 2 == 0) 0.004f else 0.03f
+            }
+            fun level(p: DevelopParams) = develop(patch, m, p, native).level(wide / 4..wide / 2, 492..532)
+            val was = level(night.copy(measured = 0f))
+            val now = level(night)
+            assertTrue("native $native, $wide wide: $was to $now", now - was in change)
+        }
+    }
+
     /** The camera's reading holds the exposure slider already: one stop up, it measures twice as much. */
     @Test fun theExposureSliderMakesNoWallASkyAndNoSkyAWall() = both { native ->
         for ((millionths, asked) in listOf(230.0 to 1f, 300.0 to 2f, 230.0 to 0f)) {

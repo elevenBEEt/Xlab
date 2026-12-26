@@ -33,6 +33,16 @@ class RenderTest {
         assertEquals(4000, f.height); assertEquals(2666, f.width)
     }
 
+    @Test fun theSmallSquareShowsTheMiddleInItsColors() {
+        val middle = PackedImage.pack(0.9f, 0.5f, 0.2f)
+        for ((w, h) in listOf(800 to 600, 600 to 800)) {
+            val src = PackedImage(w, h, IntArray(w * h) { if (it % w in (w - 600) / 2 until (w + 600) / 2 && it / w in (h - 600) / 2 until (h + 600) / 2) middle else 0 })
+            val small = smallSquare(src, 160)
+            assertEquals(160 to 160, small.width to small.height)
+            assertTrue(small.data.all { it == middle })
+        }
+    }
+
     @Test fun vignetteDarkensCornersOnly() {
         val (f, o) = draw(flat(80, 60, 0.5f), plain.copy(vignette = 1f))
         assertTrue(abs(g(o[30 * f.width + 40]) - 128) <= 1)

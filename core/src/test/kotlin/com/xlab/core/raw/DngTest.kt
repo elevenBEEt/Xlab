@@ -26,6 +26,8 @@ class DngTest {
         val m = tags.toMap()
         assertEquals(64, m[256]); assertEquals(48, m[257]); assertEquals(6, m[274]!! and 0xffff)
         assertTrue(m.keys.containsAll(listOf(33422, 50706, 50714, 50717, 50721, 50728, 50778)))
+        // other apps open the file by this number of bytes
+        assertEquals(64 * 48 * 2, m[279])
         val data = m[273]!!
         assertEquals(bytes.size, data + 64 * 48 * 2)
         for (i in 0 until 64 * 48) assertEquals(raw.data[i], b.getShort(data + 2 * i))
