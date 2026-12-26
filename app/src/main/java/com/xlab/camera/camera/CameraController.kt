@@ -474,20 +474,25 @@ class CameraController(context: Context) {
      * a little and starts from wherever the last photo left the exposure, so two photos would not be sure to match.
      */
     private suspend fun hold() {
-        val light = ArrayList<Double>()
-        val done = withTimeoutOrNull(2_500) {
-            frames.drop(1).first {
-                val sharp = lastResult?.get(CaptureResult.CONTROL_AF_STATE)
-                reading()?.let { light += it.light }
-                settled(light) && lastResult?.get(CaptureResult.CONTROL_AE_STATE) != CaptureResult.CONTROL_AE_STATE_SEARCHING &&
-                    sharp != CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN && sharp != CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN
-            }
-        }
+        val seen = watchLight(2_500)
         val r = lastResult ?: return
         val shot = Shot(r.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: return, r.get(CaptureResult.SENSOR_SENSITIVITY) ?: return)
         held = Held(shot, r.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST), exposureStops)
-        Diagnostics.log("Locked at ${shot.exposureNs} ns, ISO ${shot.iso}, ${if (done == null) "not settled" else "settled"} after ${light.size} pictures, light ${light.firstOrNull()?.toLong()} to ${light.lastOrNull()?.toLong()}")
+        Diagnostics.log("Locked at ${shot.exposureNs} ns, ISO ${shot.iso}, ${if (seen.settled) "settled" else "not settled"} after ${seen.light.size} pictures, light ${seen.light.firstOrNull()?.toLong()} to ${seen.light.lastOrNull()?.toLong()}")
         refresh()
+    }
+
+    private suspend fun watchLight(limitMs: Long) = watchLight(frames.drop(1), limitMs, { reading()?.light }) {
+        val sharp = lastResult?.get(CaptureResult.CONTROL_AF_STATE)
+        lastResult?.get(CaptureResult.CONTROL_AE_STATE) != CaptureResult.CONTROL_AE_STATE_SEARCHING &&
+            sharp != CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN && sharp != CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN
+    }
+
+    /** What the camera measures once it has calmed down. For tools that start together with the camera, which has seen nothing yet. */
+    suspend fun meteredFromStart(): TotalCaptureResult = lock.withLock {
+        val seen = watchLight(5_000)
+        if (!seen.settled) Diagnostics.log("The brightness did not settle in ${seen.light.size} pictures")
+        checkNotNull(lastResult) { "The camera gave no picture" }
     }
 
     /** One photo with the phone's own processing, plus RAW when asked. */

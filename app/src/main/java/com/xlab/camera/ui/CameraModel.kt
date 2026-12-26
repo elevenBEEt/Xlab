@@ -253,11 +253,15 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Runs a tool as soon as the camera is showing, or gives up after ten seconds. */
+    /** Runs a tool as soon as the camera is showing, or says so after ten seconds without it. */
     fun whenReady(tool: () -> Unit) {
         viewModelScope.launch {
             camera.state.value = CameraState.Opening
-            if (withTimeoutOrNull(10_000) { camera.state.first { it == CameraState.Ready } } != null) tool()
+            when (withTimeoutOrNull(10_000) { camera.state.first { it != CameraState.Opening } }) {
+                CameraState.Ready -> tool()
+                null -> message.value = "The camera did not start. Try again."
+                else -> Unit // the screen already says what is wrong
+            }
         }
     }
 
