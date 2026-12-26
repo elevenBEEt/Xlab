@@ -2353,9 +2353,14 @@ struct Develop {
             auto usual = [&](float s) { return pulled(s) + moved; };
             auto change = [&](float s) { return usual(s) - 0.2f * dim * max(0.f, MIDDLE - 1 - s); };
             const float shown = person - asked + usual(person), wanted = lit ? clamp(clamp(shown, -2.4f + 0.1f * dim, -1.7f - 0.4f * dim) - shown, -0.9f - window, 1.2f - 0.6f * hazy + 1.4f * dim) : 0;
-            const float down = min(0.f, wanted) * window, more = wanted - down;
+            const float down = min(0.f, wanted) * window;
             moved += down;
             boost *= std::exp2(down);
+            // a pale sheet comes down further when the room is brightened, see Develop.kt
+            const float before = squeeze;
+            const float further = min(0.6f, (bright - asked + moved + 1.1f) / max(bright - MIDDLE, 1.f)) - before;
+            if (!fixed) squeeze += max(0.f, further) * automatic * clamp(-this->dim, 0, 1) * (1 - Sky::smoothly(2.6f, 3.6f, bright - asked - seen));
+            const float more = wanted - down + (lit ? (squeeze - before) * max(0.f, person - MIDDLE) : 0);
             float s = level(0.005f);
             blackPoint = min(0.025f, fastExp2(s + change(s)));
             // room for the brightest light that is really there, see Develop.kt

@@ -378,6 +378,12 @@ private const val BRIGHT = -0.515f // 0.7, in stops: where the brightest large a
 private fun squeezeFor(bright: Float, localTone: Float) =
     minOf(0.8f, 2f * localTone * (1f - (BRIGHT - MIDDLE) / maxOf(bright - MIDDLE, 1e-3f)).coerceIn(0.15f, 0.55f))
 
+/** Where the bright areas end up when all of the picture is brightened, in stops: just above what a white wall needs. */
+private const val PALE = -1.1f
+
+/** More than this makes bright areas flat. */
+private const val STRONGEST = 0.6f
+
 /** From this quarter of a stop on, counted from -12, light is far brighter than white: 1.7 times. */
 private const val LAMP = 51
 
@@ -390,7 +396,7 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
     private val dim: Float
     private val lift: Float
     private val extra: Float
-    private val squeeze = squeezeFor(bright, localTone)
+    private var squeeze = squeezeFor(bright, localTone)
     private val boost: Float
     private val shade: Float
     private val more: Float
@@ -411,6 +417,7 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         // It counts by how often it doubles in size, from 0.02 to 0.6 % of the picture, so nothing jumps when it enters the picture
         val lamps = if (spot == null && person == null) (log2((LAMP until dark.size).sumOf { dark[it] } / dark.sum().toFloat() + 1e-6f) / 4.9f + 2.5f).coerceIn(0f, 1f) else 0f
         // An exposure set by hand is as dark as it was meant to be
+        val daylight = dim
         val dim = if (fixed) 0f else (dim + lamps * (-3.2f - seen).coerceIn(0f, 1.3f)).coerceIn(0f, 1f)
         this.dim = dim
         // someone in the light of a window has more light than the room behind: that is the picture, and its shade may stay shade
@@ -435,7 +442,14 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         // a face that is too light because the dim room around it was brightened means that the whole picture is
         val all = minOf(0f, wanted) * lit
         boost = aimed * 2f.pow(all)
-        more = wanted - all
+        // A room that is brightened for its dark places takes a pale sheet by the window along, past white. So it has to come down further,
+        // but not a face in the same light. What is brighter by far than the rest is the sky, which would turn grey.
+        // By lamplight nothing is that bright
+        val before = squeeze
+        val day = (-daylight).coerceIn(0f, 1f)
+        val further = minOf(STRONGEST, (bright - asked + log2(boost) - PALE) / maxOf(bright - MIDDLE, 1f)) - before
+        if (!fixed) squeeze += maxOf(0f, further) * auto * day * (1f - smooth(2.6f, 3.6f, bright - asked - seen))
+        more = wanted - all + (squeeze - before) * maxOf(0f, (person?.light ?: MIDDLE) - MIDDLE)
     }
 
     /** From now on the night sky gets darker, given how much is taken away for [black]. */

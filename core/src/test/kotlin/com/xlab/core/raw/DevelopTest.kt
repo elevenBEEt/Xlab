@@ -306,6 +306,48 @@ class DevelopTest {
         }
     }
 
+    /** A room with a white wall, black panels, a small window and a pale sheet with folds, [times] as light as the wall. */
+    private fun bedroom(times: Float) = BayerImage(512, 384, FloatArray(512 * 384) {
+        val x = it % 512
+        val y = it / 512
+        minOf(1f, 0.05f * when {
+            x < 120 -> 1.25f
+            x in 180 until 250 && y in 150 until 215 -> 60f
+            x < 280 -> 1f
+            x < 380 -> 0.06f
+            else -> times * if ((x / 12 + y / 12) % 3 == 0) 0.55f else 1f
+        })
+    })
+
+    @Test fun aPaleSheetInTheSunKeepsItsFoldsAndTheWallStaysWhite() {
+        for (native in listOf(false, true)) for (times in listOf(1f, 2.5f, 4f)) {
+            val out = develop(MergedRaw(bedroom(times), 1f), quiet(), DevelopParams(4f, 0.35f, 0f, 0.3f, dim = -1.39f), native)
+            val sheet = (390 until 500 step 6).flatMap { x -> (20 until 370 step 6).map { y -> out.rgb(x, y)[1] * 255 } }.sorted()
+            val (fold, light) = listOf(sheet[sheet.size / 10], sheet[sheet.size * 9 / 10])
+            val wall = out.rgb(150, 60)[1] * 255
+            println("SHEET native $native x$times: wall $wall, folds $fold, light $light")
+            assertTrue("native $native x$times wall: $wall", wall in 149f..180f)
+            // were 228 and 237
+            assertTrue("native $native x$times light: $light", light < 218)
+            assertTrue("native $native x$times folds: $fold of $light", light - fold > 35)
+        }
+    }
+
+    /** The sheet is brought down for its own sake, not whoever sits beside it in the same light. */
+    @Test fun aBrightSheetLeavesAFaceAlone() {
+        val face = com.xlab.core.face.Area(0.03f, 0.3f, 0.2f, 0.7f)
+        for (native in listOf(false, true)) for (skin in listOf(0.03f, 0.09f)) {
+            fun shown(times: Float) = bedroom(times).let { room ->
+                for (y in 115 until 269) for (x in 15 until 103) room.data[y * 512 + x] = skin
+                develop(MergedRaw(room, 1f), quiet(), DevelopParams(4f, 0.35f, 0f, 0.3f, face = face, dim = -1.39f), native).rgb(60, 190)[1] * 255
+            }
+            println("SHEET native $native skin $skin: ${shown(1f)} ${shown(2.5f)} ${shown(4f)}")
+            for (times in listOf(1f, 2.5f, 4f)) assertTrue("native $native skin $skin: ${shown(times)}", shown(times) in 118f..165f)
+            // one in the same light as the sheet would come down with it
+            if (skin > 0.05f) assertEquals("native $native", shown(1f), shown(4f), 4f)
+        }
+    }
+
     @Test fun aWrongReadingIsMostlyPutRight() {
         // the same place, once read a stop brighter than the other time
         for (native in listOf(false, true)) {
