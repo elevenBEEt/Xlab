@@ -378,6 +378,14 @@ private const val BRIGHT = -0.515f // 0.7, in stops: where the brightest large a
 private fun squeezeFor(bright: Float, localTone: Float) =
     minOf(0.8f, 2f * localTone * (1f - (BRIGHT - MIDDLE) / maxOf(bright - MIDDLE, 1e-3f)).coerceIn(0.15f, 0.55f))
 
+/**
+ * By how many stops a room by day is darker than a place outdoors or one with its lamps on. Its walls and all that is pale in it would
+ * glare, while a sky or an evening room is right. Between a cloudy day outdoors and a room by a window this comes in slowly.
+ */
+private const val INDOORS = 0.5f
+
+private fun indoors(dim: Float) = INDOORS * smooth(-2f, -1.3f, dim) * (1f - smooth(-1.1f, -0.3f, dim))
+
 /** From this quarter of a stop on, counted from -12, light is far brighter than white: 1.7 times. */
 private const val LAMP = 51
 
@@ -410,6 +418,7 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         // But whoever is in the picture comes first, and would get darker with it.
         // It counts by how often it doubles in size, from 0.02 to 0.6 % of the picture, so nothing jumps when it enters the picture
         val lamps = if (spot == null && person == null) (log2((LAMP until dark.size).sumOf { dark[it] } / dark.sum().toFloat() + 1e-6f) / 4.9f + 2.5f).coerceIn(0f, 1f) else 0f
+        val indoors = auto * indoors(dim)
         // An exposure set by hand is as dark as it was meant to be
         val dim = if (fixed) 0f else (dim + lamps * (-3.2f - seen).coerceIn(0f, 1.3f)).coerceIn(0f, 1f)
         this.dim = dim
@@ -424,14 +433,20 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         // the bright areas have to end up light enough to look like white paint, but not past white
         val now = 2f.pow(bright - asked) * pull(bright, lift, extra, squeeze, shade)
         // a tap makes the camera read that one place, which may be further from what the whole scene needs
-        val scene = maxOf(minOf(2f.pow(wish.coerceIn(-0.75f - dim, if (spot == null) 1.15f else 3f)), maxOf(1f, 1.7f / now)), minOf((0.41f - 0.05f * dim) / now, 1.5f))
-        // the tapped place has to end up between a dark coat and a light wall. Most already do, as people tap to focus
-        val shown = if (spot == null) -2f else spot - asked + log2(pull(spot, lift, extra, squeeze, shade) * scene)
-        val aimed = if (fixed) 1f else scene * 2f.pow((shown.coerceIn(-2.8f, -0.9f) - shown).coerceIn(-0.7f, 1f))
+        fun aimedBy(wish: Float): Float {
+            if (fixed) return 1f
+            val scene = maxOf(minOf(2f.pow(wish.coerceIn(-0.75f - dim, if (spot == null) 1.15f else 3f)), maxOf(1f, 1.7f / now)), minOf((0.41f - 0.05f * dim) / now, 1.5f))
+            // the tapped place has to end up between a dark coat and a light wall. Most already do, as people tap to focus
+            val shown = if (spot == null) -2f else spot - asked + log2(pull(spot, lift, extra, squeeze, shade) * scene)
+            return scene * 2f.pow((shown.coerceIn(-2.8f, -0.9f) - shown).coerceIn(-0.7f, 1f))
+        }
+        val aimed = aimedBy(wish - indoors)
+        // whoever is in a room by day stays as light as without that
+        val kept = log2(aimedBy(wish) / aimed)
         // Only skin is brightened for the sake of a face: black hair beside a bright wall and a black shirt are often just as light.
         // The more of its light was haze, the less can be made of what is left.
         // A dim room makes the picture darker, but not whoever is in it
-        val wanted = if (person == null) 0f else (person.light - asked + log2(pull(person.light, lift, extra, squeeze, shade) * aimed)).let { (it.coerceIn(FACE_LEAST + 0.1f * dim, FACE_MOST - 0.4f * dim) - it).coerceIn(-0.9f - lit, 1.2f - 0.6f * person.hazy + 1.4f * dim) }
+        val wanted = if (person == null) 0f else (person.light - asked + kept + log2(pull(person.light, lift, extra, squeeze, shade) * aimed)).let { (it.coerceIn(FACE_LEAST + 0.1f * dim, FACE_MOST - 0.4f * dim) - it).coerceIn(-0.9f - lit, 1.2f - 0.6f * person.hazy + 1.4f * dim) } + kept
         // a face that is too light because the dim room around it was brightened means that the whole picture is
         val all = minOf(0f, wanted) * lit
         boost = aimed * 2f.pow(all)

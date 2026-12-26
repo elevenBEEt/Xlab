@@ -306,6 +306,77 @@ class DevelopTest {
         }
     }
 
+    /** A room with a white wall, black panels, a small window and a pale sheet with folds, [times] as light as the wall. */
+    private fun bedroom(times: Float) = BayerImage(512, 384, FloatArray(512 * 384) {
+        val x = it % 512
+        val y = it / 512
+        minOf(1f, 0.05f * when {
+            x < 120 -> 1.25f
+            x in 180 until 250 && y in 150 until 215 -> 60f
+            x < 280 -> 1f
+            x < 380 -> 0.06f
+            else -> times * if ((x / 12 + y / 12) % 3 == 0) 0.55f else 1f
+        })
+    })
+
+    private fun byDay(room: BayerImage, dim: Float, native: Boolean, face: com.xlab.core.face.Area? = null) =
+        develop(MergedRaw(room, 1f), quiet(), DevelopParams(4f, 0.35f, 0f, 0.3f, face = face, dim = dim), native)
+
+    @Test fun aRoomByDayDoesNotGlare() {
+        for (native in listOf(false, true)) for (times in listOf(1f, 2.5f, 3f)) {
+            val out = byDay(bedroom(times), -1.39f, native)
+            val sheet = (390 until 500 step 6).flatMap { x -> (20 until 370 step 6).map { y -> out.rgb(x, y)[1] * 255 } }.sorted()
+            val (fold, light) = listOf(sheet[sheet.size / 10], sheet[sheet.size * 9 / 10])
+            val wall = out.rgb(150, 60)[1] * 255
+            println("SHEET native $native x$times: wall $wall, folds $fold, light $light")
+            // the same wall and sheet are 121 to 156 and up to 196 in photos the phone takes itself, and were 155 to 188 and 230
+            assertTrue("native $native x$times wall: $wall", wall in 125f..150f)
+            assertTrue("native $native x$times light: $light", light < 222)
+            assertTrue("native $native x$times folds: $fold of $light", light - fold > 25)
+        }
+    }
+
+    /** Outdoors and by lamplight nothing changes, and on the way there two photos in a row look alike. */
+    @Test fun onlyARoomByDayGetsLessBrightAndNothingJumps() {
+        for (native in listOf(false, true)) {
+            fun wall(dim: Float) = byDay(bedroom(2.5f), dim, native).rgb(150, 60)[1] * 255
+            assertEquals("native $native", wall(-0.3f), wall(-2f), 0.01f)
+            // a tenth of a stop apart
+            val all = List(53) { wall(-2f + it * 0.0387f) }
+            println("SHEET native $native from outdoors to lamplight: ${all.filterIndexed { i, _ -> i % 4 == 0 }}")
+            all.zipWithNext { a, b -> assertEquals("native $native", a, b, 2.5f) }
+        }
+    }
+
+    /** Outdoors is far from a room by day, even under clouds, so skies and snow stay as they are however much of the picture they fill. */
+    @Test fun skiesAndSnowOutdoorsStayBright() {
+        for (native in listOf(false, true)) {
+            for (share in listOf(0.3f, 0.5f)) for (stops in listOf(2, 3)) {
+                val street = BayerImage(512, 384, FloatArray(512 * 384) { if (it / 512 < share * 384) 0.03f * (1 shl stops) else 0.03f * if ((it % 512 / 16 + it / 512 / 16) % 2 == 0) 1.3f else 0.7f })
+                val out = byDay(street, dimFor(2_000_000, 100), native)
+                val sky = out.rgb(200, 40)[1] * 255
+                println("SHEET native $native sky $share, $stops stops: $sky")
+                assertTrue("native $native sky $share, $stops stops", byDay(street, -0.3f, native).data.contentEquals(out.data))
+                if (stops == 3) assertTrue("native $native sky $share: $sky", sky in 225f..250f)
+            }
+            val snow = byDay(BayerImage(512, 384, FloatArray(512 * 384) { if (it % 512 < 60) 0.02f else 0.4f }), dimFor(1_000_000, 50), native).rgb(300, 200)[1] * 255
+            println("SHEET native $native snow: $snow")
+            assertTrue("native $native snow: $snow", snow > 155)
+        }
+    }
+
+    /** Whoever is in the room stays as light as before. */
+    @Test fun aRoomByDayLeavesAFaceAlone() {
+        val face = com.xlab.core.face.Area(0.03f, 0.3f, 0.2f, 0.7f)
+        for (native in listOf(false, true)) for (skin in listOf(0.03f, 0.09f)) for (times in listOf(1f, 4f)) {
+            val room = bedroom(times)
+            for (y in 115 until 269) for (x in 15 until 103) room.data[y * 512 + x] = skin
+            val (before, now) = listOf(0f, -1.39f).map { byDay(room, it, native, face).rgb(60, 190)[1] * 255 }
+            println("SHEET native $native skin $skin x$times: $before $now")
+            assertEquals("native $native skin $skin x$times", before, now, 3f)
+        }
+    }
+
     @Test fun aWrongReadingIsMostlyPutRight() {
         // the same place, once read a stop brighter than the other time
         for (native in listOf(false, true)) {
