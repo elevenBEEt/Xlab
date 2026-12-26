@@ -324,25 +324,36 @@ private class Haze(private val width: Int, private val height: Int, private val 
     }
 
     /**
-     * The haze has the color of what shines so brightly, often daylight in a room with lamps. It shows where there is little else:
-     * the more of a place's light is haze, the more that place counts. Without a lamp, [lit] 0, there is only noise to be seen there.
+     * The haze has the color of what shines so brightly, often daylight in a room with lamps. It shows where there is little else.
+     * Without a lamp, [lit] 0, there is only noise to be seen there. A black place far from the lamp shows mostly noise too, and its
+     * color can be anything. So whole squares are looked at, the more haze lies on one the more it counts, and little haze says little.
      */
     private fun color(light: FloatArray, reds: FloatArray, blues: FloatArray, across: Int, lit: Float) {
+        val side = maxOf(1, cell / 8)
+        val down = light.size / across / side
         var haze = 0f
         var r = 0f
         var b = 0f
-        for (y in 0 until light.size / across step 3) for (x in 0 until across step 3) {
-            val i = y * across + x
-            val v = at(4 * x, 4 * y)
-            val whole = maxOf(light[i], 1e-6f)
-            val counts = smooth(0.4f, 0.8f, v / whole) / whole
-            haze += counts * v
-            r += counts * reds[i]
-            b += counts * blues[i]
+        for (y in 0 until down) for (x in 0 until across / side) {
+            var whole = 1e-6f
+            var red = 0f
+            var blue = 0f
+            for (j in 0 until side) for (i in 0 until side) {
+                val at = (y * side + j) * across + x * side + i
+                whole += light[at]
+                red += reds[at]
+                blue += blues[at]
+            }
+            val v = at((2 * (x * side) + side - 1) * 2, (2 * (y * side) + side - 1) * 2) * side * side
+            val sure = smooth(CLEAR, CLEARER, v / whole)
+            haze += sure * v
+            r += sure * red
+            b += sure * blue
         }
         if (haze <= 0f) return
-        red = lit * (r / haze).coerceIn(-TINT, TINT)
-        blue = lit * (b / haze).coerceIn(-TINT, TINT)
+        val known = lit * minOf(1f, haze / (ENOUGH * nodes.max() * down * side * (across / side) * side))
+        red = known * (r / haze).coerceIn(-TINT, TINT)
+        blue = known * (b / haze).coerceIn(-TINT, TINT)
     }
 
     /** The larger the part of the light around the lamps that is haze for sure, the more of what is left there is likely haze too. */
@@ -449,6 +460,13 @@ private class Haze(private val width: Int, private val height: Int, private val 
         /** How many stops darker a place gets if half of its light is haze, and how many at most. Set by photos of a window by day. */
         const val GLARE = 4f
         const val GLARE_MOST = 2.4f
+
+        /** The color of the haze shows from where this share of the light is haze, and best from the second on. */
+        const val CLEAR = 0.4f
+        const val CLEARER = 0.8f
+
+        /** The color is known when as much haze shows it as on this share of the picture where the haze is strongest. */
+        const val ENOUGH = 0.001f
 
         /** More color than this is not from the light. */
         const val TINT = 0.3f

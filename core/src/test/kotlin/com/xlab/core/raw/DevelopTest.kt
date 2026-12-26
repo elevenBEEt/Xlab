@@ -537,7 +537,6 @@ class DevelopTest {
         })
     }
 
-    /** The wall is lit by the room, not by the window in it. What lies on it there is the lens, and the phone's own camera does not show it. */
     /** The glow of a window is taken out of the wall beside it, but whoever stands there was lit on purpose. */
     @Test fun aFaceBesideAWindowStaysLight() {
         val room = windowInAWall(1f)
@@ -550,6 +549,7 @@ class DevelopTest {
         }
     }
 
+    /** The wall is lit by the room, not by the window in it. What lies on it there is the lens, and the phone's own camera does not show it. */
     @Test fun aWindowDoesNotGlowOnTheWallAroundIt() {
         for (native in listOf(false, true)) {
             fun shown(glow: Float) = develop(MergedRaw(windowInAWall(glow), 1f), quiet(), DevelopParams(8f, 0.35f, 0f), native).let { p -> { x: Int, y: Int -> p.rgb(x, y)[1] * 255 } }
@@ -597,6 +597,40 @@ class DevelopTest {
             val (c, d) = listOf(false, true).map { develop(MergedRaw(lampOnACeiling(glow, 0.04f, 0.02f, 14f), 1f), quiet(), DevelopParams(8f, tone, 0f), it) }
             val other = (0 until 384 step 3).maxOf { y -> (0 until 512 step 3).maxOf { x -> (0..2).maxOf { k -> abs(c.rgb(x, y)[k] - d.rgb(x, y)[k]) } } }
             assertTrue("a lamp, glow $glow, tone $tone: $other", other < 1.5f / 255)
+        }
+    }
+
+    /**
+     * A dim wall with a small lamp on it, a dark box below the lamp and a black corner far away, with the sensor's noise. All of it is
+     * warm and the haze is grey. The black corner is nothing but noise, and the color of the haze must not come from there.
+     */
+    @Test fun noiseInTheDarkDoesNotColorTheHaze() {
+        val (s, o) = 5.075e-5f to 5.206e-7f
+        val gain = 5.6f
+        val frames = 3f
+        val warm = floatArrayOf(1.2f, 1f, 0.8f)
+        for (seed in 1L..3L) {
+            val rnd = java.util.Random(seed)
+            val scene = BayerImage(1024, 768, FloatArray(1024 * 768) {
+                val x = it % 1024
+                val y = it / 1024
+                val lamp = hypot(x - 512f, y - 300f)
+                val there = when {
+                    lamp < 30f -> 4.3f
+                    x in 472 until 552 && y in 340 until 420 -> 0.01f
+                    x > 924 && y > 708 -> 0.0001f
+                    else -> 0.02f + 0.1f * exp(-lamp / 60f)
+                }
+                val v = (there * warm[Cfa.RGGB.channel(x, y)] + 0.05f * exp(-lamp / 60f)) / gain
+                v + rnd.nextGaussian().toFloat() * sqrt((s * v + o) / frames)
+            })
+            for (native in listOf(false, true)) {
+                val p = develop(MergedRaw(scene, frames), meta().copy(noiseS = s, noiseO = o), DevelopParams(gain, 0.5f, 0.6f), native)
+                val c = FloatArray(3)
+                for (y in 360 until 400) for (x in 492 until 532) p.rgb(x, y).forEachIndexed { i, v -> c[i] += v * 255 / 1600 }
+                println("LAMPBOX seed $seed native $native: ${c.toList()}")
+                assertTrue("seed $seed native $native: the box is not warm, ${c.toList()}", c[0] > c[1] - 1.5f && c[2] < c[1] + 1.5f)
+            }
         }
     }
 
