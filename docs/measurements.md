@@ -450,3 +450,27 @@ denoisers, about 30 % of developing, are the best candidates: 93 ms at best on t
 With both working at once a whole photo would take between 10 % less and 3 % more time. Where in that range the phone lands depends on
 waiting for memory, which cannot be worked out here. For comparison: photos developed on two cores instead of eight took about 60 % longer
 to develop. Heat was not estimated.
+
+## A shorter shutter for people in version 0.48
+
+In 0.47 a face that moved in a room by day was smeared sideways, while the room behind it stayed sharp. The notes of 23 photos of people
+taken by day say why: all had 1/33 to 1/30 s, at 39 to 141 seconds times ISO. The shutter only followed the light, never who was in the
+picture. Six photos by lamplight had 239 and more.
+
+People now get 1/50 s up to 160 seconds times ISO and 1/30 s up to 266, at ISO 6400 at most. 1/60 s would not hold whole flickers of a
+lamp at 50 Hz. A burst rebuilt with this sensor's noise, one short and four long frames, once still and once moving by 700 pixels per
+second. Fine contrast in levels of 255, in smooth skin (grain, part of it from the picture it was made of) and where there is most detail:
+
+| Light | Shutter | Still: grain | detail | Moving: grain | detail |
+|---|---|---|---|---|---|
+| 83 | 1/30 s, before | 2.9 | 14.3 | 1.7 | 2.5 |
+| | 1/50 s, now | 3.1 | 14.3 | 2.2 | 3.2 |
+| | 1/100 s | 3.3 | 14.1 | 3.0 | 4.3 |
+| 133 | 1/30 s, before | 3.0 | 14.4 | 2.0 | 2.6 |
+| | 1/50 s, now | 3.2 | 14.3 | 2.5 | 3.4 |
+| | 1/100 s | 3.6 | 14.2 | 3.3 | 4.5 |
+| 240 | 1/20 s, before | 3.1 | 14.7 | 2.0 | 2.3 |
+| | 1/30 s, now | 3.2 | 14.6 | 2.3 | 2.8 |
+
+The smear is 40 % shorter by day, not gone. Night and lamplight are as before. It needs a face the camera itself sees before the photo.
+None of this has been tried on the phone.

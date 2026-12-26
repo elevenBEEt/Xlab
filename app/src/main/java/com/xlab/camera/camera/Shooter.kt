@@ -35,6 +35,7 @@ import com.xlab.core.night.nightWantsMore
 import com.xlab.core.night.planBracket
 import com.xlab.core.night.planBurst
 import com.xlab.core.night.planNight
+import com.xlab.core.night.shutterForPeople
 import com.xlab.core.night.strengthIn
 import com.xlab.core.raw.DevelopParams
 import com.xlab.core.raw.PHOTO_TONE
@@ -193,9 +194,11 @@ class Shooter(private val app: App, private val camera: CameraController) {
 
     private suspend fun bracket(recipe: Recipe, metered: Reading, frames: Int, stops: Float, localTone: Float, kind: String, facts: MutableMap<String, Any?>, spare: Float = 0f) {
         val l = camera.limits
+        val forPeople = metered.face?.let { shutterForPeople(metered.shot.light, l.maxIso) }
+        if (forPeople != null) facts["shutter for people"] = "at most $forPeople ns"
         // only where a longer shutter would help, so other photos start at once
-        val still = isDim(metered.shot.light) && holdsStill(PHOTO_WAIT_MS, facts).still
-        val plan = planBracket(metered.exposureNs, metered.iso, l.minIso, l.maxIso, l.minNs, frames, stops, spare = spare, still = still)
+        val still = forPeople == null && isDim(metered.shot.light) && holdsStill(PHOTO_WAIT_MS, facts).still
+        val plan = planBracket(metered.exposureNs, metered.iso, l.minIso, l.maxIso, l.minNs, frames, stops, spare = spare, still = still, longest = forPeople)
         burst(recipe, metered, plan, 1.0, localTone, kind, facts, hasSpare = plan.size > frames)
     }
 

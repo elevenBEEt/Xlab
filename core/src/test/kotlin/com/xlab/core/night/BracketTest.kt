@@ -432,6 +432,28 @@ class BracketTest {
         for ((ns, iso) in listOf(33_333_333L to 3000, 10_000_000L to 100)) assertEquals(plan(ns, iso, false), plan(ns, iso, true))
     }
 
+    @Test fun peopleGetAShorterShutter() {
+        fun plan(ns: Long, iso: Int, person: Boolean) =
+            planBracket(ns, iso, 50, 6400, 100_000L, 5, 2f, longest = if (person) shutterForPeople(ns.toDouble() * iso, 6400) else null)
+        // a room by day: the same light from more gain, in the short frame too
+        assertEquals(listOf(Shot(20_000_000, 1041)) + List(4) { Shot(20_000_000, 4166) }, plan(39_997_000, 2083, true))
+        // the sensor is at its limit, which costs a fifth of the light at most
+        assertEquals(Shot(20_000_000, 6400), plan(39_997_000, 3900, true).last())
+        // darker, where 1/50 s would lose too much
+        assertEquals(Shot(33_333_333, 6400), plan(39_997_000, 6000, true).last())
+        // by lamplight nothing changes, and nothing where the shutter is short already
+        for ((ns, iso) in listOf(69_998_000L to 16700, 39_997_000L to 7600, 20_000_000L to 700, 10_000_000L to 400, 2_280_000L to 50)) {
+            assertEquals("$ns ns, ISO $iso", plan(ns, iso, false), plan(ns, iso, true))
+        }
+    }
+
+    @Test fun theShutterForPeopleKeepsWholeFlickersOfALamp() {
+        assertEquals(20_000_000L, shutterForPeople(20e-3 * 1e9 * 6400, 6400))
+        // a sensor with less gain needs more time
+        assertEquals(33_333_333L, shutterForPeople(20e-3 * 1e9 * 6400, 4000))
+        assertEquals(null, shutterForPeople(20e-3 * 1e9 * 6400, 1600))
+    }
+
     @Test fun lightsComeFromWhatTheCameraReports() {
         val l = frameLights(listOf(Shot(1_000_000, 50), Shot(4_000_000, 50), Shot(4_000_000, 100))) { i -> i + 1f to i + 2f }
         assertEquals(listOf(FrameLight(1f, 1f, 2f), FrameLight(4f, 2f, 3f), FrameLight(8f, 3f, 4f)), l)

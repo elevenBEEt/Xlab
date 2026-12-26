@@ -24,6 +24,18 @@ private const val DIM_ISO = 4800
 /** Whether a place is so dim that a longer shutter is worth it, from the light the camera measured, time times ISO. */
 fun isDim(light: Double) = light / USUAL_NS > DIM_ISO
 
+/** The shutter for people, who never hold quite still: two whole flickers of a lamp at 50 Hz, where 1/60 s would leave stripes. */
+private const val PEOPLE_NS = 20_000_000L
+
+/** So many times the light the sensor's highest ISO can make up for may be missing. It costs a fifth of the light at most. */
+private const val MISSING = 1.25
+
+/**
+ * The longest shutter for a photo of people, from the [light] the camera measured, time times ISO. Null in the dark, where the picture
+ * needs the light more. A face that moves is smeared for good, while a little more noise can be cleaned.
+ */
+fun shutterForPeople(light: Double, maxIso: Int): Long? = listOf(PEOPLE_NS, USUAL_NS).firstOrNull { light / it <= MISSING * maxIso }
+
 /**
  * One short frame that keeps the highlights, then longer ones for the rest of the picture. This sensor loses its shadows
  * to readout noise, not to a lack of light, so one well filled frame is worth more there than many dark ones.
@@ -32,18 +44,23 @@ fun isDim(light: Double) = light / USUAL_NS > DIM_ISO
  * @param spare comes first and is this many stops darker still, for when the short one is not dark enough, see [needsDarker].
  * Left out when the sensor cannot expose that little
  * @param still whether the phone and the scene hold still, which allows [STILL_NS] in a dim place
+ * @param longest no frame may take longer than this, see [shutterForPeople]
  */
 fun planBracket(
     meteredNs: Long, meteredIso: Int, minIso: Int, maxIso: Int, minExposureNs: Long, frames: Int, stops: Float, spare: Float = 0f, still: Boolean = false,
+    longest: Long? = null,
 ): List<Shot> {
     val metered = meteredNs.toDouble() * meteredIso
     fun shot(light: Double, exposureNs: Long) = Shot(exposureNs, Math.round(light / exposureNs).coerceIn(minIso.toLong(), maxIso.toLong()).toInt())
     val target = metered / Math.pow(2.0, stops.toDouble())
     // low ISO first, it holds more highlights; the exposure is shortened only once ISO is at its floor
-    fun dark(light: Double) = shot(light, minOf(meteredNs, USUAL_NS, (light / minIso).toLong()).coerceAtLeast(minExposureNs))
+    fun dark(light: Double) = shot(light, minOf(meteredNs, longest ?: USUAL_NS, (light / minIso).toLong()).coerceAtLeast(minExposureNs))
     val short = dark(target)
     val darker = dark(target / Math.pow(2.0, spare.toDouble()))
-    val long = shot(metered, if (isDim(metered)) (if (still) STILL_NS else DIM_NS) else maxOf(meteredNs, minOf(2 * meteredNs, FREEZES_NS)).coerceIn(minExposureNs, USUAL_NS))
+    val long = shot(metered, when {
+        longest == null && isDim(metered) -> if (still) STILL_NS else DIM_NS
+        else -> maxOf(meteredNs, minOf(2 * meteredNs, FREEZES_NS)).coerceIn(minExposureNs, longest ?: USUAL_NS)
+    })
     // too dark for a frame that is much darker, so it does more good as one of the others
     if (short.light > 0.6 * long.light) return List(frames) { long }
     return listOf(darker).filter { it.light < 0.6 * short.light } + short + List(frames - 1) { long }
