@@ -567,3 +567,17 @@ Black hair in the glow of a lamp looks just like the box. So nothing changes fur
 
 Hair within about 40 pixels of a lamp gets clearly paler when no face is found. The lower part of the box is still darker and bluer than
 the rest. Seven window scenes developed from sensor data came out exactly as before. Not tried on the phone.
+
+## A face beside a lamp in version 0.55
+
+In 0.53 and 0.54 a known face right beside a lamp lost most of its color when the picture was made much brighter, as at night: pale warm
+light turns white early there, and skin is pale and warm. Now nothing around a known face does so, and neither does anything where the
+glow lies on the whole picture alike.
+
+| Color left, drawn tan skin at 80 % of the sensor's limit | Picture 2 times brighter | 4 times | 16 times |
+|---|---|---|---|
+| 0.52 | 0.28 | 0.21 | 0.18 |
+| 0.53 and 0.54 | 0.28 | 0.08 | 0.06 |
+| 0.55 | 0.28 | 0.21 | 0.18 |
+
+The wall lamp developed from sensor data came out exactly as in 0.54. Not tried on the phone.

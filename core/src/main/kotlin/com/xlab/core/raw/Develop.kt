@@ -258,9 +258,8 @@ private class Haze(private val width: Int, private val height: Int, private val 
     var usual = 0f
         private set
 
-    /** Times the haze of a place: how close that is to a lamp, 1 at most. 0 without a lamp. */
-    var beside = 0f
-        private set
+    /** How much every node belongs to the surroundings of a lamp, where pale light turns white early. 0 around a known face, it would turn grey. */
+    private val nearLamp = FloatArray(columns * rows)
 
     /**
      * By how many stops this [node] has to come down, because a lamp or a window glows on it and makes it [light] stops light. The lens
@@ -321,11 +320,14 @@ private class Haze(private val width: Int, private val height: Int, private val 
         val sum = counts.sum()
         nodes = if (sum <= 0f) tries[0] else FloatArray(near.size) { i -> (0 until steps).sumOf { (counts[it] * tries[it][i]).toDouble() }.toFloat() / sum }
         if (size > 0f) {
-            trust(light, across, if (sum > 0f) counts[0] / sum else 1f, face)
+            val plain = if (sum > 0f) counts[0] / sum else 1f
+            trust(light, across, plain, face)
             color(light, reds, blues, across, size / all)
             glare(light, across)
+            // a haze on the whole picture alike tells nothing about where a lamp is
+            val most = maxOf(nodes.max(), 1e-6f)
+            for (i in nodes.indices) nearLamp[i] = (1f - plain) * size / all * (12f * nodes[i] / most - 0.6f).coerceIn(0f, 1f) * awayFrom(face, i)
         }
-        beside = if (size > 0f) size / all / maxOf(nodes.max(), 1e-6f) else 0f
         for (i in light.indices) light[i] -= at(i % across * 4, i / across * 4)
     }
 
@@ -345,12 +347,16 @@ private class Haze(private val width: Int, private val height: Int, private val 
         }
         val doubt = (1f - plain) * DOUBTED * (1f - smooth(FEW, MANY, hazy / count))
         for (i in nodes.indices) {
-            val x = i % columns * cell / width.toFloat()
-            val y = i / columns * cell / height.toFloat()
-            // how far from the face, in its own size
-            val away = if (face == null) 2f else maxOf(maxOf(face.left - x, x - face.right) / (face.right - face.left), maxOf(face.top - y, y - face.bottom) / (face.bottom - face.top))
-            nodes[i] *= 1f - doubt * smooth(BESIDE, RIGHT_BESIDE, close[i]) * smooth(0.5f, 1.5f, away)
+            nodes[i] *= 1f - doubt * smooth(BESIDE, RIGHT_BESIDE, close[i]) * awayFrom(face, i)
         }
+    }
+
+    /** 0 where a [node] lies within half the size of a known [face] around it, 1 from one and a half on. */
+    private fun awayFrom(face: Area?, node: Int): Float {
+        if (face == null) return 1f
+        val x = node % columns * cell / width.toFloat()
+        val y = node / columns * cell / height.toFloat()
+        return smooth(0.5f, 1.5f, maxOf(maxOf(face.left - x, x - face.right) / (face.right - face.left), maxOf(face.top - y, y - face.bottom) / (face.bottom - face.top)))
     }
 
     /**
@@ -455,6 +461,8 @@ private class Haze(private val width: Int, private val height: Int, private val 
     }
 
     fun at(x: Int, y: Int) = at(nodes, x, y)
+
+    fun nearLampAt(x: Int, y: Int) = at(nearLamp, x, y)
 
     private fun at(a: FloatArray, x: Int, y: Int): Float {
         val gx = x / cell
@@ -942,7 +950,7 @@ private class Strip(
             val warmth = (redder - bluer) / full
             // away from a lamp, or shown at a middle brightness as a face is, it would turn grey and not white
             val shown = 4f * (clean[i] * gain - ALMOST_WHITE)
-            val beside = 12f * spread * (haze?.beside ?: 0f) - 0.6f
+            val beside = haze?.nearLampAt(x, row) ?: 0f
             val pale = minOf(minOf(shown, beside), minOf(10f * warmth, 4f * share - 5f * warmth)).coerceIn(0f, 1f)
             val color = smooth(0f, 1f, (1f - share) * (FADES - FADES_EARLIER * pale))
             val g = clean[i] - (redder + bluer) * color / 4f

@@ -1807,7 +1807,7 @@ struct Develop {
     /** The light the lens spreads over the picture, times [gain]: one number per node of the tone grid. See Haze in Develop.kt. */
     std::vector<float> haze;
     int hazeColumns = 0, hazeCell = 1;
-    float hazeBeside = 0;             // times the haze of a place: how close that is to a lamp, 1 at most
+    std::vector<float> nearLamp;      // how much every node belongs to the surroundings of a lamp, see Haze in Develop.kt. Empty when none does
     float hazeRed = 0, hazeBlue = 0;  // how much more of these than green it has, as a share of its light
 
     std::vector<float> close;  // how close every node is to the lamps, 1 at most
@@ -1816,6 +1816,13 @@ struct Develop {
 
     /** As Haze.glareAt in Develop.kt. */
     float glareAt(size_t node, float light) const { return min(glare * close[node], max(0.f, light - usual)); }
+
+    /** 0 around a known face, 1 away from it, for one node. As Haze.awayFrom in Develop.kt. */
+    float awayFromFace(size_t node) const {
+        if (face[2] <= face[0]) return 1;
+        const float x = node % hazeColumns * hazeCell / (float)w, y = node / hazeColumns * hazeCell / (float)h;
+        return smoothStep(0.5f, 1.5f, max(max(face[0] - x, x - face[2]) / (face[2] - face[0]), max(face[1] - y, y - face[3]) / (face[3] - face[1])));
+    }
 
     /** One row of [nodes] for the pixels from [left] on, [every] apart. */
     void hazeRow(const std::vector<float>& nodes, int y, int left, int n, int every, float* __restrict o) const {
@@ -1983,14 +1990,14 @@ struct Develop {
             mostly += line;
         }
         const float plain = summed > 0 ? counted[0] / summed : 1, doubt = (1 - plain) * 0.5f * (1 - smoothStep(0.06f, 0.13f, mostly / (few * lines)));
-        for (size_t i = 0; i < all; i++) {
-            const float x = i % hazeColumns * cell / (float)w, y = i / hazeColumns * cell / (float)h;
-            const float away = face[2] <= face[0] ? 2 : max(max(face[0] - x, x - face[2]) / (face[2] - face[0]), max(face[1] - y, y - face[3]) / (face[3] - face[1]));
-            haze[i] *= 1 - doubt * smoothStep(0.02f, 0.1f, close[i]) * smoothStep(0.5f, 1.5f, away);
-        }
+        for (size_t i = 0; i < all; i++) haze[i] *= 1 - doubt * smoothStep(0.02f, 0.1f, close[i]) * awayFromFace(i);
         // its color, seen where there is little else, as Haze.color in Develop.kt
         const float lit = size / average, TINT = 0.3f;
-        hazeBeside = lit / max(*std::max_element(haze.begin(), haze.end()), 1e-6f);
+        if (plain < 1) {
+            nearLamp.resize(all);
+            const float strongest = max(*std::max_element(haze.begin(), haze.end()), 1e-6f);
+            for (size_t i = 0; i < all; i++) nearLamp[i] = (1 - plain) * lit * clamp(12 * haze[i] / strongest - 0.6f, 0, 1) * awayFromFace(i);
+        }
         const int side = max(1, cell / 8), down = rows / side, over = columns / side;
         float hazy = 0, r = 0, b = 0;
         Work middle(over);
@@ -2709,7 +2716,7 @@ struct Develop {
         const Ramp ramp;
         Rows bayer, limits, greens, luma, red, blue, smooth, around, halfL, halfR, halfB, cleanR, cleanB;
         Averager likeLuma, likeColor;
-        Work shade, full, noise, expected, likely, limit, change, change2, faint, coarseR, coarseB, detail, lift, veil, own, line, cr, cb, slice, sum, count, column, share;
+        Work shade, full, noise, expected, likely, limit, change, change2, faint, coarseR, coarseB, detail, lift, veil, beside, own, line, cr, cb, slice, sum, count, column, share;
         std::vector<uint16_t, Reuse<uint16_t>> index;
         int shared = 0;  // how many rows are in the sums of [surroundings], 0 before the first
 
@@ -2722,7 +2729,7 @@ struct Develop {
               halfL(hw, clean ? SLAB / 2 + 7 : 0, first / 2), halfR(hw, halfL.count, first / 2), halfB(hw, halfL.count, first / 2),
               cleanR(hw, clean ? SLAB / 2 + 2 : 0, max(0, from / 2 - 1)), cleanB(hw, cleanR.count, cleanR.end),
               likeLuma(w, clean ? SLAB + 6 : 0, 2, d.h - 1), likeColor(hw, clean ? SLAB / 2 + 9 : 0, 3, d.h / 2 - 1),
-              shade((size_t)4 * w), full(w), noise(w), expected(w), likely(w + 4), limit(w), change(w), change2(w), faint(hw), coarseR(w + 8), coarseB(w + 8), detail(w, 0.f), lift(w, d.gain), veil(w, 0.f), own(w), line(w), cr(w), cb(w), sum(w), count(w),
+              shade((size_t)4 * w), full(w), noise(w), expected(w), likely(w + 4), limit(w), change(w), change2(w), faint(hw), coarseR(w + 8), coarseB(w + 8), detail(w, 0.f), lift(w, d.gain), veil(w, 0.f), beside(w, 0.f), own(w), line(w), cr(w), cb(w), sum(w), count(w),
               column((size_t)2 * (w + 2 * AROUND + 4)), share(w), index((size_t)3 * w) {}
 
         void run() {
@@ -3046,6 +3053,7 @@ struct Develop {
             if (!d.haze.empty()) {
                 const float* v = veil.data();
                 d.hazeRow(d.haze, row, x0 + a, z - a, 1, &veil[a]);
+                if (!d.nearLamp.empty()) d.hazeRow(d.nearLamp, row, x0 + a, z - a, 1, &beside[a]);
                 for (int x = a; x < z; x++) level[x] = stops(L[x] * gain - v[x]);
             }
             for (int x = a; x < z;) {
@@ -3085,14 +3093,14 @@ struct Develop {
             if (grid) tone(row, L, a, z);
             uint16_t *__restrict R = &index[0], *__restrict G = &index[w], *__restrict B = &index[(size_t)2 * w];
             // copies, so the compiler knows they stay the same and can do several pixels at once
-            const float *c = d.matrix, scale = 1 / d.white, brightest = d.white, darkest = d.blackPoint, least = 1 / d.gain, *fu = full.data(), *li = lift.data(), *ve = veil.data();
+            const float *c = d.matrix, scale = 1 / d.white, brightest = d.white, darkest = d.blackPoint, least = 1 / d.gain, *fu = full.data(), *li = lift.data(), *ve = veil.data(), *be = beside.data();
             const float c0 = c[0], c1 = c[1], c2 = c[2], c3 = c[3], c4 = c[4], c5 = c[5], c6 = c[6], c7 = c[7], c8 = c[8];
-            const float hr = d.hazeRed * least, hb = d.hazeBlue * least, beside = 12 * d.hazeBeside;
+            const float hr = d.hazeRed * least, hb = d.hazeBlue * least;
             for (int x = a; x < z; x++) {
                 const float dr = Cr[x] - hr * ve[x], db = Cb[x] - hb * ve[x];
                 float sum = (dr + db) / 4, top = L[x] - sum + max(max(dr, db), 0.f), limit = 1 / fu[x];
                 // as FADES in Develop.kt: pale warm light goes over into white earlier
-                const float share = top * limit, warmth = (dr - db) * limit, pale = clamp(min(min(4 * L[x] * li[x] - 1.8f, beside * ve[x] - 0.6f), min(10 * warmth, 4 * share - 5 * warmth)), 0, 1);
+                const float share = top * limit, warmth = (dr - db) * limit, pale = clamp(min(min(4 * L[x] * li[x] - 1.8f, be[x]), min(10 * warmth, 4 * share - 5 * warmth)), 0, 1);
                 float color = clamp((1 - share) * (1 / 0.15f - (1 / 0.15f - 2) * pale), 0, 1);
                 color *= color * (3 - 2 * color);
                 float g = L[x] - sum * color, r = dr * color + g, b = db * color + g;
