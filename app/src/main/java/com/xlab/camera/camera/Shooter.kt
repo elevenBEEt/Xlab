@@ -14,6 +14,7 @@ import com.xlab.camera.save.jpegOf
 import com.xlab.camera.save.saveJpeg
 import com.xlab.core.NativeImage
 import com.xlab.core.camera.Crop
+import com.xlab.core.camera.FocusWait
 import com.xlab.core.camera.Manual
 import com.xlab.core.camera.meteringFor
 import com.xlab.core.camera.planManual
@@ -78,6 +79,7 @@ data class Recipe(
     val look: Look, val lut: CubeLut, val settings: Settings, val deviceDegrees: Int, val zoom: Float = 1f,
     /** Used only by [Shooter.manual]. */
     val manual: Manual = Manual(),
+    val pressedAt: Long = System.nanoTime(),
 )
 
 /** Takes a photo, then hands the slow part to the queue. */
@@ -107,13 +109,20 @@ class Shooter(private val app: App, private val camera: CameraController) {
     }
 
     /** What the camera measured, and where. They belong together: a tap ends by itself, maybe before the frames are taken. */
-    private class Reading(val result: CaptureResult, val spot: Spot?, val before: Shot?, val locked: Boolean, val face: Area?, val faceFocus: String?) {
+    private class Reading(val result: CaptureResult, val spot: Spot?, val before: Shot?, val locked: Boolean, val face: Area?, val faceFocus: String?, val wait: FocusWait?) {
         val exposureNs = checkNotNull(result.get(CaptureResult.SENSOR_EXPOSURE_TIME)) { "The camera gave no exposure reading" }
         val iso = checkNotNull(result.get(CaptureResult.SENSOR_SENSITIVITY)) { "The camera gave no ISO reading" } * (result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100) / 100
         val shot get() = Shot(exposureNs, iso)
     }
 
-    private suspend fun meter() = camera.metered().let { Reading(it, camera.spot, camera.readingBefore, camera.isLocked, camera.liveFace(it), camera.faceFocus) }
+    private suspend fun meter() = camera.metered().let { Reading(it, camera.spot, camera.readingBefore, camera.isLocked, camera.liveFace(it), camera.faceFocus, camera.focusWait) }
+
+    /** What passed between pressing the button and the first frame. Looking whether everything holds still is told of by itself. */
+    private fun waited(recipe: Recipe, focus: FocusWait?, facts: MutableMap<String, Any?>) {
+        facts["from the button to the first frame"] = "${camera.firstFrameAt?.let { (it - recipe.pressedAt) / 1_000_000 } ?: "?"} ms"
+        facts["waited for the focus"] = focus
+        Diagnostics.log("The first frame came ${facts["from the button to the first frame"]} after the button, focus: $focus")
+    }
 
     private suspend fun ordinary(recipe: Recipe, kind: String, facts: MutableMap<String, Any?>) {
         val m = meter()
@@ -135,6 +144,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
     private suspend fun fastPhoto(recipe: Recipe, facts: MutableMap<String, Any?>) {
         val s = recipe.settings
         val shot = camera.capturePhoto(s.on(Keys.SAVE_RAW), s.text(Keys.PHONE_SHARPEN), s.text(Keys.PHONE_NOISE))
+        waited(recipe, camera.focusWait, facts)
         val meta = describe(shot.results.first(), recipe, "Photo")
         enqueue(shot) {
             val rawProblem = shot.raw.firstOrNull()?.let { saveRaw(it, rawMeta(camera.characteristics, shot.results.first()), meta) }
@@ -221,6 +231,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val slider = (metered.result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION) ?: 0) * correction
         val asked = slider + log2(brighter).toFloat()
         val all = camera.captureBurst(plan)
+        waited(recipe, metered.wait, facts)
         val (shot, counted) = if (hasSpare) withoutSpare(all, facts) else all to 1f
         facts["measured"] = "${metered.exposureNs} ns, ISO ${metered.iso}"
         facts["plan"] = plan.groupingBy { it }.eachCount().entries.joinToString(" + ") { (s, n) -> "$n of ${s.exposureNs} ns ISO ${s.iso}" }
