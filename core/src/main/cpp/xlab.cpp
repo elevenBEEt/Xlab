@@ -3153,11 +3153,13 @@ struct Develop {
               fulls(w, MARGIN + SLAB + 4, first), greenshade(w, fulls.count, first),
               likeLuma(w, clean ? SLAB + 6 : 0, 2, d.h - 1), likeColor(hw, clean ? SLAB / 2 + 9 : 0, 3, d.h / 2 - 1),
               shade((size_t)4 * w), full(w), noise(w), expected(w), likely(w + 4), limit(w), change(w), change2(w), faint(hw), coarseR(w + 8), coarseB(w + 8), detail(w, 0.f), lift(w, d.gain), veil(w, 0.f), beside(w, 0.f), own(w), line(w), cr(w), cb(w), sum(w), count(w),
-              column((size_t)2 * (w + 2 * AROUND + 4)), share(w), index((size_t)3 * w) {}
+              column((size_t)2 * (w + 2 * AROUND + 4)), share(w), index((size_t)3 * w * max(0, until - from)) {}
 
         void run() {
             // the first rows need some above them, which are made a few at a time as well
             for (int row = max(0, from - MARGIN); row < until; row += SLAB) slab(row, min(row + SLAB, until));
+            // the tone tables are looked up for the whole part at once, after everything else, so they stay in the cache
+            for (int row = from; row < until; row++) look(row);
         }
 
         /** Every step makes just the rows that the next steps need for the rows up to [until]. */
@@ -3513,7 +3515,7 @@ struct Develop {
                 L = luma[row];
             }
             if (grid) tone(row, L, a, z);
-            uint16_t *__restrict R = &index[0], *__restrict G = &index[w], *__restrict B = &index[(size_t)2 * w];
+            uint16_t *__restrict R = &index[(size_t)3 * w * (row - from)], *__restrict G = R + w, *__restrict B = G + w;
             // copies, so the compiler knows they stay the same and can do several pixels at once
             const float *c = d.matrix, scale = 1 / d.white, brightest = d.white, darkest = d.blackPoint, least = 1 / d.gain, *fu = full.data(), *li = lift.data(), *ve = veil.data(), *be = beside.data();
             const float c0 = c[0], c1 = c[1], c2 = c[2], c3 = c[3], c4 = c[4], c5 = c[5], c6 = c[6], c7 = c[7], c8 = c[8];
@@ -3557,6 +3559,12 @@ struct Develop {
             };
             if (whitens > 0) pixels(std::true_type{});
             else pixels(std::false_type{});
+        }
+
+        /** The finished pixels of a row whose places in the tone tables deliver() found. */
+        void look(int row) {
+            const int a = left - x0, z = right - x0;
+            const uint16_t *__restrict R = &index[(size_t)3 * w * (row - from)], *__restrict G = R + w, *__restrict B = G + w;
             const int knee = (int)std::ceil(std::sqrt(KNEE / d.white) * (TONES - 1)), bits = d.rolledBits, half = 1 << (bits - 1);
             int32_t* o = d.out + (size_t)row * d.w + x0;
             const uint16_t *ready = d.ready.data(), *rolled = d.rolled.data(), *own = d.own.data(), *plain = d.plain.data();
