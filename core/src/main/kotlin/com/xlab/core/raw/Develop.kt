@@ -889,6 +889,13 @@ private const val ALMOST_WHITE = 0.45f
 /** How much of its color pale warm light beside a lamp loses for every time white it is shown brighter than white. */
 private const val WHITENS = 0.35f
 
+/**
+ * How much more red than blue a place has, as a share of its light. A cream wall beside a lamp stays below [WALL_WARMTH]. Skin has more,
+ * even light skin, so it keeps its color when no face was found.
+ */
+private const val WALL_WARMTH = 0.40f
+private const val SKIN_WARMTH = 0.48f
+
 /** How much faster color comes back than light where haze was taken out. */
 private const val VIVID = 1.5f
 private const val MARGIN = 12
@@ -964,7 +971,9 @@ private class Strip(
             val light = clean[i] * gain
             val shown = 4f * (light - ALMOST_WHITE)
             val beside = haze?.nearLampAt(x, row) ?: 0f
-            val pale = minOf(minOf(shown, beside), minOf(10f * warmth, 4f * share - 5f * warmth)).coerceIn(0f, 1f)
+            // skin is warmer than a cream wall, compared with its own light. A missed face would otherwise turn white like the wall
+            val pale = minOf(minOf(shown, beside), minOf(10f * warmth, 4f * share - 5f * warmth)).coerceIn(0f, 1f) *
+                (1f - smooth(WALL_WARMTH, SKIN_WARMTH, (redder - bluer) / maxOf(clean[i], 1e-6f)))
             // with darker frames the limit is far above white, and what a lamp makes that bright has to be white as well. Outside a window, a yellow wall in the sun stays yellow
             val color = smooth(0f, 1f, minOf((1f - share) * (FADES - FADES_EARLIER * pale), 1f - WHITENS * (haze?.lamp ?: 0f) * pale * (light - 1f)))
             val g = clean[i] - (redder + bluer) * color / 4f

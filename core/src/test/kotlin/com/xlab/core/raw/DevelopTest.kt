@@ -735,6 +735,32 @@ class DevelopTest {
     }
 
     /**
+     * Face detection can miss a profile at the edge of the picture. In HDR that face may be shown brighter than white, right beside a
+     * lamp. Pale warm light there must not lose its color the way a cream wall does, or the skin turns grey.
+     */
+    @Test fun aMissedFaceBesideALampKeepsItsColor() {
+        for (native in listOf(false, true)) for (skin in listOf(floatArrayOf(1f, 0.75f, 0.62f), floatArrayOf(1f, 0.68f, 0.5f))) for (gain in listOf(4f, 6f, 8f)) {
+            fun shown(red: Float): Float {
+                val scene = BayerImage(512, 384, FloatArray(512 * 384) {
+                    val x = it % 512
+                    val y = it / 512
+                    val lamp = hypot(x - 70f, y - 150f)
+                    val out = maxOf(0f, lamp - 12f)
+                    val there = if (out == 0f) 8f else 0.02f + 0.12f / (1f + (lamp / 50f).pow(2))
+                    // a profile cut off at the left edge, right beside the lamp
+                    if (x in 0 until 48 && y in 115 until 185) red * skin[Cfa.RGGB.channel(x, y)] else (there + 0.3f * (0.35f * exp(-out / 14f) + 0.1f * exp(-out / 45f))) / 6f
+                })
+                val c = develop(MergedRaw(scene, 30f), quiet(), DevelopParams(gain, 0.5f, 0f), native).rgb(24, 150)
+                return (c[0] - c[2]) / c[0]
+            }
+            val plain = shown(0.45f)
+            val bright = shown(0.8f)
+            println("SKINFADE missed face beside a lamp, native $native ${skin.toList()} gain $gain: $bright of $plain")
+            assertTrue("native $native, ${skin.toList()}, gain $gain: $bright of $plain left", bright > 0.7f * plain)
+        }
+    }
+
+    /**
      * A wall lit by nothing but the lamp on it, whose black box is small and full of the lens' glow. Nothing else in the picture tells how
      * strong that glow is, and the lit wall looks just like it. So the box has to stay dark grey, as other cameras show it, not a black hole.
      */

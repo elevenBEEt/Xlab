@@ -51,6 +51,10 @@ stay plain.
 3. Whoever is in the picture comes first.
 4. Keep detail, even if some grain stays. Warm light stays warm, black stays black.
 
+A lamp's beam in HDR has to go over into white, without a cream wall and a white tip as two shapes. Skin beside that lamp keeps its
+color even when face detection misses a profile at the edge. A cream wall and skin look alike at a glance: the wall has less red than
+blue, compared with its light. `Develop.kt` and `xlab.cpp` both use that. `main` is 0.57; several fixes can share one version bump.
+
 ## How to work
 
 - One branch and one pull request for each change. `main` only changes through a reviewed one.

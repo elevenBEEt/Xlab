@@ -632,21 +632,32 @@ Host, same 4080×3060 picture, three runs, C++ path, merge then develop then enc
 | arrays copied at once | 133, 132, 133 ms | 285, 279, 291 ms | 102, 101, 100 ms |
 | arrays made when read | 114, 113, 114 ms | 263, 291, 264 ms | 101, 99, 101 ms |
 
-## The white tip of a lamp's beam in version 0.56
+## The white tip of a lamp's beam, and a missed face beside it
+
+This sits on 0.57. Version 0.56 on `main` is the glow map in C++, not this change. `versionCode` and `versionName` stay 60 and 0.57.
 
 With darker frames, as in HDR, the sensor's limit is about 8 times brighter than white. The wall between a lamp and its beam came out as
-bright as can be and still cream, and the beam beyond it, where even those frames are full, was a white shape of its own. Now what a lamp
+bright as can be and still cream, and the beam beyond it, where even those frames are full, was a white shape of its own. What a lamp
 makes brighter than white loses its color little by little: all of it at about 4 times white.
 
 This is only done around a small lamp whose glow was recognised. By its color alone the wall cannot be told from a yellow wall in the sun
 outside a window, and that has to stay yellow.
 
-| Red minus blue, 0 to 255 | 0.55 | 0.56 |
+A known face beside a lamp already kept its color, from 0.55. Face detection can miss a profile at the edge of the picture. That skin is
+pale and warm like the wall, and in HDR it is shown brighter than white, so it lost its color the same way. A cream wall has about 0.34
+more red than blue, as a share of its light. Light skin has about 0.49, tan skin about 0.70. From 0.40 to 0.48 that share, less and less
+of the wall rule is used. The beam still turns white.
+
+| Red minus blue, 0 to 255 | before this change | after |
 |---|---|---|
 | Drawn wall between lamp and beam | 23 | 6 |
 | The same wall further away | 22 | 22 |
-| Lamp from sensor data, between lamp and beam | 30 | 7 |
 | Drawn yellow wall outside a window | 23 | 23 |
 
-The glow was recognised in two lamp recordings at four brightnesses each, and hardly ever beside windows. Where it is not, the picture
-stays as in 0.55. Seven window scenes came out exactly as before. Not tried on the phone.
+| Color left, missed profile beside a lamp, HDR | Picture 4 times brighter | 6 times | 8 times |
+|---|---|---|---|
+| Tan skin, before | 0.063 of 0.207 | 0.007 of 0.180 | 0 of 0.183 |
+| Tan skin, after | 0.181 of 0.207 | 0.178 of 0.194 | 0.176 of 0.183 |
+| Light skin, after | 0.123 of 0.139 | 0.121 of 0.129 | 0.121 of 0.125 |
+
+Kotlin and C++ gave the same numbers. Not tried on the phone.

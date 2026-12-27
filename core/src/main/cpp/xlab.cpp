@@ -3103,7 +3103,9 @@ struct Develop {
                 float sum = (dr + db) / 4, top = L[x] - sum + max(max(dr, db), 0.f), limit = 1 / fu[x];
                 // as FADES in Develop.kt: pale warm light goes over into white earlier
                 const float share = top * limit, warmth = (dr - db) * limit, light = L[x] * li[x];
-                const float pale = clamp(min(min(4 * light - 1.8f, be[x]), min(10 * warmth, 4 * share - 5 * warmth)), 0, 1);
+                // as in Develop.kt: skin is warmer than a cream wall, compared with its own light
+                const float pale = clamp(min(min(4 * light - 1.8f, be[x]), min(10 * warmth, 4 * share - 5 * warmth)), 0, 1) *
+                    (1 - smoothStep(0.40f, 0.48f, (dr - db) / max(L[x], 1e-6f)));
                 float color = clamp(min((1 - share) * (1 / 0.15f - (1 / 0.15f - 2) * pale), 1 - whitens * pale * (light - 1)), 0, 1);
                 color *= color * (3 - 2 * color);
                 float g = L[x] - sum * color, r = dr * color + g, b = db * color + g;
