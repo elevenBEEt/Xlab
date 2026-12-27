@@ -601,3 +601,33 @@ ARM instructions per pixel, `aarch64-linux-gnu-g++ -O3 -ffast-math` and `qemu-aa
 | `lightFor` and JPEG encode | 504 | 171 | not counted |
 
 On 4080×3060, `lightFor` took 132140999 instructions more than filling the picture, over 12484800 pixels. The small pictures inflate the count. JPEG encode of 12 MP was not counted: the 1280×960 encode trace was already 25 GB. Not tried on the phone.
+
+## Less copying across JNI
+
+On a 12 MP photo, merge, develop and encode used to pass about 50 MB `float[]` / `int[]` arrays through `GetFloatArrayElements` /
+`GetIntArrayElements`. On ART those calls can copy the arrays. `GetPrimitiveArrayCritical` would avoid the copy, but merge and develop
+run for hundreds of milliseconds on several threads, and the JNI rules say a critical hold must be short: no blocking, and the VM may
+stop GC meanwhile. The large pictures now live in direct `ByteBuffer`s. C++ reads them with `GetDirectBufferAddress`. The Kotlin arrays
+stay, filled from those buffers, so the readable twins and `NativeTest` still compare the same numbers. Merge also returns the average
+weight, which it already sums, so Kotlin no longer walks `weight` again.
+
+Host, `NativeTest.fullSizeSpeed`, picture 4080×3060, three runs, C++ path:
+
+| | merge of 4 | develop | look |
+|---|---|---|---|
+| before | 139, 163, 147 ms | 324, 326, 322 ms | 80, 81, 76 ms |
+| after | 146, 131, 132 ms | 280, 286, 276 ms | 79, 78, 87 ms |
+
+ARM instructions per pixel (`tools/arm/count.sh`): merge of 6: 268 before and after, merge of a normal photo 249 and 249, develop 733
+and 732, develop without denoise 537 and 536. The math did not change. Not tried on the phone.
+
+The first version copied every direct buffer back into a Java array at once, about 112 MB on a 12 MP shot, and the date stamp wrote
+only the array, so encode missed it. The arrays are now made only when a caller reads them. The stamp writes both copies. After
+develop the merge buffers are released.
+
+Host, same 4080×3060 picture, three runs, C++ path, merge then develop then encode:
+
+| | merge of 4 | develop | encode |
+|---|---|---|---|
+| arrays copied at once | 133, 132, 133 ms | 285, 279, 291 ms | 102, 101, 100 ms |
+| arrays made when read | 114, 113, 114 ms | 263, 291, 264 ms | 101, 99, 101 ms |

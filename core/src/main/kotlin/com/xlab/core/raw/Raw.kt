@@ -1,5 +1,7 @@
 package com.xlab.core.raw
 
+import com.xlab.core.NativeImage.toFloatArray
+import com.xlab.core.NativeImage.toIntArray
 import com.xlab.core.camera.Crop
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -111,19 +113,81 @@ class RawMeta(
         RawMeta(cfa, black, white, wbGains, colorMatrix, shading, noiseS, noiseO)
 }
 
-/** Sensor values scaled so black is 0 and full is 1. */
-class BayerImage(val width: Int, val height: Int, val data: FloatArray)
+/** Sensor values scaled so black is 0 and full is 1. [direct] is the same picture off the Java heap, when C++ wrote it. */
+class BayerImage(val width: Int, val height: Int, pixels: FloatArray? = null, direct: ByteBuffer? = null) {
+    private var held = pixels
+    private var offheap = direct
+
+    init {
+        require(held != null || offheap != null) { "The picture has no pixels" }
+    }
+
+    /** The Java array. Made from the direct buffer the first time a caller asks for it. */
+    val data: FloatArray
+        get() = held ?: offheap!!.toFloatArray(width * height).also { held = it }
+
+    val direct: ByteBuffer? get() = offheap
+
+    /** Lets go of the off-heap copy once develop has read it. The array is made first if a caller may still need it. */
+    fun releaseDirect(keepPixels: Boolean) {
+        if (keepPixels && held == null && offheap != null) held = data
+        offheap = null
+    }
+}
 
 /**
  * @param frames how many frames were averaged, for the noise estimate
  * @param weights the same per 2x2 block, when it varies because something moved
  */
-class MergedRaw(val image: BayerImage, val frames: Float, val weights: FloatArray? = null)
+class MergedRaw(val image: BayerImage, val frames: Float, weights: FloatArray? = null, weightDirect: ByteBuffer? = null) {
+    private var heldWeights = weights
+    private var heldWeightDirect = weightDirect
 
-/** Finished display colors, 10 bits per channel. */
-class PackedImage(val width: Int, val height: Int, val data: IntArray = IntArray(width * height)) {
+    val weights: FloatArray?
+        get() = heldWeights ?: heldWeightDirect?.toFloatArray((image.width / 2) * (image.height / 2))?.also { heldWeights = it }
+
+    val weightDirect: ByteBuffer? get() = heldWeightDirect
+
+    /** Drops the merge buffers after develop. [keepPixels] copies them into arrays first, for a test file. */
+    fun releaseDirect(keepPixels: Boolean) {
+        if (keepPixels && heldWeights == null && heldWeightDirect != null) heldWeights = weights
+        heldWeightDirect = null
+        image.releaseDirect(keepPixels)
+    }
+}
+
+/** Finished display colors, 10 bits per channel. [direct] is the same picture off the Java heap, when C++ wrote it. */
+class PackedImage(val width: Int, val height: Int, pixels: IntArray? = null, direct: ByteBuffer? = null) {
+    private var held = pixels ?: if (direct == null) IntArray(width * height) else null
+    private var offheap = direct
+
+    /** The Java array. Made from the direct buffer the first time a caller asks for it. */
+    val data: IntArray
+        get() = held ?: offheap!!.toIntArray(width * height).also { held = it }
+
+    /**
+     * Off-heap pixels for native encode. If the array already exists, it is written back first, so a stamp or any other
+     * change to [data] cannot be missed.
+     */
+    val direct: ByteBuffer?
+        get() {
+            val buf = offheap ?: return null
+            held?.let { buf.duplicate().order(ByteOrder.nativeOrder()).asIntBuffer().put(it) }
+            return buf
+        }
+
+    /** True once a caller has asked for [data], so the Java array exists. */
+    val arrayHeld: Boolean get() = held != null
+
+    operator fun get(i: Int) = held?.get(i) ?: offheap!!.getInt(i * 4)
+
+    operator fun set(i: Int, value: Int) {
+        held?.set(i, value)
+        offheap?.putInt(i * 4, value)
+    }
+
     fun rgb(x: Int, y: Int): FloatArray {
-        val v = data[y * width + x]
+        val v = this[y * width + x]
         return floatArrayOf((v ushr 20) / 1023f, (v shr 10 and 1023) / 1023f, (v and 1023) / 1023f)
     }
 

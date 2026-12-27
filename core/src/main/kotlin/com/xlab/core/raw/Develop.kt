@@ -1,6 +1,7 @@
 package com.xlab.core.raw
 
 import com.xlab.core.NativeImage
+import com.xlab.core.NativeImage.toDirect
 import com.xlab.core.face.Area
 import com.xlab.core.parallelChunks
 import kotlin.math.abs
@@ -767,15 +768,18 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
     val w = src.width
     val h = src.height
     val wb = gains(meta)
-    val out = PackedImage(w, h)
     if (native) {
+        val image = src.direct ?: src.data.toDirect()
+        val weights = merged.weightDirect ?: merged.weights?.toDirect()
+        val out = NativeImage.directBytes(w * h * 4)
         NativeImage.develop(
-            src.data, w, h, merged.frames, merged.weights, IntArray(4) { meta.cfa.channel(it % 2, it / 2) }, IntArray(4) { meta.cfa.plane(it % 2, it / 2) }, wb,
+            image, w, h, merged.frames, weights, IntArray(4) { meta.cfa.channel(it % 2, it / 2) }, IntArray(4) { meta.cfa.plane(it % 2, it / 2) }, wb,
             meta.colorMatrix, meta.noiseS, meta.noiseO, meta.shading?.columns ?: 0, meta.shading?.rows ?: 0, meta.shading?.gains,
-            floatArrayOf(p.exposureGain, p.localTone, p.denoise, p.contrast, p.auto, p.asked, p.spot?.x ?: -1f, p.spot?.y ?: -1f, if (p.fixed) 1f else 0f, p.face?.left ?: 0f, p.face?.top ?: 0f, p.face?.right ?: 0f, p.face?.bottom ?: 0f, p.dim, p.measured, p.rotation.toFloat(), p.counted), out.data,
+            floatArrayOf(p.exposureGain, p.localTone, p.denoise, p.contrast, p.auto, p.asked, p.spot?.x ?: -1f, p.spot?.y ?: -1f, if (p.fixed) 1f else 0f, p.face?.left ?: 0f, p.face?.top ?: 0f, p.face?.right ?: 0f, p.face?.bottom ?: 0f, p.dim, p.measured, p.rotation.toFloat(), p.counted), out,
         )
-        return out
+        return PackedImage(w, h, null, out)
     }
+    val out = PackedImage(w, h)
     val map = meta.shading
     val peak = p.exposureGain * if (map == null) fullAt(meta, wb, 0f, 0f) else (0 until map.columns * map.rows).maxOf { i -> (0..3).filter { it !in planesOf[firstFull(wb)] }.minOf { wb[it] * map.gains[i * 4 + it] } }
     val tops = IntArray(68)

@@ -1,6 +1,7 @@
 package com.xlab.core
 
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * The heavy image math in C++ (core/src/main/cpp/xlab.cpp), many times faster than Kotlin.
@@ -19,15 +20,26 @@ object NativeImage {
         false
     }
 
+    /** Off-heap memory C++ can read and write without copying a Java array across JNI. */
+    fun directBytes(bytes: Int): ByteBuffer = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder())
+
+    fun FloatArray.toDirect(): ByteBuffer = directBytes(size * 4).also { it.asFloatBuffer().put(this) }
+
+    fun IntArray.toDirect(): ByteBuffer = directBytes(size * 4).also { it.asIntBuffer().put(this) }
+
+    fun ByteBuffer.toFloatArray(n: Int) = FloatArray(n).also { duplicate().order(ByteOrder.nativeOrder()).asFloatBuffer().get(it) }
+
+    fun ByteBuffer.toIntArray(n: Int) = IntArray(n).also { duplicate().order(ByteOrder.nativeOrder()).asIntBuffer().get(it) }
+
     @JvmStatic external fun merge(
         frames: Array<ByteBuffer>, stride: Int, width: Int, height: Int, black: FloatArray, white: Float, noiseS: Float, noiseO: Float,
-        reference: Int, sum: FloatArray, weight: FloatArray, light: FloatArray?, whiteLight: FloatArray,
+        reference: Int, sum: ByteBuffer, weight: ByteBuffer, light: FloatArray?, whiteLight: FloatArray,
         pattern: ByteBuffer?, patternStride: Int, amounts: IntArray?,
-    )
+    ): Float
 
     @JvmStatic external fun develop(
-        image: FloatArray, width: Int, height: Int, frames: Float, weights: FloatArray?, cfa: IntArray, plane: IntArray, wb: FloatArray,
-        matrix: FloatArray, noiseS: Float, noiseO: Float, mapColumns: Int, mapRows: Int, map: FloatArray?, params: FloatArray, out: IntArray,
+        image: ByteBuffer, width: Int, height: Int, frames: Float, weights: ByteBuffer?, cfa: IntArray, plane: IntArray, wb: FloatArray,
+        matrix: FloatArray, noiseS: Float, noiseO: Float, mapColumns: Int, mapRows: Int, map: FloatArray?, params: FloatArray, out: ByteBuffer,
     )
 
     @JvmStatic external fun renderRows(
@@ -44,9 +56,21 @@ object NativeImage {
         source: IntArray, srcW: Int, srcH: Int, frameX: Int, frameY: Int, frameW: Int, frameH: Int, glow: Float, leak: Float, seed: Int,
     ): FloatArray?
 
+    /** As [lightFor], with the packed picture already in a direct buffer. */
+    @JvmStatic external fun lightForDirect(
+        source: ByteBuffer, srcW: Int, srcH: Int, frameX: Int, frameY: Int, frameW: Int, frameH: Int, glow: Float, leak: Float, seed: Int,
+    ): FloatArray?
+
     /** Applies the look and writes the JPEG file in one go. */
     @JvmStatic external fun encode(
         source: IntArray, srcW: Int, srcH: Int, table: FloatArray, tableSize: Int, frameX: Int, frameY: Int, frameW: Int, frameH: Int,
+        amount: Float, cell: Float, vignette: Float, grain: Float, seed: Int, light: FloatArray?, lightW: Int, lightH: Int, cellSize: Int,
+        border: Int, borderLevel: Int, quality: Int,
+    ): ByteArray
+
+    /** As [encode], with the packed picture already in a direct buffer. */
+    @JvmStatic external fun encodeDirect(
+        source: ByteBuffer, srcW: Int, srcH: Int, table: FloatArray, tableSize: Int, frameX: Int, frameY: Int, frameW: Int, frameH: Int,
         amount: Float, cell: Float, vignette: Float, grain: Float, seed: Int, light: FloatArray?, lightW: Int, lightH: Int, cellSize: Int,
         border: Int, borderLevel: Int, quality: Int,
     ): ByteArray
