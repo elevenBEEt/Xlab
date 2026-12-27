@@ -223,7 +223,8 @@ public:
         if (inside) return body();
         std::lock_guard<std::mutex> turn(one);
         settle(gentle);
-        // After settle the affinity is known. Starting more threads than that only makes them wait for a core and heats the phone.
+        // Count cores after settle. settle may lift a hold this thread was born with. A kernel cpuset the phone set cannot be
+        // widened, so allowed() then stays at those few cores. A taskset hold on a computer can be widened, and is not that.
         const int count = budget();
         last = count;
         if (count < 2) {

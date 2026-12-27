@@ -776,20 +776,31 @@ held the work to 4 of 8 cores. Develop was shading every finished row a second t
 the phone had already held the process to fewer.
 
 Each tile now keeps the lens limit and the green shading of the rows the next steps still need. A finished row reads those, instead of
-working the lens map out again. `Crew` looks at the cores this process may use after it has set the affinity, and starts no more
-threads than that. The test note ends with the thread count. Kotlin stays the twin: a division by 4 became a multiply by 0.25, which
-is the same number.
+working the lens map out again. `Crew` looks at the cores this process may use after `settle`, and starts no more threads than that.
+The test note ends with the thread count. Kotlin stays the twin: a division by 4 became a multiply by 0.25, which is the same number.
 
-The picture of the host bench is the same bit for bit, hash `94da38cb` on 4080×3060 and `92c23c95` on 1280×960.
+The picture of the host bench is the same bit for bit, hash `94da38cb` on 4080×3060 and `92c23c95` on 1280×960. That bench uses a
+gentle lens map.
+
+Steep lens shading is a different check. Kotlin and C++ stay within 1 of 1023 at heights 80, 96 and 330. Against current `main`,
+the C++ picture can differ by 1 of 1023 on a few pixels when the library is built with `-ffast-math`. The same cases match bit for
+bit without `-ffast-math`. Leaving `readBayer` as on `main` and storing the shading in a second pass also matches bit for bit, so
+the stored row is the right row. The 1 of 1023 is rounding from compiling the extra stores, not a wrap of the row buffer. Height 80
+is not a cliff: the same 1 of 1023 shows up at 76 and at 96.
+
+`settle` runs before the thread count on purpose. A thread born on one core must be allowed to use every core again. On this
+computer a `taskset` hold of 2 cores was widened, and Develop still started 4 threads. A kernel cpuset of 2 cores could not be
+widened: affinity stayed 0-1, and Develop started 2 threads. The phone's thermal hold is that kind of cpuset. Not tried on the
+Redmi Note 13 Pro 4G: a photo while it holds 4 of 8 cores should say so in the test note and end with 4 threads.
 
 Host, drawn picture, C++ path, against current `main`, five runs after two warmups, this computer with 4 cores:
 
 | | 1280×960 | 4080×3060 | 4080×3060, 2 threads | 4080×3060, 1 thread |
 |---|---|---|---|---|
-| `main` | 33.6, 31.5, 30.3, 29.2, 29.9 ms | 300, 301, 307, 304, 304 ms | 509, 536, 500 ms | 959, 974 ms |
-| this change | 30.1, 29.3, 30.5, 27.8, 27.9 ms | 276, 280, 276, 276, 280 ms | 482, 491, 492 ms | 929, 923 ms |
+| `main` | 33.1, 32.3, 32.1, 31.8, 32.3 ms | 282, 270, 274, 269, 264 ms | 506, 501, 482 ms | 971, 950, 944, 939, 938 ms |
+| this change | 32.3, 31.8, 31.4, 31.2, 30.7 ms | 270, 258, 251, 254, 255 ms | 476, 480, 498 ms | 943, 936, 945, 948, 937 ms |
 
-Mean of 4080×3060 on 4 threads: 303 ms on `main`, 278 ms now. Two threads: 515 ms and 488 ms. One thread: 966 ms and 926 ms.
+Mean of 4080×3060 on 4 threads: 272 ms on `main`, 258 ms now. Two threads: 496 ms and 485 ms. One thread: 949 ms and 942 ms.
 
-ARM instructions per pixel (`tools/arm/count.sh`): develop 732 on `main` and 706 now, develop without denoise 537 and 513. Merge of 6
-stays 268. A normal photo merge is 249 on `main` and 250 now, within the count's own noise. Not tried on the phone.
+ARM instructions per pixel (`tools/arm/count.sh`): develop 733 on `main` and 706 now, develop without denoise 537 and 513. Merge of 6
+is 268 on `main` and 269 now. A normal photo merge is 249 on `main` and 250 now, within the count's own noise. Not tried on the phone.
