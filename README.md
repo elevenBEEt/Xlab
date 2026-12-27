@@ -117,7 +117,7 @@ memory is low or the flash fires.
 <br>
 
 - Bright spots glow red as on real film. How much depends on the look.
-- The glow and the light leak are one small map that is added to the picture before the look (`Light.kt`). Date and border come with it
+- The glow and the light leak are one small map that is added to the picture before the look (`Light.kt`, `xlab.cpp`). Date and border come with it
   (`Extras.kt`).
 - The kept original has none of them, so Edit can make a new photo from it with another film, brightness, cut or angle (`Turn.kt`,
   `EditScreen.kt`).

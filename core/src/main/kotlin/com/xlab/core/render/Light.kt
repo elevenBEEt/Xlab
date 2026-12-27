@@ -1,5 +1,6 @@
 package com.xlab.core.render
 
+import com.xlab.core.NativeImage
 import com.xlab.core.parallelChunks
 import com.xlab.core.raw.PackedImage
 import java.util.Random
@@ -42,10 +43,16 @@ private const val MOST = 0.5f
  *
  * @return null when there is nothing to add
  */
-fun lightFor(src: PackedImage, frame: Frame, glow: Float, leak: Float, seed: Int): LightMap? {
+fun lightFor(src: PackedImage, frame: Frame, glow: Float, leak: Float, seed: Int, native: Boolean = NativeImage.available): LightMap? {
     val cell = maxOf(1, (maxOf(frame.width, frame.height) / 510f).roundToInt())
     val w = (frame.width + cell - 1) / cell
     val h = (frame.height + cell - 1) / cell
+    if (native) {
+        val pixels = src.direct
+        val data = if (pixels != null) NativeImage.lightForDirect(pixels, src.width, src.height, frame.x, frame.y, frame.width, frame.height, glow, leak, seed)
+        else NativeImage.lightFor(src.data, src.width, src.height, frame.x, frame.y, frame.width, frame.height, glow, leak, seed)
+        return data?.let { LightMap(cell, w, h, it) }
+    }
     val spots = if (glow <= 0f) null else brightSpots(src, frame, cell, w, h)
     if (spots == null && leak <= 0f) return null
     val out = FloatArray(3 * w * h)

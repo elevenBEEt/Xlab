@@ -176,6 +176,9 @@ class PackedImage(val width: Int, val height: Int, pixels: IntArray? = null, dir
             return buf
         }
 
+    /** True once a caller has asked for [data], so the Java array exists. */
+    val arrayHeld: Boolean get() = held != null
+
     operator fun get(i: Int) = held?.get(i) ?: offheap!!.getInt(i * 4)
 
     operator fun set(i: Int, value: Int) {
