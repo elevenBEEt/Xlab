@@ -79,6 +79,8 @@ version bump.
 - After develop, the packed picture stays in a direct buffer. `encodePhoto`, `lightFor` and `renderPhoto` read that buffer. Do not call `PackedImage.data` on the finish path: that copies about 50 MB and the next encode writes it back.
 - A kept original is another JPEG of the same developed picture, quality 97, no look. It is encoded while the finished file is saved.
 - Camera2 keeps photo and RAW readers open (zero shutter lag). A reader callback must take every waiting image (`drainAvailable`). After capture, RAW and YUV frames are copied and the camera images closed before merge, so the next burst still has reader slots.
+- Develop keeps the lens limits and the green shading of the rows it still needs, so a finished row is not shaded a second time.
+  `Crew` starts no more threads than the cores this process may run on. The test note ends with how many threads ran.
 - The app is built and signed by the developing session with `tools/sign.sh`, not by GitHub.
 - Never leave comments or markdown docs to justify skipping a real fix. Either fix the code and prove it with tests, or say
   plainly what is blocked.

@@ -768,3 +768,29 @@ With only the cast check, that golden face fell to 0 beside the lamp. Both count
 On this computer, `tools/arm/count.sh` develop of a picture with no lamp: 729 instructions per pixel, 732 on `main`. Without denoise 534 and 536. The skin check does not run when no small lamp was recognised.
 
 Kotlin and C++ gave the same numbers. Not tried on the phone.
+
+## Develop keeps the shading of the rows it still needs
+
+On 26 December, notes of six photos said developing took 8,779 ms together: 819 to 1,262 ms on a cool phone, 3,509 ms when the phone
+held the work to 4 of 8 cores. Develop was shading every finished row a second time, and `Crew` started one thread per core even when
+the phone had already held the process to fewer.
+
+Each tile now keeps the lens limit and the green shading of the rows the next steps still need. A finished row reads those, instead of
+working the lens map out again. `Crew` looks at the cores this process may use after it has set the affinity, and starts no more
+threads than that. The test note ends with the thread count. Kotlin stays the twin: a division by 4 became a multiply by 0.25, which
+is the same number.
+
+The picture of the host bench is the same bit for bit, hash `94da38cb` on 4080×3060 and `92c23c95` on 1280×960.
+
+Host, drawn picture, C++ path, five runs after two warmups, this computer with 4 cores:
+
+| | 1280×960 | 4080×3060 | 4080×3060, 2 threads | 4080×3060, 1 thread |
+|---|---|---|---|---|
+| before | 27.6, 29.0, 27.6, 28.0, 28.0 ms | 270, 269, 268, 272, 274 ms | 487, 482, 480 ms | 949, 946 ms |
+| after | 27.4, 27.4, 27.4, 27.1, 27.0 ms | 253, 248, 243, 245, 243 ms | 469, 494, 477 ms | 1002, 914 ms |
+
+Mean of 4080×3060 on 4 threads: 271 ms before, 246 ms after. Two threads stay about 480 ms. One thread is noisy: 948 ms before, 958 ms
+after.
+
+ARM instructions per pixel (`tools/arm/count.sh`): develop 732 before and 705 now, develop without denoise 536 and 513. Merge unchanged
+at 268 and 249. Not tried on the phone.

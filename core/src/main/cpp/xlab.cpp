@@ -115,6 +115,7 @@ class Crew {
     std::atomic<int> size{0};
     std::atomic<bool> gentle{false};
     std::atomic<int> fewest{CPUS};
+    std::atomic<int> last{1};
     static constexpr int CPUS = 1 << 20;
     static thread_local bool inside;
 
@@ -129,6 +130,18 @@ class Crew {
 #endif
     }
     static int cores() { return min(present(), 8); }
+
+    /** How many cores this thread may run on right now, after the phone or [settle] has had its say. */
+    static int allowed() {
+#ifdef __linux__
+        cpu_set_t now;
+        if (sched_getaffinity(0, sizeof now, &now) == 0) {
+            const int n = CPU_COUNT(&now);
+            if (n > 0) return n;
+        }
+#endif
+        return present();
+    }
 
     /**
      * Keeps this thread on the economical cores, or lets it run anywhere. A phone may hold threads to a few cores by itself, and a new
@@ -198,11 +211,28 @@ public:
         return few == CPUS ? "" : "held to " + std::to_string(few) + " of " + std::to_string(present()) + " cores";
     }
 
+    /** Threads this job may use: the pace, the phone's cores, and whatever those cores the process may still run on. */
+    int budget() {
+        const int asked = size > 0 ? min((int)size, cores()) : cores();
+        return max(1, min(asked, min(allowed(), cores())));
+    }
+
+    int threads() const { return last; }
+
     void run(const std::function<void()>& body) {
-        const int count = size > 0 ? min((int)size, cores()) : cores();
-        if (inside || count < 2) return body();
+        if (inside) return body();
         std::lock_guard<std::mutex> turn(one);
         settle(gentle);
+        // After settle the affinity is known. Starting more threads than that only makes them wait for a core and heats the phone.
+        const int count = budget();
+        last = count;
+        if (count < 2) {
+            inside = true;
+            body();
+            inside = false;
+            settle(false);
+            return;
+        }
         while ((int)helpers.size() < count - 1) {
             const int index = (int)helpers.size();
             helpers.emplace_back([this, index] { serve(index); });
@@ -293,7 +323,9 @@ public:
     }
     std::string read() {
         std::lock_guard<std::mutex> hold(guard);
-        return text;
+        if (text.empty()) return text;
+        const int n = crew.threads();
+        return text + ", " + std::to_string(n) + (n == 1 ? " thread" : " threads");
     }
 };
 static Stopwatch watch;
@@ -2961,7 +2993,7 @@ struct Develop {
         const int x0, w, hw, pw, first;      // what it works on; a few mirrored pixels on every side keep filling colors simple
         const bool clean, texture;
         const Ramp ramp;
-        Rows bayer, limits, greens, luma, red, blue, smooth, around, halfL, halfR, halfB, cleanR, cleanB;
+        Rows bayer, limits, greens, luma, red, blue, smooth, around, halfL, halfR, halfB, cleanR, cleanB, fulls, greenshade;
         Averager likeLuma, likeColor;
         Work shade, full, noise, expected, likely, limit, change, change2, faint, coarseR, coarseB, detail, lift, veil, beside, own, line, cr, cb, slice, sum, count, column, share;
         std::vector<uint16_t, Reuse<uint16_t>> index;
@@ -2975,6 +3007,7 @@ struct Develop {
               luma(w, SLAB + MARGIN + 1, first), red(w, clean ? SLAB : SLAB + MARGIN, first), blue(w, red.count, first), smooth(w, clean ? SLAB + 3 : 0, max(0, from - 3)), around(w, texture ? SLAB + 2 * AROUND : 0, max(0, from - AROUND)),
               halfL(hw, clean ? SLAB / 2 + 7 : 0, first / 2), halfR(hw, halfL.count, first / 2), halfB(hw, halfL.count, first / 2),
               cleanR(hw, clean ? SLAB / 2 + 2 : 0, max(0, from / 2 - 1)), cleanB(hw, cleanR.count, cleanR.end),
+              fulls(w, MARGIN + SLAB + 4, first), greenshade(w, fulls.count, first),
               likeLuma(w, clean ? SLAB + 6 : 0, 2, d.h - 1), likeColor(hw, clean ? SLAB / 2 + 9 : 0, 3, d.h / 2 - 1),
               shade((size_t)4 * w), full(w), noise(w), expected(w), likely(w + 4), limit(w), change(w), change2(w), faint(hw), coarseR(w + 8), coarseB(w + 8), detail(w, 0.f), lift(w, d.gain), veil(w, 0.f), beside(w, 0.f), own(w), line(w), cr(w), cb(w), sum(w), count(w),
               column((size_t)2 * (w + 2 * AROUND + 4)), share(w), index((size_t)3 * w) {}
@@ -3027,6 +3060,8 @@ struct Develop {
             for (int y = bayer.end; y < end; y++) {
                 d.shadeRow(y, ramp, shade.data());
                 d.fullRow(shade.data(), w, full.data());
+                memcpy(fulls[y], full.data(), (size_t)w * sizeof(float));
+                memcpy(greenshade[y], &shade[w], (size_t)w * sizeof(float));
                 d.limitRow(shade.data(), w, d.firstPlanes, d.first == 1 ? 2 : 1, limits[y]);
                 const float *__restrict in = d.image + (size_t)y * d.w + x0, *fu = full.data();
                 float* __restrict o = bayer[y] + PAD;
@@ -3042,7 +3077,7 @@ struct Develop {
                     o[w - 1 + k] = o[w - 1 - k];
                 }
             }
-            bayer.end = limits.end = max(bayer.end, end);
+            bayer.end = limits.end = fulls.end = greenshade.end = max(bayer.end, end);
         }
 
         int mirrored(int y) const { return y < 0 ? -y : y >= d.h ? 2 * d.h - 2 - y : y; }
@@ -3142,9 +3177,8 @@ struct Develop {
 
         void cleanColor(int end) {
             for (int y = cleanR.end; y < end; y++) {
-                const float *l = halfL[y], *r = halfR[y], *b = halfB[y], *green = &shade[w], denoise = d.denoise, gain = d.noiseGain;
+                const float *l = halfL[y], *r = halfR[y], *b = halfB[y], *green = greenshade[min(2 * y, d.h - 1)], denoise = d.denoise, gain = d.noiseGain;
                 float *few = limit.data(), *to[] = {change.data(), change2.data()};
-                d.shadePlane(2 * y, 1, ramp, &shade[w]);
                 noiseRow(2 * y, green, noise.data());
                 float* __restrict faint = this->faint.data();
                 for (int x = 0; x < hw; x++) faint[x] = denoise * variance(l[x], noise[2 * x], gain * green[2 * x]);
@@ -3246,7 +3280,7 @@ struct Develop {
 
         /** One row without its noise. The shading of this row must be in [shade]. */
         void cleanLuma(int row, float* __restrict o) {
-            const float *luma = this->luma[row], *here = smooth[row], *green = &shade[w], denoise = d.denoise, gain = d.noiseGain, mix = 0.3f + 0.35f * denoise;
+            const float *luma = this->luma[row], *here = smooth[row], *green = greenshade[row], denoise = d.denoise, gain = d.noiseGain, mix = 0.3f + 0.35f * denoise;
             float* __restrict lost = change2.data();
             noiseRow(row, green, noise.data());
             for (int x = 0; x < w; x++) expected[x] = variance(here[x], noise[x], gain * green[x]);
@@ -3324,9 +3358,7 @@ struct Develop {
             // only the inner part is delivered
             const int a = left - x0, z = right - x0;
             const float *Cr = cr.data(), *Cb = cb.data(), *L = line.data();
-            for (int k = 0; k < d.others; k++) d.shadePlane(row, d.otherPlanes[k], ramp, &shade[(size_t)d.otherPlanes[k] * w]);
-            if (d.first == 1) d.shadePlane(row, 1, ramp, &shade[w]);
-            d.fullRow(shade.data(), w, full.data());
+            memcpy(full.data(), fulls[row], (size_t)w * sizeof(float));
             if (clean) {
                 widen(cleanR, row, cr.data());
                 widen(cleanB, row, cb.data());
@@ -3347,9 +3379,9 @@ struct Develop {
             constexpr bool lamp = decltype(lampTag)::value;
             for (int x = a; x < z; x++) {
                 const float dr = Cr[x] - hr * ve[x], db = Cb[x] - hb * ve[x];
-                float sum = (dr + db) / 4, top = L[x] - sum + max(max(dr, db), 0.f), limit = 1 / fu[x];
+                float sum = (dr + db) * 0.25f, top = L[x] - sum + max(max(dr, db), 0.f), rec = 1 / fu[x];
                 // as FADES in Develop.kt: pale warm light goes over into white earlier
-                const float share = top * limit, warmth = (dr - db) * limit;
+                const float share = top * rec, warmth = (dr - db) * rec;
                 // as in Develop.kt: a cream wall is low on both counts. Pale skin is kept by the cast, golden and olive skin by red minus blue
                 float pale = clamp(min(min(4 * L[x] * li[x] - 1.8f, be[x]), min(10 * warmth, 4 * share - 5 * warmth)), 0, 1);
                 float color;
@@ -3367,8 +3399,8 @@ struct Develop {
                 float q = low < 0 ? y / (y - low + 1e-20f) : 1.f;
                 float k = li[x];
                 const float Y = y;
-                const float blown = smoothStep(0.9f, 1, L[x] * limit);
-                k += max(0.f, brightest * limit - k) * blown;
+                const float blown = smoothStep(0.9f, 1, L[x] * rec);
+                k += max(0.f, brightest * rec - k) * blown;
                 // as in Develop.kt: the color of the haze is gone already, so what is left has more than it seemed
                 const float rest = max(0.f, 1 - (darkest / k + ve[x] * least) * (1 - blown) / max(y, 1e-6f));
                 q *= min(1.f, 1.5f * rest);

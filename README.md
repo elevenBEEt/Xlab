@@ -136,7 +136,8 @@ file is saved.
 <br>
 
 Heat never makes a photo smaller or takes frames away, in any mode. A phone that is really hot shows a warning, works on photos with
-fewer threads on its economical cores, and draws the preview less often (`Heat.kt`, `PhoneState.kt`, `Crew` in `xlab.cpp`).
+fewer threads on its economical cores, and draws the preview less often (`Heat.kt`, `PhoneState.kt`, `Crew` in `xlab.cpp`). If the
+phone itself holds the work to fewer cores, Xlab starts only as many threads as those cores.
 
 </details>
 
