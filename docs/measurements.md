@@ -631,3 +631,22 @@ Host, same 4080×3060 picture, three runs, C++ path, merge then develop then enc
 |---|---|---|---|
 | arrays copied at once | 133, 132, 133 ms | 285, 279, 291 ms | 102, 101, 100 ms |
 | arrays made when read | 114, 113, 114 ms | 263, 291, 264 ms | 101, 99, 101 ms |
+
+## The white tip of a lamp's beam in version 0.56
+
+With darker frames, as in HDR, the sensor's limit is about 8 times brighter than white. The wall between a lamp and its beam came out as
+bright as can be and still cream, and the beam beyond it, where even those frames are full, was a white shape of its own. Now what a lamp
+makes brighter than white loses its color little by little: all of it at about 4 times white.
+
+This is only done around a small lamp whose glow was recognised. By its color alone the wall cannot be told from a yellow wall in the sun
+outside a window, and that has to stay yellow.
+
+| Red minus blue, 0 to 255 | 0.55 | 0.56 |
+|---|---|---|
+| Drawn wall between lamp and beam | 23 | 6 |
+| The same wall further away | 22 | 22 |
+| Lamp from sensor data, between lamp and beam | 30 | 7 |
+| Drawn yellow wall outside a window | 23 | 23 |
+
+The glow was recognised in two lamp recordings at four brightnesses each, and hardly ever beside windows. Where it is not, the picture
+stays as in 0.55. Seven window scenes came out exactly as before. Not tried on the phone.

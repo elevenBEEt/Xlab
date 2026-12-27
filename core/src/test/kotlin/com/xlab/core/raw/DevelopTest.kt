@@ -626,6 +626,69 @@ class DevelopTest {
         }
     }
 
+    /**
+     * With darker frames the sensor's limit is many times brighter than white. The wall between a lamp and its beam then came out as bright
+     * as can be and still cream, and the beam beyond it, where even those frames are full, was a white shape of its own.
+     */
+    @Test fun aBeamDoesNotEndInAWhiteShapeOfItsOwn() {
+        val light = floatArrayOf(1.15f, 1f, 0.8f)
+        fun lamp(x: Int, y: Int) = minOf(hypot(x - 512f, y - 300f), hypot(x - 512f, y - 460f))
+        val scene = BayerImage(1024, 768, FloatArray(1024 * 768) {
+            val x = it % 1024
+            val y = it / 1024
+            val there = when {
+                lamp(x, y) < 24f || y in 190 until 230 && abs(x - 512) < (230 - y) / 3f -> 12f
+                x in 472 until 552 && y in 340 until 420 || y > 680 -> 0.002f
+                else -> 0.03f + 0.35f * exp(-lamp(x, y) / 90f) + if (y < 300) 2f * exp(-(abs(x - 512) / 25f).pow(2) - (maxOf(0, 230 - y) / 15f).pow(2)) else 0f
+            }
+            minOf(1f, (there + 0.1f * exp(-lamp(x, y) / 110f)) / 6f * light[Cfa.RGGB.channel(x, y)])
+        })
+        for (native in listOf(false, true)) {
+            val p = develop(MergedRaw(scene, 30f), quiet(), DevelopParams(6f, 0.5f, 0f), native)
+            fun at(x: Int, y: Int) = (0 until 16).map { p.rgb(x + it / 4, y + it % 4).let { c -> (c[0] - c[2]) * 255 } }.average()
+            val (gap, beam, wall) = listOf(at(510, 248), at(510, 200), at(300, 380))
+            println("WARMEDGE beam native $native: beside the lamp $gap, in the beam $beam, on the wall $wall")
+            assertTrue("native $native: $gap beside the lamp, $beam in the beam", gap - beam < 12)
+            assertTrue("native $native: the wall lost its warm color, $wall", wall > 18)
+        }
+    }
+
+    /** Outside a window things are shown brighter than white as well, but no lamp makes them so. A yellow wall in the sun stays yellow. */
+    @Test fun aYellowWallOutsideAWindowStaysYellow() {
+        val room = windowInAWall(1f)
+        val yellow = floatArrayOf(1.05f, 1f, 0.75f)
+        val scene = BayerImage(512, 384, FloatArray(512 * 384) {
+            val x = it % 512
+            val y = it / 512
+            if (x in 236 until 276 && y in 120 until 160) 0.4f * yellow[Cfa.RGGB.channel(x, y)] else room.data[it]
+        })
+        for (native in listOf(false, true)) {
+            val c = develop(MergedRaw(scene, 1f), quiet(), DevelopParams(8f, 0.35f, 0f), native).rgb(256, 140)
+            println("WARMEDGE window native $native: ${c.map { (it * 255).toInt() }}")
+            assertTrue("native $native: ${c.toList()}", (c[0] - c[2]) * 255 > 18)
+        }
+    }
+
+    /** Two strong white lamps in front of black leaves, all frames alike as in Night. The leaves around them stay dark and without color. */
+    @Test fun leavesAroundWhiteLampsStayDark() {
+        val random = java.util.Random(4)
+        val leaves = FloatArray(128 * 96) { 0.004f + 0.02f * random.nextFloat().pow(3) }
+        val scene = BayerImage(1024, 768, FloatArray(1024 * 768) {
+            val x = it % 1024
+            val y = it / 1024
+            val out = maxOf(0f, minOf(hypot(x - 380f, y - 300f), hypot(x - 640f, y - 340f)) - 30f)
+            minOf(1f, (if (out == 0f) 20f else leaves[y / 8 * 128 + x / 8]) + 0.3f * exp(-out / 14f) + 0.03f * exp(-out / 60f))
+        })
+        for (native in listOf(false, true)) {
+            val p = develop(MergedRaw(scene, 15f), quiet(), DevelopParams(8f, 0.3f, 0f), native)
+            for (away in listOf(60, 100, 160)) {
+                val c = (0 until 3).map { k -> (0 until 256).map { p.rgb(380 - 30 - away - it % 16, 292 + it / 16)[k] * 255 }.average() }
+                println("WARMEDGE leaves native $native $away: $c")
+                assertTrue("native $native, $away pixels away: $c", c.max() < 130 && c.max() - c.min() < 6)
+            }
+        }
+    }
+
     /** Skin is pale and warm like a wall beside a lamp, but it is shown at a middle brightness. There is no white to go over into, only grey. */
     @Test fun brightSkinKeepsItsColor() {
         val face = com.xlab.core.face.Area(0.35f, 0.3f, 0.65f, 0.7f)
