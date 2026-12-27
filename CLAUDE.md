@@ -69,6 +69,7 @@ version bump.
 - Senja and Jeli send each other a message with every pull request and every fix. Senja: what it is for, what was wrong, what might break
   and what was not checked. Jeli: which of those worries are real, and what else is missing.
 - Test first. Before a pull request: `./gradlew --offline --parallel --continue test lint :app:assembleRelease`
+  Local Gradle build caching is on (`org.gradle.caching=true` in `gradle.properties`). After `clean`, Gradle can reuse task outputs from the local cache.
   Set `ANDROID_HOME` to the Android SDK first. On a new machine the first build runs without `--offline`, to fetch the libraries.
 - Heavy math is in `core/src/main/cpp/xlab.cpp` with a twin in Kotlin. Both have to agree within 1 of 255.
 - Merge (`align` and `add` in `xlab.cpp`) does the same formulas as `Merge.kt` and `Align.kt`. On the phone the hot loops run four
