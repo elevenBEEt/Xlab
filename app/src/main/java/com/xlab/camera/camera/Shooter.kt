@@ -16,7 +16,10 @@ import com.xlab.core.NativeImage
 import com.xlab.core.camera.Crop
 import com.xlab.core.camera.FocusWait
 import com.xlab.core.camera.Manual
+import com.xlab.core.camera.fastPhotoWhy
 import com.xlab.core.camera.meteringFor
+import com.xlab.core.camera.photoFrames
+import com.xlab.core.camera.photoRawSlots
 import com.xlab.core.camera.planManual
 import com.xlab.core.camera.readingFor
 import com.xlab.core.camera.skinOf
@@ -65,8 +68,6 @@ import java.util.concurrent.FutureTask
 import kotlin.math.log2
 import kotlin.math.pow
 
-private const val PHOTO_FRAMES = 3
-private const val DARK_FRAMES = 2
 private val ORIGINAL_LOOK = Look("original", "Original")
 private val ORIGINAL_LUT = CubeLut.identity(2)
 
@@ -96,15 +97,15 @@ class Shooter(private val app: App, private val camera: CameraController) {
     suspend fun photo(recipe: Recipe) {
         val s = recipe.settings
         val condition = phone.read()
-        val fast = when {
-            s.text(Keys.DETAIL) == "fast" -> "chosen in the settings"
-            // heat is no reason, here or in any other mode: it only slows the work down, see Heat.kt
-            condition.lowMemory -> "the phone is low on memory"
-            !camera.hasRaw.value || !camera.hasRoomFor(PHOTO_FRAMES + DARK_FRAMES) -> "no room for sensor frames"
-            camera.wantsFlash() -> "flash"
-            camera.lastResult?.get(CaptureResult.SENSOR_EXPOSURE_TIME) == null -> "nothing measured yet"
-            else -> null
-        }
+        // heat is no reason, here or in any other mode: it only slows the work down, see Heat.kt
+        val fast = fastPhotoWhy(
+            detail = s.text(Keys.DETAIL),
+            lowMemory = condition.lowMemory,
+            hasRaw = camera.hasRaw.value,
+            hasRoom = camera.hasRoomFor(photoRawSlots()),
+            wantsFlash = camera.wantsFlash(),
+            measured = camera.lastResult?.get(CaptureResult.SENSOR_EXPOSURE_TIME) != null,
+        )
         val facts = linkedMapOf<String, Any?>("phone" to condition.facts)
         if (recipe.zoom > 1f && fast != null) facts["zoom"] = "${recipe.zoom}, by the camera"
         if (fast != null) return fastPhoto(recipe, facts.apply { put("fast photo", fast) })
@@ -135,7 +136,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
     private suspend fun ordinary(recipe: Recipe, kind: String, facts: MutableMap<String, Any?>) {
         val m = meter()
         // in the dark two more frames are needed to stay clean
-        val frames = PHOTO_FRAMES + if (m.iso >= 800) DARK_FRAMES else 0
+        val frames = photoFrames(m.iso)
         bracket(recipe, m, frames, 2f, PHOTO_TONE, kind, facts)
     }
 

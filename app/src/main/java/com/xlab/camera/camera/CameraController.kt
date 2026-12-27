@@ -37,6 +37,7 @@ import com.xlab.core.camera.previewShot
 import com.xlab.core.camera.readingBeforeTap
 import com.xlab.core.camera.settled
 import com.xlab.core.camera.skinOf
+import com.xlab.core.camera.wantsFlash as flashWanted
 import com.xlab.core.face.Area
 import com.xlab.core.night.Shot
 import com.xlab.core.raw.Spot
@@ -552,7 +553,7 @@ class CameraController(context: Context) {
     fun hasRoomFor(rawFrames: Int) = (rawReader?.free() ?: 0) >= rawFrames
 
     /** Whether the next normal photo would fire the flash. */
-    fun wantsFlash() = flash == "on" || flash == "auto" && lastResult?.get(CaptureResult.CONTROL_AE_STATE) == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED
+    fun wantsFlash() = flashWanted(flash, lastResult?.get(CaptureResult.CONTROL_AE_STATE) == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED)
 
     /** What the preview measured, once the focus has settled. */
     suspend fun metered(): TotalCaptureResult {
