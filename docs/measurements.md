@@ -632,6 +632,28 @@ Host, same 4080×3060 picture, three runs, C++ path, merge then develop then enc
 | arrays copied at once | 133, 132, 133 ms | 285, 279, 291 ms | 102, 101, 100 ms |
 | arrays made when read | 114, 113, 114 ms | 263, 291, 264 ms | 101, 99, 101 ms |
 
+## Wider averaging of night blacks (`claude/night-blacks`, not taken)
+
+Commit `41d2cf4` on `claude/night-blacks` tried to calm grain on black cloth in a dark room. Where noise was at least half the light,
+brightness would come from 18x18 pixels instead of 7x7, compared by smoothed 2x2 blocks, and color would be cleaned more. That branch
+was never tested, never compared between Kotlin and C++, and never timed. It is 139 commits behind current `main`.
+
+The same drawn scenes as that branch, five frames at ISO 6400, develop with gain 4.7, denoise 0.6, auto 0.5. Grain is the spread of
+lightness on the cloth, in levels of 255. Folds and hairs are how much of the contrast without noise is still there after denoise.
+Kotlin, current `main` against that wider average put onto current denoise:
+
+| | grain on black cloth | 24 px folds kept | 2 px hairs kept | 8 px folds kept |
+|---|---|---|---|---|
+| current `main` | 9.30 | 0.85 | 0.78 | 0.53 |
+| 18x18 average, full blend | 4.53 | 0.75 | 0.65 | 0.25 |
+| same, 35 % of the blend | 7.16 | 0.81 | 0.74 | 0.42 |
+
+The wider average does calm the cloth. It also takes contrast from the folds and from hairs that catch the light. A smaller share of
+the blend still loses fine folds. Current `main` already averages 7x7 and keeps the whole cleaned pixel where the dark is mostly noise
+(`MOSTLY_NOISE` in `Develop.kt`). Putting the 18x18 path in would make night photos smoother and less detailed, so it is not in the app.
+
+Not tried on the phone. No ARM instruction count: the change was not kept.
+
 ## The white tip of a lamp's beam, and a missed face beside it
 
 This sits on 0.57. Version 0.56 on `main` is the glow map in C++, not this change. `versionCode` and `versionName` stay 60 and 0.57.

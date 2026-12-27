@@ -51,6 +51,10 @@ stay plain.
 3. Whoever is in the picture comes first.
 4. Keep detail, even if some grain stays. Warm light stays warm, black stays black.
 
+Night photos: `claude/night-blacks` (`41d2cf4`) averaged dark brightness over 18x18 pixels. On current `main` that calmed drawn black
+cloth from 9.3 to 4.5 levels of grain, and also cut 24-pixel folds from 0.85 to 0.75 and 2-pixel hairs from 0.78 to 0.65. It is not in
+the app. The numbers are in [docs/measurements.md](docs/measurements.md).
+
 A lamp's beam in HDR has to go over into white, without a cream wall and a white tip as two shapes. Skin beside that lamp keeps its
 color even when face detection misses a profile at the edge. A cream wall and skin look alike at a glance: the wall has less red than
 blue, compared with its light. `Develop.kt` and `xlab.cpp` both use that. `main` is 0.57; several fixes can share one version bump.
