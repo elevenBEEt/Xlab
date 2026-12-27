@@ -1,5 +1,19 @@
 // The heavy image math. It does the same as the Kotlin in Merge.kt, Align.kt, Develop.kt,
 // Light.kt and RenderPhoto.kt, which stays as the readable reference that NativeTest compares this with.
+//
+// Sections:
+//   pool              working memory handed on between strips
+//   threads           Crew and parallel jobs
+//   timing            Stopwatch for the test record
+//   SIMD              four floats at a time, NEON or SSE
+//   alignment
+//   merge
+//   develop
+//   noise reduction
+//   final picture
+//   JPEG
+//   glow map          as Light.kt
+//   Java side         JNI
 #include <jni.h>
 
 #include <algorithm>
@@ -37,6 +51,8 @@
 using std::max;
 using std::min;
 using Floats = std::vector<float>;
+
+// ---------------------------------------------------------------- pool
 
 /**
  * Working memory that is handed on instead of given back. Asking Android for the same megabytes again for every strip of a
@@ -100,6 +116,8 @@ struct Reuse {
     template <class U> bool operator!=(const Reuse<U>&) const { return false; }
 };
 using Work = std::vector<float, Reuse<float>>;
+
+// ---------------------------------------------------------------- threads
 
 /**
  * Threads that wait between jobs instead of being made anew for each. A photo has dozens of short jobs. Android judges a new
@@ -277,6 +295,8 @@ static void parallel(int total, int step, F work) {
     if (failure) std::rethrow_exception(failure);
 }
 
+// ---------------------------------------------------------------- timing
+
 /** How long the steps of the last photo took and how many cores were busy meanwhile, for the test record. */
 class Stopwatch {
     std::mutex guard;
@@ -332,6 +352,8 @@ public:
 static Stopwatch watch;
 
 static inline float clamp(float v, float lo, float hi) { return min(max(v, lo), hi); }
+
+// ---------------------------------------------------------------- SIMD
 
 /** Four floats at a time, same math as the scalar loops. Unaligned loads are fine. */
 #ifdef __aarch64__
