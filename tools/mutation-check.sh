@@ -22,12 +22,30 @@ fi
 work=$(mktemp -d)
 cp "$kotlin" "$work/Develop.kt"
 cp "$cpp" "$work/xlab.cpp"
+gradle_pid=
 
 restore() {
     cp "$work/Develop.kt" "$kotlin"
     cp "$work/xlab.cpp" "$cpp"
 }
-trap 'restore; rm -rf "$work"' EXIT
+
+stop_gradle() {
+    if [ -n "${gradle_pid:-}" ] && kill -0 "$gradle_pid" 2>/dev/null; then
+        kill -TERM "$gradle_pid" 2>/dev/null || true
+        wait "$gradle_pid" 2>/dev/null || true
+    fi
+    gradle_pid=
+}
+
+cleanup() {
+    stop_gradle
+    restore
+    rm -rf "$work"
+}
+
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 once() { # file, exact text
     local n
@@ -58,27 +76,27 @@ expect_fail() { # label, gradle args...
     local label=$1
     shift
     local log status
-    log=$(mktemp)
+    log="$work/gradle.log"
     set +e
-    ./gradlew --offline --rerun-tasks "$@" >"$log" 2>&1
+    ./gradlew --offline --rerun-tasks "$@" >"$log" 2>&1 &
+    gradle_pid=$!
+    wait "$gradle_pid"
     status=$?
+    gradle_pid=
     set -e
     restore
     if [ "$status" -eq 0 ]; then
         echo "$label: tests passed; the planted change was not caught" >&2
         cat "$log" >&2
-        rm -f "$log"
         exit 1
     fi
     if ! grep -q "There were failing tests" "$log"; then
         echo "$label: Gradle failed, but not because a test failed" >&2
         cat "$log" >&2
-        rm -f "$log"
         exit 1
     fi
     echo "$label: tests failed as expected"
     grep -E "FAILED$|tests completed" "$log" || true
-    rm -f "$log"
 }
 
 echo "1/3 Kotlin KNEE 0.6 -> 0.2, NativeTest must catch the drift"
