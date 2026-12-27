@@ -51,6 +51,10 @@ stay plain.
 3. Whoever is in the picture comes first.
 4. Keep detail, even if some grain stays. Warm light stays warm, black stays black.
 
+Night photos: `claude/night-blacks` (`41d2cf4`) averaged dark brightness over 18x18 pixels. On current `main` that calmed drawn black
+cloth from 9.3 to 4.5 levels of grain, and also cut 24-pixel folds from 0.85 to 0.75 and 2-pixel hairs from 0.78 to 0.65. It is not in
+the app. The numbers are in [docs/measurements.md](docs/measurements.md).
+
 ## How to work
 
 - One branch and one pull request for each change. `main` only changes through a reviewed one.
