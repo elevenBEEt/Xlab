@@ -695,9 +695,37 @@ Drawn person before a pale wall, lamp behind, levels of 255. Color is red minus 
 
 Hair in grey glow of strength 2 fell from 72 to 30. Weak glow of strength 1 stays about as light as before; its leftover color is smaller because more of the lamp's own color may be taken out. The pale wall beside the lamp stayed within 3 of the far wall. A ceiling with no glow, a window wall, a room whose HDR dark frame changes, a known face beside a lamp and warm light turning white stayed as they were. Kotlin and C++ agreed. Not tried on the phone.
 
+## Faster merge, same picture
+
+On the phone, merge of the 26 December notes was the slowest step: 12,460 ms across six shots. Align already used NEON for 16x16
+tiles. Adding a frame, starting a row, dividing by the weight, and the HDR compare and mend still walked one block at a time. Those
+loops now take four blocks at a time. The formulas are the ones in `Merge.kt`. Kotlin is unchanged. `NativeTest.mergeMatches` still
+agrees with Kotlin to an average of 2.2e-8.
+
+Host, drawn picture, C++ path, five runs after two warmups, this computer with 4 cores. Times in milliseconds:
+
+| | merge of 6, 4080×3060 | HDR bracket, 4080×3060 | Night of 10, 4080×3060 |
+|---|---|---|---|
+| `main` | 125, 117, 117, 118, 117 | 172, 173, 159, 158, 160 | 217, 212, 208, 213, 209 |
+| now | 126, 107, 103, 106, 110 | 141, 139, 141, 139, 144 | 211, 210, 204, 205, 198 |
+
+Mean: Photo 119 ms to 110 ms, HDR 165 ms to 141 ms, Night 212 ms to 206 ms.
+
+The same bench under `qemu-aarch64`, 1280×960, five runs:
+
+| | merge of 6 | HDR bracket | Night of 10 |
+|---|---|---|---|
+| `main` | 239, 249, 243, 261, 238 | 354, 372, 378, 361, 385 | 404, 424, 449, 389, 382 |
+| now | 243, 221, 216, 237, 249 | 279, 280, 272, 268, 266 | 324, 320, 326, 325, 321 |
+
+Mean: Photo 246 ms to 233 ms, HDR 370 ms to 273 ms, Night 409 ms to 323 ms. qemu is not the phone.
+
+ARM instructions per pixel (`tools/arm/count.sh`): merge of 6: 268 before and 259 now, merge of a normal photo 250 and 239, develop
+732 and 733, develop without denoise 537 and 537. Not tried on the phone.
+
 ## The white tip of a lamp's beam, and a missed face beside it
 
-This sits on 0.57 after the finish-path change. `versionCode` and `versionName` stay 60 and 0.57.
+This sits on 0.57 after the colored lamp glow and the faster merge. `versionCode` and `versionName` stay 60 and 0.57.
 
 With darker frames, as in HDR, the sensor's limit is about 8 times brighter than white. The wall between a lamp and its beam came out as
 bright as can be and still cream, and the beam beyond it, where even those frames are full, was a white shape of its own. What a lamp
