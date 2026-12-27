@@ -581,3 +581,23 @@ glow lies on the whole picture alike.
 | 0.55 | 0.28 | 0.21 | 0.18 |
 
 The wall lamp developed from sensor data came out exactly as in 0.54. Not tried on the phone.
+
+## Glow map in C++ in version 0.56
+
+`lightFor` in `Light.kt` was the last full 12 MP Kotlin scan on the finish path. It now runs in `xlab.cpp`, reading the packed frame in place. Kotlin stays as the twin.
+
+On this computer, a drawn 4080×3060 picture with a lamp, glow 0.5 and leak 0.3, eight rounds after three warmups:
+
+| | Kotlin | C++ |
+|---|---|---|
+| `lightFor` | 16.0, 15.75, 16.75 ms | 10.25, 10.0, 10.0 ms |
+| `lightFor` and JPEG encode | 173.5, 167.375, 168.5 ms | 158.25, 157.0, 156.375 ms |
+
+ARM instructions per pixel, `aarch64-linux-gnu-g++ -O3 -ffast-math` and `qemu-aarch64`. Startup is taken off, as in the older counts:
+
+| | 320×240 | 1280×960 | 4080×3060 |
+|---|---|---|---|
+| `lightFor` | 365 | 58 | 10.6 |
+| `lightFor` and JPEG encode | 504 | 171 | not counted |
+
+On 4080×3060, `lightFor` took 132140999 instructions more than filling the picture, over 12484800 pixels. The small pictures inflate the count. JPEG encode of 12 MP was not counted: the 1280×960 encode trace was already 25 GB. Not tried on the phone.
