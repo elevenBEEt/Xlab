@@ -45,8 +45,9 @@ What it aims for:
 - **Edit later.** Xlab keeps a clean original, so you can change the film, light, cut or angle and get a new photo.
 - **Film extras.** Red glow around lamps, light leaks, a border and a printed date. You can turn each of them off.
 - **Lock.** Hold a finger on the picture to lock focus and exposure.
-- **Faces lit well.** Faces are kept from turning out black or white.
-- **Warm light stays warm.** Some of the golden color of lamps is left in the photo. This can be turned off.
+- **Faces lit well.** Faces are kept from turning out black or white. Skin beside a lamp keeps its color even when a face was not found.
+- **Warm light stays warm.** Some of the golden color of lamps is left in the photo. This can be turned off. In HDR a lamp's beam still
+  goes over into white.
 
 ## The looks
 

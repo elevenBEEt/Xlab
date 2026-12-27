@@ -722,3 +722,49 @@ Mean: Photo 246 ms to 233 ms, HDR 370 ms to 273 ms, Night 409 ms to 323 ms. qemu
 
 ARM instructions per pixel (`tools/arm/count.sh`): merge of 6: 268 before and 259 now, merge of a normal photo 250 and 239, develop
 732 and 733, develop without denoise 537 and 537. Not tried on the phone.
+
+## The white tip of a lamp's beam, and a missed face beside it
+
+This sits on 0.57 after the colored lamp glow and the faster merge. `versionCode` and `versionName` stay 60 and 0.57.
+
+With darker frames, as in HDR, the sensor's limit is about 8 times brighter than white. The wall between a lamp and its beam came out as
+bright as can be and still cream, and the beam beyond it, where even those frames are full, was a white shape of its own. What a lamp
+makes brighter than white loses its color little by little: all of it at about 4 times white.
+
+This is only done around a small lamp whose glow was recognised. By its color alone the wall cannot be told from a yellow wall in the sun
+outside a window, and that has to stay yellow.
+
+A known face beside a lamp already kept its color, from 0.55. Face detection can miss a profile at the edge of the picture. That skin is
+pale and warm like the wall, and in HDR it is shown brighter than white, so it lost its color the same way. A cream wall is low both in
+red minus blue, about 0.34 of its light, and in `(red + blue - 2 green) / light`, about -0.05. Pale and very pale skin are kept by that
+second count, about 0.09 to 0.12. Golden and olive skin are low on that count and are kept by red minus blue, about 0.50. Either count
+is enough. The beam still turns white. A beige, peach or tan wall can look like skin and keep more color. The skin check runs only when
+a small lamp was recognised.
+
+| Red minus blue, 0 to 255 | before this change | after |
+|---|---|---|
+| Drawn wall between lamp and beam | 23 | 6 |
+| The same wall further away | 22 | 22 |
+| Drawn yellow wall outside a window | 23 | 23 |
+
+| Color left, missed profile beside a lamp, HDR | Picture 4 times brighter | 6 times | 8 times |
+|---|---|---|---|
+| Tan skin, before | 0.063 of 0.207 | 0.007 of 0.180 | 0 of 0.183 |
+| Tan skin, after | 0.181 of 0.207 | 0.178 of 0.194 | 0.176 of 0.183 |
+| Light skin, after | 0.123 of 0.139 | 0.121 of 0.129 | 0.121 of 0.125 |
+
+| Red minus blue, pale missed face, gain 8 | red 0.50 | 0.60 | 0.72 |
+|---|---|---|---|
+| Pale `[1, 0.80, 0.70]`, main | 22.9 | 20.2 | 13.2 |
+| The same, first skin check | 2.2 | 0.0 | 0.0 |
+| The same, now | 22.9 | 22.7 | 22.4 |
+| Very pale `[1, 0.86, 0.80]`, main | 14.2 | 12.5 | 13.7 |
+| The same, now | 14.2 | 14.2 | 13.7 |
+| Golden `[1, 0.84, 0.58]`, main | 35.4 | 31.2 | 21.9 |
+| The same, now | 35.4 | 35.4 | 35.1 |
+
+With only the cast check, that golden face fell to 0 beside the lamp. Both counts together keep it.
+
+On this computer, `tools/arm/count.sh` develop of a picture with no lamp: 729 instructions per pixel, 732 on `main`. Without denoise 534 and 536. The skin check does not run when no small lamp was recognised.
+
+Kotlin and C++ gave the same numbers. Not tried on the phone.

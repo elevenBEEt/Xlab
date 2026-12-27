@@ -2035,6 +2035,7 @@ struct Develop {
     std::vector<float> haze;
     int hazeColumns = 0, hazeCell = 1;
     std::vector<float> nearLamp;      // how much every node belongs to the surroundings of a lamp, see Haze in Develop.kt. Empty when none does
+    float hazeLamp = 0;               // 1 where the haze comes from a small lamp, 0 from a window
     float hazeRed = 0, hazeBlue = 0;  // how much more of these than green it has, as a share of its light
 
     std::vector<float> close;  // how close every node is to the lamps, 1 at most
@@ -2234,8 +2235,9 @@ struct Develop {
             for (int c = 0; c < few; c++) line += smoothStep(0.3f, 0.7f, veil[c] / p[c]);
             mostly += line;
         }
-        const float plain = summed > 0 ? counted[0] / summed : 1, doubt = (1 - plain) * 0.5f * (1 - smoothStep(0.06f, 0.13f, mostly / (few * lines)));
-        for (size_t i = 0; i < all; i++) haze[i] *= 1 - doubt * smoothStep(0.02f, 0.1f, close[i]) * awayFromFace(i);
+        const float plain = summed > 0 ? counted[0] / summed : 1;
+        hazeLamp = (1 - plain) * (1 - smoothStep(0.06f, 0.13f, mostly / (few * lines)));
+        for (size_t i = 0; i < all; i++) haze[i] *= 1 - 0.5f * hazeLamp * smoothStep(0.02f, 0.1f, close[i]) * awayFromFace(i);
         // its color, seen where there is little else, as Haze.color in Develop.kt
         const float lit = size / average, TINT = 0.6f;
         if (plain < 1) {
@@ -3340,13 +3342,23 @@ struct Develop {
             // copies, so the compiler knows they stay the same and can do several pixels at once
             const float *c = d.matrix, scale = 1 / d.white, brightest = d.white, darkest = d.blackPoint, least = 1 / d.gain, *fu = full.data(), *li = lift.data(), *ve = veil.data(), *be = beside.data();
             const float c0 = c[0], c1 = c[1], c2 = c[2], c3 = c[3], c4 = c[4], c5 = c[5], c6 = c[6], c7 = c[7], c8 = c[8];
-            const float hr = d.hazeRed * least, hb = d.hazeBlue * least;
+            const float hr = d.hazeRed * least, hb = d.hazeBlue * least, whitens = 0.35f * d.hazeLamp;
+            auto pixels = [&](auto lampTag) {
+            constexpr bool lamp = decltype(lampTag)::value;
             for (int x = a; x < z; x++) {
                 const float dr = Cr[x] - hr * ve[x], db = Cb[x] - hb * ve[x];
                 float sum = (dr + db) / 4, top = L[x] - sum + max(max(dr, db), 0.f), limit = 1 / fu[x];
                 // as FADES in Develop.kt: pale warm light goes over into white earlier
-                const float share = top * limit, warmth = (dr - db) * limit, pale = clamp(min(min(4 * L[x] * li[x] - 1.8f, be[x]), min(10 * warmth, 4 * share - 5 * warmth)), 0, 1);
-                float color = clamp((1 - share) * (1 / 0.15f - (1 / 0.15f - 2) * pale), 0, 1);
+                const float share = top * limit, warmth = (dr - db) * limit;
+                // as in Develop.kt: a cream wall is low on both counts. Pale skin is kept by the cast, golden and olive skin by red minus blue
+                float pale = clamp(min(min(4 * L[x] * li[x] - 1.8f, be[x]), min(10 * warmth, 4 * share - 5 * warmth)), 0, 1);
+                float color;
+                if constexpr (lamp) {
+                    const float light = L[x] * li[x], own = max(L[x], 1e-6f);
+                    const float skin = max(smoothStep(0.40f, 0.48f, (dr - db) / own), smoothStep(0.00f, 0.06f, (dr + db) / own));
+                    pale *= 1 - skin;
+                    color = clamp(min((1 - share) * (1 / 0.15f - (1 / 0.15f - 2) * pale), 1 - whitens * pale * (light - 1)), 0, 1);
+                } else color = clamp((1 - share) * (1 / 0.15f - (1 / 0.15f - 2) * pale), 0, 1);
                 color *= color * (3 - 2 * color);
                 float g = L[x] - sum * color, r = dr * color + g, b = db * color + g;
                 float lr = c0 * r + c1 * g + c2 * b, lg = c3 * r + c4 * g + c5 * b, lb = c6 * r + c7 * g + c8 * b;
@@ -3367,6 +3379,9 @@ struct Develop {
                 G[x] = (uint16_t)(int)(std::sqrt(clamp((y + (lg - Y) * q) * k, 0, 1)) * (TONES - 1) + 0.5f);
                 B[x] = (uint16_t)(int)(std::sqrt(clamp((y + (lb - Y) * q) * k, 0, 1)) * (TONES - 1) + 0.5f);
             }
+            };
+            if (whitens > 0) pixels(std::true_type{});
+            else pixels(std::false_type{});
             const int knee = (int)std::ceil(std::sqrt(KNEE / d.white) * (TONES - 1)), bits = d.rolledBits, half = 1 << (bits - 1);
             int32_t* o = d.out + (size_t)row * d.w + x0;
             const uint16_t *ready = d.ready.data(), *rolled = d.rolled.data(), *own = d.own.data(), *plain = d.plain.data();

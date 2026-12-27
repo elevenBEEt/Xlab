@@ -262,6 +262,10 @@ private class Haze(private val width: Int, private val height: Int, private val 
     /** How much every node belongs to the surroundings of a lamp, where pale light turns white early. 0 around a known face, it would turn grey. */
     private val nearLamp = FloatArray(columns * rows)
 
+    /** 1 where the haze comes from a small lamp, 0 where it comes from a window. */
+    var lamp = 0f
+        private set
+
     /**
      * By how many stops this [node] has to come down, because a lamp or a window glows on it and makes it [light] stops light. The lens
      * spreads more light around them than can be proven, as it spreads more to some sides than to others. Taking that out as well would
@@ -358,7 +362,8 @@ private class Haze(private val width: Int, private val height: Int, private val 
             hazy += smooth(0.3f, 0.7f, at(4 * x, 4 * y) / maxOf(light[y * across + x], 1e-6f))
             count++
         }
-        val doubt = (1f - plain) * DOUBTED * (1f - smooth(FEW, MANY, hazy / count))
+        lamp = (1f - plain) * (1f - smooth(FEW, MANY, hazy / count))
+        val doubt = DOUBTED * lamp
         for (i in nodes.indices) {
             nodes[i] *= 1f - doubt * smooth(BESIDE, RIGHT_BESIDE, close[i]) * awayFrom(face, i)
         }
@@ -893,6 +898,23 @@ private const val FADES_EARLIER = FADES - 2f
 /** Warm light only fades earlier where it is shown brighter than this. 1 is white in a picture without anything brighter. */
 private const val ALMOST_WHITE = 0.45f
 
+/** How much of its color pale warm light beside a lamp loses for every time white it is shown brighter than white. */
+private const val WHITENS = 0.35f
+
+/**
+ * How much more red than blue a place has, as a share of its light. A cream wall stays below [WALL_WARMTH]. Golden, olive, tan and
+ * deeper skin have more, so they keep their color when no face was found.
+ */
+private const val WALL_WARMTH = 0.40f
+private const val SKIN_WARMTH = 0.48f
+
+/**
+ * How far green sits toward blue rather than red, as a share of the light: (red + blue - 2 green) / light. A cream wall is below
+ * [WALL_CAST]. Pale and very pale skin are above [SKIN_CAST]. Golden and olive skin can sit below that, and are kept by [SKIN_WARMTH].
+ */
+private const val WALL_CAST = 0.00f
+private const val SKIN_CAST = 0.06f
+
 /** How much faster color comes back than light where haze was taken out. */
 private const val VIVID = 1.5f
 private const val MARGIN = 12
@@ -967,8 +989,17 @@ private class Strip(
             // away from a lamp, or shown at a middle brightness as a face is, it would turn grey and not white
             val shown = 4f * (clean[i] * gain - ALMOST_WHITE)
             val beside = haze?.nearLampAt(x, row) ?: 0f
-            val pale = minOf(minOf(shown, beside), minOf(10f * warmth, 4f * share - 5f * warmth)).coerceIn(0f, 1f)
-            val color = smooth(0f, 1f, (1f - share) * (FADES - FADES_EARLIER * pale))
+            val lamp = haze?.lamp ?: 0f
+            // a cream wall is low on both counts. Pale skin is kept by the cast, golden and olive skin by red minus blue
+            var pale = minOf(minOf(shown, beside), minOf(10f * warmth, 4f * share - 5f * warmth)).coerceIn(0f, 1f)
+            val color = if (lamp > 0f) {
+                val light = clean[i] * gain
+                val own = maxOf(clean[i], 1e-6f)
+                val skin = maxOf(smooth(WALL_WARMTH, SKIN_WARMTH, (redder - bluer) / own), smooth(WALL_CAST, SKIN_CAST, (redder + bluer) / own))
+                pale *= 1f - skin
+                // with darker frames the limit is far above white, and what a lamp makes that bright has to be white as well. Outside a window, a yellow wall in the sun stays yellow
+                smooth(0f, 1f, minOf((1f - share) * (FADES - FADES_EARLIER * pale), 1f - WHITENS * lamp * pale * (light - 1f)))
+            } else smooth(0f, 1f, (1f - share) * (FADES - FADES_EARLIER * pale))
             val g = clean[i] - (redder + bluer) * color / 4f
             val r = redder * color + g
             val b = bluer * color + g
