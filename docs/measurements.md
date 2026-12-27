@@ -868,3 +868,36 @@ Planted bugs: 7 of 7 caught in the eight-point loops by `check.sh`. 7 of 7 caugh
 and weights with a bench whose four colors have different black levels. With equal black levels, as in `bench.inc`, a wrong
 black level and a wrong noise sum went unseen, so those two need the stronger bench. `NativeTest` passes. Less work also means
 less heat. The thread policy for a hot phone is unchanged. Not tried on the phone.
+
+## Develop keeps its tone tables in the cache (`claude/night-lamps`)
+
+The last step of develop turns each pixel into its finished color through four tables of 16 KB each, read at random places. Done
+row by row between all the other steps, they were pushed out of a small core's cache again and again. The places in the tables are
+now kept for the whole part of 192 by 512 pixels and looked up at the end, while the tables stay in the cache. That costs 6 bytes
+for each pixel of the part, written and read once in order. The picture is the same bit for bit, with and without `-ffast-math`,
+at 333 and 1000 pixels wide, with and without denoise, on ARM and on this computer.
+
+Simulated with cachegrind, one thread, 1024×768, develop alone (the bench's own setup taken off):
+
+| Lines from main memory | 128 KB cache | 256 KB cache |
+|---|---|---|
+| before | 6.34 million | 1.06 million |
+| now | 5.05 million | 0.84 million |
+
+20 % fewer at 128 KB, the size of a small core's cache on chips like this one, and 21 % fewer at 256 KB. A hot phone keeps the
+work on its small cores, so this helps most when it is hot. ARM instructions per pixel stayed at 488 (512 pixels wide).
+Host, 4080×3060, 4 cores, five runs: 338, 327, 319, 319, 321 ms before and 318, 316, 314, 318, 315 ms now. This computer has
+large caches, so the phone should gain more. Planted bugs in the new step: 4 of 4 caught by comparing the pictures.
+`tools/mutation-check.sh`: 3 of 3 caught, tree clean.
+
+Also tried and dropped: working the lens shading out again when a row is finished, instead of keeping 18 rows of it. It took
+another 8 % off the lines fetched at 128 KB but added 3 % ARM instructions, so it is not clearly less work.
+
+## Heat test in Testing mode
+
+Settings > App shows **Heat test** while Testing mode is on. It works on the same made-up 12 MP burst of 6 frames 30 times with no
+pause, merge, develop, look and JPEG, as a photo is worked on, and nothing is saved. Before each photo it reads the phone's heat,
+which also sets the pace as for real photos. The log gets one line for each photo, with each step's time and the phone's heat
+status, heat used and battery temperature, and a first line that compares the last three photos with the first three. Android
+answers how much heat is used only every ten seconds, so that number repeats between readings. `HeatTestTest` checks the timing,
+the readings and the report. Not run on the phone yet.
