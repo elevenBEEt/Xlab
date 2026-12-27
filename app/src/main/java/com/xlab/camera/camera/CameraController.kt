@@ -208,6 +208,8 @@ class CameraController(context: Context) {
     private var yuvReader: SharedReader? = null
     private var rawReader: SharedReader? = null
     private val frames = MutableStateFlow(0L)
+    /** Preview frames so far. The testing overlay reads this; nothing else has to. */
+    val previewTick: MutableStateFlow<Long> get() = frames
 
     @Volatile private var collector: Collector? = null
 
@@ -355,6 +357,18 @@ class CameraController(context: Context) {
         fun Int.of(whole: Int) = (this / whole.toFloat()).coerceIn(0f, 1f)
         return Area(b.left.of(array.width()), b.top.of(array.height()), b.right.of(array.width()), b.bottom.of(array.height()))
             .takeIf { it.right - it.left > 0.02f && it.bottom - it.top > 0.02f }
+    }
+
+    /** Every face the camera sees in the live picture, each side from 0 to 1. Used only by the testing overlay. */
+    fun liveFaces(result: CaptureResult? = lastResult): List<Area> {
+        val array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return emptyList()
+        val all = result?.get(CaptureResult.STATISTICS_FACES) ?: return emptyList()
+        fun Int.of(whole: Int) = (this / whole.toFloat()).coerceIn(0f, 1f)
+        return all.mapNotNull { face ->
+            val b = face.bounds
+            Area(b.left.of(array.width()), b.top.of(array.height()), b.right.of(array.width()), b.bottom.of(array.height()))
+                .takeIf { it.right - it.left > 0.02f && it.bottom - it.top > 0.02f }
+        }
     }
 
     /** Fewer preview pictures a second, which spares the camera chip and the graphics. Photos stay as they are. */

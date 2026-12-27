@@ -101,6 +101,8 @@ data class CameraUi(
     val maxZoom: Float = 3f,
     val manual: Manual = Manual(),
     val reach: ManualReach = ManualReach(),
+    /** Drawn only while test mode is on. Null means the overlay is not there at all. */
+    val testing: TestingHud? = null,
 )
 
 /** How long the screen says that a photo is taken. */
@@ -171,6 +173,14 @@ fun CameraScreen(ui: CameraUi, act: CameraActions, viewfinder: @Composable (Modi
                 if (ui.busy && ui.message == null) Sign("Hold still", big = true) else if (taken) Sign("Done, you can move", big = true)
                 ui.heat?.let { Sign(it) }
                 if (ui.locked) Sign("Focus and brightness locked", Glyph.LOCK)
+            }
+            ui.testing?.takeIf { s.on(Keys.TEST_MODE) }?.let { hud ->
+                Column(
+                    Modifier.align(Alignment.TopStart).padding(10.dp).clip(RoundedCornerShape(10.dp)).background(Ink.copy(alpha = 0.7f))
+                        .padding(horizontal = 10.dp, vertical = 6.dp).semantics { contentDescription = "Testing overlay" },
+                ) {
+                    testingLines(hud).forEach { Text(it, color = Bright, style = MaterialTheme.typography.labelSmall) }
+                }
             }
             if (ui.countdown > 0) Text("${ui.countdown}", Modifier.align(Alignment.Center), fontSize = 120.sp, fontWeight = FontWeight.Light)
             val note = ui.message
@@ -363,5 +373,10 @@ private fun Overlay(ui: CameraUi, act: CameraActions) {
             }
         }
         ui.focusPoint?.let { (x, y) -> drawCircle(Signal, 32.dp.toPx(), Offset(x * size.width, y * size.height), style = Stroke(1.5.dp.toPx())) }
+        if (s.on(Keys.TEST_MODE)) ui.testing?.faces?.forEach { face ->
+            val l = face.left * size.width
+            val t = face.top * size.height
+            drawRect(Signal, Offset(l, t), Size((face.right - face.left) * size.width, (face.bottom - face.top) * size.height), style = Stroke(1.5.dp.toPx()))
+        }
     }
 }

@@ -87,4 +87,15 @@ class RenderTest {
         assertEquals(0f to 1f, viewToSensor(0f, 0f, 90)); assertEquals(1f to 0f, viewToSensor(1f, 1f, 90))
         assertEquals(0.25f to 0.9f, viewToSensor(0.1f, 0.25f, 90))
     }
+
+    @Test fun sensorMapsBackToTheUprightPicture() {
+        for (turn in listOf(0, 90, 180, 270)) {
+            val (sx, sy) = viewToSensor(0.1f, 0.25f, turn)
+            val (vx, vy) = sensorToView(sx, sy, turn)
+            assertEquals(0.1f, vx, 1e-5f)
+            assertEquals(0.25f, vy, 1e-5f)
+        }
+        assertEquals(1f to 0f, sensorToView(0f, 0f, 90))
+        assertEquals(0f to 1f, sensorToView(1f, 1f, 90))
+    }
 }
