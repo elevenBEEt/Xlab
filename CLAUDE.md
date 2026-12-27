@@ -80,6 +80,13 @@ version bump.
 - After develop, the packed picture stays in a direct buffer. `encodePhoto`, `lightFor` and `renderPhoto` read that buffer. Do not call `PackedImage.data` on the finish path: that copies about 50 MB and the next encode writes it back.
 - A kept original is another JPEG of the same developed picture, quality 97, no look. It is encoded while the finished file is saved.
 - Camera2 keeps photo and RAW readers open (zero shutter lag). A reader callback must take every waiting image (`drainAvailable`). After capture, RAW and YUV frames are copied and the camera images closed before merge, so the next burst still has reader slots.
+- Develop keeps the lens limits and the green shading of the rows it still needs, so a finished row is not shaded a second time.
+  Kotlin and C++ stay within 1 of 255. Under `-ffast-math`, steep lens shading can differ from an older C++ build by 1 of 1023;
+  that is rounding, not a wrong stored row. Without `-ffast-math` the same pictures match bit for bit.
+- `Crew` counts the cores this process may run on after `settle`. `settle` may lift a hold the thread was born with. A kernel
+  cpuset the phone set cannot be widened, so the thread count stays at those cores. A `taskset` hold on a computer can be widened
+  and is not the phone's hold. On the Redmi Note 13 Pro 4G, a photo taken while the phone holds 4 of 8 cores should say that in
+  the test note and end with 4 threads. The test note ends with how many threads ran.
 - The app is built and signed by the developing session with `tools/sign.sh`, not by GitHub.
 - Never leave comments or markdown docs to justify skipping a real fix. Either fix the code and prove it with tests, or say
   plainly what is blocked.

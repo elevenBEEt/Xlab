@@ -18,7 +18,9 @@ fun parallelChunks(total: Int, step: Int, work: (from: Int, until: Int) -> Unit)
             failure.compareAndSet(null, e)
         }
     }
-    val helpers = List(Runtime.getRuntime().availableProcessors().coerceIn(1, 8) - 1) { Thread(body, "xlab-$it").apply { start() } }
+    val chunks = (total + step - 1) / step
+    val workers = minOf(Runtime.getRuntime().availableProcessors().coerceIn(1, 8), maxOf(1, chunks))
+    val helpers = List(workers - 1) { Thread(body, "xlab-$it").apply { start() } }
     body.run()
     helpers.forEach { it.join() }
     failure.get()?.let { throw it }

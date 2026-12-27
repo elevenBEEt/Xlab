@@ -952,10 +952,10 @@ private class Strip(
             val u = x / (w - 1f)
             val v = (y + top) / (merged.image.height - 1f)
             val limit = planesOf[first].minOf { wb[it] * (m.shading?.gain(it, u, v) ?: 1f) }
-            val others = (px[0] + px[1] + px[2] - px[first]) / 2f
+            val others = (px[0] + px[1] + px[2] - px[first]) * 0.5f
             px[first] += maxOf(0f, others - px[first]) * smooth(0.9f, 1f, px[first] / limit)
             val i = y * w + x
-            luma[i] = (px[0] + 2f * px[1] + px[2]) / 4f
+            luma[i] = (px[0] + 2f * px[1] + px[2]) * 0.25f
             red[i] = px[0] - px[1]
             blue[i] = px[2] - px[1]
         }
@@ -982,7 +982,7 @@ private class Strip(
                 gain *= 2f.pow(change + crisp * (if (around == null) 0f else texture(around, x, i / w, own)).coerceIn(-1.5f, 1f))
             }
             // colors reach the sensor's limit one after another, so color has to fade out before the first one does
-            val top = clean[i] - (redder + bluer) / 4f + maxOf(redder, bluer, 0f)
+            val top = clean[i] - (redder + bluer) * 0.25f + maxOf(redder, bluer, 0f)
             // pale warm light, as on a wall beside a lamp, does so early, or a white shape with a hard edge lies on the wall. Blue sky and strong colors stay
             val share = top / full
             val warmth = (redder - bluer) / full
@@ -1000,7 +1000,7 @@ private class Strip(
                 // with darker frames the limit is far above white, and what a lamp makes that bright has to be white as well. Outside a window, a yellow wall in the sun stays yellow
                 smooth(0f, 1f, minOf((1f - share) * (FADES - FADES_EARLIER * pale), 1f - WHITENS * lamp * pale * (light - 1f)))
             } else smooth(0f, 1f, (1f - share) * (FADES - FADES_EARLIER * pale))
-            val g = clean[i] - (redder + bluer) * color / 4f
+            val g = clean[i] - (redder + bluer) * color * 0.25f
             val r = redder * color + g
             val b = bluer * color + g
             var lr = c[0] * r + c[1] * g + c[2] * b
@@ -1136,9 +1136,9 @@ private class Strip(
         for (y in 0 until hh) for (x in 0 until hw) {
             val i = 2 * y * w + 2 * x
             val o = y * hw + x
-            l[o] = (luma[i] + luma[i + 1] + luma[i + w] + luma[i + w + 1]) / 4f
-            r[o] = (red[i] + red[i + 1] + red[i + w] + red[i + w + 1]) / 4f
-            b[o] = (blue[i] + blue[i + 1] + blue[i + w] + blue[i + w + 1]) / 4f
+            l[o] = (luma[i] + luma[i + 1] + luma[i + w] + luma[i + w + 1]) * 0.25f
+            r[o] = (red[i] + red[i + 1] + red[i + w] + red[i + w + 1]) * 0.25f
+            b[o] = (blue[i] + blue[i + 1] + blue[i + w] + blue[i + w + 1]) * 0.25f
         }
         val r2 = FloatArray(hw * hh)
         val b2 = FloatArray(hw * hh)

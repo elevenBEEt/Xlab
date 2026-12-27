@@ -768,3 +768,39 @@ With only the cast check, that golden face fell to 0 beside the lamp. Both count
 On this computer, `tools/arm/count.sh` develop of a picture with no lamp: 729 instructions per pixel, 732 on `main`. Without denoise 534 and 536. The skin check does not run when no small lamp was recognised.
 
 Kotlin and C++ gave the same numbers. Not tried on the phone.
+
+## Develop keeps the shading of the rows it still needs
+
+On 26 December, notes of six photos said developing took 8,779 ms together: 819 to 1,262 ms on a cool phone, 3,509 ms when the phone
+held the work to 4 of 8 cores. Develop was shading every finished row a second time, and `Crew` started one thread per core even when
+the phone had already held the process to fewer.
+
+Each tile now keeps the lens limit and the green shading of the rows the next steps still need. A finished row reads those, instead of
+working the lens map out again. `Crew` looks at the cores this process may use after `settle`, and starts no more threads than that.
+The test note ends with the thread count. Kotlin stays the twin: a division by 4 became a multiply by 0.25, which is the same number.
+
+The picture of the host bench is the same bit for bit, hash `94da38cb` on 4080×3060 and `92c23c95` on 1280×960. That bench uses a
+gentle lens map.
+
+Steep lens shading is a different check. Kotlin and C++ stay within 1 of 1023 at heights 80, 96 and 330. Against current `main`,
+the C++ picture can differ by 1 of 1023 on a few pixels when the library is built with `-ffast-math`. The same cases match bit for
+bit without `-ffast-math`. Leaving `readBayer` as on `main` and storing the shading in a second pass also matches bit for bit, so
+the stored row is the right row. The 1 of 1023 is rounding from compiling the extra stores, not a wrap of the row buffer. Height 80
+is not a cliff: the same 1 of 1023 shows up at 76 and at 96.
+
+`settle` runs before the thread count on purpose. A thread born on one core must be allowed to use every core again. On this
+computer a `taskset` hold of 2 cores was widened, and Develop still started 4 threads. A kernel cpuset of 2 cores could not be
+widened: affinity stayed 0-1, and Develop started 2 threads. The phone's thermal hold is that kind of cpuset. Not tried on the
+Redmi Note 13 Pro 4G: a photo while it holds 4 of 8 cores should say so in the test note and end with 4 threads.
+
+Host, drawn picture, C++ path, against current `main`, five runs after two warmups, this computer with 4 cores:
+
+| | 1280×960 | 4080×3060 | 4080×3060, 2 threads | 4080×3060, 1 thread |
+|---|---|---|---|---|
+| `main` | 28.8, 30.3, 30.0, 29.3, 29.3 ms | 285, 286, 309, 300, 293 ms | 540, 528, 505 ms | 942, 950, 948, 944, 947 ms |
+| this change | 28.4, 28.4, 29.3, 28.8, 32.0 ms | 281, 294, 282, 291, 284 ms | 525, 517, 489 ms | 1017, 932, 946, 925, 955 ms |
+
+Mean of 4080×3060 on 4 threads: 294 ms on `main`, 287 ms now. Two threads: 524 ms and 510 ms. One thread: 946 ms and 955 ms.
+
+ARM instructions per pixel (`tools/arm/count.sh`): develop 729 on `main` and 702 now, develop without denoise 534 and 510. Merge of 6
+is 258 on `main` and 259 now. A normal photo merge stays 239. Not tried on the phone.

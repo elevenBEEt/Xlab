@@ -443,7 +443,74 @@ class NativeTest {
             NativeImage.pace(0, false)
         }
         val cores = "( by \\d\\.\\d cores)?"
-        assertTrue(NativeImage.timing(), Regex("measure \\d+$cores, blotches \\d+$cores, develop \\d+$cores").matches(NativeImage.timing()))
+        assertTrue(NativeImage.timing(), Regex("measure \\d+$cores, blotches \\d+$cores, develop \\d+$cores, \\d+ threads?").matches(NativeImage.timing()))
+        NativeImage.pace(2, false)
+        make()
+        assertTrue(NativeImage.timing(), NativeImage.timing().endsWith("2 threads"))
+        NativeImage.pace(0, false)
+    }
+
+    /** Kotlin and C++ have to agree in HDR and in Night, not only in a normal photo. */
+    @Test fun developMatchesInHdrAndNight() {
+        val m = shaded(Cfa.GRBG)
+        val merged = mergeBurst(burst(), m, native = true)
+        val hdr = DevelopParams(2.5f, 0.5f, 0.6f, auto = 0.8f, counted = 0.7f)
+        val night = DevelopParams(7f, 0.35f, 0.6f, auto = 0.5f, dim = 1f, measured = 1792f, rotation = 90)
+        compare("hdr", develop(merged, m, hdr, native = false), develop(merged, m, hdr, native = true), 0.1, 3)
+        compare("night", develop(merged, m, night, native = false), develop(merged, m, night, native = true), 0.1, 3)
+        // a picture whose sides are not a multiple of the tile, and a single row of tiles
+        for ((w, h) in listOf(194 to 80, 64 to 512, 408 to 66)) {
+            val odd = mergeBurst(listOf(raw(w, h, 9) { x, y -> scene(x, y) }), m, native = true)
+            compare("edge $w x $h", develop(odd, m, DevelopParams(2f, 0.4f), native = false), develop(odd, m, DevelopParams(2f, 0.4f), native = true), 0.1, 3)
+        }
+    }
+
+    /** Lens shading that changes from row to row, so a stored row used for the wrong line shows up. */
+    @Test fun developMatchesWhereShadingChangesDownThePicture() {
+        for (h in listOf(80, 96, 330)) {
+            val m = meta(Cfa.GRBG, floatArrayOf(1.9f, 1f, 1.02f, 1.6f)).copy(
+                shading = ShadingMap(3, h, FloatArray(3 * h * 4) { 0.7f + 1.6f * (it / 4 / 3) / (h - 1f) + 0.03f * (it % 4) }),
+            )
+            val merged = mergeBurst(listOf(raw(200, h, 6) { x, y -> 0.55f + 0.4f * scene(x, y) }), m, native = true)
+            for (p in listOf(DevelopParams(3.5f, 0.4f, 0.6f), DevelopParams(3.5f, 0.4f, 0f))) {
+                compare("steep shade $h $p", develop(merged, m, p, native = false), develop(merged, m, p, native = true), 0.035, 1)
+            }
+        }
+    }
+
+    /**
+     * A phone holds work with a kernel cpuset. Asking for every core again does not get the missing cores back, and Crew
+     * must start no more threads than those cores. A taskset hold is not this: settle can widen that.
+     */
+    @Test fun crewStartsNoMoreThreadsThanAKernelHoldAllows() {
+        fun allowed() = File("/proc/self/status").readLines().first { it.startsWith("Cpus_allowed_list:") }
+            .substringAfter(":").trim().split(",").sumOf { part ->
+                val ends = part.split("-").map { it.toInt() }
+                ends.last() - ends.first() + 1
+            }
+        val root = File("/sys/fs/cgroup")
+        val held = File(root, "xlab-crew-hold")
+        val origin = File("/proc/self/cgroup").readText().substringAfter("::").trim()
+        val ready = runCatching {
+            if (!held.exists()) held.mkdir()
+            File(held, "cpuset.cpus").writeText("0-1")
+            File(held, "cgroup.procs").writeText(ProcessHandle.current().pid().toString())
+            allowed() <= 2
+        }.getOrDefault(false)
+        assumeTrue("this computer cannot put the tests in a kernel cpuset", ready)
+        val m = shaded(Cfa.GRBG)
+        try {
+            develop(mergeBurst(burst(), m, native = true), m, DevelopParams(2f, 0.4f), native = true)
+            val threads = Regex("(\\d+) threads?").find(NativeImage.timing())!!.groupValues[1].toInt()
+            assertTrue("held to ${allowed()} cores, started $threads threads: ${NativeImage.timing()}", threads <= allowed() && threads <= 2)
+            assertTrue(NativeImage.timing(), "held to" in NativeImage.timing())
+        } finally {
+            try {
+                File(root, origin.trimStart('/')).resolve("cgroup.procs").writeText(ProcessHandle.current().pid().toString())
+            } catch (_: Exception) {
+            }
+            held.delete()
+        }
     }
 
     private fun mapOf(frame: Frame, data: FloatArray): LightMap {
