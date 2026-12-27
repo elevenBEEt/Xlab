@@ -653,3 +653,27 @@ the blend still loses fine folds. Current `main` already averages 7x7 and keeps 
 (`MOSTLY_NOISE` in `Develop.kt`). Putting the 18x18 path in would make night photos smoother and less detailed, so it is not in the app.
 
 Not tried on the phone. No ARM instruction count: the change was not kept.
+
+## Finish path and burst handoff
+
+The developed 12 MP picture already lived in a direct buffer, and look + JPEG already read that buffer. What was left: `renderPhoto`
+still asked for `PackedImage.data`, Fast 8 MP wrote YUV into an `IntArray`, a kept original called `lightFor` even with glow and leak
+off, the JPEG parts were copied into the Java file one by one, a reader callback took only one image, and merge held the camera RAW
+images until it was done.
+
+Host, drawn 4080×3060 picture after develop, C++ path, `NativeTest.finishPathSpeed`. Glow 0.5, look and JPEG quality 97, then the
+original at quality 97. Three runs, three rounds each, after one warmup:
+
+| | lightFor | look and JPEG | original |
+|---|---|---|---|
+| before | 13, 9, 9 ms | 118, 114, 112 ms | 35, 34, 35 ms |
+| after | 8, 8, 8 ms; 8, 8, 8 ms; 8, 8, 8 ms | 116, 114, 112 ms; 118, 114, 112 ms; 115, 113, 114 ms | 36, 34, 35 ms; 34, 33, 33 ms; 35, 36, 37 ms |
+
+Look and JPEG stayed within a few milliseconds: that pass was already on the direct buffer. The original no longer builds an empty
+glow map. On the phone the original encode now runs while the finished file is saved, so the extra wait is the longer of those two,
+not their sum. That overlap was not timed on this computer. JPEG bytes of the look and of the original match the array path.
+`renderPhoto` and Fast YUV no longer make the 50 MB array.
+
+The burst drain and the copy that frees camera buffers cannot be timed without the phone. `CaptureHandoffTest` checks that every
+waiting frame is taken and that a frame missing an image is left out. `RawCopyTest` checks that a copied RAW frame keeps every sensor
+value and the row padding. Not tried on the phone.

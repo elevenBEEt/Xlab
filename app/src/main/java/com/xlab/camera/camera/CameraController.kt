@@ -26,6 +26,8 @@ import android.view.Surface
 import com.xlab.camera.Diagnostics
 import com.xlab.core.camera.FocusWait
 import com.xlab.core.camera.Limits
+import com.xlab.core.camera.drainAvailable
+import com.xlab.core.camera.keptTimes
 import com.xlab.core.camera.Manual
 import com.xlab.core.camera.TOO_OLD
 import com.xlab.core.camera.brighter
@@ -97,7 +99,17 @@ class SharedReader(size: Size, format: Int, private val maxImages: Int) {
     private var retired = false
     val surface: Surface = reader.surface
 
-    fun listen(handler: Handler, onImage: (Held) -> Unit) = reader.setOnImageAvailableListener({ take()?.let(onImage) }, handler)
+    fun listen(handler: Handler, onImage: (Held) -> Unit) = reader.setOnImageAvailableListener({ drain(onImage) }, handler)
+
+    /** Takes every image the reader already has. One callback can stand for several frames of a burst. */
+    fun drain(onImage: (Held) -> Unit) = drainAvailable(::take) { image ->
+        try {
+            onImage(image)
+        } catch (e: Throwable) {
+            image.close()
+            throw e
+        }
+    }
 
     @Synchronized
     private fun take(): Held? {
@@ -168,9 +180,7 @@ private class Collector(private val shots: Int, private val wantYuv: Boolean, pr
     @Synchronized fun finish(): Captured {
         ended = true
         val byTime = results.associateBy { it.get(CaptureResult.SENSOR_TIMESTAMP) }
-        val good = byTime.keys.filterNotNull().filter { t ->
-            (!wantYuv || yuv.any { it.timestamp == t }) && (!wantRaw || raw.any { it.timestamp == t })
-        }.sorted()
+        val good = keptTimes(byTime.keys, if (wantYuv) yuv.map { it.timestamp } else null, if (wantRaw) raw.map { it.timestamp } else null)
         val (keepYuv, dropYuv) = yuv.partition { it.timestamp in good }
         val (keepRaw, dropRaw) = raw.partition { it.timestamp in good }
         (dropYuv + dropRaw).forEach { it.close() }
@@ -635,6 +645,9 @@ class CameraController(context: Context) {
             }, handler)
             // a lost buffer is not always reported, so work with what arrived in time
             withTimeoutOrNull(4_000L + 700L * shots + extraMs) { wait.done.await() } ?: Diagnostics.log("Some frames never arrived")
+            // a callback that ran before the collector was set, or that left frames behind, must not keep reader slots
+            if (wantYuv) yuvReader?.drain { wait.yuv(it) }
+            if (wantRaw) rawReader?.drain { wait.raw(it) }
         } catch (e: Throwable) {
             wait.finish().close()
             throw e

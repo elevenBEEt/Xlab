@@ -78,6 +78,11 @@ flowchart TD
 This is the usual way. "Fast 8 MP" skips the burst and uses the camera chip's own picture. Photo mode switches to it by itself when
 memory is low or the flash fires.
 
+The camera keeps the photo and RAW outputs open, so the shutter does not wait for a restart. Each burst takes every frame the reader
+already has, then copies those frames and gives the camera buffers back before the merge. The look and the JPEG are written from the
+developed picture in one pass. A kept original is a second JPEG of that same picture, without the look, written while the finished
+file is saved.
+
 <details>
 <summary><b>Which frames are taken</b></summary>
 

@@ -184,6 +184,27 @@ class NativeTest {
         assertTrue(a.indices.all { i -> listOf(0, 8, 16, 24).all { abs((a[i] ushr it and 255) - (b[i] ushr it and 255)) <= 1 } })
     }
 
+    /** Drawing a developed picture must read the direct buffer and leave the Java array unmade. */
+    @Test fun renderReadsADirectPictureWithoutMakingTheArray() {
+        val picture = develop(mergeBurst(burst(), shaded(Cfa.GRBG), native = true), shaded(Cfa.GRBG), DevelopParams(1.2f, 0.3f), native = true)
+        assertFalse(picture.arrayHeld)
+        val look = Look("x", "X", grain = 0.4f, vignette = 0.3f, sharpen = 0.2f)
+        val lut = CubeLut.identity(17)
+        val frame = Frame(0, 0, picture.width, picture.height)
+        val drawn = IntArray(picture.width * picture.height)
+        renderPhoto(picture, lut, look, frame, 0.1f, 3, native = true) { y, rows, px -> px.copyInto(drawn, y * picture.width, 0, rows * picture.width) }
+        assertFalse(picture.arrayHeld)
+        val fromArray = IntArray(drawn.size)
+        renderPhoto(PackedImage(picture.width, picture.height, IntArray(picture.width * picture.height) { picture[it] }), lut, look, frame, 0.1f, 3, native = true) { y, rows, px ->
+            px.copyInto(fromArray, y * picture.width, 0, rows * picture.width)
+        }
+        assertTrue(drawn.indices.all { i -> listOf(0, 8, 16).all { abs((drawn[i] ushr it and 255) - (fromArray[i] ushr it and 255)) <= 1 } })
+        val original = encodePhoto(picture, CubeLut.identity(2), Look("original", "Original"), frame, 0f, 1, 97)
+        assertFalse(picture.arrayHeld)
+        val originalFromArray = encodePhoto(PackedImage(picture.width, picture.height, IntArray(picture.width * picture.height) { picture[it] }), CubeLut.identity(2), Look("original", "Original"), frame, 0f, 1, 97)
+        assertTrue(original.contentEquals(originalFromArray))
+    }
+
     /** Native develop leaves the packed picture in a direct buffer, and encode has to read that buffer, not a blank copy. */
     @Test fun nativeDevelopedPictureEncodesFromItsBuffer() {
         val m = shaded(Cfa.GRBG)
@@ -283,6 +304,20 @@ class NativeTest {
         assertTrue(refused { encodeWith(NativeImage.directBytes(w * h * 4 - 4)) })
         assertTrue(refused { encodeWith(out.duplicate().apply { position(4) }) })
         assertTrue(encodeWith(out.asReadOnlyBuffer().order(ByteOrder.nativeOrder())).isNotEmpty())
+        val drawn = IntArray(w * h)
+        fun drawWith(src: ByteBuffer) = NativeImage.renderRowsDirect(
+            src, w, h, table, 2, 0, 0, w, h, 0f, 1.01f, 0f, 0f, 1, null, 0, 0, 1, 0, 1, drawn,
+        )
+        assertTrue(refused { drawWith(ByteBuffer.allocate(w * h * 4)) })
+        assertTrue(refused { drawWith(NativeImage.directBytes(w * h * 4 - 4)) })
+        drawWith(out.asReadOnlyBuffer().order(ByteOrder.nativeOrder()))
+        val yuv = NativeImage.directBytes(w * h * 4)
+        fun yuvWith(dest: ByteBuffer) = NativeImage.yuvRowsDirect(
+            NativeImage.directBytes(w * h), w, NativeImage.directBytes(w * h / 2), NativeImage.directBytes(w * h / 2), w, 1, w, h, 0, h, dest,
+        )
+        assertTrue(refused { yuvWith(ByteBuffer.allocate(w * h * 4)) })
+        assertTrue(refused { yuvWith(NativeImage.directBytes(w * h * 4 - 4)) })
+        yuvWith(yuv)
         assertTrue(refused {
             NativeImage.merge(arrayOf(NativeImage.directBytes(w * h * 2)), w * 2, w, h, floatArrayOf(0f, 0f, 0f, 0f), 1f, 1e-4f, 1e-6f, 0, NativeImage.directBytes(4), NativeImage.directBytes(w * h), null, floatArrayOf(1f, 1f, 1f, 1f), null, 0, null)
         })
@@ -567,6 +602,12 @@ class NativeTest {
         val v = uv.duplicate().apply { position(1) }.slice()
         fun make(native: Boolean) = yuvToPacked(64, 48, y, 80, uv, v, 80, 2, native)
         compare("yuv", make(false), make(true), 0.1, 1)
+        val packed = make(true)
+        assertTrue(packed.direct != null && packed.direct!!.isDirect)
+        assertFalse(packed.arrayHeld)
+        val file = encodePhoto(packed, CubeLut.identity(2), Look("x", "X"), Frame(0, 0, 64, 48), 0f, 1, 97)
+        assertFalse(packed.arrayHeld)
+        assertTrue(file.size > 100)
     }
 
     @Test fun lightSpeed() {
@@ -641,5 +682,51 @@ class NativeTest {
             renderPhoto(picture, CubeLut.identity(33), look, Frame(0, 0, w, h), 0.25f, 1, native) { _, _, _ -> }
             println("speed ${if (native) "C++, ${NativeImage.timing()}" else "Kotlin"}: merge of 4 $a ms, develop $b ms, encode $c ms, look ${lap()} ms")
         }
+    }
+
+    /**
+     * The finish path of one photo: glow map, look and JPEG, then the kept original. Three rounds after one warmup, C++ only.
+     * The picture stays off the Java heap, as it does after develop on the phone.
+     */
+    @Test fun finishPathSpeed() {
+        val w = 4080
+        val h = 3060
+        val frames = List(4) { n ->
+            val small = raw(510, 340, 3L + n) { x, y -> scene(x, y) }
+            object : DirectRaw {
+                override val width = w
+                override val height = h
+                override val stride = w * 2
+                override val buffer: ByteBuffer = ByteBuffer.allocateDirect(stride * h).order(ByteOrder.nativeOrder()).also { b ->
+                    val s = b.asShortBuffer()
+                    for (y in 0 until h) for (k in 0 until 8) s.put(small.data, y % 340 * 510, 510)
+                }
+                override fun row(y: Int, out: ShortArray, offset: Int) { buffer.duplicate().order(ByteOrder.nativeOrder()).asShortBuffer().position(y * w).get(out, offset, w) }
+            }
+        }
+        val picture = develop(mergeBurst(frames, shaded(Cfa.GRBG), native = true), shaded(Cfa.GRBG), DevelopParams(1.2f, 0.3f), native = true)
+        val frame = Frame(0, 0, w, h)
+        val look = Look("x", "X", glow = 0.5f, grain = 0.5f, vignette = 0.1f)
+        val lut = CubeLut.identity(33)
+        val originalLut = CubeLut.identity(2)
+        val originalLook = Look("original", "Original")
+        fun once(): Triple<Long, Long, Long> {
+            val t0 = System.nanoTime()
+            val map = lightFor(picture, frame, 0.5f, 0f, 1, native = true)
+            val t1 = System.nanoTime()
+            encodePhoto(picture, lut, look, frame, 0.25f, 1, 97, map)
+            val t2 = System.nanoTime()
+            lightFor(picture, frame, 0f, 0f, 1, native = true)
+            encodePhoto(picture, originalLut, originalLook, frame, 0f, 1, 97)
+            val t3 = System.nanoTime()
+            return Triple((t1 - t0) / 1_000_000, (t2 - t1) / 1_000_000, (t3 - t2) / 1_000_000)
+        }
+        once()
+        val rounds = List(3) { once() }
+        println(
+            "finishPathSpeed ${w}x$h arrayHeld=${picture.arrayHeld}: " +
+                rounds.joinToString("; ") { "light ${it.first} ms, look+JPEG ${it.second} ms, original ${it.third} ms" },
+        )
+        assertFalse(picture.arrayHeld)
     }
 }
