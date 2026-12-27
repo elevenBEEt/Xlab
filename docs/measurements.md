@@ -707,11 +707,11 @@ This is only done around a small lamp whose glow was recognised. By its color al
 outside a window, and that has to stay yellow.
 
 A known face beside a lamp already kept its color, from 0.55. Face detection can miss a profile at the edge of the picture. That skin is
-pale and warm like the wall, and in HDR it is shown brighter than white, so it lost its color the same way. Red minus blue cannot tell
-pale skin from a cream wall: both have about 0.34 to 0.36 of that, as a share of the light. On skin, green sits closer to blue than to
-red. `(red + blue - 2 green) / light` is about -0.05 on the drawn cream wall and about 0.09 to 0.12 on pale and very pale skin. From
-0.00 to 0.06 of that, less and less of the wall rule is used. The beam still turns white. A beige, peach or tan wall can look like skin
-and keep more color. The skin check runs only when a small lamp was recognised.
+pale and warm like the wall, and in HDR it is shown brighter than white, so it lost its color the same way. A cream wall is low both in
+red minus blue, about 0.34 of its light, and in `(red + blue - 2 green) / light`, about -0.05. Pale and very pale skin are kept by that
+second count, about 0.09 to 0.12. Golden and olive skin are low on that count and are kept by red minus blue, about 0.50. Either count
+is enough. The beam still turns white. A beige, peach or tan wall can look like skin and keep more color. The skin check runs only when
+a small lamp was recognised.
 
 | Red minus blue, 0 to 255 | before this change | after |
 |---|---|---|
@@ -732,7 +732,11 @@ and keep more color. The skin check runs only when a small lamp was recognised.
 | The same, now | 22.9 | 22.7 | 22.4 |
 | Very pale `[1, 0.86, 0.80]`, main | 14.2 | 12.5 | 13.7 |
 | The same, now | 14.2 | 14.2 | 13.7 |
+| Golden `[1, 0.84, 0.58]`, main | 35.4 | 31.2 | 21.9 |
+| The same, now | 35.4 | 35.4 | 35.1 |
 
-On this computer, `tools/arm/count.sh` develop of a picture with no lamp: 729 instructions per pixel, 732 on `main`. Without denoise 533 and 537. The skin check does not run when no small lamp was recognised.
+With only the cast check, that golden face fell to 0 beside the lamp. Both counts together keep it.
+
+On this computer, `tools/arm/count.sh` develop of a picture with no lamp: 729 instructions per pixel, 732 on `main`. Without denoise 534 and 536. The skin check does not run when no small lamp was recognised.
 
 Kotlin and C++ gave the same numbers. Not tried on the phone.

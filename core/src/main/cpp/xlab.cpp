@@ -3123,12 +3123,13 @@ struct Develop {
                 float sum = (dr + db) / 4, top = L[x] - sum + max(max(dr, db), 0.f), limit = 1 / fu[x];
                 // as FADES in Develop.kt: pale warm light goes over into white earlier
                 const float share = top * limit, warmth = (dr - db) * limit;
-                // as in Develop.kt: on skin, green sits closer to blue than to red. A cream wall is the other way round
+                // as in Develop.kt: a cream wall is low on both counts. Pale skin is kept by the cast, golden and olive skin by red minus blue
                 float pale = clamp(min(min(4 * L[x] * li[x] - 1.8f, be[x]), min(10 * warmth, 4 * share - 5 * warmth)), 0, 1);
                 float color;
                 if constexpr (lamp) {
-                    const float light = L[x] * li[x];
-                    pale *= 1 - smoothStep(0.00f, 0.06f, (dr + db) / max(L[x], 1e-6f));
+                    const float light = L[x] * li[x], own = max(L[x], 1e-6f);
+                    const float skin = max(smoothStep(0.40f, 0.48f, (dr - db) / own), smoothStep(0.00f, 0.06f, (dr + db) / own));
+                    pale *= 1 - skin;
                     color = clamp(min((1 - share) * (1 / 0.15f - (1 / 0.15f - 2) * pale), 1 - whitens * pale * (light - 1)), 0, 1);
                 } else color = clamp((1 - share) * (1 / 0.15f - (1 / 0.15f - 2) * pale), 0, 1);
                 color *= color * (3 - 2 * color);

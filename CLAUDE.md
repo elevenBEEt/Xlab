@@ -57,10 +57,11 @@ cloth from 9.3 to 4.5 levels of grain, and also cut 24-pixel folds from 0.85 to 
 the app. The numbers are in [docs/measurements.md](docs/measurements.md).
 
 A lamp's beam in HDR has to go over into white, without a cream wall and a white tip as two shapes. The beam rule is for cream and
-off-white walls. Skin beside that lamp keeps its color even when face detection misses a profile at the edge, including pale and very
-pale skin. Red minus blue cannot tell those apart. On skin, green sits closer to blue than to red; on a cream wall it sits closer to
-red. `Develop.kt` and `xlab.cpp` both use that, and only when a small lamp was recognised. A beige, peach or tan wall can look like
-skin and keep more color. `main` is 0.57; several fixes can share one version bump.
+off-white walls. Skin beside that lamp keeps its color even when face detection misses a profile at the edge, from very pale through
+golden, olive, tan, brown and deep. A cream wall is low both in red minus blue and in how far green sits toward blue. Pale skin is kept
+by that second count. Golden and olive skin are kept by red minus blue. `Develop.kt` and `xlab.cpp` use both, and only when a small
+lamp was recognised. A beige, peach or tan wall can look like skin and keep more color. `main` is 0.57; several fixes can share one
+version bump.
 
 ## How to work
 
