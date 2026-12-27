@@ -829,4 +829,10 @@ and in C++. Grain in deep shade (0.004 of the sensor's range) rises from 0.00095
 
 Seven planted bugs (one point taken for a lamp, a white wall taken for a lamp, no upper limit, no darker frames, no gain guard, a shutter
 not shortened at the ISO floor, an ISO below the floor) each made a test fail. `tools/mutation-check.sh` still catches all three KNEE
-changes. `Shooter.kt` and the setting are not built here: the app module needs the Android SDK. Not tried on the phone.
+changes.
+
+The same seven planted bugs were tried again after the setting and `Shooter.night` were wired through `nightLampOutcome`. Each still
+made a test fail, and the files were put back. `./gradlew --parallel --continue test lint :app:assembleRelease` succeeded: `:core` 374
+tests, 0 failed, 1 skipped (`NativeTest.crewStartsNoMoreThreadsThanAKernelHoldAllows`, this computer has no kernel cpuset); `:app` 109
+tests, 0 failed; lint 0 errors and 11 warnings, none from this change; `:app:assembleRelease` wrote the unsigned release APK. Not tried
+on the phone.
