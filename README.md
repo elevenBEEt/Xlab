@@ -196,7 +196,7 @@ Install the release build. Android runs debug builds many times slower.
 - [`core/src/main/cpp`](core/src/main/cpp): the heavy parts again in C++, for speed. `NativeTest` compares them with the Kotlin versions
 - [`app`](app/src/main/java/com/xlab/camera): camera, preview, saving and screens
 - [`app/src/main/assets/looks`](app/src/main/assets/looks): the looks. Adding a `.properties` file adds a look
-- [`tools`](tools): signing, measuring noise, making the look tables
+- [`tools`](tools): signing, measuring noise, making the look tables, checking that planted bugs still fail the tests
 - [`docs/INVARIANTS.md`](docs/INVARIANTS.md): the rules that must not move
 - [`docs/measurements.md`](docs/measurements.md): what was measured, with which script and how well
 
