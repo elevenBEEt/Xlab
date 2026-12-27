@@ -1,7 +1,7 @@
 # Working on Xlab
 
 A camera app for one phone, a Redmi Note 13 Pro 4G. It is not published. What it does is in [README.md](README.md), what was measured
-is in [docs/measurements.md](docs/measurements.md).
+is in [docs/measurements.md](docs/measurements.md). The rules that must not move are in [docs/INVARIANTS.md](docs/INVARIANTS.md).
 
 ## Who does what
 
