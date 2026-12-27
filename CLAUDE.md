@@ -50,6 +50,7 @@ stay plain.
 2. The phone must not get hotter. Heat never blocks a photo or makes it smaller.
 3. Whoever is in the picture comes first.
 4. Keep detail, even if some grain stays. Warm light stays warm, black stays black.
+5. The glow a lens spreads around a lamp is taken out in the lamp's own color, weak or strong, when dark things lie in that glow. A pale ceiling with dark only far from the lamp still keeps its dark-ring guard. Kotlin in `Develop.kt` and C++ in `xlab.cpp` have to stay twins.
 
 Night photos: `claude/night-blacks` (`41d2cf4`) averaged dark brightness over 18x18 pixels. On current `main` that calmed drawn black
 cloth from 9.3 to 4.5 levels of grain, and also cut 24-pixel folds from 0.85 to 0.75 and 2-pixel hairs from 0.78 to 0.65. It is not in

@@ -910,6 +910,37 @@ class DevelopTest {
         }
     }
 
+    /**
+     * A cold lamp in a warm room spreads blue light. Weak glow was already taken out in its own color. Strong glow left the search
+     * unable to trust the darker strengths, so hair and shirt stayed bright and blue. Warm glow has the same fault the other way.
+     */
+    @Test fun theGlowOfALampIsTakenOutInItsOwnColor() {
+        val wrong = mutableListOf<String>()
+        for (native in listOf(false, true)) for (haze in listOf(1f, 2f, 3f)) for (tint in listOf(-0.5f, -0.2f, 0.2f, 0.5f)) {
+            fun shown(tint: Float) = develop(MergedRaw(lampBehind(haze, tint = tint), 1f), quiet(), DevelopParams(4f, 0.35f, 0f), native)
+            val plain = shown(0f)
+            val p = shown(tint)
+            for ((name, x, y) in listOf(Triple("hair", 256, 145), Triple("shirt", 256, 330))) {
+                fun PackedImage.apart() = rgb(x, y).let { listOf(it[0] - it[1], it[2] - it[1]) }.map { it * 255 }
+                val now = p.apart()
+                val grey = plain.apart()
+                val light = p.rgb(x, y)[1] * 255
+                val greyLight = plain.rgb(x, y)[1] * 255
+                println("LAMPGLOW native $native haze $haze tint $tint $name $now light $light, grey $grey light $greyLight")
+                val colorLimit = when {
+                    haze < 1.5f -> 7f
+                    haze < 2.5f -> 9f
+                    else -> 20f
+                }
+                now.zip(grey).forEach { (got, want) ->
+                    if (abs(got - want) > colorLimit) wrong += "native $native haze $haze tint $tint $name color $now grey $grey"
+                }
+                if (abs(light - greyLight) > 6f) wrong += "native $native haze $haze tint $tint $name light $light grey $greyLight"
+            }
+        }
+        assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
+    }
+
     /** Both languages give a face the same light, also where haze lies over it and says that less of it is real. */
     @Test fun aFaceInHazeIsLitAlikeInBothLanguages() {
         val face = com.xlab.core.face.Area(0.42f, 0.5f, 0.58f, 0.64f)

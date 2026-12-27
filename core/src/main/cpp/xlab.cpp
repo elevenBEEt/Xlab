@@ -1963,13 +1963,31 @@ struct Develop {
             usual = pale(far, 0.6f);
             return pale(near, 0.2f) - usual;
         };
-        float best = 0, summed = 0;
+        float best = 0, summed = 0, held = 0, hoped = 0;
         const float before = size > 0 ? beyond(tries[0]) : 0;
         for (int i = 0; i < steps; i++) {
             const float after = i == 0 ? before : beyond(tries[i]);
             counted[i] = i == 0 ? 1 : smoothStep(0.1f, 0.5f, after + max(0.f, 1 - 2 * (before - after)));
-            if (counted[i] > 0) best = max(best, explained[i]);
+            if (counted[i] > 0) held = max(held, explained[i]);
+            hoped = max(hoped, explained[i]);
         }
+        // Dark things in the glow tell how much a lamp spreads. A pale ceiling with dark only far away does not.
+        std::vector<float> glowNear;
+        float nearMost = 1e-6f;
+        for (float v : near) nearMost = max(nearMost, v);
+        for (int y = 0; y < rows; y += 3) for (int x = 0; x < columns; x += 3) {
+            const int node = (y * 4 + cell / 2) / cell * wide + (x * 4 + cell / 2) / cell;
+            if (near[node] > 0.05f * nearMost) glowNear.push_back(light[(size_t)y * columns + x]);
+        }
+        auto pct = [](std::vector<float>& a, float p) {
+            if (a.empty()) return 0.f;
+            const size_t i = (size_t)((a.size() - 1) * p);
+            std::nth_element(a.begin(), a.begin() + i, a.end());
+            return a[i];
+        };
+        const bool proven = glowNear.size() > 8 && pct(glowNear, 0.02f) < 0.35f * pct(glowNear, 0.5f);
+        if (proven && hoped > held * 1.2f) for (int i = 0; i < steps; i++) if (explained[i] >= hoped * 0.95f) counted[i] = max(counted[i], 1.f);
+        for (int i = 0; i < steps; i++) if (counted[i] > 0) best = max(best, explained[i]);
         for (int i = 0; i < steps; i++) {
             const float t = max(0.f, 1 - (best - explained[i]) / max(0.05f * best, 1e-6f));
             summed += counted[i] *= t * t;
@@ -1994,7 +2012,7 @@ struct Develop {
         hazeLamp = (1 - plain) * (1 - smoothStep(0.06f, 0.13f, mostly / (few * lines)));
         for (size_t i = 0; i < all; i++) haze[i] *= 1 - 0.5f * hazeLamp * smoothStep(0.02f, 0.1f, close[i]) * awayFromFace(i);
         // its color, seen where there is little else, as Haze.color in Develop.kt
-        const float lit = size / average, TINT = 0.3f;
+        const float lit = size / average, TINT = 0.6f;
         if (plain < 1) {
             nearLamp.resize(all);
             const float strongest = max(*std::max_element(haze.begin(), haze.end()), 1e-6f);

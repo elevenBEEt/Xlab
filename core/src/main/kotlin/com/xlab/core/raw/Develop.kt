@@ -319,6 +319,18 @@ private class Haze(private val width: Int, private val height: Int, private val 
             val after = if (it == 0) before else beyond(light, across, tries[it])
             if (it == 0) 1f else smooth(0.1f, 0.5f, after + maxOf(0f, HARMLESS - 2f * (before - after)))
         }
+        val held = (0 until steps).maxOf { if (allowed[it] > 0f) explained[it] else 0f }
+        val hoped = explained.max()
+        val glowNear = ArrayList<Float>()
+        val nearMost = maxOf(near.max(), 1e-6f)
+        for (y in 0 until light.size / across step 3) for (x in 0 until across step 3) {
+            val node = (y * 4 + cell / 2) / cell * columns + (x * 4 + cell / 2) / cell
+            if (near[node] > 0.05f * nearMost) glowNear += light[y * across + x]
+        }
+        fun pct(a: List<Float>, p: Float) = if (a.isEmpty()) 0f else a.sorted()[((a.size - 1) * p).toInt()]
+        // Dark things in the glow tell how much a lamp spreads. A pale ceiling with dark only far away does not.
+        val proven = glowNear.size > 8 && pct(glowNear, 0.02f) < 0.35f * pct(glowNear, 0.5f)
+        if (proven && hoped > held * 1.2f) for (i in allowed.indices) if (explained[i] >= hoped * 0.95f) allowed[i] = maxOf(allowed[i], 1f)
         val best = (0 until steps).maxOf { if (allowed[it] > 0f) explained[it] else 0f }
         // what explains nearly as much counts as well, or the strength would jump between two photos of the same place
         val counts = FloatArray(steps) { allowed[it] * maxOf(0f, 1f - (best - explained[it]) / maxOf(NEARLY * best, 1e-6f)).pow(2) }
@@ -522,7 +534,7 @@ private class Haze(private val width: Int, private val height: Int, private val 
         const val ENOUGH = 0.001f
 
         /** More color than this is not from the light. */
-        const val TINT = 0.3f
+        const val TINT = 0.6f
 
         /** A bit less than there can be, as the darkest places are rarely quite black. */
         const val SURE = 0.85f

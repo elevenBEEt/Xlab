@@ -678,6 +678,23 @@ The burst drain and the copy that frees camera buffers cannot be timed without t
 waiting frame is taken and that a frame missing an image is left out. `RawCopyTest` checks that a copied RAW frame keeps every sensor
 value and the row padding. Not tried on the phone.
 
+## The color of lamp glow
+
+The light a lens spreads around a lamp was already taken out in its own color when the glow was weak. Stronger glow made the darker strengths look as if they would paint a dark ring, so they were refused. Then too little haze was found, its color was not seen, and black hair and a black shirt stayed bright and blue beside a cold lamp, or warm beside a warm one.
+
+Dark things in the glow now tell that the stronger haze is real. A pale ceiling with dark only far from the lamp still refuses those strengths, so no dark ring comes back. The color of the haze may also be a bit stronger than before, 0.6 of its light instead of 0.3.
+
+Drawn person before a pale wall, lamp behind, levels of 255. Color is red minus green and blue minus green. Grey glow leaves both at 0.
+
+| Hair | Weak glow, haze 1 | Strong glow, haze 2 | Stronger glow, haze 3 |
+|---|---|---|---|
+| Cold lamp, tint 0.5, before | -10.5, 9.0 | -34.9, 24.2 | -41.9, 29.4 |
+| Cold lamp, tint 0.5, now | -6.2, 5.7 | -1.2, 1.5 | -14.0, 11.0 |
+| Warm lamp, tint -0.5, before | 10.0, -11.7 | 26.2, -38.9 | 29.4, -41.9 |
+| Warm lamp, tint -0.5, now | 5.7, -6.7 | 1.0, -1.2 | 13.5, -17.2 |
+
+Hair in grey glow of strength 2 fell from 72 to 30. Weak glow of strength 1 stays about as light as before; its leftover color is smaller because more of the lamp's own color may be taken out. The pale wall beside the lamp stayed within 3 of the far wall. A ceiling with no glow, a window wall, a room whose HDR dark frame changes, a known face beside a lamp and warm light turning white stayed as they were. Kotlin and C++ agreed. Not tried on the phone.
+
 ## The white tip of a lamp's beam, and a missed face beside it
 
 This sits on 0.57 after the finish-path change. `versionCode` and `versionName` stay 60 and 0.57.
