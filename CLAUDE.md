@@ -55,9 +55,11 @@ Night photos: `claude/night-blacks` (`41d2cf4`) averaged dark brightness over 18
 cloth from 9.3 to 4.5 levels of grain, and also cut 24-pixel folds from 0.85 to 0.75 and 2-pixel hairs from 0.78 to 0.65. It is not in
 the app. The numbers are in [docs/measurements.md](docs/measurements.md).
 
-A lamp's beam in HDR has to go over into white, without a cream wall and a white tip as two shapes. Skin beside that lamp keeps its
-color even when face detection misses a profile at the edge. A cream wall and skin look alike at a glance: the wall has less red than
-blue, compared with its light. `Develop.kt` and `xlab.cpp` both use that. `main` is 0.57; several fixes can share one version bump.
+A lamp's beam in HDR has to go over into white, without a cream wall and a white tip as two shapes. The beam rule is for cream and
+off-white walls. Skin beside that lamp keeps its color even when face detection misses a profile at the edge, including pale and very
+pale skin. Red minus blue cannot tell those apart. On skin, green sits closer to blue than to red; on a cream wall it sits closer to
+red. `Develop.kt` and `xlab.cpp` both use that, and only when a small lamp was recognised. A beige, peach or tan wall can look like
+skin and keep more color. `main` is 0.57; several fixes can share one version bump.
 
 ## How to work
 

@@ -680,7 +680,7 @@ value and the row padding. Not tried on the phone.
 
 ## The white tip of a lamp's beam, and a missed face beside it
 
-This sits on 0.57. Version 0.56 on `main` is the glow map in C++, not this change. `versionCode` and `versionName` stay 60 and 0.57.
+This sits on 0.57 after the finish-path change. `versionCode` and `versionName` stay 60 and 0.57.
 
 With darker frames, as in HDR, the sensor's limit is about 8 times brighter than white. The wall between a lamp and its beam came out as
 bright as can be and still cream, and the beam beyond it, where even those frames are full, was a white shape of its own. What a lamp
@@ -690,9 +690,11 @@ This is only done around a small lamp whose glow was recognised. By its color al
 outside a window, and that has to stay yellow.
 
 A known face beside a lamp already kept its color, from 0.55. Face detection can miss a profile at the edge of the picture. That skin is
-pale and warm like the wall, and in HDR it is shown brighter than white, so it lost its color the same way. A cream wall has about 0.34
-more red than blue, as a share of its light. Light skin has about 0.49, tan skin about 0.70. From 0.40 to 0.48 that share, less and less
-of the wall rule is used. The beam still turns white.
+pale and warm like the wall, and in HDR it is shown brighter than white, so it lost its color the same way. Red minus blue cannot tell
+pale skin from a cream wall: both have about 0.34 to 0.36 of that, as a share of the light. On skin, green sits closer to blue than to
+red. `(red + blue - 2 green) / light` is about -0.05 on the drawn cream wall and about 0.09 to 0.12 on pale and very pale skin. From
+0.00 to 0.06 of that, less and less of the wall rule is used. The beam still turns white. A beige, peach or tan wall can look like skin
+and keep more color. The skin check runs only when a small lamp was recognised.
 
 | Red minus blue, 0 to 255 | before this change | after |
 |---|---|---|
@@ -705,5 +707,15 @@ of the wall rule is used. The beam still turns white.
 | Tan skin, before | 0.063 of 0.207 | 0.007 of 0.180 | 0 of 0.183 |
 | Tan skin, after | 0.181 of 0.207 | 0.178 of 0.194 | 0.176 of 0.183 |
 | Light skin, after | 0.123 of 0.139 | 0.121 of 0.129 | 0.121 of 0.125 |
+
+| Red minus blue, pale missed face, gain 8 | red 0.50 | 0.60 | 0.72 |
+|---|---|---|---|
+| Pale `[1, 0.80, 0.70]`, main | 22.9 | 20.2 | 13.2 |
+| The same, first skin check | 2.2 | 0.0 | 0.0 |
+| The same, now | 22.9 | 22.7 | 22.4 |
+| Very pale `[1, 0.86, 0.80]`, main | 14.2 | 12.5 | 13.7 |
+| The same, now | 14.2 | 14.2 | 13.7 |
+
+On this computer, `tools/arm/count.sh` develop of a picture with no lamp: 729 instructions per pixel, 732 on `main`. Without denoise 533 and 537. The skin check does not run when no small lamp was recognised.
 
 Kotlin and C++ gave the same numbers. Not tried on the phone.

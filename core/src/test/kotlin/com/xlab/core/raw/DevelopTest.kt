@@ -761,6 +761,57 @@ class DevelopTest {
     }
 
     /**
+     * Pale and very pale skin look almost as warm as a cream wall, if only red minus blue is used. Beside a lamp in HDR they must keep
+     * at least as much color as on main, and the color must not drop to white in the middle of one face.
+     */
+    @Test fun paleMissedFacesKeepAtLeastAsMuchColorAsMain() {
+        fun edge(skin: FloatArray, red: Float, gain: Float, native: Boolean) = develop(MergedRaw(BayerImage(512, 384, FloatArray(512 * 384) {
+            val x = it % 512
+            val y = it / 512
+            val lamp = hypot(x - 70f, y - 150f)
+            val out = maxOf(0f, lamp - 12f)
+            val there = if (out == 0f) 8f else 0.02f + 0.12f / (1f + (lamp / 50f).pow(2))
+            if (x in 0 until 48 && y in 115 until 185) red * skin[Cfa.RGGB.channel(x, y)] else (there + 0.3f * (0.35f * exp(-out / 14f) + 0.1f * exp(-out / 45f))) / 6f
+        }), 30f), quiet(), DevelopParams(gain, 0.5f, 0f), native).rgb(24, 150).let { (it[0] - it[2]) * 255 }
+        fun unknown(skin: FloatArray, red: Float, gain: Float, native: Boolean) = develop(MergedRaw(BayerImage(512, 384, FloatArray(512 * 384) {
+            val x = it % 512
+            val y = it / 512
+            val lamp = hypot(x - 200f, y - 150f)
+            val out = maxOf(0f, lamp - 12f)
+            val there = if (out == 0f) 8f else 0.02f + 0.12f / (1f + (lamp / 50f).pow(2))
+            if (x in 226 until 286 && y in 115 until 185) red * skin[Cfa.RGGB.channel(x, y)] else (there + 0.3f * (0.35f * exp(-out / 14f) + 0.1f * exp(-out / 45f))) / 8f
+        }), 10f), quiet(), DevelopParams(gain, 0.5f, 0f), native).rgb(240, 150).let { (it[0] - it[2]) * 255 }
+        val reds = listOf(0.48f, 0.50f, 0.55f, 0.60f, 0.65f, 0.70f, 0.72f)
+        // red minus blue on main, 0 to 255, edge profile then unknown face
+        val paleMain = mapOf(
+            6f to listOf(23.18f to 23.43f, 23.18f to 23.18f, 22.43f to 22.43f, 20.69f to 20.69f, 17.95f to 17.95f, 14.71f to 14.46f, 13.46f to 13.21f),
+            8f to listOf(22.93f to 22.93f, 22.93f to 22.93f, 22.18f to 22.68f, 20.19f to 20.19f, 17.70f to 17.70f, 14.46f to 14.46f, 13.21f to 13.21f),
+            16f to listOf(22.43f to 22.68f, 22.43f to 22.68f, 21.69f to 22.68f, 19.94f to 19.94f, 17.45f to 17.45f, 14.46f to 14.46f, 12.96f to 12.96f),
+        )
+        val veryPaleMain = mapOf(
+            6f to listOf(14.21f to 14.21f, 14.46f to 14.46f, 13.96f to 14.21f, 12.71f to 12.71f, 10.97f to 10.97f, 13.96f to 9.22f, 13.96f to 7.98f),
+            8f to listOf(14.21f to 14.21f, 14.21f to 14.21f, 13.71f to 13.96f, 12.46f to 12.46f, 10.97f to 10.72f, 8.97f to 8.97f, 13.71f to 7.98f),
+            16f to listOf(13.96f to 13.96f, 13.96f to 13.96f, 13.46f to 13.71f, 12.21f to 12.21f, 10.97f to 10.72f, 13.71f to 8.72f, 13.71f to 7.98f),
+        )
+        for (native in listOf(false, true)) for (gain in listOf(6f, 8f, 16f)) {
+            for ((skin, floors) in listOf(floatArrayOf(1f, 0.80f, 0.70f) to paleMain, floatArrayOf(1f, 0.86f, 0.80f) to veryPaleMain)) {
+                val edge = reds.map { edge(skin, it, gain, native) }
+                val unknown = reds.map { unknown(skin, it, gain, native) }
+                println("PALEFACE native $native ${skin.toList()} gain $gain edge $edge unknown $unknown")
+                for ((i, red) in reds.withIndex()) {
+                    val (edgeMain, unknownMain) = floors.getValue(gain)[i]
+                    assertTrue("native $native ${skin.toList()} gain $gain red $red edge ${edge[i]} of $edgeMain", edge[i] + 1f >= edgeMain)
+                    assertTrue("native $native ${skin.toList()} gain $gain red $red unknown ${unknown[i]} of $unknownMain", unknown[i] + 1f >= unknownMain)
+                }
+                val edgeStep = edge.zipWithNext { a, b -> kotlin.math.abs(a - b) }.max()
+                val unknownStep = unknown.zipWithNext { a, b -> kotlin.math.abs(a - b) }.max()
+                assertTrue("native $native ${skin.toList()} gain $gain edge step $edgeStep", edgeStep < 5f)
+                assertTrue("native $native ${skin.toList()} gain $gain unknown step $unknownStep", unknownStep < 5f)
+            }
+        }
+    }
+
+    /**
      * A wall lit by nothing but the lamp on it, whose black box is small and full of the lens' glow. Nothing else in the picture tells how
      * strong that glow is, and the lit wall looks just like it. So the box has to stay dark grey, as other cameras show it, not a black hole.
      */

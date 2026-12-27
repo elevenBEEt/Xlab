@@ -890,11 +890,11 @@ private const val ALMOST_WHITE = 0.45f
 private const val WHITENS = 0.35f
 
 /**
- * How much more red than blue a place has, as a share of its light. A cream wall beside a lamp stays below [WALL_WARMTH]. Skin has more,
- * even light skin, so it keeps its color when no face was found.
+ * How far green sits toward blue rather than red, as a share of the light: (red + blue - 2 green) / light. A cream wall is below
+ * [WALL_CAST]. Skin, even very pale skin, is above [SKIN_CAST], so it keeps its color when no face was found.
  */
-private const val WALL_WARMTH = 0.40f
-private const val SKIN_WARMTH = 0.48f
+private const val WALL_CAST = 0.00f
+private const val SKIN_CAST = 0.06f
 
 /** How much faster color comes back than light where haze was taken out. */
 private const val VIVID = 1.5f
@@ -968,14 +968,17 @@ private class Strip(
             val share = top / full
             val warmth = (redder - bluer) / full
             // away from a lamp, or shown at a middle brightness as a face is, it would turn grey and not white
-            val light = clean[i] * gain
-            val shown = 4f * (light - ALMOST_WHITE)
+            val shown = 4f * (clean[i] * gain - ALMOST_WHITE)
             val beside = haze?.nearLampAt(x, row) ?: 0f
-            // skin is warmer than a cream wall, compared with its own light. A missed face would otherwise turn white like the wall
-            val pale = minOf(minOf(shown, beside), minOf(10f * warmth, 4f * share - 5f * warmth)).coerceIn(0f, 1f) *
-                (1f - smooth(WALL_WARMTH, SKIN_WARMTH, (redder - bluer) / maxOf(clean[i], 1e-6f)))
-            // with darker frames the limit is far above white, and what a lamp makes that bright has to be white as well. Outside a window, a yellow wall in the sun stays yellow
-            val color = smooth(0f, 1f, minOf((1f - share) * (FADES - FADES_EARLIER * pale), 1f - WHITENS * (haze?.lamp ?: 0f) * pale * (light - 1f)))
+            val lamp = haze?.lamp ?: 0f
+            // on skin, green sits closer to blue than to red. A cream wall is the other way round. A missed face would otherwise turn white like the wall
+            var pale = minOf(minOf(shown, beside), minOf(10f * warmth, 4f * share - 5f * warmth)).coerceIn(0f, 1f)
+            val color = if (lamp > 0f) {
+                val light = clean[i] * gain
+                pale *= 1f - smooth(WALL_CAST, SKIN_CAST, (redder + bluer) / maxOf(clean[i], 1e-6f))
+                // with darker frames the limit is far above white, and what a lamp makes that bright has to be white as well. Outside a window, a yellow wall in the sun stays yellow
+                smooth(0f, 1f, minOf((1f - share) * (FADES - FADES_EARLIER * pale), 1f - WHITENS * lamp * pale * (light - 1f)))
+            } else smooth(0f, 1f, (1f - share) * (FADES - FADES_EARLIER * pale))
             val g = clean[i] - (redder + bluer) * color / 4f
             val r = redder * color + g
             val b = bluer * color + g
