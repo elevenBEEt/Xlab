@@ -64,6 +64,10 @@ the app. The numbers are in [docs/measurements.md](docs/measurements.md).
 - Test first. Before a pull request: `./gradlew --offline --parallel --continue test lint :app:assembleRelease`
   Set `ANDROID_HOME` to the Android SDK first. On a new machine the first build runs without `--offline`, to fetch the libraries.
 - Heavy math is in `core/src/main/cpp/xlab.cpp` with a twin in Kotlin. Both have to agree within 1 of 255.
+- Merge (`align` and `add` in `xlab.cpp`) does the same formulas as `Merge.kt` and `Align.kt`. On the phone the hot loops run four
+  floats or eight 16-bit values at a time (NEON). Host tests use the same loops with SSE. HDR still works out `shown()` of every
+  block once, then reads that map while comparing and mending. Do not change a weight, a search limit, or a `shown()` time in only
+  one of those paths. Numbers from this change are in [docs/measurements.md](docs/measurements.md).
 - Raise `versionCode` and `versionName` with every change of the app, and update the README when it no longer fits. Several fixes may share one later version bump; do not bump the version unless Roja asks.
 - After develop, the packed picture stays in a direct buffer. `encodePhoto`, `lightFor` and `renderPhoto` read that buffer. Do not call `PackedImage.data` on the finish path: that copies about 50 MB and the next encode writes it back.
 - A kept original is another JPEG of the same developed picture, quality 97, no look. It is encoded while the finished file is saved.
