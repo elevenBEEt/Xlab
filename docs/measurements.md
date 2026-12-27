@@ -804,3 +804,29 @@ Mean of 4080×3060 on 4 threads: 294 ms on `main`, 287 ms now. Two threads: 524 
 
 ARM instructions per pixel (`tools/arm/count.sh`): develop 729 on `main` and 702 now, develop without denoise 534 and 510. Merge of 6
 is 258 on `main` and 259 now. A normal photo merge stays 239. Not tried on the phone.
+
+## Night keeps lamps (`claude/night-lamps`)
+
+Night took every frame as the camera metered, so a street lamp and the light around it were blown out in all of them: Night mode takes
+no darker frame (see above). Two ways were tried, the frames merged with the C++ of `main`, on a drawn night street with a lamp,
+10 frames, ARM instructions per pixel (`aarch64-linux-gnu-g++ -O3 -ffast-math -static`, `qemu-aarch64`, 128×96, startup taken off):
+
+| | merge of 10 Night frames |
+|---|---|
+| as metered, 10 alike (`main`) | 724 |
+| 9 alike and one short frame 2.5 stops darker, as in HDR | 849 |
+| 10 alike, one stop darker (this change) | 721 |
+
+A short frame sends Night down the HDR path, which does 17 % more work, so it was left out. Instead, as in HDR+ (Hasinoff et al. 2016,
+"Burst photography for high dynamic range and low-light imaging on mobile cameras"), every frame is taken one stop darker when the live
+picture shows a lamp: at least 2 of its 48×64 points as good as white, and at most 15 %. The shutter stays and the ISO halves, or the
+shutter gets shorter at the ISO floor, so taking the frames never takes longer. Develop brightens the picture back. Where it would have
+to brighten more than 32 times, nothing changes. The live picture is read while the camera meters, and waited for 40 ms at most after.
+
+`NightLampTest`, 160×120, ten frames with this sensor's noise at ISO 3200, and ISO 1600 one stop darker: of the lamp's glow between 1.05
+and 1.85 times what the sensor holds, more than 200 points are blown out as metered and come back within 5 % one stop darker, in Kotlin
+and in C++. Grain in deep shade (0.004 of the sensor's range) rises from 0.00095 to 0.00101, 6 %. Kotlin and C++ agree within 0.002.
+
+Seven planted bugs (one point taken for a lamp, a white wall taken for a lamp, no upper limit, no darker frames, no gain guard, a shutter
+not shortened at the ISO floor, an ISO below the floor) each made a test fail. `tools/mutation-check.sh` still catches all three KNEE
+changes. `Shooter.kt` and the setting are not built here: the app module needs the Android SDK. Not tried on the phone.
