@@ -30,6 +30,16 @@ class SettingsTest {
         assertFalse(Settings().with(Keys.TEST_MODE, "false").on(Keys.TEST_MODE))
     }
 
+    @Test fun nightKeepsLampsByDefaultAndTheChoiceSurvivesSaveAndLoad() {
+        assertTrue(Settings().on(Keys.NIGHT_LAMP))
+        assertEquals(listOf(Keys.NIGHT_LAMP), searchSpecs("keep lamps").map { it.key })
+        val off = Settings().with(Keys.NIGHT_LAMP, "false")
+        assertFalse(off.on(Keys.NIGHT_LAMP))
+        assertEquals(off, parseSettings(off.toText()))
+        assertEquals("nightLamp=false", off.changes())
+        assertTrue(parseSettings("nightLamp=maybe").on(Keys.NIGHT_LAMP))
+    }
+
     @Test fun onlyChangedSettingsAreListed() =
         assertEquals("quality=90 grid=true", Settings().with(Keys.GRID, "true").with(Keys.QUALITY, "90").changes())
 

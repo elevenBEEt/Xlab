@@ -341,6 +341,14 @@ class ScreensTest {
         assertEquals(true, s.on(Keys.GRID))
     }
 
+    @Test fun keepLampsAtNightCanBeFoundAndTurnedOff() {
+        var s by mutableStateOf(Settings())
+        show("settings-night-lamps") { SettingsScreen(s, looks, SettingsActions(set = { k, v -> s = s.with(k, v) })) }
+        rule.onNodeWithContentDescription("Search settings").performTextInput("lamps")
+        rule.onNodeWithText("Keep lamps at night").assertIsDisplayed().performClick()
+        assertEquals(false, s.on(Keys.NIGHT_LAMP))
+    }
+
     @Test fun aPastedLineBreakDoesNotSpoilTheSearch() {
         show("settings-pasted") { SettingsScreen(Settings(), looks, SettingsActions()) }
         rule.onNodeWithContentDescription("Search settings").performTextInput("thirds\n")

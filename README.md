@@ -47,7 +47,7 @@ What it aims for:
 - **Lock.** Hold a finger on the picture to lock focus and exposure.
 - **Faces lit well.** Faces are kept from turning out black or white. Skin beside a lamp keeps its color even when a face was not found.
 - **Warm light stays warm.** Some of the golden color of lamps is left in the photo. This can be turned off. In HDR a lamp's beam still
-  goes over into white.
+  goes over into white. At night a lamp can keep its shape: Night then takes every frame a stop darker.
 
 ## The looks
 
@@ -94,7 +94,7 @@ file is saved.
 - **HDR** also takes one frame that is two stops darker than the short one. It takes the short one's place only when that is too bright
   for the sensor in more than half a percent of the picture and the darker one saves a good part of it, or a third of a percent of the
   picture (`needsDarker` in `BracketPlan.kt`). Otherwise it is dropped before any work is done.
-- **Night** merges up to 15 frames that are all exposed alike, so nothing protects bright lamps there yet (`BurstPlan.kt`).
+- **Night** merges up to 15 frames that are all exposed alike (`BurstPlan.kt`). With a lamp in view, and "Keep lamps at night" on, every frame is taken a stop darker so the lamp keeps its shape. Develop brightens the picture back. Deep shade gets a little more grain. The setting can turn this off.
 - **People** get a shutter of 1/50 s in Photo and HDR where there is light enough, as by day in a room, and 1/30 s where it is a bit
   darker (`shutterForPeople` in `BracketPlan.kt`). By lamplight, where the picture needs the light more, nothing changes.
 - **In dim places** Xlab looks right after the button is pressed whether the phone and the scene hold still (`Stillness.kt`,

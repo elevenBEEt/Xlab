@@ -56,6 +56,13 @@ Night photos: `claude/night-blacks` (`41d2cf4`) averaged dark brightness over 18
 cloth from 9.3 to 4.5 levels of grain, and also cut 24-pixel folds from 0.85 to 0.75 and 2-pixel hairs from 0.78 to 0.65. It is not in
 the app. The numbers are in [docs/measurements.md](docs/measurements.md).
 
+Night with a lamp in view: "Keep lamps at night" is on by default (`nightLamp` in `Settings.kt`). The live picture is read while the
+camera meters. At least 2 of its 48×64 points as good as white, and at most 15 %, counts as a lamp (`lampIn` in `Stillness.kt`). Every
+Night frame is then taken one stop darker: the same frames and shutter at a lower ISO, or a shorter shutter at the ISO floor
+(`darkerForLamp` in `BurstPlan.kt`). Develop brightens the picture back. Where that would need more than 32 times, the plan stays as
+metered. `Shooter.night` asks `nightLampOutcome` for the plan and the test note. Deep shade gets a little more grain. The numbers are
+in [docs/measurements.md](docs/measurements.md). Not tried on the phone.
+
 A lamp's beam in HDR has to go over into white, without a cream wall and a white tip as two shapes. The beam rule is for cream and
 off-white walls. Skin beside that lamp keeps its color even when face detection misses a profile at the edge, from very pale through
 golden, olive, tan, brown and deep. A cream wall is low both in red minus blue and in how far green sits toward blue. Pale skin is kept
