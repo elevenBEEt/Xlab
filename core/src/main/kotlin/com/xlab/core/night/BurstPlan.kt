@@ -44,6 +44,30 @@ fun planNight(meteredNs: Long, meteredIso: Int, limits: Limits, frames: Int, sti
     return plan.copy(frames = minOf(plan.frames, (NIGHT_NS / (plan.exposureNs + BETWEEN_NS)).toInt()))
 }
 
+/**
+ * Night with a lamp in view: every frame this many stops darker than metered, so the lamp and the light around it stay below the
+ * sensor's limit. Develop brightens the picture back by as much. All frames stay alike, as in HDR+ (Hasinoff et al. 2016, "Burst
+ * photography for high dynamic range and low-light imaging on mobile cameras"): the merge keeps its quickest path, and nothing waits
+ * for an extra frame. The price is more grain in the deepest shade.
+ */
+const val LAMP_STOPS = 1f
+
+/** Develop brightens a photo at most this much, see its gain in `Shooter`. */
+private const val MOST_GAIN = 32.0
+
+/**
+ * The [plan] for Night when a lamp is in view, [LAMP_STOPS] darker: the same frames and shutter at a lower ISO, or a shorter shutter once the
+ * ISO is at its floor. It never takes longer or more frames. [metered] is the light the camera measured, time times ISO, and [brighter]
+ * how much Night brightens on top: where develop would have to brighten more than it can, the plan stays as it is.
+ */
+fun darkerForLamp(plan: BurstPlan, metered: Double, brighter: Double, minIso: Int, minNs: Long): BurstPlan {
+    val light = plan.exposureNs.toDouble() * plan.iso / Math.pow(2.0, LAMP_STOPS.toDouble())
+    if (metered / light * brighter > MOST_GAIN) return plan
+    val iso = maxOf(minIso.toDouble(), light / plan.exposureNs)
+    val ns = minOf(plan.exposureNs, maxOf(minNs, Math.round(light / iso)))
+    return plan.copy(exposureNs = ns, iso = Math.round(iso).toInt())
+}
+
 /** Whether Night could use more [light], time times ISO, than the usual shutter collects. */
 fun nightWantsMore(light: Double) = light / DIM_NS >= CLEAN_ISO
 

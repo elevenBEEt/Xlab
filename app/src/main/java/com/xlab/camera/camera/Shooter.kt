@@ -33,7 +33,10 @@ import com.xlab.core.night.SmallPicture
 import com.xlab.core.night.Stillness
 import com.xlab.core.night.frameLights
 import com.xlab.core.night.fullShare
+import com.xlab.core.night.LAMP_STOPS
+import com.xlab.core.night.darkerForLamp
 import com.xlab.core.night.isDim
+import com.xlab.core.night.lampIn
 import com.xlab.core.night.leftOut
 import com.xlab.core.night.mergeBurst
 import com.xlab.core.night.nightWantsMore
@@ -66,6 +69,9 @@ import com.xlab.core.settings.Settings
 import java.util.concurrent.Future
 import java.util.concurrent.FutureTask
 import kotlin.math.log2
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.pow
 
 private val ORIGINAL_LOOK = Look("original", "Original")
@@ -74,6 +80,9 @@ private val ORIGINAL_LUT = CubeLut.identity(2)
 /** How long to look whether everything is still, at most. A photo is for the moment, Night for what can wait. */
 private const val PHOTO_WAIT_MS = 250L
 private const val NIGHT_WAIT_MS = 700L
+
+/** How long Night waits for the live picture once the camera has metered. It is almost always there by then. */
+private const val LAMP_WAIT_MS = 40L
 
 /** Without any local tone nothing makes room for highlights brighter than white. */
 private const val LEAST_TONE = 0.1f
@@ -189,17 +198,24 @@ class Shooter(private val app: App, private val camera: CameraController) {
         bracket(recipe, meter(), frames, 2.5f, s.number(Keys.HDR_STRENGTH), "HDR", linkedMapOf("phone" to condition.facts), spare = if (camera.hasRoomFor(frames + 1)) 2f else 0f)
     }
 
-    suspend fun night(recipe: Recipe) {
+    suspend fun night(recipe: Recipe) = coroutineScope {
         val s = recipe.settings
         val condition = phone.read()
+        // looked at while the camera meters, so it costs no time of its own
+        val look = peek
+        val small = if (look != null && s.on(Keys.NIGHT_LAMP)) async { look() } else null
         val r = meter()
+        val lamp = small?.let { withTimeoutOrNull(LAMP_WAIT_MS) { it.await() } }?.let(::lampIn) == true
+        small?.cancel()
         val limits = camera.limits
         val frames = s.number(Keys.NIGHT_FRAMES).toInt()
         val facts = linkedMapOf<String, Any?>("phone" to condition.facts)
         val chosen = s.text(Keys.NIGHT_EXPOSURE).toLongOrNull()
-        val plan = if (chosen != null) planBurst(r.exposureNs, r.iso, limits.minIso, limits.maxIso, chosen * 1_000_000L, frames, minOf(15, frames * 3 / 2))
+        val plain = if (chosen != null) planBurst(r.exposureNs, r.iso, limits.minIso, limits.maxIso, chosen * 1_000_000L, frames, minOf(15, frames * 3 / 2))
         else planNight(r.exposureNs, r.iso, limits, frames, if (nightWantsMore(r.shot.light)) holdsStill(NIGHT_WAIT_MS, facts) else Stillness(null, null))
         val brighter = 2.0.pow(s.number(Keys.NIGHT_BRIGHTNESS).toDouble())
+        val plan = if (lamp) darkerForLamp(plain, r.shot.light, brighter, limits.minIso, limits.minNs) else plain
+        facts["lamp in view"] = if (small == null) "not looked for" else if (!lamp) "no" else if (plan == plain) "yes, but too dark to take it darker" else "yes, $LAMP_STOPS stops darker"
         burst(recipe, r, List(plan.frames) { Shot(plan.exposureNs, plan.iso) }, brighter, 0.6f * s.number(Keys.HDR_STRENGTH), "Night", facts)
     }
 
