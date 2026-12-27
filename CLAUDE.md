@@ -63,7 +63,10 @@ the app. The numbers are in [docs/measurements.md](docs/measurements.md).
 - Test first. Before a pull request: `./gradlew --offline --parallel --continue test lint :app:assembleRelease`
   Set `ANDROID_HOME` to the Android SDK first. On a new machine the first build runs without `--offline`, to fetch the libraries.
 - Heavy math is in `core/src/main/cpp/xlab.cpp` with a twin in Kotlin. Both have to agree within 1 of 255.
-- Raise `versionCode` and `versionName` with every change of the app, and update the README when it no longer fits.
+- Raise `versionCode` and `versionName` with every change of the app, and update the README when it no longer fits. Several fixes may share one later version bump; do not bump the version unless Roja asks.
+- After develop, the packed picture stays in a direct buffer. `encodePhoto`, `lightFor` and `renderPhoto` read that buffer. Do not call `PackedImage.data` on the finish path: that copies about 50 MB and the next encode writes it back.
+- A kept original is another JPEG of the same developed picture, quality 97, no look. It is encoded while the finished file is saved.
+- Camera2 keeps photo and RAW readers open (zero shutter lag). A reader callback must take every waiting image (`drainAvailable`). After capture, RAW and YUV frames are copied and the camera images closed before merge, so the next burst still has reader slots.
 - The app is built and signed by the developing session with `tools/sign.sh`, not by GitHub.
 - Never leave comments or markdown docs to justify skipping a real fix. Either fix the code and prove it with tests, or say
   plainly what is blocked.

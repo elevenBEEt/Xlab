@@ -4,9 +4,11 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureResult
 import android.media.Image
 import com.xlab.core.raw.Cfa
+import com.xlab.core.raw.CopiedRaw
 import com.xlab.core.raw.DirectRaw
 import com.xlab.core.raw.RawMeta
 import com.xlab.core.raw.ShadingMap
+import com.xlab.core.raw.copied
 import com.xlab.core.raw.noiseFor
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -22,6 +24,32 @@ class ImageRaw(image: Image) : DirectRaw {
         val shorts = buffer.duplicate().order(ByteOrder.nativeOrder()).apply { position(y * stride) }.asShortBuffer()
         shorts.get(out, offset, width)
     }
+}
+
+/** Copies the RAW frame and closes the camera image, so the reader can take the next burst. */
+fun HeldImage.copiedRaw(): CopiedRaw = try {
+    ImageRaw(image).copied()
+} finally {
+    close()
+}
+
+/** YUV planes copied out of camera memory. */
+class CopiedYuv(val width: Int, val height: Int, val y: ByteBuffer, val yStride: Int, val u: ByteBuffer, val v: ByteBuffer, val uvStride: Int, val uvStep: Int)
+
+fun HeldImage.copiedYuv(): CopiedYuv = try {
+    val planes = image.planes
+    CopiedYuv(image.width, image.height, copyPlane(planes[0].buffer), planes[0].rowStride, copyPlane(planes[1].buffer), copyPlane(planes[2].buffer), planes[1].rowStride, planes[1].pixelStride)
+} finally {
+    close()
+}
+
+private fun copyPlane(src: ByteBuffer): ByteBuffer {
+    val inBuf = src.duplicate()
+    val out = ByteBuffer.allocateDirect(inBuf.capacity()).order(ByteOrder.nativeOrder())
+    inBuf.position(0)
+    out.put(inBuf)
+    out.clear()
+    return out
 }
 
 fun rawMeta(c: CameraCharacteristics, r: CaptureResult): RawMeta {

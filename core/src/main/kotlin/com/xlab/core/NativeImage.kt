@@ -48,6 +48,13 @@ object NativeImage {
         from: Int, until: Int, target: IntArray,
     )
 
+    /** As [renderRows], with the packed picture already in a direct buffer. */
+    @JvmStatic external fun renderRowsDirect(
+        source: ByteBuffer, srcW: Int, srcH: Int, table: FloatArray, tableSize: Int, frameX: Int, frameY: Int, frameW: Int, frameH: Int,
+        amount: Float, cell: Float, vignette: Float, grain: Float, seed: Int, light: FloatArray?, lightW: Int, lightH: Int, cellSize: Int,
+        from: Int, until: Int, target: IntArray,
+    )
+
     /**
      * Glow and leak map of [source], as [com.xlab.core.render.lightFor]. Null when there is nothing to add.
      * Reads the packed frame in place; the map is three planes of the small cell grid.
@@ -86,5 +93,10 @@ object NativeImage {
 
     @JvmStatic external fun yuvRows(
         y: ByteBuffer, yStride: Int, u: ByteBuffer, v: ByteBuffer, cStride: Int, cStep: Int, width: Int, height: Int, from: Int, until: Int, target: IntArray,
+    )
+
+    /** As [yuvRows], writing the packed picture into a direct buffer. */
+    @JvmStatic external fun yuvRowsDirect(
+        y: ByteBuffer, yStride: Int, u: ByteBuffer, v: ByteBuffer, cStride: Int, cStep: Int, width: Int, height: Int, from: Int, until: Int, target: ByteBuffer,
     )
 }

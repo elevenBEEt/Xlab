@@ -1,6 +1,7 @@
 package com.xlab.core.render
 
 import com.xlab.core.NativeImage
+import com.xlab.core.NativeImage.directBytes
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.parallelChunks
@@ -128,7 +129,11 @@ fun renderPhoto(
     parallelChunks(frame.height, ROWS) { from, until ->
         val pixels = IntArray(frame.width * (until - from))
         if (native) {
-            NativeImage.renderRows(
+            val pixelsIn = src.direct
+            if (pixelsIn != null) NativeImage.renderRowsDirect(
+                pixelsIn, src.width, src.height, lut.data, lut.size, frame.x, frame.y, frame.width, frame.height,
+                amount, cell, look.vignette, look.grain, seed, light?.data, light?.width ?: 0, light?.height ?: 0, light?.cell ?: 1, from, until, pixels,
+            ) else NativeImage.renderRows(
                 src.data, src.width, src.height, lut.data, lut.size, frame.x, frame.y, frame.width, frame.height,
                 amount, cell, look.vignette, look.grain, seed, light?.data, light?.width ?: 0, light?.height ?: 0, light?.cell ?: 1, from, until, pixels,
             )
@@ -191,13 +196,14 @@ fun yuvToPacked(
     u: ByteBuffer, v: ByteBuffer, uvRowStride: Int, uvPixelStride: Int,
     native: Boolean = NativeImage.available,
 ): PackedImage {
-    val out = PackedImage(width, height)
     val cw = width / 2
     val ch = height / 2
     if (native && y.isDirect && u.isDirect && v.isDirect) {
-        parallelChunks(height, ROWS) { from, until -> NativeImage.yuvRows(y, yRowStride, u, v, uvRowStride, uvPixelStride, width, height, from, until, out.data) }
-        return out
+        val out = directBytes(width * height * 4)
+        parallelChunks(height, ROWS) { from, until -> NativeImage.yuvRowsDirect(y, yRowStride, u, v, uvRowStride, uvPixelStride, width, height, from, until, out) }
+        return PackedImage(width, height, null, out)
     }
+    val out = PackedImage(width, height)
     parallelChunks(height, ROWS) { from, until ->
         val luma = y.duplicate()
         val line = ByteArray(width)

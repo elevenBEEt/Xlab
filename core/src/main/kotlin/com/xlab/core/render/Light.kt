@@ -47,6 +47,7 @@ fun lightFor(src: PackedImage, frame: Frame, glow: Float, leak: Float, seed: Int
     val cell = maxOf(1, (maxOf(frame.width, frame.height) / 510f).roundToInt())
     val w = (frame.width + cell - 1) / cell
     val h = (frame.height + cell - 1) / cell
+    if (glow <= 0f && leak <= 0f) return null
     if (native) {
         val pixels = src.direct
         val data = if (pixels != null) NativeImage.lightForDirect(pixels, src.width, src.height, frame.x, frame.y, frame.width, frame.height, glow, leak, seed)
