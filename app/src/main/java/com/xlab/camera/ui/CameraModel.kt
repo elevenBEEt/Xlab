@@ -62,6 +62,7 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
     val app = application as App
     val camera = CameraController(app)
     private val shooter = Shooter(app, camera)
+    val testingShot get() = shooter.testingShot
 
     /** Lets the shooter look at the live picture while there is one. */
     fun peekAt(preview: LookPreview) {

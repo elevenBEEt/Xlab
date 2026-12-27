@@ -91,6 +91,9 @@ class Shooter(private val app: App, private val camera: CameraController) {
     /** Gives a tiny copy of the next live picture while there is one. */
     @Volatile var peek: (suspend () -> SmallPicture?)? = null
 
+    /** Last HDR spare and noise, filled only while test mode is on. */
+    @Volatile var testingShot: TestingShot? = null
+
     private val phone = app.phone
 
     /** A normal photo at the sensor's full size, or the camera chip's own smaller one when that is wiser. */
@@ -241,7 +244,9 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val asked = slider + log2(brighter).toFloat()
         val all = camera.captureBurst(plan)
         waited(recipe, metered.wait, facts)
-        val (shot, counted) = if (hasSpare) withoutSpare(all, facts) else all to 1f
+        val testing = recipe.settings.on(Keys.TEST_MODE)
+        val (shot, counted) = if (hasSpare) withoutSpare(all, facts, testing) else all to 1f
+        if (testing && !hasSpare) testingShot = TestingShot(ShortFrame.NONE)
         facts["measured"] = "${metered.exposureNs} ns, ISO ${metered.iso}"
         metered.tap?.let { facts["last tap"] = it }
         facts["plan"] = plan.groupingBy { it }.eachCount().entries.joinToString(" + ") { (s, n) -> "$n of ${s.exposureNs} ns ISO ${s.iso}" }
@@ -268,6 +273,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
             val white = metas[main].wbGains.let { if (s.on(Keys.WARM) && byItself) keepWarm(it) else it }
             if (!white.contentEquals(metas[main].wbGains)) facts["warmth kept"] = "red %.2f, blue %.2f".format(java.util.Locale.ROOT, white[0], white[3])
             val raw = metas[main].copy(metas[main].shading?.part(cut, whole.width, whole.height), metas[darkest].noiseS, metas[darkest].noiseO, white)
+            if (s.on(Keys.TEST_MODE)) testingShot = (testingShot ?: TestingShot()).copy(noiseS = raw.noiseS, noiseO = raw.noiseO, iso = taken[darkest].iso)
             val lights = frameLights(taken) { metas[it].noiseS to metas[it].noiseO }.takeIf { l -> l.any { it.ratio > 1.02f } }
             // looked for while the frames are put together, so it takes no extra time
             val seeing = if (s.on(Keys.FACES) && chosen == null) faceIn(frames[main].part(cut), raw, meta.rotation) else null
@@ -320,12 +326,13 @@ class Shooter(private val app: App, private val camera: CameraController) {
      * Of the two dark frames only the one that is needed stays, so the spare costs neither work nor heat. Also tells how much light the
      * one that stays got, compared with the short one, see [DevelopParams.counted].
      */
-    private fun withoutSpare(all: Captured, facts: MutableMap<String, Any?>): Pair<Captured, Float> {
+    private fun withoutSpare(all: Captured, facts: MutableMap<String, Any?>, testing: Boolean): Pair<Captured, Float> {
         val lights = all.results.map { (it.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0).toDouble() * (it.get(CaptureResult.SENSOR_SENSITIVITY) ?: 0) }
         val seen = sortedMapOf<Int, Float>()
         val drop = leftOut(lights) { i -> fullShare(ImageRaw(all.raw[i].image), rawMeta(camera.characteristics, all.results[i])).also { seen[i] = it } }
         facts["too bright for the sensor"] = if (drop == null) "a frame got lost" else
             seen.entries.joinToString { (i, share) -> "%.2f %% of the frame with %.0f %% light%s".format(java.util.Locale.ROOT, share * 100, 100 * lights[i] / lights.max(), if (i == drop) ", left out" else "") }
+        if (testing) testingShot = TestingShot(shortFrameOf(drop, lights))
         if (drop == null) return all to 1f
         all.raw[drop].close()
         fun <T> List<T>.rest() = filterIndexed { i, _ -> i != drop }

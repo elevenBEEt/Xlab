@@ -35,6 +35,14 @@ fun viewToSensor(x: Float, y: Float, sensorOrientation: Int): Pair<Float, Float>
     else -> x to y
 }
 
+/** Position on the sensor (0..1) to position on an upright picture (0..1). Inverse of [viewToSensor]. */
+fun sensorToView(x: Float, y: Float, sensorOrientation: Int): Pair<Float, Float> = when (sensorOrientation) {
+    90 -> 1f - y to x
+    180 -> 1f - x to 1f - y
+    270 -> y to 1f - x
+    else -> x to y
+}
+
 private fun hash(x: Int, y: Int, seed: Int): Float {
     var h = x * 374761393 + y * 668265263 + seed * 1274126177
     h = (h xor (h ushr 13)) * 1274126177

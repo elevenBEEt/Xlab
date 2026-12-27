@@ -54,9 +54,12 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.xlab.camera.save.Photo
+import com.xlab.camera.camera.ShortFrame
 import com.xlab.camera.ui.CameraActions
 import com.xlab.camera.ui.CameraScreen
 import com.xlab.camera.ui.CameraUi
+import com.xlab.camera.ui.TestingHud
+import com.xlab.core.face.Area
 import com.xlab.camera.ui.EditActions
 import com.xlab.camera.ui.EditPhoto
 import com.xlab.camera.ui.HeatWarning
@@ -642,5 +645,26 @@ class ScreensTest {
         rule.onNodeWithText("Strong").performClick()
         rule.runOnIdle { assertEquals(Extras(border = "white", date = true, leak = "strong"), extras) }
         picture("edit-extras")
+    }
+
+    @Test fun testingOverlayIsMissingWhenTestModeIsOff() {
+        val hud = TestingHud(listOf(Area(0.2f, 0.2f, 0.5f, 0.6f)), ShortFrame.REPLACED, 800, 0.0016f, 2.1e-5f)
+        show("camera-testing-off") {
+            CameraScreen(CameraUi(Settings().with(Keys.TEST_MODE, "false"), looks, "neutral", testing = hud), CameraActions(), scene)
+        }
+        rule.onAllNodesWithContentDescription("Testing overlay").assertCountEquals(0)
+        rule.onAllNodesWithText("short replaced").assertCountEquals(0)
+        rule.onAllNodesWithText("faces 1").assertCountEquals(0)
+    }
+
+    @Test fun testingOverlayShowsFacesShortFrameAndNoiseWhenTestModeIsOn() {
+        val hud = TestingHud(listOf(Area(0.2f, 0.2f, 0.5f, 0.6f)), ShortFrame.REPLACED, 800, 0.0016f, 2.1e-5f)
+        show("camera-testing-on") {
+            CameraScreen(CameraUi(Settings(), looks, "neutral", testing = hud), CameraActions(), scene)
+        }
+        rule.onNodeWithContentDescription("Testing overlay").assertIsDisplayed()
+        rule.onNodeWithText("faces 1").assertIsDisplayed()
+        rule.onNodeWithText("short replaced").assertIsDisplayed()
+        rule.onNodeWithText("noise 0.001600 2.100e-05  ISO 800").assertIsDisplayed()
     }
 }

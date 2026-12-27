@@ -3,6 +3,7 @@ package com.xlab.camera.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.hardware.camera2.CaptureResult
 import android.view.HapticFeedbackConstants
 import android.view.Surface
 import android.view.WindowManager
@@ -126,6 +127,28 @@ private fun CameraPage(
     val zoom by model.zoom.collectAsStateWithLifecycle()
     val manual by model.manual.collectAsStateWithLifecycle()
     var preview by remember { mutableStateOf<LookPreview?>(null) }
+    val testingOn = settings.on(Keys.TEST_MODE)
+    var testing by remember { mutableStateOf<TestingHud?>(null) }
+    LaunchedEffect(testingOn, zoom) {
+        if (!testingOn) {
+            testing = null
+            return@LaunchedEffect
+        }
+        model.camera.previewTick.collect {
+            val r = model.camera.lastResult
+            val claimed = r?.get(CaptureResult.SENSOR_NOISE_PROFILE)
+            testing = testingHud(
+                settings,
+                runCatching { model.camera.liveFaces(r) }.getOrDefault(emptyList()),
+                runCatching { model.camera.sensorOrientation }.getOrDefault(90),
+                zoom,
+                model.testingShot,
+                r?.get(CaptureResult.SENSOR_SENSITIVITY),
+                claimed?.map { it.first }?.average()?.toFloat() ?: 0f,
+                claimed?.map { it.second }?.average()?.toFloat() ?: 0f,
+            )
+        }
+    }
 
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         granted = it
@@ -209,6 +232,7 @@ private fun CameraPage(
             samples = samples, tuning = tuning, lookChanged = store.isChanged(lookId),
             zoom = zoom, maxZoom = if (ready) model.camera.maxZoom else 1f, manual = manual,
             reach = if (ready) ManualReach(model.camera.limits, model.camera.whiteBalances, model.camera.nearest, model.camera.knowsDistance, model.camera::reading) else ManualReach(),
+            testing = testing,
         ),
         CameraActions(
             shutter = ::shoot, look = model::chooseLook, tune = { tuning = !tuning }, changeLook = store::show,

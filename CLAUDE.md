@@ -94,6 +94,8 @@ merged frame weights and the shading map.
 - A kept original is another JPEG of the same developed picture, quality 97, no look. It is encoded while the finished file is saved.
 - Camera2 keeps photo and RAW readers open (zero shutter lag). A reader callback must take every waiting image (`drainAvailable`). After capture, RAW and YUV frames are copied and the camera images closed before merge, so the next burst still has reader slots.
 - Pure Camera2 decisions live in `core/camera/`: `fastPhotoWhy` (when Photo uses Fast 8 MP), `photoFrames` / `photoRawSlots` (3 frames, 5 from ISO 800, and 5 RAW slots reserved even in good light), and `wantsFlash`. `Shooter` and `CameraController` only read camera and phone state and call those helpers. Heat is never a reason for Fast 8 MP.
+- Test mode (Settings, Testing) draws a diagnostic overlay on the live picture: face boxes, whether HDR replaced the short frame, and
+  the noise numbers (`noiseS`, `noiseO`, ISO). It is off with that flag, and then nothing extra is read or drawn. Photos stay the same.
 - Develop keeps the lens limits and the green shading of the rows it still needs, so a finished row is not shaded a second time.
   Kotlin and C++ stay within 1 of 255. Under `-ffast-math`, steep lens shading can differ from an older C++ build by 1 of 1023;
   that is rounding, not a wrong stored row. Without `-ffast-math` the same pictures match bit for bit.
