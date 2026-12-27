@@ -78,10 +78,15 @@ merged frame weights and the shading map.
   Local Gradle build caching is on (`org.gradle.caching=true` in `gradle.properties`). After `clean`, Gradle can reuse task outputs from the local cache.
   Set `ANDROID_HOME` to the Android SDK first. On a new machine the first build runs without `--offline`, to fetch the libraries.
 - Heavy math is in `core/src/main/cpp/xlab.cpp` with a twin in Kotlin (`Develop.kt` and the files split from it). Both have to agree within 1 of 255.
+- `NativePairs.kt` is the source of truth for every Kotlin ↔ C++ pair that must stay in lockstep: Kotlin entry, JNI binding,
+  tolerance, and the weights, search limits and `shown()` times that must not change on only one side. A new `external fun` on
+  `NativeImage` or a new `Java_com_xlab_core_NativeImage_*` export in `xlab.cpp` belongs in that list. `NativePairsTest` fails
+  when a JNI entry is missing from it. Direct-buffer forms (`*Direct`) are the same pair as the array form.
 - Merge (`align` and `add` in `xlab.cpp`) does the same formulas as `Merge.kt` and `Align.kt`. On the phone the hot loops run four
   floats or eight 16-bit values at a time (NEON). Host tests use the same loops with SSE. HDR still works out `shown()` of every
   block once, then reads that map while comparing and mending. Do not change a weight, a search limit, or a `shown()` time in only
-  one of those paths. Numbers from this change are in [docs/measurements.md](docs/measurements.md).
+  one of those paths. Numbers from this change are in [docs/measurements.md](docs/measurements.md). The pair is listed in
+  `NativePairs.kt`.
 - Raise `versionCode` and `versionName` with every change of the app, and update the README when it no longer fits. Several fixes may share one later version bump; do not bump the version unless Roja asks.
 - After develop, the packed picture stays in a direct buffer. `encodePhoto`, `lightFor` and `renderPhoto` read that buffer. Do not call `PackedImage.data` on the finish path: that copies about 50 MB and the next encode writes it back.
 - A kept original is another JPEG of the same developed picture, quality 97, no look. It is encoded while the finished file is saved.
