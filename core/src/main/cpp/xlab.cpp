@@ -30,6 +30,8 @@
 #ifdef __aarch64__
 #include <arm_neon.h>
 #include <sys/auxv.h>
+#elif defined(__SSE2__)
+#include <emmintrin.h>
 #endif
 
 using std::max;
@@ -298,6 +300,73 @@ static Stopwatch watch;
 
 static inline float clamp(float v, float lo, float hi) { return min(max(v, lo), hi); }
 
+/** Four floats at a time, same math as the scalar loops. Unaligned loads are fine. */
+#ifdef __aarch64__
+typedef float32x4_t f4;
+static inline f4 splat4(float v) { return vdupq_n_f32(v); }
+static inline f4 load4(const float* p) { return vld1q_f32(p); }
+static inline void store4(float* p, f4 v) { vst1q_f32(p, v); }
+static inline f4 add4(f4 a, f4 b) { return vaddq_f32(a, b); }
+static inline f4 sub4(f4 a, f4 b) { return vsubq_f32(a, b); }
+static inline f4 mul4(f4 a, f4 b) { return vmulq_f32(a, b); }
+static inline f4 min4(f4 a, f4 b) { return vminq_f32(a, b); }
+static inline f4 max4(f4 a, f4 b) { return vmaxq_f32(a, b); }
+static inline f4 div4(f4 a, f4 b) { return vdivq_f32(a, b); }
+static inline f4 abs4(f4 a) { return vabsq_f32(a); }
+static inline f4 u16_4(const uint16_t* p) { return vcvtq_f32_u32(vmovl_u16(vld1_u16(p))); }
+static inline void bayer4(const uint16_t* p, f4& even, f4& odd) {
+    const uint16x4x2_t z = vld2_u16(p);
+    even = vcvtq_f32_u32(vmovl_u16(z.val[0]));
+    odd = vcvtq_f32_u32(vmovl_u16(z.val[1]));
+}
+static inline void loadBayer8(const float* p, f4& even, f4& odd) {
+    const float32x4x2_t z = vld2q_f32(p);
+    even = z.val[0];
+    odd = z.val[1];
+}
+static inline void storeBayer8(float* p, f4 even, f4 odd) {
+    float32x4x2_t z;
+    z.val[0] = even;
+    z.val[1] = odd;
+    vst2q_f32(p, z);
+}
+#elif defined(__SSE2__)
+typedef __m128 f4;
+static inline f4 splat4(float v) { return _mm_set1_ps(v); }
+static inline f4 load4(const float* p) { return _mm_loadu_ps(p); }
+static inline void store4(float* p, f4 v) { _mm_storeu_ps(p, v); }
+static inline f4 add4(f4 a, f4 b) { return _mm_add_ps(a, b); }
+static inline f4 sub4(f4 a, f4 b) { return _mm_sub_ps(a, b); }
+static inline f4 mul4(f4 a, f4 b) { return _mm_mul_ps(a, b); }
+static inline f4 min4(f4 a, f4 b) { return _mm_min_ps(a, b); }
+static inline f4 max4(f4 a, f4 b) { return _mm_max_ps(a, b); }
+static inline f4 div4(f4 a, f4 b) { return _mm_div_ps(a, b); }
+static inline f4 abs4(f4 a) { return _mm_andnot_ps(_mm_set1_ps(-0.f), a); }
+static inline f4 u16_4(const uint16_t* p) {
+    __m128i v = _mm_loadl_epi64((const __m128i*)p);
+    v = _mm_unpacklo_epi16(v, _mm_setzero_si128());
+    return _mm_cvtepi32_ps(v);
+}
+static inline void bayer4(const uint16_t* p, f4& even, f4& odd) {
+    const f4 a = u16_4(p), b = u16_4(p + 4);
+    even = _mm_shuffle_ps(a, b, _MM_SHUFFLE(2, 0, 2, 0));
+    odd = _mm_shuffle_ps(a, b, _MM_SHUFFLE(3, 1, 3, 1));
+}
+static inline void loadBayer8(const float* p, f4& even, f4& odd) {
+    const f4 a = _mm_loadu_ps(p), b = _mm_loadu_ps(p + 4);
+    even = _mm_shuffle_ps(a, b, _MM_SHUFFLE(2, 0, 2, 0));
+    odd = _mm_shuffle_ps(a, b, _MM_SHUFFLE(3, 1, 3, 1));
+}
+static inline void storeBayer8(float* p, f4 even, f4 odd) {
+    _mm_storeu_ps(p, _mm_unpacklo_ps(even, odd));
+    _mm_storeu_ps(p + 4, _mm_unpackhi_ps(even, odd));
+}
+#endif
+#if defined(__aarch64__) || defined(__SSE2__)
+static inline f4 madd4(f4 a, f4 b, f4 c) { return add4(a, mul4(b, c)); }
+static inline f4 clamp4(f4 v, float lo, float hi) { return min4(max4(v, splat4(lo)), splat4(hi)); }
+#endif
+
 // ---------------------------------------------------------------- alignment
 
 // Brightness per 2x2 block as whole numbers up to 4095, so sixteen rows of differences fit in 16 bits
@@ -346,6 +415,30 @@ static void complete(Pyramid& p) {
 
 static const float NONE = 3.4e38f;
 
+/** Sum of absolute differences of [n] neighboring blocks, eight at a time where the processor can. */
+static inline uint32_t sadRow(const uint16_t* a, const uint16_t* b, int n) {
+    uint32_t sum = 0;
+    int x = 0;
+#ifdef __aarch64__
+    uint32x4_t acc = vdupq_n_u32(0);
+    for (; x + 8 <= n; x += 8) acc = vaddq_u32(acc, vpaddlq_u16(vabdq_u16(vld1q_u16(a + x), vld1q_u16(b + x))));
+    sum = vaddvq_u32(acc);
+#elif defined(__SSE2__)
+    __m128i acc = _mm_setzero_si128();
+    for (; x + 8 <= n; x += 8) {
+        const __m128i va = _mm_loadu_si128((const __m128i*)(a + x)), vb = _mm_loadu_si128((const __m128i*)(b + x));
+        const __m128i d = _mm_or_si128(_mm_subs_epu16(va, vb), _mm_subs_epu16(vb, va));
+        acc = _mm_add_epi32(acc, _mm_unpacklo_epi16(d, _mm_setzero_si128()));
+        acc = _mm_add_epi32(acc, _mm_unpackhi_epi16(d, _mm_setzero_si128()));
+    }
+    alignas(16) uint32_t parts[4];
+    _mm_store_si128((__m128i*)parts, acc);
+    sum = parts[0] + parts[1] + parts[2] + parts[3];
+#endif
+    for (; x < n; x++) sum += (uint32_t)std::abs(a[x] - b[x]);
+    return sum;
+}
+
 /** Sum of differences over a 16x16 tile, or anything above [stop] once it is past that. */
 static inline uint32_t tileDifference(const uint16_t* a, int aw, const uint16_t* b, int bw, uint32_t stop) {
 #ifdef __aarch64__
@@ -362,7 +455,7 @@ static inline uint32_t tileDifference(const uint16_t* a, int aw, const uint16_t*
     return sum;
 #else
     uint32_t sum = 0;
-    for (int y = 0; y < 16 && sum <= stop; y++, a += aw, b += bw) for (int x = 0; x < 16; x++) sum += (uint32_t)std::abs(a[x] - b[x]);
+    for (int y = 0; y < 16 && sum <= stop; y++, a += aw, b += bw) sum += sadRow(a, b, 16);
     return sum;
 #endif
 }
@@ -381,7 +474,7 @@ static float difference(const Gray& ref, const Gray& alt, int x0, int y0, int x1
         const uint16_t* a = &ref.d[(size_t)y * ref.w];
         const uint16_t* b = &alt.d[(size_t)(y + dy) * alt.w] + dx;
         uint32_t line = 0;
-        if (step == 1) for (int x = left; x < right; x++) line += (uint32_t)std::abs(a[x] - b[x]);
+        if (step == 1) line = sadRow(a + left, b + left, right - left);
         else for (int x = left; x < right; x += step) line += (uint32_t)std::abs(a[x] - b[x]);
         sum += line;
         if (sum > stop) return NONE;
@@ -480,6 +573,7 @@ struct Merge {
         Pyramid pyramid;
         Motion motion{1, 1};
         Floats placeX, placeY;  // where each tile of the darkest frame lies, to a fraction of a block
+        Floats seen;            // shown() of every block, filled for the reference and the darkest frame
         float ratio = 1, inverse = 1, altS = 0, altO = 0, worth = 1;
         bool darkest = false;
         float shaken = 0;            // 1 when the hand shook differently than in the reference
@@ -564,8 +658,16 @@ struct Merge {
     void grayRow(const Numbers& raw, int y, uint16_t* __restrict o, int from, int until) const {
         const uint16_t *a = &raw[(size_t)2 * y * width], *b = a + width;
         const int drop = spare();
-        if (white < 8192) for (int x = from; x < until; x++) o[x] = min<uint16_t>((uint16_t)(a[2 * x] + a[2 * x + 1] + b[2 * x] + b[2 * x + 1]) >> drop, 4095);
-        else for (int x = from; x < until; x++) o[x] = (uint16_t)min((a[2 * x] + a[2 * x + 1] + b[2 * x] + b[2 * x + 1]) >> drop, 4095);
+        int x = from;
+#ifdef __aarch64__
+        if (white < 8192) for (; x + 8 <= until; x += 8) {
+            const uint16x8x2_t pa = vld2q_u16(a + 2 * x), pb = vld2q_u16(b + 2 * x);
+            uint16x8_t s = vaddq_u16(vaddq_u16(pa.val[0], pa.val[1]), vaddq_u16(pb.val[0], pb.val[1]));
+            vst1q_u16(o + x, vminq_u16(vshlq_u16(s, vdupq_n_s16((int16_t)-drop)), vdupq_n_u16(4095)));
+        }
+#endif
+        if (white < 8192) for (; x < until; x++) o[x] = min<uint16_t>((uint16_t)(a[2 * x] + a[2 * x + 1] + b[2 * x] + b[2 * x + 1]) >> drop, 4095);
+        else for (x = from; x < until; x++) o[x] = (uint16_t)min((a[2 * x] + a[2 * x + 1] + b[2 * x] + b[2 * x + 1]) >> drop, 4095);
     }
 
     /** As takeFrom in SensorPattern.kt. */
@@ -863,7 +965,12 @@ struct Merge {
         const int w = width / 2;
         const uint16_t* b = &ref.blur[(size_t)y * w];
         const float k = blurScale * refInverse, zero = blurZero * refInverse;
-        for (int x = 0; x < w; x++) o[x] = (float)b[x] * k - zero;
+        int x = 0;
+#if defined(__aarch64__) || defined(__SSE2__)
+        const f4 vk = splat4(k), vz = splat4(zero);
+        for (; x + 4 <= w; x += 4) store4(o + x, sub4(mul4(u16_4(b + x), vk), vz));
+#endif
+        for (; x < w; x++) o[x] = (float)b[x] * k - zero;
     }
 
     /** Where the reference is open: lowest value within two blocks, then the average within two, for a band of rows. */
@@ -1002,11 +1109,27 @@ struct Merge {
         const uint16_t *a = &ref.raw[(size_t)2 * y * width], *b = a + width;
         if (bracketed) {
             float* n = &noise[(size_t)y * w];
-            for (int x = 0; x < w; x++) n[x] = worth * worth * (refS * max(here[x], 0.f) + refO);
+            int i = 0;
+#if defined(__aarch64__) || defined(__SSE2__)
+            const f4 ww = splat4(worth * worth), vs = splat4(refS), vo = splat4(refO), z = splat4(0);
+            for (; i + 4 <= w; i += 4) store4(n + i, mul4(ww, add4(mul4(vs, max4(load4(here + i), z)), vo)));
+#endif
+            for (; i < w; i++) n[i] = worth * worth * (refS * max(here[i], 0.f) + refO);
         }
         std::fill(k, k + w, worth);
-        for (int x = 0; x < w; x++) {
-            const float t = worth * refInverse;
+        const float t = worth * refInverse;
+        int x = 0;
+#if defined(__aarch64__) || defined(__SSE2__)
+        const f4 vt = splat4(t);
+        for (; x + 4 <= w; x += 4) {
+            f4 a0, a1, b0, b1;
+            bayer4(a + 2 * x, a0, a1);
+            bayer4(b + 2 * x, b0, b1);
+            storeBayer8(top + 2 * x, mul4(mul4(sub4(a0, splat4(z0)), splat4(scale[0])), vt), mul4(mul4(sub4(a1, splat4(z1)), splat4(scale[1])), vt));
+            storeBayer8(low + 2 * x, mul4(mul4(sub4(b0, splat4(z2)), splat4(scale[2])), vt), mul4(mul4(sub4(b1, splat4(z3)), splat4(scale[3])), vt));
+        }
+#endif
+        for (; x < w; x++) {
             top[2 * x] = (a[2 * x] - z0) * scale[0] * t;
             top[2 * x + 1] = (a[2 * x + 1] - z1) * scale[1] * t;
             low[2 * x] = (b[2 * x] - z2) * scale[2] * t;
@@ -1069,22 +1192,34 @@ struct Merge {
                 min((p[width + 1] - black[3]) * scale[3] * times, 1.f)) / 4;
     }
 
-    /** How far [seen] lies outside everything a frame shows up to [reach] blocks around a place. */
-    float beyond(const uint16_t* raw, float times, float seen, float px, float py, int reach) const {
-        const int mx = (int)(px + 0.5f), my = (int)(py + 0.5f);
+    /** How far [value] lies outside everything a frame shows up to [reach] blocks around a place, from shown() already worked out. */
+    float beyondSeen(const Floats& seen, float value, float px, float py, int reach) const {
+        const int w = width / 2, h = height / 2, mx = (int)(px + 0.5f), my = (int)(py + 0.5f);
         float low = 1e9f, high = 0;
-        for (int y = max(my - reach, 0); y <= min(my + reach, height / 2 - 1); y++) for (int x = max(mx - reach, 0); x <= min(mx + reach, width / 2 - 1); x++) {
-            const float v = shown(raw + (size_t)2 * y * width + 2 * x, times);
+        for (int y = max(my - reach, 0); y <= min(my + reach, h - 1); y++) for (int x = max(mx - reach, 0); x <= min(mx + reach, w - 1); x++) {
+            const float v = seen[(size_t)y * w + x];
             low = min(low, v);
             high = max(high, v);
         }
-        return max(max(low - seen, seen - high), 0.f);
+        return max(max(low - value, value - high), 0.f);
+    }
+
+    /** shown() of every block, as in Merge.kt. [times] is 1 for the reference. */
+    void fillSeen(const Numbers& raw, float times, Floats& out) const {
+        const int w = width / 2, h = height / 2;
+        out.resize((size_t)w * h);
+        parallel(h, BAND, [&](int from, int until) {
+            for (int y = from; y < until; y++) {
+                const uint16_t* p = &raw[(size_t)2 * y * width];
+                float* o = &out[(size_t)y * w];
+                for (int x = 0; x < w; x++) o[x] = shown(p + 2 * x, times);
+            }
+        });
     }
 
     /** Finds out whether the hand shook differently in the reference and the darkest frame, and where something moved by itself. As in Merge.kt. */
     void compare(const Loaded& ref, Loaded& l) const {
         const int w = width / 2, h = height / 2, tile = TILE, columns = l.motion.columns, rows = l.motion.rows, n = columns * rows;
-        const float times = l.inverse / refInverse;
         const float *X = l.placeX.data(), *Y = l.placeY.data();
         // smearing an edge makes it less steep. Summed up per tile, upright edges first, then level ones
         std::vector<int> edges((size_t)2 * n), still(n);
@@ -1109,16 +1244,17 @@ struct Merge {
                     };
                     const bool together = range(X) <= 1 && range(Y) <= 1;
                     const float px = clamp(x + (together ? between(X) : X[near]), 0, w - 1.f), py = clamp(y + (together ? between(Y) : Y[near]), 0, h - 1.f);
-                    const uint16_t* a = &ref.raw[(size_t)2 * y * width + 2 * x];
-                    const uint16_t* o = &l.raw[(size_t)2 * min(max((int)(py + 0.5f), 1), h - 2) * width + 2 * min(max((int)(px + 0.5f), 1), w - 2)];
-                    const float seen = shown(a, 1), own = shown(o, times);
+                    const int oy = min(max((int)(py + 0.5f), 1), h - 2), ox = min(max((int)(px + 0.5f), 1), w - 2);
+                    const uint16_t* o = &l.raw[(size_t)2 * oy * width + 2 * ox];
+                    const float seen = ref.seen[(size_t)y * w + x], own = l.seen[(size_t)oy * w + ox];
                     const int t = min(y / tile, rows - 1) * columns + min(x / tile, columns - 1);
                     still[t] += max(max(o[0], o[1]), max(o[width], o[width + 1])) >= limit;
-                    if (std::fabs(own - seen) > tolerance(seen) && beyond(l.raw.data(), times, seen, px, py, REACH) > 0.3f * seen + 0.02f) found[t] = 1;
+                    if (std::fabs(own - seen) > tolerance(seen) && beyondSeen(l.seen, seen, px, py, REACH) > 0.3f * seen + 0.02f) found[t] = 1;
                     // between tiles that went different ways something moved, which says nothing about the hand
                     if (together) for (int way = 0; way < 2; way++) {
-                        const int step = way ? 2 * width : 2;
-                        const float p = shown(a + step, 1) - shown(a - step, 1), q = shown(o + step, times) - shown(o - step, times);
+                        const int step = way ? w : 1;
+                        const float p = ref.seen[(size_t)y * w + x + step] - ref.seen[(size_t)y * w + x - step];
+                        const float q = l.seen[(size_t)oy * w + ox + step] - l.seen[(size_t)oy * w + ox - step];
                         if (max(std::fabs(p), std::fabs(q)) <= tolerance(seen)) continue;
                         edges[t + way * n]++;
                         here[t + way * n] += p * p;
@@ -1216,7 +1352,7 @@ struct Merge {
                 float all = 0, own = 0;
                 for (int k = 0; k < 4; k++) all += min(seen[k], 1.f), own += min(value[k] / times, 1.f);
                 all /= 4;
-                if (std::fabs(own / 4 - all) > tolerance(all)) share *= clamp(2 - beyond(raw, 1 / times, all, px, py, REACH) / tolerance(all), 0, 1);
+                if (std::fabs(own / 4 - all) > tolerance(all)) share *= clamp(2 - beyondSeen(l.seen, all, px, py, REACH) / tolerance(all), 0, 1);
             }
             if (beside > 0) {
                 const int mx = min(max((int)(px + 0.5f), 1), w - 2), my = min(max((int)(py + 0.5f), 1), h - 2);
@@ -1264,11 +1400,44 @@ struct Merge {
         const float inverse = l.inverse, worth = l.worth, altS = l.altS, altO = l.altO;
         const float blurUnit = blurScale * inverse, blurBlack = blurZero * inverse, altUnit = unit * inverse, refUnit = unit * refInverse, offset = mean4 * (altUnit - refUnit);
         const float s0 = scale[0], s1 = scale[1], s2 = scale[2], s3 = scale[3], z0 = black[0], z1 = black[1], z2 = black[2], z3 = black[3];
+        int x = xa;
         if (bracketed) {
             float* __restrict ny = &noise[(size_t)y * w];
             const float* cy = &clear[(size_t)y * w];
             const float always = l.darkest ? 1 : 0;
-            for (int x = xa; x < xb; x++) {
+#if defined(__aarch64__) || defined(__SSE2__)
+            const f4 vBlur = splat4(blurUnit), vBlack = splat4(blurBlack), vAlt = splat4(altUnit), vRef = splat4(refUnit), vOff = splat4(offset);
+            const f4 vS0 = splat4(s0), vS1 = splat4(s1), vS2 = splat4(s2), vS3 = splat4(s3);
+            const f4 vZ0 = splat4(z0), vZ1 = splat4(z1), vZ2 = splat4(z2), vZ3 = splat4(z3);
+            const f4 vWorth = splat4(worth), vInv = splat4(inverse), vAltS = splat4(altS), vAltO = splat4(altO), vAlways = splat4(always);
+            const f4 zero = splat4(0), oneFive = splat4(1.5f);
+            for (; x + 4 <= xb; x += 4) {
+                f4 a0, a1, b0, b1;
+                bayer4(a + 2 * x, a0, a1);
+                bayer4(b + 2 * x, b0, b1);
+                const f4 d = sub4(sub4(mul4(u16_4(ab + x), vBlur), vBlack), load4(here + x));
+                const f4 e = sub4(sub4(mul4(u16_4(ag + x), vAlt), mul4(u16_4(rg + x), vRef)), vOff);
+                const f4 most = max4(max4(a0, a1), max4(b0, b1));
+                const f4 opened = clamp4(mul4(sub4(splat4(0.95f), mul4(sub4(most, vZ0), vS0)), splat4(10)), 0, 1);
+                f4 trust = clamp4(sub4(oneFive, max4(mul4(mul4(d, d), load4(allowed + x)), mul4(mul4(e, e), load4(alone + x)))), 0, 1);
+                // a brighter frame has nothing to say where it is blown out, and none where the reference is and cannot check it
+                trust = mul4(trust, min4(max4(opened, vAlways), load4(cy + x)));
+                if (!WHOLE) {
+                    const float p[4] = {part[x - start], part[x + 1 - start], part[x + 2 - start], part[x + 3 - start]};
+                    trust = mul4(trust, load4(p));
+                }
+                trust = mul4(trust, vWorth);
+                store4(wy + x, add4(load4(wy + x), trust));
+                store4(ny + x, add4(load4(ny + x), mul4(mul4(trust, trust), add4(mul4(vAltS, max4(load4(here + x), zero)), vAltO))));
+                trust = mul4(trust, vInv);
+                f4 t0, t1, l0, l1;
+                loadBayer8(top + 2 * x, t0, t1);
+                loadBayer8(low + 2 * x, l0, l1);
+                storeBayer8(top + 2 * x, madd4(t0, trust, mul4(sub4(a0, vZ0), vS0)), madd4(t1, trust, mul4(sub4(a1, vZ1), vS1)));
+                storeBayer8(low + 2 * x, madd4(l0, trust, mul4(sub4(b0, vZ2), vS2)), madd4(l1, trust, mul4(sub4(b1, vZ3), vS3)));
+            }
+#endif
+            for (; x < xb; x++) {
                 const float d = (float)ab[x] * blurUnit - blurBlack - here[x], e = (float)ag[x] * altUnit - (float)rg[x] * refUnit - offset;
                 const float p0 = a[2 * x], p1 = a[2 * x + 1], p2 = b[2 * x], p3 = b[2 * x + 1], most = max(max(p0, p1), max(p2, p3)), share = WHOLE ? 1 : part[x - start];
                 const float open = min(max((0.95f - (most - z0) * s0) * 10, 0.f), 1.f);
@@ -1285,14 +1454,40 @@ struct Merge {
                 low[2 * x] += trust * v2;
                 low[2 * x + 1] += trust * v3;
             }
-        } else for (int x = xa; x < xb; x++) {
-            const float d = (float)ab[x] * blurUnit - blurBlack - here[x], e = ((float)ag[x] - (float)rg[x]) * unit;
-            const float trust = min(max(1.5f - max(d * d * allowed[x], e * e * alone[x]), 0.f), 1.f) * (WHOLE ? 1 : part[x - start]);
-            wy[x] += trust;
-            top[2 * x] += trust * (a[2 * x] - z0) * s0;
-            top[2 * x + 1] += trust * (a[2 * x + 1] - z1) * s1;
-            low[2 * x] += trust * (b[2 * x] - z2) * s2;
-            low[2 * x + 1] += trust * (b[2 * x + 1] - z3) * s3;
+        } else {
+#if defined(__aarch64__) || defined(__SSE2__)
+            const f4 vBlur = splat4(blurUnit), vBlack = splat4(blurBlack), vUnit = splat4(unit);
+            const f4 vS0 = splat4(s0), vS1 = splat4(s1), vS2 = splat4(s2), vS3 = splat4(s3);
+            const f4 vZ0 = splat4(z0), vZ1 = splat4(z1), vZ2 = splat4(z2), vZ3 = splat4(z3);
+            const f4 oneFive = splat4(1.5f);
+            for (; x + 4 <= xb; x += 4) {
+                f4 a0, a1, b0, b1;
+                bayer4(a + 2 * x, a0, a1);
+                bayer4(b + 2 * x, b0, b1);
+                const f4 d = sub4(sub4(mul4(u16_4(ab + x), vBlur), vBlack), load4(here + x));
+                const f4 e = mul4(sub4(u16_4(ag + x), u16_4(rg + x)), vUnit);
+                f4 trust = clamp4(sub4(oneFive, max4(mul4(mul4(d, d), load4(allowed + x)), mul4(mul4(e, e), load4(alone + x)))), 0, 1);
+                if (!WHOLE) {
+                    const float p[4] = {part[x - start], part[x + 1 - start], part[x + 2 - start], part[x + 3 - start]};
+                    trust = mul4(trust, load4(p));
+                }
+                store4(wy + x, add4(load4(wy + x), trust));
+                f4 t0, t1, l0, l1;
+                loadBayer8(top + 2 * x, t0, t1);
+                loadBayer8(low + 2 * x, l0, l1);
+                storeBayer8(top + 2 * x, madd4(t0, trust, mul4(sub4(a0, vZ0), vS0)), madd4(t1, trust, mul4(sub4(a1, vZ1), vS1)));
+                storeBayer8(low + 2 * x, madd4(l0, trust, mul4(sub4(b0, vZ2), vS2)), madd4(l1, trust, mul4(sub4(b1, vZ3), vS3)));
+            }
+#endif
+            for (; x < xb; x++) {
+                const float d = (float)ab[x] * blurUnit - blurBlack - here[x], e = ((float)ag[x] - (float)rg[x]) * unit;
+                const float trust = min(max(1.5f - max(d * d * allowed[x], e * e * alone[x]), 0.f), 1.f) * (WHOLE ? 1 : part[x - start]);
+                wy[x] += trust;
+                top[2 * x] += trust * (a[2 * x] - z0) * s0;
+                top[2 * x + 1] += trust * (a[2 * x + 1] - z1) * s1;
+                low[2 * x] += trust * (b[2 * x] - z2) * s2;
+                low[2 * x + 1] += trust * (b[2 * x + 1] - z3) * s3;
+            }
         }
     }
 
@@ -1314,7 +1509,17 @@ struct Merge {
                         doneS = l->altS;
                         doneO = l->altO;
                         const float perLight = refS + doneS, still = refO + doneO, steep = SLACK * SLACK;
-                        for (int x = 1; x < w - 1; x++) {
+                        int x = 1;
+#if defined(__aarch64__) || defined(__SSE2__)
+                        const f4 vLight = splat4(perLight), vStill = splat4(still), vSteep = splat4(steep), vHalf = splat4(0.5f), vSixth = splat4(1 / 6.f), vThird = splat4(1 / 3.f), z = splat4(0);
+                        for (; x + 4 <= w - 1; x += 4) {
+                            const f4 slope = add4(abs4(sub4(load4(here + x + 1), load4(here + x - 1))), abs4(sub4(load4(down + x), load4(up + x))));
+                            const f4 expected = add4(mul4(vLight, max4(load4(here + x), z)), vStill);
+                            store4(&allowed[x], div4(vHalf, add4(mul4(expected, vSixth), mul4(vSteep, mul4(slope, slope)))));
+                            store4(&alone[x], div4(vThird, expected));
+                        }
+#endif
+                        for (; x < w - 1; x++) {
                             const float slope = std::fabs(here[x + 1] - here[x - 1]) + std::fabs(down[x] - up[x]), expected = perLight * max(here[x], 0.f) + still;
                             allowed[x] = 0.5f / (expected * (1 / 6.f) + steep * slope * slope);
                             alone[x] = (1 / 3.f) / expected;
@@ -1330,7 +1535,19 @@ struct Merge {
                 }
                 if (end) {
                     float *k = weight + (size_t)y * w, *__restrict top = sum + (size_t)2 * y * width, *__restrict low = top + width;
-                    for (int x = 0; x < w; x++) {
+                    int x = 0;
+#if defined(__aarch64__) || defined(__SSE2__)
+                    const f4 vAnchor = splat4(anchor);
+                    for (; x + 4 <= w; x += 4) {
+                        const f4 r = div4(vAnchor, load4(k + x));
+                        f4 t0, t1, l0, l1;
+                        loadBayer8(top + 2 * x, t0, t1);
+                        loadBayer8(low + 2 * x, l0, l1);
+                        storeBayer8(top + 2 * x, mul4(t0, r), mul4(t1, r));
+                        storeBayer8(low + 2 * x, mul4(l0, r), mul4(l1, r));
+                    }
+#endif
+                    for (; x < w; x++) {
                         const float r = anchor / k[x];
                         top[2 * x] *= r;
                         top[2 * x + 1] *= r;
@@ -1340,7 +1557,15 @@ struct Merge {
                     // from here on a weight means: as clean as this many of the darkest frame
                     if (bracketed) {
                         const float* n = &noise[(size_t)y * w];
-                        for (int x = 0; x < w; x++) k[x] = k[x] * k[x] * (noiseS * max(here[x], 0.f) + noiseO) / n[x];
+                        int i = 0;
+#if defined(__aarch64__) || defined(__SSE2__)
+                        const f4 vS = splat4(noiseS), vO = splat4(noiseO), z = splat4(0);
+                        for (; i + 4 <= w; i += 4) {
+                            const f4 ww = load4(k + i);
+                            store4(k + i, div4(mul4(mul4(ww, ww), add4(mul4(vS, max4(load4(here + i), z)), vO)), load4(n + i)));
+                        }
+#endif
+                        for (; i < w; i++) k[i] = k[i] * k[i] * (noiseS * max(here[i], 0.f) + noiseO) / n[i];
                     }
                 }
                 std::swap(up, here);
@@ -1387,6 +1612,7 @@ struct Merge {
         load(r, ref, brightest);
         ref.worth = worthOf(r);
         if (bracketed) parallel(h, BAND, [&](int from, int until) { clearBand(ref, from, until); });
+        if (bracketed) fillSeen(ref.raw, 1, ref.seen);
         watch.lap("load");
 
         std::vector<int> rest;
@@ -1409,6 +1635,7 @@ struct Merge {
                 l.inverse = 1 / l.ratio;
                 if (l.darkest) {
                     anchor = l.ratio;
+                    fillSeen(l.raw, l.inverse / refInverse, l.seen);
                     compare(ref, l);
                 }
                 l.altS = bracketed ? own.noiseS / own.ratio : noiseS;
