@@ -68,6 +68,26 @@ fun darkerForLamp(plan: BurstPlan, metered: Double, brighter: Double, minIso: In
     return plan.copy(exposureNs = ns, iso = Math.round(iso).toInt())
 }
 
+/**
+ * Night's plan once the live picture was looked at for a lamp, or not. [looked] is false when the setting is off or there is no
+ * live picture to read. A missing [picture] after looking counts as no lamp, as a timeout does. The second value is the test note.
+ */
+fun nightLampOutcome(
+    looked: Boolean,
+    picture: SmallPicture?,
+    plan: BurstPlan,
+    metered: Double,
+    brighter: Double,
+    minIso: Int,
+    minNs: Long,
+): Pair<BurstPlan, String> {
+    if (!looked) return plan to "not looked for"
+    val lamp = picture?.let(::lampIn) == true
+    if (!lamp) return plan to "no"
+    val darker = darkerForLamp(plan, metered, brighter, minIso, minNs)
+    return darker to if (darker == plan) "yes, but too dark to take it darker" else "yes, $LAMP_STOPS stops darker"
+}
+
 /** Whether Night could use more [light], time times ISO, than the usual shutter collects. */
 fun nightWantsMore(light: Double) = light / DIM_NS >= CLEAN_ISO
 

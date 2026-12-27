@@ -39,6 +39,14 @@ class StoresTest {
         assertTrue(SettingsStore(app).settings.value.on(Keys.GRID))
     }
 
+    @Test fun turningOffKeepLampsAtNightIsStillThereAfterARestart() {
+        assertTrue(SettingsStore(app).settings.value.on(Keys.NIGHT_LAMP))
+        SettingsStore(app).set(Keys.NIGHT_LAMP, "false")
+        assertFalse(SettingsStore(app).settings.value.on(Keys.NIGHT_LAMP))
+        SettingsStore(app).set(Keys.NIGHT_LAMP, "true")
+        assertTrue(SettingsStore(app).settings.value.on(Keys.NIGHT_LAMP))
+    }
+
     @Test fun theSensorPatternIsStillThereAfterARestart() {
         assertEquals(null, PatternStore(app).get())
         val data = java.nio.ByteBuffer.allocateDirect(12).apply { put(5, -7) }

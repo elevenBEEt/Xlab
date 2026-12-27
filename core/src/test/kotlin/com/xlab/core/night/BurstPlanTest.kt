@@ -75,4 +75,28 @@ class BurstPlanTest {
         assertEquals(plan, darkerForLamp(plan, 100_000_000.0 * 6400 * 4.5, 4.0, 50, 100_000))
         assertTrue(darkerForLamp(plan, 100_000_000.0 * 6400 * 12, 1.23, 50, 100_000) != plan)
     }
+
+    private fun night(lit: (Int, Int) -> Float) = SmallPicture(48, 64, FloatArray(48 * 64) { lit(it % 48, it / 48) })
+    private val lampPicture = night { x, y -> if (y == 20 && (x == 10 || x == 11)) 1f else 0.1f }
+    private val darkStreet = night { _, _ -> 0.1f }
+    private val room = BurstPlan(33_333_333, 1000, 10)
+
+    @Test fun nightLooksForALampOnlyWhenAskedAndAPictureIsThere() {
+        assertEquals(room to "not looked for", nightLampOutcome(false, lampPicture, room, 33_333_333.0 * 1000, 1.23, 50, 100_000))
+        assertEquals(room to "no", nightLampOutcome(true, null, room, 33_333_333.0 * 1000, 1.23, 50, 100_000))
+        assertEquals(room to "no", nightLampOutcome(true, darkStreet, room, 33_333_333.0 * 1000, 1.23, 50, 100_000))
+    }
+
+    @Test fun aLampInTheLivePictureTakesNightOneStopDarker() {
+        val (plan, fact) = nightLampOutcome(true, lampPicture, room, 33_333_333.0 * 1000, 1.23, 50, 100_000)
+        assertEquals(BurstPlan(33_333_333, 500, 10), plan)
+        assertEquals("yes, $LAMP_STOPS stops darker", fact)
+    }
+
+    @Test fun aLampTooDarkToBrightenBackLeavesThePlanAndSaysSo() {
+        val dark = BurstPlan(100_000_000, 6400, 15)
+        val (plan, fact) = nightLampOutcome(true, lampPicture, dark, 100_000_000.0 * 6400 * 14, 1.23, 50, 100_000)
+        assertEquals(dark, plan)
+        assertEquals("yes, but too dark to take it darker", fact)
+    }
 }
