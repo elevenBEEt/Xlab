@@ -32,6 +32,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -368,6 +369,38 @@ class NativeTest {
             val pa = IntArray(w * h) { shownA.getRGB(it % w, it / w) }
             val pb = IntArray(w * h) { shownB.getRGB(it % w, it / w) }
             assertPixels("photo $n jpeg", pa, pb)
+        }
+    }
+
+    /** Small, odd and negatively seeded pictures, and frames that do not fit the packed array. */
+    @Test fun lightEdges() {
+        fun lamp(w: Int, h: Int) = grey(w, h) { x, y -> if (hypot(x - w / 2f, y - h / 2f) < 6f) 1f else 0.15f }
+        for ((w, h) in listOf(160 to 120, 199 to 149, 201 to 151, 35 to 17)) {
+            val src = lamp(w, h)
+            val frame = Frame(0, 0, w, h)
+            for ((glow, leak, seed) in listOf(Triple(0.5f, 0f, 3), Triple(0f, 0.6f, -42), Triple(0.35f, 0.3f, -42), Triple(1f, 0.8f, 6))) {
+                compareLight(
+                    "$w x $h glow $glow leak $leak seed $seed",
+                    lightFor(src, frame, glow, leak, seed, native = false),
+                    nativeLight(src, frame, glow, leak, seed),
+                )
+            }
+            assertNotNull(nativeLight(src, frame, 0.5f, 0f, -42))
+        }
+        val src = lamp(201, 151)
+        val frame = Frame(0, 0, 201, 151)
+        compareLight("negative seed leak", lightFor(src, frame, 0f, 0.6f, -42, native = false), nativeLight(src, frame, 0f, 0.6f, -42))
+        assertThrows(IllegalStateException::class.java) {
+            NativeImage.lightFor(IntArray(10), 201, 151, 0, 0, 201, 151, 0.5f, 0f, 1)
+        }
+        assertThrows(IllegalStateException::class.java) {
+            NativeImage.lightFor(src.data, 201, 151, 10, 10, 201, 151, 0.5f, 0f, 1)
+        }
+        assertThrows(IllegalStateException::class.java) {
+            NativeImage.lightFor(src.data, 0, 151, 0, 0, 201, 151, 0.5f, 0f, 1)
+        }
+        assertThrows(IllegalStateException::class.java) {
+            NativeImage.lightFor(src.data, 201, 151, -1, 0, 201, 151, 0.5f, 0f, 1)
         }
     }
 

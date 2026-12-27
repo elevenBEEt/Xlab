@@ -3746,14 +3746,8 @@ static void lightLeak(Floats& out, int w, int h, float strength, int seed) {
         }
 }
 
-/**
- * Halation and light leaks, as lightFor() in Light.kt. Empty when there is nothing to add.
- * Reads the packed frame in place.
- */
-static Floats lightFor(const int32_t* src, int srcW, int frameX, int frameY, int frameW, int frameH, float glow, float leak, int seed) {
-    const int cell = lightCell(frameW, frameH);
-    const int w = (frameW + cell - 1) / cell, h = (frameH + cell - 1) / cell;
-    Floats spots = glow <= 0 ? Floats{} : lightSpots(src, srcW, frameX, frameY, frameW, frameH, cell, w, h);
+/** Blur, glow and leak from the bright-spot map. Does not read the packed frame. */
+static Floats lightFromSpots(Floats spots, int w, int h, float glow, float leak, int seed) {
     if (spots.empty() && leak <= 0) return {};
     Floats out((size_t)3 * w * h, 0.f);
     if (!spots.empty()) {
@@ -3771,6 +3765,17 @@ static Floats lightFor(const int32_t* src, int srcW, int frameX, int frameY, int
     }
     if (leak > 0) lightLeak(out, w, h, leak, seed);
     return out;
+}
+
+/**
+ * Halation and light leaks, as lightFor() in Light.kt. Empty when there is nothing to add.
+ * Reads the packed frame in place.
+ */
+static Floats lightFor(const int32_t* src, int srcW, int frameX, int frameY, int frameW, int frameH, float glow, float leak, int seed) {
+    const int cell = lightCell(frameW, frameH);
+    const int w = (frameW + cell - 1) / cell, h = (frameH + cell - 1) / cell;
+    Floats spots = glow <= 0 ? Floats{} : lightSpots(src, srcW, frameX, frameY, frameW, frameH, cell, w, h);
+    return lightFromSpots(std::move(spots), w, h, glow, leak, seed);
 }
 
 // ---------------------------------------------------------------- Java side
@@ -3913,12 +3918,25 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_develop(
 extern "C" JNIEXPORT jfloatArray JNICALL Java_com_xlab_core_NativeImage_lightFor(
     JNIEnv* env, jclass, jintArray source, jint srcW, jint srcH, jint frameX, jint frameY, jint frameW, jint frameH, jfloat glow, jfloat leak, jint seed) {
     try {
+        if (!source) throw std::runtime_error("The picture is missing");
+        if (srcW <= 0 || srcH <= 0 || frameW <= 0 || frameH <= 0) throw std::runtime_error("The picture or the frame is empty");
+        if (frameX < 0 || frameY < 0 || (int64_t)frameX + frameW > srcW || (int64_t)frameY + frameH > srcH)
+            throw std::runtime_error("The frame lies outside the picture");
+        if ((int64_t)srcW * srcH > env->GetArrayLength(source)) throw std::runtime_error("The picture is too small");
         PoolUser user;
+        const int cell = lightCell(frameW, frameH);
+        const int w = (frameW + cell - 1) / cell, h = (frameH + cell - 1) / cell;
         Floats map;
-        {
-            Pinned s(env, source);
-            if (!s.p) throw std::bad_alloc();
-            map = lightFor((const int32_t*)s.p, srcW, frameX, frameY, frameW, frameH, glow, leak, seed);
+        if (glow <= 0) {
+            map = lightFor(nullptr, srcW, frameX, frameY, frameW, frameH, glow, leak, seed);
+        } else {
+            Floats spots;
+            {
+                Pinned s(env, source);
+                if (!s.p) throw std::bad_alloc();
+                spots = lightSpots((const int32_t*)s.p, srcW, frameX, frameY, frameW, frameH, cell, w, h);
+            }
+            map = lightFromSpots(std::move(spots), w, h, glow, leak, seed);
         }
         if (map.empty()) return nullptr;
         jfloatArray out = env->NewFloatArray((jsize)map.size());
