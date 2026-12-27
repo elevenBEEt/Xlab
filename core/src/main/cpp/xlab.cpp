@@ -4022,27 +4022,46 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_com_xlab_core_NativeImage_lightFor
     }
 }
 
+static void drawRows(JNIEnv* env, const int32_t* source, jint srcW, jint srcH, jfloatArray table, jint tableSize, jint frameX, jint frameY, jint frameW, jint frameH,
+    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
+    jint from, jint until, jintArray target) {
+    const int numbers = env->GetArrayLength(table);
+    Work lut(numbers + 1);
+    env->GetFloatArrayRegion(table, 0, numbers, lut.data());
+    Work rows((size_t)3 * frameW);
+    FloatArg li(env, light);
+    Pinned o(env, target, true);
+    if (!source || !o.p) return;
+    const Render r{source, srcW, srcH, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, lut.data(), Render::isPlain(lut.data(), tableSize), li.p, lightW, lightH, lightCell};
+    Render::Lines lines(r);
+    for (int row = from; row < until; row++) {
+        r.row(row, lines, &rows[0], &rows[frameW], &rows[(size_t)2 * frameW]);
+        auto* out = (uint32_t*)o.p + (size_t)(row - from) * frameW;
+        auto level = [](float v) { return (uint32_t)(int32_t)(clamp(v, 0, 255) + 0.5f); };
+        for (int x = 0; x < frameW; x++) out[x] = 0xff000000u | level(rows[x]) << 16 | level(rows[frameW + x]) << 8 | level(rows[(size_t)2 * frameW + x]);
+    }
+}
+
 extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_renderRows(
     JNIEnv* env, jclass, jintArray source, jint srcW, jint srcH, jfloatArray table, jint tableSize, jint frameX, jint frameY, jint frameW, jint frameH,
     jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
     jint from, jint until, jintArray target) {
     try {
-        const int numbers = env->GetArrayLength(table);
-        Work lut(numbers + 1);
-        env->GetFloatArrayRegion(table, 0, numbers, lut.data());
-        Work rows((size_t)3 * frameW);
-        FloatArg li(env, light);
-        Pinned s(env, source), o(env, target, true);
-        if (!s.p || !o.p) return;
-        const Render r{(const int32_t*)s.p, srcW, srcH, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, lut.data(), Render::isPlain(lut.data(), tableSize), li.p, lightW, lightH, lightCell};
-        Render::Lines lines(r);
-        const float *R = &rows[0], *G = &rows[frameW], *B = &rows[(size_t)2 * frameW];
-        for (int row = from; row < until; row++) {
-            r.row(row, lines, &rows[0], &rows[frameW], &rows[(size_t)2 * frameW]);
-            auto* out = (uint32_t*)o.p + (size_t)(row - from) * frameW;
-            auto level = [](float v) { return (uint32_t)(int32_t)(clamp(v, 0, 255) + 0.5f); };
-            for (int x = 0; x < frameW; x++) out[x] = 0xff000000u | level(R[x]) << 16 | level(G[x]) << 8 | level(B[x]);
-        }
+        Pinned s(env, source);
+        drawRows(env, (const int32_t*)s.p, srcW, srcH, table, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, light, lightW, lightH, lightCell, from, until, target);
+    } catch (...) {
+        raise(env);
+    }
+}
+
+/** As renderRows(), with the packed picture already off the Java heap. */
+extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_renderRowsDirect(
+    JNIEnv* env, jclass, jobject source, jint srcW, jint srcH, jfloatArray table, jint tableSize, jint frameX, jint frameY, jint frameW, jint frameH,
+    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
+    jint from, jint until, jintArray target) {
+    try {
+        auto* s = (const int32_t*)direct(env, source, (jlong)srcW * srcH * 4, "The picture to draw is too small");
+        drawRows(env, s, srcW, srcH, table, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, light, lightW, lightH, lightCell, from, until, target);
     } catch (...) {
         raise(env);
     }
@@ -4061,14 +4080,16 @@ static jbyteArray jpegOf(JNIEnv* env, const int32_t* source, jint srcW, jint src
     const auto parts = Jpeg::encode(r, quality, header);
     size_t total = header.size();
     for (auto& part : parts) total += part.used;
+    std::vector<uint8_t> bytes(total);
+    memcpy(bytes.data(), header.data(), header.size());
+    size_t at = header.size();
+    for (auto& part : parts) {
+        memcpy(bytes.data() + at, part.data.data(), part.used);
+        at += part.used;
+    }
     jbyteArray file = env->NewByteArray((jsize)total);
     if (!file) return nullptr;
-    env->SetByteArrayRegion(file, 0, (jsize)header.size(), (const jbyte*)header.data());
-    jsize at = (jsize)header.size();
-    for (auto& part : parts) {
-        env->SetByteArrayRegion(file, at, (jsize)part.used, (const jbyte*)part.data.data());
-        at += (jsize)part.used;
-    }
+    env->SetByteArrayRegion(file, 0, (jsize)total, (const jbyte*)bytes.data());
     return file;
 }
 
@@ -4149,17 +4170,10 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_xlab_core_NativeImage_timing(JNIEn
     return env->NewStringUTF(watch.read().c_str());
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_yuvRows(
-    JNIEnv* env, jclass, jobject yBuffer, jint yStride, jobject uBuffer, jobject vBuffer, jint cStride, jint cStep, jint width, jint height, jint from, jint until,
-    jintArray target) {
-    auto* Y = (const uint8_t*)env->GetDirectBufferAddress(yBuffer);
-    auto* U = (const uint8_t*)env->GetDirectBufferAddress(uBuffer);
-    auto* V = (const uint8_t*)env->GetDirectBufferAddress(vBuffer);
+static void yuvBand(const uint8_t* Y, jint yStride, const uint8_t* U, const uint8_t* V, jint cStride, jint cStep, jint width, jint height, jint from, jint until, int32_t* target) {
     const int cw = width / 2, ch = height / 2;
     Floats us(cw), vs(cw);
     std::vector<uint8_t> line(width);
-    Pinned o(env, target, true);
-    if (!Y || !U || !V || !o.p) return;
     auto pack = [](float v) { return min(max((int)(v * (1023 / 255.f) + 0.5f), 0), 1023); };
     for (int row = from; row < until; row++) {
         memcpy(line.data(), Y + (size_t)row * yStride, width);
@@ -4171,12 +4185,39 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_yuvRows(
             us[i] = U[a] * (1 - ay) + U[b] * ay - 128;
             vs[i] = V[a] * (1 - ay) + V[b] * ay - 128;
         }
-        int32_t* out = (int32_t*)o.p + (size_t)row * width;
+        int32_t* out = target + (size_t)row * width;
         for (int x = 0; x < width; x++) {
             float fx = clamp((x - 0.5f) / 2, 0, cw - 1.f);
             int x0 = (int)fx, x1 = min(x0 + 1, cw - 1);
             float ax = fx - x0, cb = us[x0] + (us[x1] - us[x0]) * ax, cr = vs[x0] + (vs[x1] - vs[x0]) * ax, l = line[x];
             out[x] = pack(l + 1.402f * cr) << 20 | pack(l - 0.344136f * cb - 0.714136f * cr) << 10 | pack(l + 1.772f * cb);
         }
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_yuvRows(
+    JNIEnv* env, jclass, jobject yBuffer, jint yStride, jobject uBuffer, jobject vBuffer, jint cStride, jint cStep, jint width, jint height, jint from, jint until,
+    jintArray target) {
+    auto* Y = (const uint8_t*)env->GetDirectBufferAddress(yBuffer);
+    auto* U = (const uint8_t*)env->GetDirectBufferAddress(uBuffer);
+    auto* V = (const uint8_t*)env->GetDirectBufferAddress(vBuffer);
+    Pinned o(env, target, true);
+    if (!Y || !U || !V || !o.p) return;
+    yuvBand(Y, yStride, U, V, cStride, cStep, width, height, from, until, (int32_t*)o.p);
+}
+
+/** As yuvRows(), writing the packed picture off the Java heap. */
+extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_yuvRowsDirect(
+    JNIEnv* env, jclass, jobject yBuffer, jint yStride, jobject uBuffer, jobject vBuffer, jint cStride, jint cStep, jint width, jint height, jint from, jint until,
+    jobject target) {
+    try {
+        auto* Y = (const uint8_t*)env->GetDirectBufferAddress(yBuffer);
+        auto* U = (const uint8_t*)env->GetDirectBufferAddress(uBuffer);
+        auto* V = (const uint8_t*)env->GetDirectBufferAddress(vBuffer);
+        auto* out = (int32_t*)direct(env, target, (jlong)width * height * 4, "The packed picture is too small", true);
+        if (!Y || !U || !V) throw std::runtime_error("A YUV plane is missing");
+        yuvBand(Y, yStride, U, V, cStride, cStep, width, height, from, until, out);
+    } catch (...) {
+        raise(env);
     }
 }

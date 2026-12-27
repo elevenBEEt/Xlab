@@ -63,6 +63,11 @@ class LightTest {
     @Test fun withoutGlowAndLeakThereIsNothingToAdd() {
         assertNull(lightFor(lamp, whole, 0f, 0f, 1))
         assertArrayEquals(draw(lamp, null, true), draw(lamp, lightFor(lamp, whole, 0f, 0f, 1), true))
+        val direct = PackedImage(lamp.width, lamp.height, null, com.xlab.core.NativeImage.directBytes(lamp.width * lamp.height * 4).also { buf ->
+            buf.asIntBuffer().put(lamp.data)
+        })
+        assertNull(lightFor(direct, whole, 0f, 0f, 1))
+        assertTrue(!direct.arrayHeld)
     }
 
     @Test fun eachPhotoHasItsOwnLeak() {

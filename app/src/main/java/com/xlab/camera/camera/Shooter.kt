@@ -67,6 +67,8 @@ import kotlin.math.pow
 
 private const val PHOTO_FRAMES = 3
 private const val DARK_FRAMES = 2
+private val ORIGINAL_LOOK = Look("original", "Original")
+private val ORIGINAL_LUT = CubeLut.identity(2)
 
 /** How long to look whether everything is still, at most. A photo is for the moment, Night for what can wait. */
 private const val PHOTO_WAIT_MS = 250L
@@ -153,12 +155,12 @@ class Shooter(private val app: App, private val camera: CameraController) {
         waited(recipe, camera.focusWait, facts)
         val meta = describe(shot.results.first(), recipe, "Photo")
         enqueue(shot) {
-            val rawProblem = shot.raw.firstOrNull()?.let { saveRaw(it, rawMeta(camera.characteristics, shot.results.first()), meta) }
-            val image = shot.yuv.first().image
-            val (y, u, v) = image.planes
-            val start = System.nanoTime()
-            val packed = yuvToPacked(image.width, image.height, y.buffer, y.rowStride, u.buffer, v.buffer, u.rowStride, u.pixelStride)
+            val rawCopy = shot.raw.firstOrNull()?.copiedRaw()
+            val rawProblem = rawCopy?.let { saveRaw(it, rawMeta(camera.characteristics, shot.results.first()), meta) }
+            val yuv = shot.yuv.first().copiedYuv()
             shot.close()
+            val start = System.nanoTime()
+            val packed = yuvToPacked(yuv.width, yuv.height, yuv.y, yuv.yStride, yuv.u, yuv.v, yuv.uvStride, yuv.uvStep)
             facts["work"] = "${packed.width}x${packed.height}, colors ${since(start)} ms"
             Diagnostics.log("Photo: ${facts["work"]}, fast because: ${facts["fast photo"]}")
             finish(packed, meta, recipe, facts) { withDetails(recipe, shot, null, facts) }
@@ -167,8 +169,8 @@ class Shooter(private val app: App, private val camera: CameraController) {
     }
 
     /** A RAW problem must never cost the photo itself, so it is returned and told later. */
-    private fun saveRaw(frame: HeldImage, raw: RawMeta, meta: ShotMeta) =
-        runCatching { app.saveDng(meta.copy(note = "RAW").name, ImageRaw(frame.image), raw, meta) }.exceptionOrNull()
+    private fun saveRaw(frame: RawSource, raw: RawMeta, meta: ShotMeta) =
+        runCatching { app.saveDng(meta.copy(note = "RAW").name, frame, raw, meta) }.exceptionOrNull()
 
     private fun tell(rawProblem: Throwable?) {
         if (rawProblem == null) return
@@ -254,7 +256,8 @@ class Shooter(private val app: App, private val camera: CameraController) {
         enqueue(shot) {
             val start = System.nanoTime()
             val metas = shot.results.map { rawMeta(camera.characteristics, it) }
-            val frames = shot.raw.map { ImageRaw(it.image) }
+            val frames = shot.raw.map { it.copiedRaw() }
+            shot.close()
             val whole = Crop(0, 0, frames[0].width, frames[0].height)
             // the phone may have cut these frames itself, although it is asked not to
             val cut = if (cutByThePhone(shot.results[main])) whole else zoomCrop(whole.width, whole.height, recipe.zoom)
@@ -284,8 +287,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
             }
             val between = System.nanoTime()
             val merging = steps()
-            val rawProblem = if (kind == "Photo" && s.on(Keys.SAVE_RAW)) saveRaw(shot.raw[main], metas[main], meta) else null
-            shot.close()
+            val rawProblem = if (kind == "Photo" && s.on(Keys.SAVE_RAW)) saveRaw(frames[main], metas[main], meta) else null
             val (light, spot) = meteringFor(now, before, tapped, face?.first)
             val auto = autoFor(light.exposureNs, light.iso, slider)
             val dim = dimFor(light.exposureNs, light.iso, slider)
@@ -361,15 +363,19 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val file = jpegOf(picture, recipe.lut, recipe.look, frame, s.number(Keys.SHARPEN), seed, s.number(Keys.QUALITY).toInt(), extrasOf(s), meta.timeMillis, meta.rotation)
         (recipe.look.glow * extrasOf(s).glow).let { if (it > 0f) facts["film glow"] = it }
         facts["look and JPEG"] = "${since(start)} ms"
+        // the original is another JPEG of the same developed picture, so it can be written while the finished file is saved
+        val original = if (!s.on(Keys.KEEP_ORIGINAL)) null else FutureTask {
+            val whole = frameFor(picture.width, picture.height, "4:3")
+            jpegOf(picture, ORIGINAL_LUT, ORIGINAL_LOOK, whole, 0f, seed, 97)
+        }.also { Thread(it, "original").start() }
         val written = System.nanoTime()
         val uri = app.saveJpeg(file, meta.details())
         val small = smallSquare(picture, 160)
         app.photoSaved(uri, renderBitmap(small, recipe.lut, recipe.look.copy(grain = 0f, vignette = 0f), Frame(0, 0, small.width, small.height), 0f, seed), meta.rotation)
         Diagnostics.log("Finished: look and JPEG ${facts["look and JPEG"]}, saving ${since(written)} ms, ${file.size shr 10} KB")
-        if (!s.on(Keys.KEEP_ORIGINAL)) return
+        if (original == null) return
         val again = System.nanoTime()
-        val whole = frameFor(picture.width, picture.height, "4:3")
-        app.saveJpeg(jpegOf(picture, CubeLut.identity(2), Look("original", "Original"), whole, 0f, seed, 97), meta.copy(note = "Original").details(), original = true)
+        app.saveJpeg(original.get(), meta.copy(note = "Original").details(), original = true)
         Diagnostics.log("The original took ${since(again)} ms")
     }
 

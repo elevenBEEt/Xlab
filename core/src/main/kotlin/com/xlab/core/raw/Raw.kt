@@ -42,6 +42,40 @@ class ArrayRaw(override val width: Int, override val height: Int, val data: Shor
     }
 }
 
+/** A RAW frame copied out of camera memory, so the camera can take the next burst while this one is merged. */
+class CopiedRaw(
+    override val width: Int,
+    override val height: Int,
+    override val stride: Int,
+    override val buffer: ByteBuffer,
+) : DirectRaw {
+    override fun row(y: Int, out: ShortArray, offset: Int) {
+        buffer.duplicate().order(ByteOrder.nativeOrder()).apply { position(y * stride) }.asShortBuffer().get(out, offset, width)
+    }
+}
+
+/** Copies [frame] into a direct buffer. The bytes stay the same, including the padding of each row. */
+fun DirectRaw.copied(): CopiedRaw {
+    val need = stride * (height - 1) + width * 2
+    val src = buffer.duplicate()
+    val out = ByteBuffer.allocateDirect(need).order(ByteOrder.nativeOrder())
+    if (src.capacity() >= need) {
+        src.position(0)
+        src.limit(need)
+        out.put(src)
+    } else {
+        val row = ByteArray(width * 2)
+        for (y in 0 until height) {
+            src.position(y * stride)
+            src.get(row)
+            out.position(y * stride)
+            out.put(row)
+        }
+    }
+    out.clear()
+    return CopiedRaw(width, height, stride, out)
+}
+
 /** Only the [crop] of a frame, read from the same memory. */
 fun RawSource.part(crop: Crop): RawSource {
     if (crop == Crop(0, 0, width, height)) return this
