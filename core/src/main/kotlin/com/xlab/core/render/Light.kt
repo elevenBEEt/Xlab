@@ -75,7 +75,7 @@ private fun brightSpots(src: PackedImage, frame: Frame, cell: Int, w: Int, h: In
         for (j in from until until) for (y in j * cell until minOf((j + 1) * cell, frame.height) step step) {
             val line = (y + frame.y) * src.width + frame.x
             for (x in 0 until frame.width step step) {
-                val v = src.data[line + x]
+                val v = src[line + x]
                 val r = v shr 20 and 1023
                 val g = v shr 10 and 1023
                 val b = v and 1023

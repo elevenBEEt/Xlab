@@ -3690,9 +3690,28 @@ struct Pinned {
     ~Pinned() { if (p) env->ReleasePrimitiveArrayCritical(array, p, mode); }
 };
 
+static bool bufferFlag(JNIEnv* env, jobject buf, const char* name) {
+    jclass type = env->GetObjectClass(buf);
+    jmethodID method = env->GetMethodID(type, name, "()Z");
+    const bool value = method && env->CallBooleanMethod(buf, method);
+    env->DeleteLocalRef(type);
+    return value;
+}
+
+static jint bufferInt(JNIEnv* env, jobject buf, const char* name) {
+    jclass type = env->GetObjectClass(buf);
+    jmethodID method = env->GetMethodID(type, name, "()I");
+    const jint value = method ? env->CallIntMethod(buf, method) : 0;
+    env->DeleteLocalRef(type);
+    return value;
+}
+
 /** Address of a direct ByteBuffer that holds at least [bytes]. GetDirectBufferAddress does not copy and does not pin the Java heap. */
-static void* direct(JNIEnv* env, jobject buf, jlong bytes, const char* tooSmall) {
-    if (!buf) return nullptr;
+static void* direct(JNIEnv* env, jobject buf, jlong bytes, const char* tooSmall, bool write = false) {
+    if (!buf) throw std::runtime_error(tooSmall);
+    if (!bufferFlag(env, buf, "isDirect")) throw std::runtime_error(tooSmall);
+    if (bufferInt(env, buf, "position") != 0) throw std::runtime_error(tooSmall);
+    if (write && bufferFlag(env, buf, "isReadOnly")) throw std::runtime_error(tooSmall);
     void* p = env->GetDirectBufferAddress(buf);
     if (!p || env->GetDirectBufferCapacity(buf) < bytes) throw std::runtime_error(tooSmall);
     return p;
@@ -3724,8 +3743,8 @@ extern "C" JNIEXPORT jfloat JNICALL Java_com_xlab_core_NativeImage_merge(
             }
         }
         FloatArg k(env, black), l(env, whiteLight);
-        auto* s = (float*)direct(env, sum, (jlong)width * height * 4, "The merged picture is too small");
-        auto* w = (float*)direct(env, weight, (jlong)(width / 2) * (height / 2) * 4, "The weights are too small");
+        auto* s = (float*)direct(env, sum, (jlong)width * height * 4, "The merged picture is too small", true);
+        auto* w = (float*)direct(env, weight, (jlong)(width / 2) * (height / 2) * 4, "The weights are too small", true);
         Merge m;
         for (int i = 0; i < 4; i++) m.whiteLight[i] = l.p[i];
         // where all colors fill up at the same light, a blown out pixel has no tint to get rid of
@@ -3790,7 +3809,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_develop(
         d.rotation = (int)pr.p[15];
         d.counted = pr.p[16];
         for (int i = 0; i < 4; i++) d.face[i] = pr.p[9 + i];
-        d.out = (int32_t*)direct(env, out, (jlong)width * height * 4, "The developed picture is too small");
+        d.out = (int32_t*)direct(env, out, (jlong)width * height * 4, "The developed picture is too small", true);
         d.run();
     } catch (...) {
         raise(env);

@@ -1,7 +1,6 @@
 package com.xlab.core.night
 
 import com.xlab.core.NativeImage
-import com.xlab.core.NativeImage.toFloatArray
 import com.xlab.core.parallelChunks
 import com.xlab.core.raw.BayerImage
 import com.xlab.core.raw.DirectRaw
@@ -408,7 +407,7 @@ fun mergeBurst(
             light?.let { l -> FloatArray(3 * l.size) { l[it / 3].run { if (it % 3 == 0) ratio else if (it % 3 == 1) noiseS else noiseO } } }, brightestWhite(meta),
             pattern?.direct(), pattern?.stride ?: 0, amounts,
         )
-        return MergedRaw(BayerImage(width, height, sum.toFloatArray(width * height), sum), frames, weight.toFloatArray((width / 2) * (height / 2)), weight)
+        return MergedRaw(BayerImage(width, height, null, sum), frames, null, weight)
     }
     val raw = ShortArray(frames[0].width * frames[0].height)
     val brightest = light?.maxOf { it.ratio } ?: 1f

@@ -77,7 +77,7 @@ fun <T> PackedImage.withStamp(text: String, frame: Frame, rotation: Int, work: (
         val y = when (rotation) { 90 -> frame.height - 1 - u; 180 -> frame.height - 1 - v; 270 -> u; else -> v }
         return (y + frame.y) * width + x + frame.x
     }
-    val before = IntArray((u1 - u0) * (v1 - v0)) { data[place(u0 + it % (u1 - u0), v0 + it / (u1 - u0))] }
+    val before = IntArray((u1 - u0) * (v1 - v0)) { this[place(u0 + it % (u1 - u0), v0 + it / (u1 - u0))] }
     try {
         for (i in before.indices) {
             val y = (v0 + i / (u1 - u0) + 0.5f - top) / size
@@ -87,13 +87,13 @@ fun <T> PackedImage.withStamp(text: String, frame: Frame, rotation: Int, work: (
             val ink = 0.92f * (0.5f - d * size).coerceIn(0f, 1f)
             val halo = 0.3f * (exp(-maxOf(d, 0f) / 0.07f) - exp(-HALO / 0.07f))
             val v = before[i]
-            data[place(u0 + i % (u1 - u0), v0 + i / (u1 - u0))] = PackedImage.pack(
+            this[place(u0 + i % (u1 - u0), v0 + i / (u1 - u0))] = PackedImage.pack(
                 mix((v ushr 20) / 1023f, 1f, ink) + halo, mix((v shr 10 and 1023) / 1023f, 0.52f, ink) + 0.18f * halo, mix((v and 1023) / 1023f, 0.12f, ink),
             )
         }
         return work()
     } finally {
-        for (i in before.indices) data[place(u0 + i % (u1 - u0), v0 + i / (u1 - u0))] = before[i]
+        for (i in before.indices) this[place(u0 + i % (u1 - u0), v0 + i / (u1 - u0))] = before[i]
     }
 }
 

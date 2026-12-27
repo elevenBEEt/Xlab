@@ -600,3 +600,14 @@ Host, `NativeTest.fullSizeSpeed`, picture 4080×3060, three runs, C++ path:
 
 ARM instructions per pixel (`tools/arm/count.sh`): merge of 6: 268 before and after, merge of a normal photo 249 and 249, develop 733
 and 732, develop without denoise 537 and 536. The math did not change. Not tried on the phone.
+
+The first version copied every direct buffer back into a Java array at once, about 112 MB on a 12 MP shot, and the date stamp wrote
+only the array, so encode missed it. The arrays are now made only when a caller reads them. The stamp writes both copies. After
+develop the merge buffers are released.
+
+Host, same 4080×3060 picture, three runs, C++ path, merge then develop then encode:
+
+| | merge of 4 | develop | encode |
+|---|---|---|---|
+| arrays copied at once | 133, 132, 133 ms | 285, 279, 291 ms | 102, 101, 100 ms |
+| arrays made when read | 114, 113, 114 ms | 263, 291, 264 ms | 101, 99, 101 ms |

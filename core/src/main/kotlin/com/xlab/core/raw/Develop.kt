@@ -2,7 +2,6 @@ package com.xlab.core.raw
 
 import com.xlab.core.NativeImage
 import com.xlab.core.NativeImage.toDirect
-import com.xlab.core.NativeImage.toIntArray
 import com.xlab.core.face.Area
 import com.xlab.core.parallelChunks
 import kotlin.math.abs
@@ -778,7 +777,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
             meta.colorMatrix, meta.noiseS, meta.noiseO, meta.shading?.columns ?: 0, meta.shading?.rows ?: 0, meta.shading?.gains,
             floatArrayOf(p.exposureGain, p.localTone, p.denoise, p.contrast, p.auto, p.asked, p.spot?.x ?: -1f, p.spot?.y ?: -1f, if (p.fixed) 1f else 0f, p.face?.left ?: 0f, p.face?.top ?: 0f, p.face?.right ?: 0f, p.face?.bottom ?: 0f, p.dim, p.measured, p.rotation.toFloat(), p.counted), out,
         )
-        return PackedImage(w, h, out.toIntArray(w * h), out)
+        return PackedImage(w, h, null, out)
     }
     val out = PackedImage(w, h)
     val map = meta.shading

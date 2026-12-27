@@ -72,8 +72,9 @@ fun encodePhoto(src: PackedImage, lut: CubeLut, look: Look, frame: Frame, sharpe
     val lightW = light?.width ?: 0
     val lightH = light?.height ?: 0
     val lightCell = light?.cell ?: 1
-    return if (src.direct != null) NativeImage.encodeDirect(
-        src.direct, src.width, src.height, lut.data, lut.size, frame.x, frame.y, frame.width, frame.height,
+    val pixels = src.direct
+    return if (pixels != null) NativeImage.encodeDirect(
+        pixels, src.width, src.height, lut.data, lut.size, frame.x, frame.y, frame.width, frame.height,
         amount, cell, look.vignette, look.grain, seed, lightData, lightW, lightH, lightCell, border.width, border.level, quality,
     ) else NativeImage.encode(
         src.data, src.width, src.height, lut.data, lut.size, frame.x, frame.y, frame.width, frame.height,
@@ -96,7 +97,7 @@ fun smallSquare(src: PackedImage, side: Int): PackedImage {
         var g = 0
         var b = 0
         for (k in 0..3) {
-            val v = src.data[(y + k / 2 * step) * src.width + x + k % 2 * step]
+            val v = src[(y + k / 2 * step) * src.width + x + k % 2 * step]
             r += v shr 20 and 1023
             g += v shr 10 and 1023
             b += v and 1023

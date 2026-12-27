@@ -17,6 +17,7 @@ import com.xlab.core.raw.develop
 import com.xlab.core.render.Frame
 import com.xlab.core.render.encodePhoto
 import com.xlab.core.render.renderPhoto
+import com.xlab.core.render.withStamp
 import com.xlab.core.render.yuvToPacked
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -201,14 +202,79 @@ class NativeTest {
             worst = maxOf(worst, d)
         }
         assertTrue("mean ${total / drawn.size / 3}, worst $worst", total / drawn.size / 3 < 2 && worst <= 24)
-        val blank = PackedImage(picture.width, picture.height, picture.data, NativeImage.directBytes(picture.data.size * 4))
+        val blank = PackedImage(picture.width, picture.height, null, NativeImage.directBytes(picture.width * picture.height * 4))
         val blankFile = encodePhoto(blank, lut, look, frame, 0.1f, 3, 97)
         assertFalse(blankFile.contentEquals(file))
         val blankShown = ImageIO.read(ByteArrayInputStream(blankFile))
         var blankMean = 0.0
         for (i in drawn.indices) blankMean += abs((drawn[i] and 255) - (blankShown.getRGB(i % picture.width, i / picture.width) and 255))
         blankMean /= drawn.size
-        assertTrue("encode read the array instead of the buffer, blank mean $blankMean", blankMean > 5)
+        assertTrue("encode ignored the buffer, blank mean $blankMean", blankMean > 5)
+    }
+
+    /** The date is written into the picture, then encode has to see those pixels, including when they live off the heap. */
+    @Test fun dateStampAppearsInTheEncodedJpeg() {
+        val m = shaded(Cfa.GRBG)
+        val picture = develop(mergeBurst(burst(), m, native = true), m, DevelopParams(1.2f, 0.3f), native = true)
+        val look = Look("x", "X")
+        val lut = CubeLut.identity(17)
+        val frame = Frame(0, 0, picture.width, picture.height)
+        val plain = ImageIO.read(ByteArrayInputStream(encodePhoto(picture, lut, look, frame, 0f, 1, 97)))
+        val stamped = picture.withStamp("'26 12 27", frame, 0) {
+            ImageIO.read(ByteArrayInputStream(encodePhoto(picture, lut, look, frame, 0f, 1, 97)))
+        }
+        val arrayPicture = PackedImage(picture.width, picture.height, IntArray(picture.width * picture.height) { picture[it] })
+        val arrayStamped = arrayPicture.withStamp("'26 12 27", frame, 0) {
+            ImageIO.read(ByteArrayInputStream(encodePhoto(arrayPicture, lut, look, frame, 0f, 1, 97)))
+        }
+        var changed = 0
+        var worst = 0
+        for (y in 0 until picture.height) for (x in 0 until picture.width) {
+            val a = stamped.getRGB(x, y)
+            val b = arrayStamped.getRGB(x, y)
+            val p = plain.getRGB(x, y)
+            if (a != p) changed++
+            for (shift in listOf(0, 8, 16)) worst = maxOf(worst, abs((a ushr shift and 255) - (b ushr shift and 255)))
+        }
+        assertTrue("stamp changed $changed pixels", changed > 50)
+        assertTrue("array and buffer stamp differ by $worst", worst <= 1)
+    }
+
+    @Test fun nativeRefusesBuffersItCannotUse() {
+        val w = 32
+        val h = 24
+        val image = NativeImage.directBytes(w * h * 4)
+        val out = NativeImage.directBytes(w * h * 4)
+        val cfa = intArrayOf(0, 1, 1, 2)
+        val plane = intArrayOf(0, 1, 2, 3)
+        val wb = floatArrayOf(1f, 1f, 1f, 1f)
+        val matrix = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+        val params = FloatArray(17)
+        fun developWith(src: ByteBuffer, dest: ByteBuffer = out) = NativeImage.develop(
+            src, w, h, 1f, null, cfa, plane, wb, matrix, 1e-4f, 1e-6f, 0, 0, null, params, dest,
+        )
+        fun refused(block: () -> Unit) = try {
+            block()
+            false
+        } catch (_: Throwable) {
+            true
+        }
+        assertTrue(refused { developWith(ByteBuffer.allocate(w * h * 4).order(ByteOrder.nativeOrder())) })
+        assertTrue(refused { developWith(NativeImage.directBytes(w * h * 4 - 4)) })
+        assertTrue(refused { developWith(image.duplicate().apply { position(4) }) })
+        assertTrue(refused { developWith(image, out.asReadOnlyBuffer().order(ByteOrder.nativeOrder())) })
+        developWith(image.asReadOnlyBuffer().order(ByteOrder.nativeOrder()), NativeImage.directBytes(w * h * 4))
+        val table = FloatArray(2 * 2 * 2 * 3) { 0.5f }
+        fun encodeWith(src: ByteBuffer) = NativeImage.encodeDirect(
+            src, w, h, table, 2, 0, 0, w, h, 0f, 1.01f, 0f, 0f, 1, null, 0, 0, 1, 0, 0, 90,
+        )
+        assertTrue(refused { encodeWith(ByteBuffer.allocate(w * h * 4)) })
+        assertTrue(refused { encodeWith(NativeImage.directBytes(w * h * 4 - 4)) })
+        assertTrue(refused { encodeWith(out.duplicate().apply { position(4) }) })
+        assertTrue(encodeWith(out.asReadOnlyBuffer().order(ByteOrder.nativeOrder())).isNotEmpty())
+        assertTrue(refused {
+            NativeImage.merge(arrayOf(NativeImage.directBytes(w * h * 2)), w * 2, w, h, floatArrayOf(0f, 0f, 0f, 0f), 1f, 1e-4f, 1e-6f, 0, NativeImage.directBytes(4), NativeImage.directBytes(w * h), null, floatArrayOf(1f, 1f, 1f, 1f), null, 0, null)
+        })
     }
 
     @Test fun writtenFileShowsThePicture() {
@@ -329,8 +395,10 @@ class NativeTest {
             val a = lap()
             val picture = develop(merged, m, p, native)
             val b = lap()
+            if (native) encodePhoto(picture, CubeLut.identity(33), look, Frame(0, 0, w, h), 0.25f, 1, 90)
+            val c = lap()
             renderPhoto(picture, CubeLut.identity(33), look, Frame(0, 0, w, h), 0.25f, 1, native) { _, _, _ -> }
-            println("speed ${if (native) "C++, ${NativeImage.timing()}" else "Kotlin"}: merge of 4 $a ms, develop $b ms, look ${lap()} ms")
+            println("speed ${if (native) "C++, ${NativeImage.timing()}" else "Kotlin"}: merge of 4 $a ms, develop $b ms, encode $c ms, look ${lap()} ms")
         }
     }
 }
