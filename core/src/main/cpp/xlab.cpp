@@ -494,6 +494,21 @@ static inline uint32_t sadRow(const uint16_t* a, const uint16_t* b, int n) {
     return sum;
 }
 
+/** Sum of absolute differences of every [step]th block from [left] up to [right], eight at a time where the processor can. */
+static inline uint32_t sadEvery(const uint16_t* a, const uint16_t* b, int left, int right, int step) {
+    uint32_t sum = 0;
+    int x = left;
+#ifdef __aarch64__
+    // the loads split neighbors apart, so the first part holds every second or fourth block. Nothing beyond [right] is read
+    uint32x4_t acc = vdupq_n_u32(0);
+    if (step == 2) for (; x + 16 <= right; x += 16) acc = vaddq_u32(acc, vpaddlq_u16(vabdq_u16(vld2q_u16(a + x).val[0], vld2q_u16(b + x).val[0])));
+    else if (step == 4) for (; x + 32 <= right; x += 32) acc = vaddq_u32(acc, vpaddlq_u16(vabdq_u16(vld4q_u16(a + x).val[0], vld4q_u16(b + x).val[0])));
+    sum = vaddvq_u32(acc);
+#endif
+    for (; x < right; x += step) sum += (uint32_t)std::abs(a[x] - b[x]);
+    return sum;
+}
+
 /** Sum of differences over a 16x16 tile, or anything above [stop] once it is past that. */
 static inline uint32_t tileDifference(const uint16_t* a, int aw, const uint16_t* b, int bw, uint32_t stop) {
 #ifdef __aarch64__
@@ -530,7 +545,7 @@ static float difference(const Gray& ref, const Gray& alt, int x0, int y0, int x1
         const uint16_t* b = &alt.d[(size_t)(y + dy) * alt.w] + dx;
         uint32_t line = 0;
         if (step == 1) line = sadRow(a + left, b + left, right - left);
-        else for (int x = left; x < right; x += step) line += (uint32_t)std::abs(a[x] - b[x]);
+        else line = sadEvery(a, b, left, right, step);
         sum += line;
         if (sum > stop) return NONE;
     }
