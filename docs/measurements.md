@@ -797,10 +797,11 @@ Host, drawn picture, C++ path, against current `main`, five runs after two warmu
 
 | | 1280×960 | 4080×3060 | 4080×3060, 2 threads | 4080×3060, 1 thread |
 |---|---|---|---|---|
-| `main` | 33.1, 32.3, 32.1, 31.8, 32.3 ms | 282, 270, 274, 269, 264 ms | 506, 501, 482 ms | 971, 950, 944, 939, 938 ms |
-| this change | 32.3, 31.8, 31.4, 31.2, 30.7 ms | 270, 258, 251, 254, 255 ms | 476, 480, 498 ms | 943, 936, 945, 948, 937 ms |
+| `main` | 29.4, 28.5, 29.5, 30.0, 29.1 ms | 293, 302, 308, 300, 304 ms | 518, 522, 546 ms | 1089, 1058, 1075, 994, 975 ms |
+| this change | 30.4, 29.5, 28.9, 28.9, 29.5 ms | 293, 311, 303, 327, 335 ms | 537, 505, 529 ms | 969, 998, 987, 962, 968 ms |
 
-Mean of 4080×3060 on 4 threads: 272 ms on `main`, 258 ms now. Two threads: 496 ms and 485 ms. One thread: 949 ms and 942 ms.
+Mean of 4080×3060 on 4 threads: 301 ms on `main`, 314 ms now. Later repeats on the same computer moved both ways, so these host
+times are noisy. One thread: 1038 ms and 977 ms.
 
-ARM instructions per pixel (`tools/arm/count.sh`): develop 733 on `main` and 706 now, develop without denoise 537 and 513. Merge of 6
-is 268 on `main` and 269 now. A normal photo merge is 249 on `main` and 250 now, within the count's own noise. Not tried on the phone.
+ARM instructions per pixel (`tools/arm/count.sh`): develop 732 on `main` and 705 now, develop without denoise 537 and 514. Merge of 6
+stays 259, and a normal photo merge stays 239. Not tried on the phone.
