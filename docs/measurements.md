@@ -782,15 +782,14 @@ is the same number.
 
 The picture of the host bench is the same bit for bit, hash `94da38cb` on 4080×3060 and `92c23c95` on 1280×960.
 
-Host, drawn picture, C++ path, five runs after two warmups, this computer with 4 cores:
+Host, drawn picture, C++ path, against current `main`, five runs after two warmups, this computer with 4 cores:
 
 | | 1280×960 | 4080×3060 | 4080×3060, 2 threads | 4080×3060, 1 thread |
 |---|---|---|---|---|
-| before | 27.6, 29.0, 27.6, 28.0, 28.0 ms | 270, 269, 268, 272, 274 ms | 487, 482, 480 ms | 949, 946 ms |
-| after | 27.4, 27.4, 27.4, 27.1, 27.0 ms | 253, 248, 243, 245, 243 ms | 469, 494, 477 ms | 1002, 914 ms |
+| `main` | 33.6, 31.5, 30.3, 29.2, 29.9 ms | 300, 301, 307, 304, 304 ms | 509, 536, 500 ms | 959, 974 ms |
+| this change | 30.1, 29.3, 30.5, 27.8, 27.9 ms | 276, 280, 276, 276, 280 ms | 482, 491, 492 ms | 929, 923 ms |
 
-Mean of 4080×3060 on 4 threads: 271 ms before, 246 ms after. Two threads stay about 480 ms. One thread is noisy: 948 ms before, 958 ms
-after.
+Mean of 4080×3060 on 4 threads: 303 ms on `main`, 278 ms now. Two threads: 515 ms and 488 ms. One thread: 966 ms and 926 ms.
 
-ARM instructions per pixel (`tools/arm/count.sh`): develop 732 before and 705 now, develop without denoise 536 and 513. Merge unchanged
-at 268 and 249. Not tried on the phone.
+ARM instructions per pixel (`tools/arm/count.sh`): develop 732 on `main` and 706 now, develop without denoise 537 and 513. Merge of 6
+stays 268. A normal photo merge is 249 on `main` and 250 now, within the count's own noise. Not tried on the phone.
