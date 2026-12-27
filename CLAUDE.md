@@ -98,6 +98,8 @@ merged frame weights and the shading map.
 - Never leave comments or markdown docs to justify skipping a real fix. Either fix the code and prove it with tests, or say
   plainly what is blocked.
 - Test the tests. Plant bugs on purpose and check that the tests fail when the behaviour breaks, instead of passing by accident.
+- Run `tools/mutation-check.sh` or `./gradlew :core:mutationCheck` on a clean tree. It changes `KNEE` in Kotlin, in C++, then in both,
+  expects `NativeTest` or `DevelopTest` to fail, and puts the files back even if it is stopped.
 
 ## Never in this repository
 
