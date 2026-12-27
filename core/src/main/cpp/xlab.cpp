@@ -1233,6 +1233,7 @@ struct Merge {
                 start += tile;
                 x1 = min(x1 + tile, w);
             }
+            if (!same && four(ref, l, y, x0, x1, start, at, fy, tinted, own, here, allowed, alone, top, low, wy)) continue;
             for (int k = 0; k < (same ? 1 : 4); k++) {
                 const int mx = motion.x[at[k]], ay = y + motion.y[at[k]];
                 if (ay < 0 || ay >= h) continue;
@@ -1249,6 +1250,110 @@ struct Merge {
                 else add<false>(l, xa, xb, start, mixed, a, b, ab, ag, rg, here, allowed, alone, top, low, wy, y);
             }
         }
+    }
+
+    /**
+     * Where four tiles share a stretch and every one of them lies wholly inside the frame, their parts are added in one walk instead of
+     * four, in the same order for every pixel, so the sums are the same bit for bit. False when it does not apply.
+     */
+    bool four(const Loaded& ref, const Loaded& l, int y, int x0, int x1, int start, const int* at, float fy, bool tinted, const float* own,
+              const float* here, const float* allowed, const float* alone, float* top, float* low, float* wy) {
+        const int w = width / 2, h = height / 2, tile = TILE;
+        const Motion& motion = l.motion;
+        const uint16_t *a[4], *b[4], *ab[4], *ag[4];
+        float mixed[4][tile];
+        for (int k = 0; k < 4; k++) {
+            const int mx = motion.x[at[k]], ay = y + motion.y[at[k]];
+            if (ay < 0 || ay >= h || x0 < -mx || x1 > w - mx) return false;
+            const float across = k < 2 ? 1 - fy : fy;
+            for (int i = 0; i < tile; i++) mixed[k][i] = (k & 1 ? fade[i] : 1 - fade[i]) * across * (tinted ? own[at[k]] : 1);
+            ab[k] = &l.blur[(size_t)ay * w] + mx;
+            ag[k] = &l.gray.d[(size_t)ay * w] + mx;
+            a[k] = &l.raw[(size_t)2 * ay * width] + 2 * mx;
+            b[k] = a[k] + width;
+        }
+        const uint16_t* rg = &ref.gray.d[(size_t)y * w];
+        const float inverse = l.inverse, worth = l.worth, altS = l.altS, altO = l.altO;
+        const float blurUnit = blurScale * inverse, blurBlack = blurZero * inverse, altUnit = unit * inverse, refUnit = unit * refInverse, offset = mean4 * (altUnit - refUnit);
+        const float s0 = scale[0], s1 = scale[1], s2 = scale[2], s3 = scale[3], z0 = black[0], z1 = black[1], z2 = black[2], z3 = black[3];
+        float* __restrict ny = bracketed ? &noise[(size_t)y * w] : nullptr;
+        const float* cy = bracketed ? &clear[(size_t)y * w] : nullptr;
+        const float always = l.darkest ? 1 : 0;
+        int x = x0;
+#if defined(__aarch64__) || defined(__SSE2__)
+        const f4 vBlur = splat4(blurUnit), vBlack = splat4(blurBlack), vAlt = splat4(altUnit), vRef = splat4(refUnit), vOff = splat4(offset), vUnit = splat4(unit);
+        const f4 vS0 = splat4(s0), vS1 = splat4(s1), vS2 = splat4(s2), vS3 = splat4(s3);
+        const f4 vZ0 = splat4(z0), vZ1 = splat4(z1), vZ2 = splat4(z2), vZ3 = splat4(z3);
+        const f4 vWorth = splat4(worth), vInv = splat4(inverse), vAltS = splat4(altS), vAltO = splat4(altO), vAlways = splat4(always);
+        const f4 zero = splat4(0), oneFive = splat4(1.5f);
+        for (; x + 4 <= x1; x += 4) {
+            f4 t0, t1, l0, l1, sw = load4(wy + x), sn = bracketed ? load4(ny + x) : zero;
+            loadBayer8(top + 2 * x, t0, t1);
+            loadBayer8(low + 2 * x, l0, l1);
+            const f4 h = load4(here + x), al = load4(allowed + x), lo = load4(alone + x);
+            for (int k = 0; k < 4; k++) {
+                f4 a0, a1, b0, b1;
+                bayer4(a[k] + 2 * x, a0, a1);
+                bayer4(b[k] + 2 * x, b0, b1);
+                const f4 d = sub4(sub4(mul4(u16_4(ab[k] + x), vBlur), vBlack), h);
+                f4 trust;
+                if (bracketed) {
+                    const f4 e = sub4(sub4(mul4(u16_4(ag[k] + x), vAlt), mul4(u16_4(rg + x), vRef)), vOff);
+                    const f4 most = max4(max4(a0, a1), max4(b0, b1));
+                    const f4 opened = clamp4(mul4(sub4(splat4(0.95f), mul4(sub4(most, vZ0), vS0)), splat4(10)), 0, 1);
+                    trust = clamp4(sub4(oneFive, max4(mul4(mul4(d, d), al), mul4(mul4(e, e), lo))), 0, 1);
+                    trust = mul4(trust, min4(max4(opened, vAlways), load4(cy + x)));
+                    trust = mul4(trust, load4(&mixed[k][x - start]));
+                    trust = mul4(trust, vWorth);
+                    sw = add4(sw, trust);
+                    sn = add4(sn, mul4(mul4(trust, trust), add4(mul4(vAltS, max4(h, zero)), vAltO)));
+                    trust = mul4(trust, vInv);
+                } else {
+                    const f4 e = mul4(sub4(u16_4(ag[k] + x), u16_4(rg + x)), vUnit);
+                    trust = clamp4(sub4(oneFive, max4(mul4(mul4(d, d), al), mul4(mul4(e, e), lo))), 0, 1);
+                    trust = mul4(trust, load4(&mixed[k][x - start]));
+                    sw = add4(sw, trust);
+                }
+                t0 = madd4(t0, trust, mul4(sub4(a0, vZ0), vS0));
+                t1 = madd4(t1, trust, mul4(sub4(a1, vZ1), vS1));
+                l0 = madd4(l0, trust, mul4(sub4(b0, vZ2), vS2));
+                l1 = madd4(l1, trust, mul4(sub4(b1, vZ3), vS3));
+            }
+            store4(wy + x, sw);
+            if (bracketed) store4(ny + x, sn);
+            storeBayer8(top + 2 * x, t0, t1);
+            storeBayer8(low + 2 * x, l0, l1);
+        }
+#endif
+        for (; x < x1; x++) for (int k = 0; k < 4; k++) {
+            const uint16_t *pa = a[k], *pb = b[k];
+            const float d = (float)ab[k][x] * blurUnit - blurBlack - here[x];
+            if (bracketed) {
+                const float e = (float)ag[k][x] * altUnit - (float)rg[x] * refUnit - offset;
+                const float p0 = pa[2 * x], p1 = pa[2 * x + 1], p2 = pb[2 * x], p3 = pb[2 * x + 1], most = max(max(p0, p1), max(p2, p3)), share = mixed[k][x - start];
+                const float open = min(max((0.95f - (most - z0) * s0) * 10, 0.f), 1.f);
+                float trust = min(max(1.5f - max(d * d * allowed[x], e * e * alone[x]), 0.f), 1.f);
+                trust *= min(max(open, always), cy[x]);
+                trust *= share * worth;
+                wy[x] += trust;
+                ny[x] += trust * trust * (altS * max(here[x], 0.f) + altO);
+                trust *= inverse;
+                float v0 = (p0 - z0) * s0, v1 = (p1 - z1) * s1, v2 = (p2 - z2) * s2, v3 = (p3 - z3) * s3;
+                top[2 * x] += trust * v0;
+                top[2 * x + 1] += trust * v1;
+                low[2 * x] += trust * v2;
+                low[2 * x + 1] += trust * v3;
+            } else {
+                const float e = ((float)ag[k][x] - (float)rg[x]) * unit;
+                const float trust = min(max(1.5f - max(d * d * allowed[x], e * e * alone[x]), 0.f), 1.f) * mixed[k][x - start];
+                wy[x] += trust;
+                top[2 * x] += trust * (pa[2 * x] - z0) * s0;
+                top[2 * x + 1] += trust * (pa[2 * x + 1] - z1) * s1;
+                low[2 * x] += trust * (pb[2 * x] - z2) * s2;
+                low[2 * x + 1] += trust * (pb[2 * x + 1] - z3) * s3;
+            }
+        }
+        return true;
     }
 
     /** Fades out before a pixel is blown out, as open() in Merge.kt. */
