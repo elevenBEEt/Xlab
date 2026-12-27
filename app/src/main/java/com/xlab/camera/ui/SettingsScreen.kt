@@ -62,6 +62,7 @@ class SettingsActions(
     val compare: () -> Unit = {},
     val burst: () -> Unit = {},
     val sensor: () -> Unit = {},
+    val heat: () -> Unit = {},
     val shareLog: () -> Unit = {},
     val export: () -> Unit = {},
     val import: () -> Unit = {},
@@ -151,6 +152,10 @@ fun SettingsScreen(settings: Settings, looks: List<Look>, act: SettingsActions) 
                             RowLine()
                             ActionRow("Record a RAW burst", "Raw frames for improving HDR and Night. Goes to Download/Xlab.", onClick = act.burst)
                             RowLine()
+                            if (settings.on(Keys.TEST_MODE)) {
+                                ActionRow("Heat test", "Works on 30 made-up photos in a row and writes to the log how long each took and how warm the phone was. Takes a few minutes and warms the phone.", onClick = act.heat)
+                                RowLine()
+                            }
                             ActionRow("Share the log", "What happened when something went wrong.", onClick = act.shareLog)
                             RowLine()
                             ActionRow("Export settings and looks", "Saves a file you can keep.", onClick = act.export)

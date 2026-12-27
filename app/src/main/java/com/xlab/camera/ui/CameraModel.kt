@@ -23,6 +23,8 @@ import com.xlab.camera.save.thumbnailOf
 import com.xlab.core.camera.Aim
 import com.xlab.core.camera.AimEvent
 import com.xlab.core.camera.Heat
+import com.xlab.core.camera.heatReport
+import com.xlab.core.camera.heatTest
 import com.xlab.core.camera.Manual
 import com.xlab.core.camera.after
 import com.xlab.core.look.Correction
@@ -46,6 +48,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** A look together with the table made from it. */
@@ -260,6 +263,16 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
 
     fun measureSensor() = run("Measuring") { patterns.measure { message.value = it } }
 
+    /** Works on made-up photos one after another and writes to the log how long each took and how warm the phone was. */
+    fun heatTest() = run("The heat test") {
+        val rounds = withContext(Dispatchers.Default) {
+            heatTest(HEAT_ROUNDS, { app.phone.read().facts }, { message.value = "Heat test: photo ${it.round} of $HEAT_ROUNDS took ${it.totalMs} ms" })
+        }
+        val report = heatReport(rounds)
+        Diagnostics.log(report)
+        message.value = report.lineSequence().first() + " The log has every photo."
+    }
+
     private fun run(name: String, block: suspend () -> Unit) {
         busy.value = true
         message.value = null
@@ -286,3 +299,6 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
         sound.release()
     }
 }
+
+/** Enough photos in a row for a phone to warm up and start holding back, a few minutes of work. */
+private const val HEAT_ROUNDS = 30
