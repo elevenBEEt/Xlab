@@ -830,3 +830,41 @@ and in C++. Grain in deep shade (0.004 of the sensor's range) rises from 0.00095
 Seven planted bugs (one point taken for a lamp, a white wall taken for a lamp, no upper limit, no darker frames, no gain guard, a shutter
 not shortened at the ISO floor, an ISO below the floor) each made a test fail. `tools/mutation-check.sh` still catches all three KNEE
 changes. `Shooter.kt` and the setting are not built here: the app module needs the Android SDK. Not tried on the phone.
+
+## Merge does less work (`claude/night-lamps`)
+
+The notes in the photos of 26 December say merge took 760 to 1,830 ms on the phone, about half of it in `add`, and lining up the
+frames took 60 to 190 ms for each frame. Two changes take out work without changing the formulas. Kotlin is unchanged.
+
+**Lining up eight points at a time.** The coarse search for how far the hand moved compares every second or fourth block.
+That loop went one block at a time. On ARM it now loads the blocks apart with `vld2q_u16` and `vld4q_u16` and compares eight at
+once. The sums are whole numbers, so every picture is the same bit for bit. `tools/arm/check.sh` runs these ARM-only loops under
+qemu against plain loops, 3,000 random rows, because the tests on this computer never reach them.
+
+**The four tile shifts of a frame in one walk.** Where the hand moved differently in neighboring tiles, every pixel took four
+walks through the sums, one for each of the four tiles around it. When all four shifts lie inside the frame, they are now added
+in one walk: each sum is read and written once instead of four times. The frames are added in the same order. Built without
+`-ffast-math`, merge of 6 and the HDR bracket are the same bit for bit, at 128, 333, 512 and 1000 pixels wide, steady and with a
+shaking hand, on ARM and on this computer. With `-ffast-math` the compiler may add in another order: sums at most 4e-6 apart, and
+the finished picture 1 of 1023 apart on at most 0.03 % of pixels, PSNR above 100 dB, mean difference about 0.
+
+ARM instructions per pixel, 512 pixels wide. "Shaking" is the bench with a frame that also turns a little, so tiles move apart:
+
+| | merge of 6 | HDR bracket | merge of 6, shaking | HDR bracket, shaking |
+|---|---|---|---|---|
+| `main` | 154 | 146 | 207 | 169 |
+| now | 133 | 140 | 181 | 160 |
+
+`tools/arm/count.sh` (128 pixels wide): merge of 6 260 to 233, merge of a normal photo 240 to 228, develop 702 and 703.
+
+Host, C++ path, 4080×3060, 4 cores, merge alone, seven runs:
+
+| | merge of 6 | HDR bracket | merge of 6, shaking | HDR bracket, shaking |
+|---|---|---|---|---|
+| `main` | 124, 117, 125, 118, 119, 122, 134 ms | 156, 155, 157, 156, 155, 157, 156 | 174, 173, 176, 176, 174, 171, 174 | 172, 173, 171, 171, 174, 171, 178 |
+| now | 129, 113, 114, 113, 113, 114, 116 ms | 153, 151, 152, 154, 153, 157, 151 | 158, 160, 160, 162, 163, 162, 162 | 171, 180, 174, 171, 169, 168, 169 |
+
+Planted bugs: 7 of 7 caught in the eight-point loops by `check.sh`. 7 of 7 caught in the one-walk adding, by comparing the sums
+and weights with a bench whose four colors have different black levels. With equal black levels, as in `bench.inc`, a wrong
+black level and a wrong noise sum went unseen, so those two need the stronger bench. `NativeTest` passes. Less work also means
+less heat. The thread policy for a hot phone is unchanged. Not tried on the phone.
