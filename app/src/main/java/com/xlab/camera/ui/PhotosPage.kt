@@ -166,7 +166,7 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
                 val v = whole.data[(it / w * whole.height / h) * whole.width + it % w * whole.width / w]
                 (0xff shl 24) or ((v shr 22 and 255) shl 16) or ((v shr 12 and 255) shl 8) or (v shr 2 and 255)
             }, w, h, Bitmap.Config.ARGB_8888)
-            looks.associate { it.id to lookSample(small, bakeLook(it, settings.correction(), tables.table(it), 17)) }
+            looks.associate { it.id to lookSample(small, bakeLook(it, settings.correction(), tables.table(it), 17), it) }
         }
     }
     suspend fun draw(from: PackedImage, size: Int) {

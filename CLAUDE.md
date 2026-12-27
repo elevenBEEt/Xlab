@@ -84,6 +84,7 @@ merged frame weights and the shading map.
   one of those paths. Numbers from this change are in [docs/measurements.md](docs/measurements.md).
 - Raise `versionCode` and `versionName` with every change of the app, and update the README when it no longer fits. Several fixes may share one later version bump; do not bump the version unless Roja asks.
 - After develop, the packed picture stays in a direct buffer. `encodePhoto`, `lightFor` and `renderPhoto` read that buffer. Do not call `PackedImage.data` on the finish path: that copies about 50 MB and the next encode writes it back.
+- Look tiles use one cached small thumbnail (`LookSample.kt`). Strength is in the baked table; grain is drawn on that thumbnail only. Do not change `Develop`, `Merge` or `RenderPhoto` for the preview.
 - A kept original is another JPEG of the same developed picture, quality 97, no look. It is encoded while the finished file is saved.
 - Camera2 keeps photo and RAW readers open (zero shutter lag). A reader callback must take every waiting image (`drainAvailable`). After capture, RAW and YUV frames are copied and the camera images closed before merge, so the next burst still has reader slots.
 - Pure Camera2 decisions live in `core/camera/`: `fastPhotoWhy` (when Photo uses Fast 8 MP), `photoFrames` / `photoRawSlots` (3 frames, 5 from ISO 800, and 5 RAW slots reserved even in good light), and `wantsFlash`. `Shooter` and `CameraController` only read camera and phone state and call those helpers. Heat is never a reason for Fast 8 MP.

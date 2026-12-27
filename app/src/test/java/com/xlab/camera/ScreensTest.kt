@@ -397,7 +397,7 @@ class ScreensTest {
         assertEquals(1, resets)
     }
 
-    private fun samples() = app.samplePicture().let { p -> looks.associate { it.id to lookSample(p, bakeLook(it, Correction(), app.looks.table(it), 17)) } }
+    private fun samples() = app.samplePicture().let { p -> looks.associate { it.id to lookSample(p, bakeLook(it, Correction(), app.looks.table(it), 17), it) } }
 
     @Test fun samplePictureFillsTheTilesAndTellsLooksApart() {
         val all = samples()
