@@ -77,6 +77,7 @@ merged frame weights and the shading map.
 - Test first. Before a pull request: `./gradlew --offline --parallel --continue test lint :app:assembleRelease`
   Local Gradle build caching is on (`org.gradle.caching=true` in `gradle.properties`). After `clean`, Gradle can reuse task outputs from the local cache.
   Set `ANDROID_HOME` to the Android SDK first. On a new machine the first build runs without `--offline`, to fetch the libraries.
+- Look `.table` files are a little-endian 16-bit size, then every color as 16-bit numbers. Loading in `CubeLut.parse` checks the size header (2..128) and the exact byte count, and fails fast with expected vs actual bytes. A valid table must still load with the same numbers.
 - Heavy math is in `core/src/main/cpp/xlab.cpp` with a twin in Kotlin (`Develop.kt` and the files split from it). Both have to agree within 1 of 255.
 - Merge (`align` and `add` in `xlab.cpp`) does the same formulas as `Merge.kt` and `Align.kt`. On the phone the hot loops run four
   floats or eight 16-bit values at a time (NEON). Host tests use the same loops with SSE. HDR still works out `shown()` of every
