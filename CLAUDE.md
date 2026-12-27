@@ -50,7 +50,7 @@ stay plain.
 2. The phone must not get hotter. Heat never blocks a photo or makes it smaller.
 3. Whoever is in the picture comes first.
 4. Keep detail, even if some grain stays. Warm light stays warm, black stays black.
-5. The glow a lens spreads around a lamp is taken out in the lamp's own color, weak or strong, when dark things lie in that glow. A pale ceiling with dark only far from the lamp still keeps its dark-ring guard. Kotlin in `Develop.kt` and C++ in `xlab.cpp` have to stay twins.
+5. The glow a lens spreads around a lamp is taken out in the lamp's own color, weak or strong, when dark things lie in that glow. A pale ceiling with dark only far from the lamp still keeps its dark-ring guard. Kotlin in `Develop.kt` (and the helpers split from it: `Exposure.kt`, `Tone.kt`, `DenoiseDevelop.kt`, `FaceProtect.kt`) and C++ in `xlab.cpp` have to stay twins.
 
 Night photos: `claude/night-blacks` (`41d2cf4`) averaged dark brightness over 18x18 pixels. On current `main` that calmed drawn black
 cloth from 9.3 to 4.5 levels of grain, and also cut 24-pixel folds from 0.85 to 0.75 and 2-pixel hairs from 0.78 to 0.65. It is not in
@@ -59,9 +59,15 @@ the app. The numbers are in [docs/measurements.md](docs/measurements.md).
 A lamp's beam in HDR has to go over into white, without a cream wall and a white tip as two shapes. The beam rule is for cream and
 off-white walls. Skin beside that lamp keeps its color even when face detection misses a profile at the edge, from very pale through
 golden, olive, tan, brown and deep. A cream wall is low both in red minus blue and in how far green sits toward blue. Pale skin is kept
-by that second count. Golden and olive skin are kept by red minus blue. `Develop.kt` and `xlab.cpp` use both, and only when a small
+by that second count. Golden and olive skin are kept by red minus blue. `FaceProtect.kt` (`skinBesideLamp`) and `xlab.cpp` use both, and only when a small
 lamp was recognised. A beige, peach or tan wall can look like skin and keep more color. `main` is 0.57; several fixes can share one
 version bump.
+
+Develop is split by job, same package `com.xlab.core.raw`. `Develop.kt` keeps `DevelopParams`, `Spot`, `develop(...)`, and the stateful
+classes `Strip`, `ToneGrid`, `Haze`, `Exposure`, `Person` and `Range`. Pure helpers live in `Exposure.kt` (`autoFor`, `dimFor`,
+`measuredFor`, local-tone pull), `Tone.kt` (`displayTone`, `bendFor`, contrast and knee), `DenoiseDevelop.kt` (spatial denoise and
+near-black cleaning) and `FaceProtect.kt` (face and spot protection, skin beside a lamp). `variance` stays in `Strip`: it needs the
+merged frame weights and the shading map.
 
 ## How to work
 
@@ -71,7 +77,7 @@ version bump.
 - Test first. Before a pull request: `./gradlew --offline --parallel --continue test lint :app:assembleRelease`
   Local Gradle build caching is on (`org.gradle.caching=true` in `gradle.properties`). After `clean`, Gradle can reuse task outputs from the local cache.
   Set `ANDROID_HOME` to the Android SDK first. On a new machine the first build runs without `--offline`, to fetch the libraries.
-- Heavy math is in `core/src/main/cpp/xlab.cpp` with a twin in Kotlin. Both have to agree within 1 of 255.
+- Heavy math is in `core/src/main/cpp/xlab.cpp` with a twin in Kotlin (`Develop.kt` and the files split from it). Both have to agree within 1 of 255.
 - Merge (`align` and `add` in `xlab.cpp`) does the same formulas as `Merge.kt` and `Align.kt`. On the phone the hot loops run four
   floats or eight 16-bit values at a time (NEON). Host tests use the same loops with SSE. HDR still works out `shown()` of every
   block once, then reads that map while comparing and mending. Do not change a weight, a search limit, or a `shown()` time in only
