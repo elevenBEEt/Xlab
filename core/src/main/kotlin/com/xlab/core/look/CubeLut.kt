@@ -55,9 +55,13 @@ class CubeLut(val size: Int, val data: FloatArray) {
 
         /** The compact form made by tools/make_fuji_looks.py: size, then every color, as 16-bit numbers. */
         fun parse(bytes: ByteArray): CubeLut {
-            require(bytes.size >= 2 && bytes.size % 2 == 0) { "Color table is cut short" }
+            require(bytes.size >= 2) { "Color table is cut short: ${bytes.size} bytes, expected at least a 2-byte size header" }
+            val size = (bytes[0].toInt() and 0xff) or ((bytes[1].toInt() and 0xff) shl 8)
+            require(size in 2..128) { "Color table has a bad header: size $size, expected 2..128" }
+            val expected = 2 + size * size * size * 3 * 2
+            require(bytes.size == expected) { "Color table is the wrong size: ${bytes.size} bytes, expected $expected for size $size" }
             val numbers = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-            return CubeLut(numbers.get(0).toInt() and 0xffff, FloatArray(numbers.limit() - 1) { (numbers.get(it + 1).toInt() and 0xffff) / 65535f })
+            return CubeLut(size, FloatArray(numbers.limit() - 1) { (numbers.get(it + 1).toInt() and 0xffff) / 65535f })
         }
 
         fun parse(text: String): CubeLut {

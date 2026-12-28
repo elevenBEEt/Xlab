@@ -1,5 +1,19 @@
-// The heavy image math. It does the same as the Kotlin in Merge.kt, Align.kt, Develop.kt and
-// RenderPhoto.kt, which stays as the readable reference that NativeTest compares this with.
+// The heavy image math. It does the same as the Kotlin in Merge.kt, Align.kt, Develop.kt,
+// Light.kt and RenderPhoto.kt, which stays as the readable reference that NativeTest compares this with.
+//
+// Sections:
+//   pool              working memory handed on between strips
+//   threads           Crew and parallel jobs
+//   timing            Stopwatch for the test record
+//   SIMD              four floats at a time, NEON or SSE
+//   alignment
+//   merge
+//   develop
+//   noise reduction
+//   final picture
+//   JPEG
+//   glow map          as Light.kt
+//   Java side         JNI
 #include <jni.h>
 
 #include <algorithm>
@@ -30,11 +44,15 @@
 #ifdef __aarch64__
 #include <arm_neon.h>
 #include <sys/auxv.h>
+#elif defined(__SSE2__)
+#include <emmintrin.h>
 #endif
 
 using std::max;
 using std::min;
 using Floats = std::vector<float>;
+
+// ---------------------------------------------------------------- pool
 
 /**
  * Working memory that is handed on instead of given back. Asking Android for the same megabytes again for every strip of a
@@ -99,6 +117,8 @@ struct Reuse {
 };
 using Work = std::vector<float, Reuse<float>>;
 
+// ---------------------------------------------------------------- threads
+
 /**
  * Threads that wait between jobs instead of being made anew for each. A photo has dozens of short jobs. Android judges a new
  * thread as idle and gives it a slow core at a low speed, so threads that never get old never get fast.
@@ -113,6 +133,7 @@ class Crew {
     std::atomic<int> size{0};
     std::atomic<bool> gentle{false};
     std::atomic<int> fewest{CPUS};
+    std::atomic<int> last{1};
     static constexpr int CPUS = 1 << 20;
     static thread_local bool inside;
 
@@ -127,6 +148,18 @@ class Crew {
 #endif
     }
     static int cores() { return min(present(), 8); }
+
+    /** How many cores this thread may run on right now, after the phone or [settle] has had its say. */
+    static int allowed() {
+#ifdef __linux__
+        cpu_set_t now;
+        if (sched_getaffinity(0, sizeof now, &now) == 0) {
+            const int n = CPU_COUNT(&now);
+            if (n > 0) return n;
+        }
+#endif
+        return present();
+    }
 
     /**
      * Keeps this thread on the economical cores, or lets it run anywhere. A phone may hold threads to a few cores by itself, and a new
@@ -196,11 +229,29 @@ public:
         return few == CPUS ? "" : "held to " + std::to_string(few) + " of " + std::to_string(present()) + " cores";
     }
 
+    /** Threads this job may use: the pace, the phone's cores, and whatever those cores the process may still run on. */
+    int budget() {
+        const int asked = size > 0 ? min((int)size, cores()) : cores();
+        return max(1, min(asked, min(allowed(), cores())));
+    }
+
+    int threads() const { return last; }
+
     void run(const std::function<void()>& body) {
-        const int count = size > 0 ? min((int)size, cores()) : cores();
-        if (inside || count < 2) return body();
+        if (inside) return body();
         std::lock_guard<std::mutex> turn(one);
         settle(gentle);
+        // Count cores after settle. settle may lift a hold this thread was born with. A kernel cpuset the phone set cannot be
+        // widened, so allowed() then stays at those few cores. A taskset hold on a computer can be widened, and is not that.
+        const int count = budget();
+        last = count;
+        if (count < 2) {
+            inside = true;
+            body();
+            inside = false;
+            settle(false);
+            return;
+        }
         while ((int)helpers.size() < count - 1) {
             const int index = (int)helpers.size();
             helpers.emplace_back([this, index] { serve(index); });
@@ -243,6 +294,8 @@ static void parallel(int total, int step, F work) {
     });
     if (failure) std::rethrow_exception(failure);
 }
+
+// ---------------------------------------------------------------- timing
 
 /** How long the steps of the last photo took and how many cores were busy meanwhile, for the test record. */
 class Stopwatch {
@@ -291,12 +344,83 @@ public:
     }
     std::string read() {
         std::lock_guard<std::mutex> hold(guard);
-        return text;
+        if (text.empty()) return text;
+        const int n = crew.threads();
+        return text + ", " + std::to_string(n) + (n == 1 ? " thread" : " threads");
     }
 };
 static Stopwatch watch;
 
 static inline float clamp(float v, float lo, float hi) { return min(max(v, lo), hi); }
+
+// ---------------------------------------------------------------- SIMD
+
+/** Four floats at a time, same math as the scalar loops. Unaligned loads are fine. */
+#ifdef __aarch64__
+typedef float32x4_t f4;
+static inline f4 splat4(float v) { return vdupq_n_f32(v); }
+static inline f4 load4(const float* p) { return vld1q_f32(p); }
+static inline void store4(float* p, f4 v) { vst1q_f32(p, v); }
+static inline f4 add4(f4 a, f4 b) { return vaddq_f32(a, b); }
+static inline f4 sub4(f4 a, f4 b) { return vsubq_f32(a, b); }
+static inline f4 mul4(f4 a, f4 b) { return vmulq_f32(a, b); }
+static inline f4 min4(f4 a, f4 b) { return vminq_f32(a, b); }
+static inline f4 max4(f4 a, f4 b) { return vmaxq_f32(a, b); }
+static inline f4 div4(f4 a, f4 b) { return vdivq_f32(a, b); }
+static inline f4 abs4(f4 a) { return vabsq_f32(a); }
+static inline f4 u16_4(const uint16_t* p) { return vcvtq_f32_u32(vmovl_u16(vld1_u16(p))); }
+static inline void bayer4(const uint16_t* p, f4& even, f4& odd) {
+    const uint16x4x2_t z = vld2_u16(p);
+    even = vcvtq_f32_u32(vmovl_u16(z.val[0]));
+    odd = vcvtq_f32_u32(vmovl_u16(z.val[1]));
+}
+static inline void loadBayer8(const float* p, f4& even, f4& odd) {
+    const float32x4x2_t z = vld2q_f32(p);
+    even = z.val[0];
+    odd = z.val[1];
+}
+static inline void storeBayer8(float* p, f4 even, f4 odd) {
+    float32x4x2_t z;
+    z.val[0] = even;
+    z.val[1] = odd;
+    vst2q_f32(p, z);
+}
+#elif defined(__SSE2__)
+typedef __m128 f4;
+static inline f4 splat4(float v) { return _mm_set1_ps(v); }
+static inline f4 load4(const float* p) { return _mm_loadu_ps(p); }
+static inline void store4(float* p, f4 v) { _mm_storeu_ps(p, v); }
+static inline f4 add4(f4 a, f4 b) { return _mm_add_ps(a, b); }
+static inline f4 sub4(f4 a, f4 b) { return _mm_sub_ps(a, b); }
+static inline f4 mul4(f4 a, f4 b) { return _mm_mul_ps(a, b); }
+static inline f4 min4(f4 a, f4 b) { return _mm_min_ps(a, b); }
+static inline f4 max4(f4 a, f4 b) { return _mm_max_ps(a, b); }
+static inline f4 div4(f4 a, f4 b) { return _mm_div_ps(a, b); }
+static inline f4 abs4(f4 a) { return _mm_andnot_ps(_mm_set1_ps(-0.f), a); }
+static inline f4 u16_4(const uint16_t* p) {
+    __m128i v = _mm_loadl_epi64((const __m128i*)p);
+    v = _mm_unpacklo_epi16(v, _mm_setzero_si128());
+    return _mm_cvtepi32_ps(v);
+}
+static inline void bayer4(const uint16_t* p, f4& even, f4& odd) {
+    const f4 a = u16_4(p), b = u16_4(p + 4);
+    even = _mm_shuffle_ps(a, b, _MM_SHUFFLE(2, 0, 2, 0));
+    odd = _mm_shuffle_ps(a, b, _MM_SHUFFLE(3, 1, 3, 1));
+}
+static inline void loadBayer8(const float* p, f4& even, f4& odd) {
+    const f4 a = _mm_loadu_ps(p), b = _mm_loadu_ps(p + 4);
+    even = _mm_shuffle_ps(a, b, _MM_SHUFFLE(2, 0, 2, 0));
+    odd = _mm_shuffle_ps(a, b, _MM_SHUFFLE(3, 1, 3, 1));
+}
+static inline void storeBayer8(float* p, f4 even, f4 odd) {
+    _mm_storeu_ps(p, _mm_unpacklo_ps(even, odd));
+    _mm_storeu_ps(p + 4, _mm_unpackhi_ps(even, odd));
+}
+#endif
+#if defined(__aarch64__) || defined(__SSE2__)
+static inline f4 madd4(f4 a, f4 b, f4 c) { return add4(a, mul4(b, c)); }
+static inline f4 clamp4(f4 v, float lo, float hi) { return min4(max4(v, splat4(lo)), splat4(hi)); }
+#endif
 
 // ---------------------------------------------------------------- alignment
 
@@ -346,6 +470,30 @@ static void complete(Pyramid& p) {
 
 static const float NONE = 3.4e38f;
 
+/** Sum of absolute differences of [n] neighboring blocks, eight at a time where the processor can. */
+static inline uint32_t sadRow(const uint16_t* a, const uint16_t* b, int n) {
+    uint32_t sum = 0;
+    int x = 0;
+#ifdef __aarch64__
+    uint32x4_t acc = vdupq_n_u32(0);
+    for (; x + 8 <= n; x += 8) acc = vaddq_u32(acc, vpaddlq_u16(vabdq_u16(vld1q_u16(a + x), vld1q_u16(b + x))));
+    sum = vaddvq_u32(acc);
+#elif defined(__SSE2__)
+    __m128i acc = _mm_setzero_si128();
+    for (; x + 8 <= n; x += 8) {
+        const __m128i va = _mm_loadu_si128((const __m128i*)(a + x)), vb = _mm_loadu_si128((const __m128i*)(b + x));
+        const __m128i d = _mm_or_si128(_mm_subs_epu16(va, vb), _mm_subs_epu16(vb, va));
+        acc = _mm_add_epi32(acc, _mm_unpacklo_epi16(d, _mm_setzero_si128()));
+        acc = _mm_add_epi32(acc, _mm_unpackhi_epi16(d, _mm_setzero_si128()));
+    }
+    alignas(16) uint32_t parts[4];
+    _mm_store_si128((__m128i*)parts, acc);
+    sum = parts[0] + parts[1] + parts[2] + parts[3];
+#endif
+    for (; x < n; x++) sum += (uint32_t)std::abs(a[x] - b[x]);
+    return sum;
+}
+
 /** Sum of differences over a 16x16 tile, or anything above [stop] once it is past that. */
 static inline uint32_t tileDifference(const uint16_t* a, int aw, const uint16_t* b, int bw, uint32_t stop) {
 #ifdef __aarch64__
@@ -362,7 +510,7 @@ static inline uint32_t tileDifference(const uint16_t* a, int aw, const uint16_t*
     return sum;
 #else
     uint32_t sum = 0;
-    for (int y = 0; y < 16 && sum <= stop; y++, a += aw, b += bw) for (int x = 0; x < 16; x++) sum += (uint32_t)std::abs(a[x] - b[x]);
+    for (int y = 0; y < 16 && sum <= stop; y++, a += aw, b += bw) sum += sadRow(a, b, 16);
     return sum;
 #endif
 }
@@ -381,7 +529,7 @@ static float difference(const Gray& ref, const Gray& alt, int x0, int y0, int x1
         const uint16_t* a = &ref.d[(size_t)y * ref.w];
         const uint16_t* b = &alt.d[(size_t)(y + dy) * alt.w] + dx;
         uint32_t line = 0;
-        if (step == 1) for (int x = left; x < right; x++) line += (uint32_t)std::abs(a[x] - b[x]);
+        if (step == 1) line = sadRow(a + left, b + left, right - left);
         else for (int x = left; x < right; x += step) line += (uint32_t)std::abs(a[x] - b[x]);
         sum += line;
         if (sum > stop) return NONE;
@@ -480,6 +628,7 @@ struct Merge {
         Pyramid pyramid;
         Motion motion{1, 1};
         Floats placeX, placeY;  // where each tile of the darkest frame lies, to a fraction of a block
+        Floats seen;            // shown() of every block, filled for the reference and the darkest frame
         float ratio = 1, inverse = 1, altS = 0, altO = 0, worth = 1;
         bool darkest = false;
         float shaken = 0;            // 1 when the hand shook differently than in the reference
@@ -564,8 +713,16 @@ struct Merge {
     void grayRow(const Numbers& raw, int y, uint16_t* __restrict o, int from, int until) const {
         const uint16_t *a = &raw[(size_t)2 * y * width], *b = a + width;
         const int drop = spare();
-        if (white < 8192) for (int x = from; x < until; x++) o[x] = min<uint16_t>((uint16_t)(a[2 * x] + a[2 * x + 1] + b[2 * x] + b[2 * x + 1]) >> drop, 4095);
-        else for (int x = from; x < until; x++) o[x] = (uint16_t)min((a[2 * x] + a[2 * x + 1] + b[2 * x] + b[2 * x + 1]) >> drop, 4095);
+        int x = from;
+#ifdef __aarch64__
+        if (white < 8192) for (; x + 8 <= until; x += 8) {
+            const uint16x8x2_t pa = vld2q_u16(a + 2 * x), pb = vld2q_u16(b + 2 * x);
+            uint16x8_t s = vaddq_u16(vaddq_u16(pa.val[0], pa.val[1]), vaddq_u16(pb.val[0], pb.val[1]));
+            vst1q_u16(o + x, vminq_u16(vshlq_u16(s, vdupq_n_s16((int16_t)-drop)), vdupq_n_u16(4095)));
+        }
+#endif
+        if (white < 8192) for (; x < until; x++) o[x] = min<uint16_t>((uint16_t)(a[2 * x] + a[2 * x + 1] + b[2 * x] + b[2 * x + 1]) >> drop, 4095);
+        else for (x = from; x < until; x++) o[x] = (uint16_t)min((a[2 * x] + a[2 * x + 1] + b[2 * x] + b[2 * x + 1]) >> drop, 4095);
     }
 
     /** As takeFrom in SensorPattern.kt. */
@@ -863,7 +1020,12 @@ struct Merge {
         const int w = width / 2;
         const uint16_t* b = &ref.blur[(size_t)y * w];
         const float k = blurScale * refInverse, zero = blurZero * refInverse;
-        for (int x = 0; x < w; x++) o[x] = (float)b[x] * k - zero;
+        int x = 0;
+#if defined(__aarch64__) || defined(__SSE2__)
+        const f4 vk = splat4(k), vz = splat4(zero);
+        for (; x + 4 <= w; x += 4) store4(o + x, sub4(mul4(u16_4(b + x), vk), vz));
+#endif
+        for (; x < w; x++) o[x] = (float)b[x] * k - zero;
     }
 
     /** Where the reference is open: lowest value within two blocks, then the average within two, for a band of rows. */
@@ -1002,11 +1164,27 @@ struct Merge {
         const uint16_t *a = &ref.raw[(size_t)2 * y * width], *b = a + width;
         if (bracketed) {
             float* n = &noise[(size_t)y * w];
-            for (int x = 0; x < w; x++) n[x] = worth * worth * (refS * max(here[x], 0.f) + refO);
+            int i = 0;
+#if defined(__aarch64__) || defined(__SSE2__)
+            const f4 ww = splat4(worth * worth), vs = splat4(refS), vo = splat4(refO), z = splat4(0);
+            for (; i + 4 <= w; i += 4) store4(n + i, mul4(ww, add4(mul4(vs, max4(load4(here + i), z)), vo)));
+#endif
+            for (; i < w; i++) n[i] = worth * worth * (refS * max(here[i], 0.f) + refO);
         }
         std::fill(k, k + w, worth);
-        for (int x = 0; x < w; x++) {
-            const float t = worth * refInverse;
+        const float t = worth * refInverse;
+        int x = 0;
+#if defined(__aarch64__) || defined(__SSE2__)
+        const f4 vt = splat4(t);
+        for (; x + 4 <= w; x += 4) {
+            f4 a0, a1, b0, b1;
+            bayer4(a + 2 * x, a0, a1);
+            bayer4(b + 2 * x, b0, b1);
+            storeBayer8(top + 2 * x, mul4(mul4(sub4(a0, splat4(z0)), splat4(scale[0])), vt), mul4(mul4(sub4(a1, splat4(z1)), splat4(scale[1])), vt));
+            storeBayer8(low + 2 * x, mul4(mul4(sub4(b0, splat4(z2)), splat4(scale[2])), vt), mul4(mul4(sub4(b1, splat4(z3)), splat4(scale[3])), vt));
+        }
+#endif
+        for (; x < w; x++) {
             top[2 * x] = (a[2 * x] - z0) * scale[0] * t;
             top[2 * x + 1] = (a[2 * x + 1] - z1) * scale[1] * t;
             low[2 * x] = (b[2 * x] - z2) * scale[2] * t;
@@ -1069,22 +1247,34 @@ struct Merge {
                 min((p[width + 1] - black[3]) * scale[3] * times, 1.f)) / 4;
     }
 
-    /** How far [seen] lies outside everything a frame shows up to [reach] blocks around a place. */
-    float beyond(const uint16_t* raw, float times, float seen, float px, float py, int reach) const {
-        const int mx = (int)(px + 0.5f), my = (int)(py + 0.5f);
+    /** How far [value] lies outside everything a frame shows up to [reach] blocks around a place, from shown() already worked out. */
+    float beyondSeen(const Floats& seen, float value, float px, float py, int reach) const {
+        const int w = width / 2, h = height / 2, mx = (int)(px + 0.5f), my = (int)(py + 0.5f);
         float low = 1e9f, high = 0;
-        for (int y = max(my - reach, 0); y <= min(my + reach, height / 2 - 1); y++) for (int x = max(mx - reach, 0); x <= min(mx + reach, width / 2 - 1); x++) {
-            const float v = shown(raw + (size_t)2 * y * width + 2 * x, times);
+        for (int y = max(my - reach, 0); y <= min(my + reach, h - 1); y++) for (int x = max(mx - reach, 0); x <= min(mx + reach, w - 1); x++) {
+            const float v = seen[(size_t)y * w + x];
             low = min(low, v);
             high = max(high, v);
         }
-        return max(max(low - seen, seen - high), 0.f);
+        return max(max(low - value, value - high), 0.f);
+    }
+
+    /** shown() of every block, as in Merge.kt. [times] is 1 for the reference. */
+    void fillSeen(const Numbers& raw, float times, Floats& out) const {
+        const int w = width / 2, h = height / 2;
+        out.resize((size_t)w * h);
+        parallel(h, BAND, [&](int from, int until) {
+            for (int y = from; y < until; y++) {
+                const uint16_t* p = &raw[(size_t)2 * y * width];
+                float* o = &out[(size_t)y * w];
+                for (int x = 0; x < w; x++) o[x] = shown(p + 2 * x, times);
+            }
+        });
     }
 
     /** Finds out whether the hand shook differently in the reference and the darkest frame, and where something moved by itself. As in Merge.kt. */
     void compare(const Loaded& ref, Loaded& l) const {
         const int w = width / 2, h = height / 2, tile = TILE, columns = l.motion.columns, rows = l.motion.rows, n = columns * rows;
-        const float times = l.inverse / refInverse;
         const float *X = l.placeX.data(), *Y = l.placeY.data();
         // smearing an edge makes it less steep. Summed up per tile, upright edges first, then level ones
         std::vector<int> edges((size_t)2 * n), still(n);
@@ -1109,16 +1299,17 @@ struct Merge {
                     };
                     const bool together = range(X) <= 1 && range(Y) <= 1;
                     const float px = clamp(x + (together ? between(X) : X[near]), 0, w - 1.f), py = clamp(y + (together ? between(Y) : Y[near]), 0, h - 1.f);
-                    const uint16_t* a = &ref.raw[(size_t)2 * y * width + 2 * x];
-                    const uint16_t* o = &l.raw[(size_t)2 * min(max((int)(py + 0.5f), 1), h - 2) * width + 2 * min(max((int)(px + 0.5f), 1), w - 2)];
-                    const float seen = shown(a, 1), own = shown(o, times);
+                    const int oy = min(max((int)(py + 0.5f), 1), h - 2), ox = min(max((int)(px + 0.5f), 1), w - 2);
+                    const uint16_t* o = &l.raw[(size_t)2 * oy * width + 2 * ox];
+                    const float seen = ref.seen[(size_t)y * w + x], own = l.seen[(size_t)oy * w + ox];
                     const int t = min(y / tile, rows - 1) * columns + min(x / tile, columns - 1);
                     still[t] += max(max(o[0], o[1]), max(o[width], o[width + 1])) >= limit;
-                    if (std::fabs(own - seen) > tolerance(seen) && beyond(l.raw.data(), times, seen, px, py, REACH) > 0.3f * seen + 0.02f) found[t] = 1;
+                    if (std::fabs(own - seen) > tolerance(seen) && beyondSeen(l.seen, seen, px, py, REACH) > 0.3f * seen + 0.02f) found[t] = 1;
                     // between tiles that went different ways something moved, which says nothing about the hand
                     if (together) for (int way = 0; way < 2; way++) {
-                        const int step = way ? 2 * width : 2;
-                        const float p = shown(a + step, 1) - shown(a - step, 1), q = shown(o + step, times) - shown(o - step, times);
+                        const int step = way ? w : 1;
+                        const float p = ref.seen[(size_t)y * w + x + step] - ref.seen[(size_t)y * w + x - step];
+                        const float q = l.seen[(size_t)oy * w + ox + step] - l.seen[(size_t)oy * w + ox - step];
                         if (max(std::fabs(p), std::fabs(q)) <= tolerance(seen)) continue;
                         edges[t + way * n]++;
                         here[t + way * n] += p * p;
@@ -1216,7 +1407,7 @@ struct Merge {
                 float all = 0, own = 0;
                 for (int k = 0; k < 4; k++) all += min(seen[k], 1.f), own += min(value[k] / times, 1.f);
                 all /= 4;
-                if (std::fabs(own / 4 - all) > tolerance(all)) share *= clamp(2 - beyond(raw, 1 / times, all, px, py, REACH) / tolerance(all), 0, 1);
+                if (std::fabs(own / 4 - all) > tolerance(all)) share *= clamp(2 - beyondSeen(l.seen, all, px, py, REACH) / tolerance(all), 0, 1);
             }
             if (beside > 0) {
                 const int mx = min(max((int)(px + 0.5f), 1), w - 2), my = min(max((int)(py + 0.5f), 1), h - 2);
@@ -1264,11 +1455,44 @@ struct Merge {
         const float inverse = l.inverse, worth = l.worth, altS = l.altS, altO = l.altO;
         const float blurUnit = blurScale * inverse, blurBlack = blurZero * inverse, altUnit = unit * inverse, refUnit = unit * refInverse, offset = mean4 * (altUnit - refUnit);
         const float s0 = scale[0], s1 = scale[1], s2 = scale[2], s3 = scale[3], z0 = black[0], z1 = black[1], z2 = black[2], z3 = black[3];
+        int x = xa;
         if (bracketed) {
             float* __restrict ny = &noise[(size_t)y * w];
             const float* cy = &clear[(size_t)y * w];
             const float always = l.darkest ? 1 : 0;
-            for (int x = xa; x < xb; x++) {
+#if defined(__aarch64__) || defined(__SSE2__)
+            const f4 vBlur = splat4(blurUnit), vBlack = splat4(blurBlack), vAlt = splat4(altUnit), vRef = splat4(refUnit), vOff = splat4(offset);
+            const f4 vS0 = splat4(s0), vS1 = splat4(s1), vS2 = splat4(s2), vS3 = splat4(s3);
+            const f4 vZ0 = splat4(z0), vZ1 = splat4(z1), vZ2 = splat4(z2), vZ3 = splat4(z3);
+            const f4 vWorth = splat4(worth), vInv = splat4(inverse), vAltS = splat4(altS), vAltO = splat4(altO), vAlways = splat4(always);
+            const f4 zero = splat4(0), oneFive = splat4(1.5f);
+            for (; x + 4 <= xb; x += 4) {
+                f4 a0, a1, b0, b1;
+                bayer4(a + 2 * x, a0, a1);
+                bayer4(b + 2 * x, b0, b1);
+                const f4 d = sub4(sub4(mul4(u16_4(ab + x), vBlur), vBlack), load4(here + x));
+                const f4 e = sub4(sub4(mul4(u16_4(ag + x), vAlt), mul4(u16_4(rg + x), vRef)), vOff);
+                const f4 most = max4(max4(a0, a1), max4(b0, b1));
+                const f4 opened = clamp4(mul4(sub4(splat4(0.95f), mul4(sub4(most, vZ0), vS0)), splat4(10)), 0, 1);
+                f4 trust = clamp4(sub4(oneFive, max4(mul4(mul4(d, d), load4(allowed + x)), mul4(mul4(e, e), load4(alone + x)))), 0, 1);
+                // a brighter frame has nothing to say where it is blown out, and none where the reference is and cannot check it
+                trust = mul4(trust, min4(max4(opened, vAlways), load4(cy + x)));
+                if (!WHOLE) {
+                    const float p[4] = {part[x - start], part[x + 1 - start], part[x + 2 - start], part[x + 3 - start]};
+                    trust = mul4(trust, load4(p));
+                }
+                trust = mul4(trust, vWorth);
+                store4(wy + x, add4(load4(wy + x), trust));
+                store4(ny + x, add4(load4(ny + x), mul4(mul4(trust, trust), add4(mul4(vAltS, max4(load4(here + x), zero)), vAltO))));
+                trust = mul4(trust, vInv);
+                f4 t0, t1, l0, l1;
+                loadBayer8(top + 2 * x, t0, t1);
+                loadBayer8(low + 2 * x, l0, l1);
+                storeBayer8(top + 2 * x, madd4(t0, trust, mul4(sub4(a0, vZ0), vS0)), madd4(t1, trust, mul4(sub4(a1, vZ1), vS1)));
+                storeBayer8(low + 2 * x, madd4(l0, trust, mul4(sub4(b0, vZ2), vS2)), madd4(l1, trust, mul4(sub4(b1, vZ3), vS3)));
+            }
+#endif
+            for (; x < xb; x++) {
                 const float d = (float)ab[x] * blurUnit - blurBlack - here[x], e = (float)ag[x] * altUnit - (float)rg[x] * refUnit - offset;
                 const float p0 = a[2 * x], p1 = a[2 * x + 1], p2 = b[2 * x], p3 = b[2 * x + 1], most = max(max(p0, p1), max(p2, p3)), share = WHOLE ? 1 : part[x - start];
                 const float open = min(max((0.95f - (most - z0) * s0) * 10, 0.f), 1.f);
@@ -1285,14 +1509,40 @@ struct Merge {
                 low[2 * x] += trust * v2;
                 low[2 * x + 1] += trust * v3;
             }
-        } else for (int x = xa; x < xb; x++) {
-            const float d = (float)ab[x] * blurUnit - blurBlack - here[x], e = ((float)ag[x] - (float)rg[x]) * unit;
-            const float trust = min(max(1.5f - max(d * d * allowed[x], e * e * alone[x]), 0.f), 1.f) * (WHOLE ? 1 : part[x - start]);
-            wy[x] += trust;
-            top[2 * x] += trust * (a[2 * x] - z0) * s0;
-            top[2 * x + 1] += trust * (a[2 * x + 1] - z1) * s1;
-            low[2 * x] += trust * (b[2 * x] - z2) * s2;
-            low[2 * x + 1] += trust * (b[2 * x + 1] - z3) * s3;
+        } else {
+#if defined(__aarch64__) || defined(__SSE2__)
+            const f4 vBlur = splat4(blurUnit), vBlack = splat4(blurBlack), vUnit = splat4(unit);
+            const f4 vS0 = splat4(s0), vS1 = splat4(s1), vS2 = splat4(s2), vS3 = splat4(s3);
+            const f4 vZ0 = splat4(z0), vZ1 = splat4(z1), vZ2 = splat4(z2), vZ3 = splat4(z3);
+            const f4 oneFive = splat4(1.5f);
+            for (; x + 4 <= xb; x += 4) {
+                f4 a0, a1, b0, b1;
+                bayer4(a + 2 * x, a0, a1);
+                bayer4(b + 2 * x, b0, b1);
+                const f4 d = sub4(sub4(mul4(u16_4(ab + x), vBlur), vBlack), load4(here + x));
+                const f4 e = mul4(sub4(u16_4(ag + x), u16_4(rg + x)), vUnit);
+                f4 trust = clamp4(sub4(oneFive, max4(mul4(mul4(d, d), load4(allowed + x)), mul4(mul4(e, e), load4(alone + x)))), 0, 1);
+                if (!WHOLE) {
+                    const float p[4] = {part[x - start], part[x + 1 - start], part[x + 2 - start], part[x + 3 - start]};
+                    trust = mul4(trust, load4(p));
+                }
+                store4(wy + x, add4(load4(wy + x), trust));
+                f4 t0, t1, l0, l1;
+                loadBayer8(top + 2 * x, t0, t1);
+                loadBayer8(low + 2 * x, l0, l1);
+                storeBayer8(top + 2 * x, madd4(t0, trust, mul4(sub4(a0, vZ0), vS0)), madd4(t1, trust, mul4(sub4(a1, vZ1), vS1)));
+                storeBayer8(low + 2 * x, madd4(l0, trust, mul4(sub4(b0, vZ2), vS2)), madd4(l1, trust, mul4(sub4(b1, vZ3), vS3)));
+            }
+#endif
+            for (; x < xb; x++) {
+                const float d = (float)ab[x] * blurUnit - blurBlack - here[x], e = ((float)ag[x] - (float)rg[x]) * unit;
+                const float trust = min(max(1.5f - max(d * d * allowed[x], e * e * alone[x]), 0.f), 1.f) * (WHOLE ? 1 : part[x - start]);
+                wy[x] += trust;
+                top[2 * x] += trust * (a[2 * x] - z0) * s0;
+                top[2 * x + 1] += trust * (a[2 * x + 1] - z1) * s1;
+                low[2 * x] += trust * (b[2 * x] - z2) * s2;
+                low[2 * x + 1] += trust * (b[2 * x + 1] - z3) * s3;
+            }
         }
     }
 
@@ -1314,7 +1564,17 @@ struct Merge {
                         doneS = l->altS;
                         doneO = l->altO;
                         const float perLight = refS + doneS, still = refO + doneO, steep = SLACK * SLACK;
-                        for (int x = 1; x < w - 1; x++) {
+                        int x = 1;
+#if defined(__aarch64__) || defined(__SSE2__)
+                        const f4 vLight = splat4(perLight), vStill = splat4(still), vSteep = splat4(steep), vHalf = splat4(0.5f), vSixth = splat4(1 / 6.f), vThird = splat4(1 / 3.f), z = splat4(0);
+                        for (; x + 4 <= w - 1; x += 4) {
+                            const f4 slope = add4(abs4(sub4(load4(here + x + 1), load4(here + x - 1))), abs4(sub4(load4(down + x), load4(up + x))));
+                            const f4 expected = add4(mul4(vLight, max4(load4(here + x), z)), vStill);
+                            store4(&allowed[x], div4(vHalf, add4(mul4(expected, vSixth), mul4(vSteep, mul4(slope, slope)))));
+                            store4(&alone[x], div4(vThird, expected));
+                        }
+#endif
+                        for (; x < w - 1; x++) {
                             const float slope = std::fabs(here[x + 1] - here[x - 1]) + std::fabs(down[x] - up[x]), expected = perLight * max(here[x], 0.f) + still;
                             allowed[x] = 0.5f / (expected * (1 / 6.f) + steep * slope * slope);
                             alone[x] = (1 / 3.f) / expected;
@@ -1330,7 +1590,19 @@ struct Merge {
                 }
                 if (end) {
                     float *k = weight + (size_t)y * w, *__restrict top = sum + (size_t)2 * y * width, *__restrict low = top + width;
-                    for (int x = 0; x < w; x++) {
+                    int x = 0;
+#if defined(__aarch64__) || defined(__SSE2__)
+                    const f4 vAnchor = splat4(anchor);
+                    for (; x + 4 <= w; x += 4) {
+                        const f4 r = div4(vAnchor, load4(k + x));
+                        f4 t0, t1, l0, l1;
+                        loadBayer8(top + 2 * x, t0, t1);
+                        loadBayer8(low + 2 * x, l0, l1);
+                        storeBayer8(top + 2 * x, mul4(t0, r), mul4(t1, r));
+                        storeBayer8(low + 2 * x, mul4(l0, r), mul4(l1, r));
+                    }
+#endif
+                    for (; x < w; x++) {
                         const float r = anchor / k[x];
                         top[2 * x] *= r;
                         top[2 * x + 1] *= r;
@@ -1340,7 +1612,15 @@ struct Merge {
                     // from here on a weight means: as clean as this many of the darkest frame
                     if (bracketed) {
                         const float* n = &noise[(size_t)y * w];
-                        for (int x = 0; x < w; x++) k[x] = k[x] * k[x] * (noiseS * max(here[x], 0.f) + noiseO) / n[x];
+                        int i = 0;
+#if defined(__aarch64__) || defined(__SSE2__)
+                        const f4 vS = splat4(noiseS), vO = splat4(noiseO), z = splat4(0);
+                        for (; i + 4 <= w; i += 4) {
+                            const f4 ww = load4(k + i);
+                            store4(k + i, div4(mul4(mul4(ww, ww), add4(mul4(vS, max4(load4(here + i), z)), vO)), load4(n + i)));
+                        }
+#endif
+                        for (; i < w; i++) k[i] = k[i] * k[i] * (noiseS * max(here[i], 0.f) + noiseO) / n[i];
                     }
                 }
                 std::swap(up, here);
@@ -1387,6 +1667,7 @@ struct Merge {
         load(r, ref, brightest);
         ref.worth = worthOf(r);
         if (bracketed) parallel(h, BAND, [&](int from, int until) { clearBand(ref, from, until); });
+        if (bracketed) fillSeen(ref.raw, 1, ref.seen);
         watch.lap("load");
 
         std::vector<int> rest;
@@ -1409,6 +1690,7 @@ struct Merge {
                 l.inverse = 1 / l.ratio;
                 if (l.darkest) {
                     anchor = l.ratio;
+                    fillSeen(l.raw, l.inverse / refInverse, l.seen);
                     compare(ref, l);
                 }
                 l.altS = bracketed ? own.noiseS / own.ratio : noiseS;
@@ -1963,13 +2245,31 @@ struct Develop {
             usual = pale(far, 0.6f);
             return pale(near, 0.2f) - usual;
         };
-        float best = 0, summed = 0;
+        float best = 0, summed = 0, held = 0, hoped = 0;
         const float before = size > 0 ? beyond(tries[0]) : 0;
         for (int i = 0; i < steps; i++) {
             const float after = i == 0 ? before : beyond(tries[i]);
             counted[i] = i == 0 ? 1 : smoothStep(0.1f, 0.5f, after + max(0.f, 1 - 2 * (before - after)));
-            if (counted[i] > 0) best = max(best, explained[i]);
+            if (counted[i] > 0) held = max(held, explained[i]);
+            hoped = max(hoped, explained[i]);
         }
+        // Dark things in the glow tell how much a lamp spreads. A pale ceiling with dark only far away does not.
+        std::vector<float> glowNear;
+        float nearMost = 1e-6f;
+        for (float v : near) nearMost = max(nearMost, v);
+        for (int y = 0; y < rows; y += 3) for (int x = 0; x < columns; x += 3) {
+            const int node = (y * 4 + cell / 2) / cell * wide + (x * 4 + cell / 2) / cell;
+            if (near[node] > 0.05f * nearMost) glowNear.push_back(light[(size_t)y * columns + x]);
+        }
+        auto pct = [](std::vector<float>& a, float p) {
+            if (a.empty()) return 0.f;
+            const size_t i = (size_t)((a.size() - 1) * p);
+            std::nth_element(a.begin(), a.begin() + i, a.end());
+            return a[i];
+        };
+        const bool proven = glowNear.size() > 8 && pct(glowNear, 0.02f) < 0.35f * pct(glowNear, 0.5f);
+        if (proven && hoped > held * 1.2f) for (int i = 0; i < steps; i++) if (explained[i] >= hoped * 0.95f) counted[i] = max(counted[i], 1.f);
+        for (int i = 0; i < steps; i++) if (counted[i] > 0) best = max(best, explained[i]);
         for (int i = 0; i < steps; i++) {
             const float t = max(0.f, 1 - (best - explained[i]) / max(0.05f * best, 1e-6f));
             summed += counted[i] *= t * t;
@@ -1994,7 +2294,7 @@ struct Develop {
         hazeLamp = (1 - plain) * (1 - smoothStep(0.06f, 0.13f, mostly / (few * lines)));
         for (size_t i = 0; i < all; i++) haze[i] *= 1 - 0.5f * hazeLamp * smoothStep(0.02f, 0.1f, close[i]) * awayFromFace(i);
         // its color, seen where there is little else, as Haze.color in Develop.kt
-        const float lit = size / average, TINT = 0.3f;
+        const float lit = size / average, TINT = 0.6f;
         if (plain < 1) {
             nearLamp.resize(all);
             const float strongest = max(*std::max_element(haze.begin(), haze.end()), 1e-6f);
@@ -2501,7 +2801,7 @@ struct Develop {
                 left = (int)((int64_t)left * 3 / 4);
                 while (bin < 50 && left >= dark[bin]) left -= dark[bin++];
                 const float pale = (bin + (float)left / (float)max(1, dark[bin])) / 4 - 12, shown = pale - asked + pulled(pale) + std::log2(boost);
-                boost *= std::exp2(clamp(std::log2(0.31f) - shown, -0.4f, 0) * smoothStep(-1.3f, -0.9f, this->dim) * min(1.f, 1.2f * lamps));
+                boost *= std::exp2(clamp(std::log2(0.31f) - shown, -0.4f, 0) * smoothStep(-1.3f, -0.9f, this->dim) * lamps * (1 - dim));
             }
             const float kept = std::log2(boostBy(wish) / boost);
             // only skin changes for the sake of a face, see Exposure in Develop.kt
@@ -2725,7 +3025,7 @@ struct Develop {
         const int x0, w, hw, pw, first;      // what it works on; a few mirrored pixels on every side keep filling colors simple
         const bool clean, texture;
         const Ramp ramp;
-        Rows bayer, limits, greens, luma, red, blue, smooth, around, halfL, halfR, halfB, cleanR, cleanB;
+        Rows bayer, limits, greens, luma, red, blue, smooth, around, halfL, halfR, halfB, cleanR, cleanB, fulls, greenshade;
         Averager likeLuma, likeColor;
         Work shade, full, noise, expected, likely, limit, change, change2, faint, coarseR, coarseB, detail, lift, veil, beside, own, line, cr, cb, slice, sum, count, column, share;
         std::vector<uint16_t, Reuse<uint16_t>> index;
@@ -2739,6 +3039,7 @@ struct Develop {
               luma(w, SLAB + MARGIN + 1, first), red(w, clean ? SLAB : SLAB + MARGIN, first), blue(w, red.count, first), smooth(w, clean ? SLAB + 3 : 0, max(0, from - 3)), around(w, texture ? SLAB + 2 * AROUND : 0, max(0, from - AROUND)),
               halfL(hw, clean ? SLAB / 2 + 7 : 0, first / 2), halfR(hw, halfL.count, first / 2), halfB(hw, halfL.count, first / 2),
               cleanR(hw, clean ? SLAB / 2 + 2 : 0, max(0, from / 2 - 1)), cleanB(hw, cleanR.count, cleanR.end),
+              fulls(w, MARGIN + SLAB + 4, first), greenshade(w, fulls.count, first),
               likeLuma(w, clean ? SLAB + 6 : 0, 2, d.h - 1), likeColor(hw, clean ? SLAB / 2 + 9 : 0, 3, d.h / 2 - 1),
               shade((size_t)4 * w), full(w), noise(w), expected(w), likely(w + 4), limit(w), change(w), change2(w), faint(hw), coarseR(w + 8), coarseB(w + 8), detail(w, 0.f), lift(w, d.gain), veil(w, 0.f), beside(w, 0.f), own(w), line(w), cr(w), cb(w), sum(w), count(w),
               column((size_t)2 * (w + 2 * AROUND + 4)), share(w), index((size_t)3 * w) {}
@@ -2791,6 +3092,8 @@ struct Develop {
             for (int y = bayer.end; y < end; y++) {
                 d.shadeRow(y, ramp, shade.data());
                 d.fullRow(shade.data(), w, full.data());
+                memcpy(fulls[y], full.data(), (size_t)w * sizeof(float));
+                memcpy(greenshade[y], &shade[w], (size_t)w * sizeof(float));
                 d.limitRow(shade.data(), w, d.firstPlanes, d.first == 1 ? 2 : 1, limits[y]);
                 const float *__restrict in = d.image + (size_t)y * d.w + x0, *fu = full.data();
                 float* __restrict o = bayer[y] + PAD;
@@ -2806,7 +3109,7 @@ struct Develop {
                     o[w - 1 + k] = o[w - 1 - k];
                 }
             }
-            bayer.end = limits.end = max(bayer.end, end);
+            bayer.end = limits.end = fulls.end = greenshade.end = max(bayer.end, end);
         }
 
         int mirrored(int y) const { return y < 0 ? -y : y >= d.h ? 2 * d.h - 2 - y : y; }
@@ -2906,9 +3209,8 @@ struct Develop {
 
         void cleanColor(int end) {
             for (int y = cleanR.end; y < end; y++) {
-                const float *l = halfL[y], *r = halfR[y], *b = halfB[y], *green = &shade[w], denoise = d.denoise, gain = d.noiseGain;
+                const float *l = halfL[y], *r = halfR[y], *b = halfB[y], *green = greenshade[min(2 * y, d.h - 1)], denoise = d.denoise, gain = d.noiseGain;
                 float *few = limit.data(), *to[] = {change.data(), change2.data()};
-                d.shadePlane(2 * y, 1, ramp, &shade[w]);
                 noiseRow(2 * y, green, noise.data());
                 float* __restrict faint = this->faint.data();
                 for (int x = 0; x < hw; x++) faint[x] = denoise * variance(l[x], noise[2 * x], gain * green[2 * x]);
@@ -3010,7 +3312,7 @@ struct Develop {
 
         /** One row without its noise. The shading of this row must be in [shade]. */
         void cleanLuma(int row, float* __restrict o) {
-            const float *luma = this->luma[row], *here = smooth[row], *green = &shade[w], denoise = d.denoise, gain = d.noiseGain, mix = 0.3f + 0.35f * denoise;
+            const float *luma = this->luma[row], *here = smooth[row], *green = greenshade[row], denoise = d.denoise, gain = d.noiseGain, mix = 0.3f + 0.35f * denoise;
             float* __restrict lost = change2.data();
             noiseRow(row, green, noise.data());
             for (int x = 0; x < w; x++) expected[x] = variance(here[x], noise[x], gain * green[x]);
@@ -3088,9 +3390,7 @@ struct Develop {
             // only the inner part is delivered
             const int a = left - x0, z = right - x0;
             const float *Cr = cr.data(), *Cb = cb.data(), *L = line.data();
-            for (int k = 0; k < d.others; k++) d.shadePlane(row, d.otherPlanes[k], ramp, &shade[(size_t)d.otherPlanes[k] * w]);
-            if (d.first == 1) d.shadePlane(row, 1, ramp, &shade[w]);
-            d.fullRow(shade.data(), w, full.data());
+            memcpy(full.data(), fulls[row], (size_t)w * sizeof(float));
             if (clean) {
                 widen(cleanR, row, cr.data());
                 widen(cleanB, row, cb.data());
@@ -3107,13 +3407,22 @@ struct Develop {
             const float *c = d.matrix, scale = 1 / d.white, brightest = d.white, darkest = d.blackPoint, least = 1 / d.gain, *fu = full.data(), *li = lift.data(), *ve = veil.data(), *be = beside.data();
             const float c0 = c[0], c1 = c[1], c2 = c[2], c3 = c[3], c4 = c[4], c5 = c[5], c6 = c[6], c7 = c[7], c8 = c[8];
             const float hr = d.hazeRed * least, hb = d.hazeBlue * least, whitens = 0.35f * d.hazeLamp;
+            auto pixels = [&](auto lampTag) {
+            constexpr bool lamp = decltype(lampTag)::value;
             for (int x = a; x < z; x++) {
                 const float dr = Cr[x] - hr * ve[x], db = Cb[x] - hb * ve[x];
-                float sum = (dr + db) / 4, top = L[x] - sum + max(max(dr, db), 0.f), limit = 1 / fu[x];
+                float sum = (dr + db) * 0.25f, top = L[x] - sum + max(max(dr, db), 0.f), rec = 1 / fu[x];
                 // as FADES in Develop.kt: pale warm light goes over into white earlier
-                const float share = top * limit, warmth = (dr - db) * limit, light = L[x] * li[x];
-                const float pale = clamp(min(min(4 * light - 1.8f, be[x]), min(10 * warmth, 4 * share - 5 * warmth)), 0, 1);
-                float color = clamp(min((1 - share) * (1 / 0.15f - (1 / 0.15f - 2) * pale), 1 - whitens * pale * (light - 1)), 0, 1);
+                const float share = top * rec, warmth = (dr - db) * rec;
+                // as in Develop.kt: a cream wall is low on both counts. Pale skin is kept by the cast, golden and olive skin by red minus blue
+                float pale = clamp(min(min(4 * L[x] * li[x] - 1.8f, be[x]), min(10 * warmth, 4 * share - 5 * warmth)), 0, 1);
+                float color;
+                if constexpr (lamp) {
+                    const float light = L[x] * li[x], own = max(L[x], 1e-6f);
+                    const float skin = max(smoothStep(0.40f, 0.48f, (dr - db) / own), smoothStep(0.00f, 0.06f, (dr + db) / own));
+                    pale *= 1 - skin;
+                    color = clamp(min((1 - share) * (1 / 0.15f - (1 / 0.15f - 2) * pale), 1 - whitens * pale * (light - 1)), 0, 1);
+                } else color = clamp((1 - share) * (1 / 0.15f - (1 / 0.15f - 2) * pale), 0, 1);
                 color *= color * (3 - 2 * color);
                 float g = L[x] - sum * color, r = dr * color + g, b = db * color + g;
                 float lr = c0 * r + c1 * g + c2 * b, lg = c3 * r + c4 * g + c5 * b, lb = c6 * r + c7 * g + c8 * b;
@@ -3122,8 +3431,8 @@ struct Develop {
                 float q = low < 0 ? y / (y - low + 1e-20f) : 1.f;
                 float k = li[x];
                 const float Y = y;
-                const float blown = smoothStep(0.9f, 1, L[x] * limit);
-                k += max(0.f, brightest * limit - k) * blown;
+                const float blown = smoothStep(0.9f, 1, L[x] * rec);
+                k += max(0.f, brightest * rec - k) * blown;
                 // as in Develop.kt: the color of the haze is gone already, so what is left has more than it seemed
                 const float rest = max(0.f, 1 - (darkest / k + ve[x] * least) * (1 - blown) / max(y, 1e-6f));
                 q *= min(1.f, 1.5f * rest);
@@ -3134,6 +3443,9 @@ struct Develop {
                 G[x] = (uint16_t)(int)(std::sqrt(clamp((y + (lg - Y) * q) * k, 0, 1)) * (TONES - 1) + 0.5f);
                 B[x] = (uint16_t)(int)(std::sqrt(clamp((y + (lb - Y) * q) * k, 0, 1)) * (TONES - 1) + 0.5f);
             }
+            };
+            if (whitens > 0) pixels(std::true_type{});
+            else pixels(std::false_type{});
             const int knee = (int)std::ceil(std::sqrt(KNEE / d.white) * (TONES - 1)), bits = d.rolledBits, half = 1 << (bits - 1);
             int32_t* o = d.out + (size_t)row * d.w + x0;
             const uint16_t *ready = d.ready.data(), *rolled = d.rolled.data(), *own = d.own.data(), *plain = d.plain.data();
@@ -3658,6 +3970,138 @@ struct Jpeg {
     }
 };
 
+// ---------------------------------------------------------------- glow map, as Light.kt
+
+/** java.util.Random, so a leak from C++ is the same leak as from Kotlin. */
+struct JavaRandom {
+    uint64_t seed;
+    explicit JavaRandom(int64_t s) : seed(((uint64_t)s ^ 0x5DEECE66DULL) & ((1ULL << 48) - 1)) {}
+    int next(int bits) {
+        seed = (seed * 0x5DEECE66DULL + 0xBULL) & ((1ULL << 48) - 1);
+        return (int)(seed >> (48 - bits));
+    }
+    int nextInt(int bound) {
+        const int m = bound - 1;
+        int r = next(31);
+        if ((bound & m) == 0) return (int)(((int64_t)bound * r) >> 31);
+        for (int u = r; u - (r = u % bound) + m < 0; u = next(31)) {}
+        return r;
+    }
+    float nextFloat() { return next(24) / (float)(1 << 24); }
+};
+
+static int lightCell(int frameW, int frameH) {
+    return max(1, (int)std::floor(max(frameW, frameH) / 510.f + 0.5f));
+}
+
+/** Three plain averages in a row, as blurred() in Light.kt. */
+static void lightBlur(Floats& from, int w, int h, int reach) {
+    Floats to(from.size());
+    auto pass = [&](int lines, int length, int stride, int next) {
+        for (int line = 0; line < lines; line++) {
+            const int start = line * next;
+            auto at = [&](int i) { return from[start + min(max(i, 0), length - 1) * stride]; };
+            float sum = 0;
+            for (int i = -reach; i <= reach; i++) sum += at(i);
+            for (int i = 0; i < length; i++) {
+                to[start + i * stride] = sum / (2 * reach + 1);
+                sum += at(i + reach + 1) - at(i - reach);
+            }
+        }
+        from.swap(to);
+    };
+    for (int n = 0; n < 3; n++) {
+        pass(h, w, 1, w);
+        pass(w, h, w, 1);
+    }
+}
+
+/** How much of each square is glaringly bright, from 0 to 1. Empty when nothing is. As brightSpots() in Light.kt. */
+static Floats lightSpots(const int32_t* src, int srcW, int frameX, int frameY, int frameW, int frameH, int cell, int w, int h) {
+    Floats out((size_t)w * h, 0.f);
+    const int step = cell >= 4 ? 2 : 1;
+    const float bright = 0.9f;
+    parallel(h, 16, [&](int from, int until) {
+        for (int j = from; j < until; j++)
+            for (int y = j * cell; y < min((j + 1) * cell, frameH); y += step) {
+                const int32_t* line = src + (size_t)(y + frameY) * srcW + frameX;
+                for (int x = 0; x < frameW; x += step) {
+                    const int32_t v = line[x];
+                    const int r = v >> 20 & 1023, g = v >> 10 & 1023, b = v & 1023;
+                    const int light = max(max(r, g), b) * 4 + r + 2 * g + b;
+                    if (light <= 8 * 1023 * bright) continue;
+                    const float e = (light / (8 * 1023.f) - bright) / (1.f - bright);
+                    out[(size_t)j * w + x / cell] += e * e;
+                }
+            }
+    });
+    bool any = false;
+    for (float v : out) any |= v != 0;
+    if (!any) return {};
+    for (int j = 0; j < h; j++)
+        for (int i = 0; i < w; i++) {
+            const int high = (min((j + 1) * cell, frameH) - j * cell + step - 1) / step;
+            int wide = 0;
+            for (int x = (i * cell + step - 1) / step * step; x < min((i + 1) * cell, frameW); x += step) wide++;
+            out[(size_t)j * w + i] /= max(1, high * wide);
+        }
+    return out;
+}
+
+/** Light that came in through a gap at one side of the camera, as addLeak() in Light.kt. */
+static void lightLeak(Floats& out, int w, int h, float strength, int seed) {
+    JavaRandom rnd((int64_t)seed * 7919);
+    const int side = rnd.nextInt(4);
+    const float center = 0.15f + 0.7f * rnd.nextFloat();
+    const float spread = 0.2f + 0.25f * rnd.nextFloat();
+    const float reach = 0.07f + 0.08f * rnd.nextFloat();
+    const float slope = 0.5f * (rnd.nextFloat() - 0.5f);
+    static const float LEAK[3] = {1.f, 0.3f, 0.06f};
+    const size_t plane = (size_t)w * h;
+    for (int j = 0; j < h; j++)
+        for (int i = 0; i < w; i++) {
+            const float x = (i + 0.5f) / w, y = (j + 0.5f) / h;
+            const float along = side < 2 ? y : x;
+            const float edge = side == 0 ? x : side == 1 ? 1.f - x : side == 2 ? y : 1.f - y;
+            const float away = max(0.f, edge + slope * (along - center) * 0.3f);
+            const float off = (along - center) / spread;
+            const float v = strength * (std::exp(-away / reach - off * off) - 0.02f);
+            if (v > 0) for (int c = 0; c < 3; c++) out[c * plane + (size_t)j * w + i] += v * LEAK[c];
+        }
+}
+
+/** Blur, glow and leak from the bright-spot map. Does not read the packed frame. */
+static Floats lightFromSpots(Floats spots, int w, int h, float glow, float leak, int seed) {
+    if (spots.empty() && leak <= 0) return {};
+    Floats out((size_t)3 * w * h, 0.f);
+    if (!spots.empty()) {
+        Floats near = spots, far = spots;
+        lightBlur(near, w, h, 1);
+        lightBlur(far, w, h, 6);
+        static const float GLOW[3] = {1.f, 0.35f, 0.08f};
+        const size_t plane = (size_t)w * h;
+        for (size_t i = 0; i < plane; i++) {
+            const float g = 0.7f * near[i] + 0.3f * far[i] - spots[i];
+            if (g <= 1e-4f) continue;
+            const float v = 0.5f * glow * 1.3f * g / (g + 0.3f);
+            for (int c = 0; c < 3; c++) out[c * plane + i] = v * GLOW[c];
+        }
+    }
+    if (leak > 0) lightLeak(out, w, h, leak, seed);
+    return out;
+}
+
+/**
+ * Halation and light leaks, as lightFor() in Light.kt. Empty when there is nothing to add.
+ * Reads the packed frame in place.
+ */
+static Floats lightFor(const int32_t* src, int srcW, int frameX, int frameY, int frameW, int frameH, float glow, float leak, int seed) {
+    const int cell = lightCell(frameW, frameH);
+    const int w = (frameW + cell - 1) / cell, h = (frameH + cell - 1) / cell;
+    Floats spots = glow <= 0 ? Floats{} : lightSpots(src, srcW, frameX, frameY, frameW, frameH, cell, w, h);
+    return lightFromSpots(std::move(spots), w, h, glow, leak, seed);
+}
+
 // ---------------------------------------------------------------- Java side
 
 static void raise(JNIEnv* env) {
@@ -3702,9 +4146,36 @@ struct Pinned {
     ~Pinned() { if (p) env->ReleasePrimitiveArrayCritical(array, p, mode); }
 };
 
-extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_merge(
+static bool bufferFlag(JNIEnv* env, jobject buf, const char* name) {
+    jclass type = env->GetObjectClass(buf);
+    jmethodID method = env->GetMethodID(type, name, "()Z");
+    const bool value = method && env->CallBooleanMethod(buf, method);
+    env->DeleteLocalRef(type);
+    return value;
+}
+
+static jint bufferInt(JNIEnv* env, jobject buf, const char* name) {
+    jclass type = env->GetObjectClass(buf);
+    jmethodID method = env->GetMethodID(type, name, "()I");
+    const jint value = method ? env->CallIntMethod(buf, method) : 0;
+    env->DeleteLocalRef(type);
+    return value;
+}
+
+/** Address of a direct ByteBuffer that holds at least [bytes]. GetDirectBufferAddress does not copy and does not pin the Java heap. */
+static void* direct(JNIEnv* env, jobject buf, jlong bytes, const char* tooSmall, bool write = false) {
+    if (!buf) throw std::runtime_error(tooSmall);
+    if (!bufferFlag(env, buf, "isDirect")) throw std::runtime_error(tooSmall);
+    if (bufferInt(env, buf, "position") != 0) throw std::runtime_error(tooSmall);
+    if (write && bufferFlag(env, buf, "isReadOnly")) throw std::runtime_error(tooSmall);
+    void* p = env->GetDirectBufferAddress(buf);
+    if (!p || env->GetDirectBufferCapacity(buf) < bytes) throw std::runtime_error(tooSmall);
+    return p;
+}
+
+extern "C" JNIEXPORT jfloat JNICALL Java_com_xlab_core_NativeImage_merge(
     JNIEnv* env, jclass, jobjectArray buffers, jint stride, jint width, jint height, jfloatArray black, jfloat white, jfloat noiseS, jfloat noiseO,
-    jint reference, jfloatArray sum, jfloatArray weight, jfloatArray light, jfloatArray whiteLight,
+    jint reference, jobject sum, jobject weight, jfloatArray light, jfloatArray whiteLight,
     jobject pattern, jint patternStride, jintArray amounts) {
     try {
         PoolUser user;
@@ -3727,7 +4198,9 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_merge(
                 frames[i].amount = much.p[i];
             }
         }
-        FloatArg k(env, black), s(env, sum, true), w(env, weight, true), l(env, whiteLight);
+        FloatArg k(env, black), l(env, whiteLight);
+        auto* s = (float*)direct(env, sum, (jlong)width * height * 4, "The merged picture is too small", true);
+        auto* w = (float*)direct(env, weight, (jlong)(width / 2) * (height / 2) * 4, "The weights are too small", true);
         Merge m;
         for (int i = 0; i < 4; i++) m.whiteLight[i] = l.p[i];
         // where all colors fill up at the same light, a blown out pixel has no tint to get rid of
@@ -3738,29 +4211,34 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_merge(
         m.white = white;
         m.noiseS = noiseS;
         m.noiseO = noiseO;
-        m.sum = s.p;
-        m.weight = w.p;
+        m.sum = s;
+        m.weight = w;
         m.bracketed = each.p != nullptr;
         m.pattern = offsets;
         m.patternStride = patternStride;
         m.run(frames, reference);
+        const int blocks = (width / 2) * (height / 2);
+        double all = 0;
+        for (int i = 0; i < blocks; i++) all += w[i];
+        return (jfloat)(all / blocks);
     } catch (...) {
         raise(env);
+        return 0;
     }
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_develop(
-    JNIEnv* env, jclass, jfloatArray image, jint width, jint height, jfloat frames, jfloatArray weights, jintArray cfa, jintArray plane, jfloatArray wb,
-    jfloatArray matrix, jfloat noiseS, jfloat noiseO, jint mapColumns, jint mapRows, jfloatArray map, jfloatArray params, jintArray out) {
+    JNIEnv* env, jclass, jobject image, jint width, jint height, jfloat frames, jobject weights, jintArray cfa, jintArray plane, jfloatArray wb,
+    jfloatArray matrix, jfloat noiseS, jfloat noiseO, jint mapColumns, jint mapRows, jfloatArray map, jfloatArray params, jobject out) {
     try {
         PoolUser user;
-        FloatArg im(env, image), we(env, weights), w(env, wb), mx(env, matrix), mp(env, map), pr(env, params);
-        IntArg c(env, cfa), pl(env, plane), o(env, out, true);
+        FloatArg w(env, wb), mx(env, matrix), mp(env, map), pr(env, params);
+        IntArg c(env, cfa), pl(env, plane);
         Develop d;
         d.w = width;
         d.h = height;
-        d.image = im.p;
-        d.weights = we.p;
+        d.image = (const float*)direct(env, image, (jlong)width * height * 4, "The merged picture is too small");
+        d.weights = weights ? (const float*)direct(env, weights, (jlong)(width / 2) * (height / 2) * 4, "The weights are too small") : nullptr;
         d.frames = frames;
         for (int i = 0; i < 4; i++) {
             d.cfa[i] = c.p[i];
@@ -3787,10 +4265,99 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_develop(
         d.rotation = (int)pr.p[15];
         d.counted = pr.p[16];
         for (int i = 0; i < 4; i++) d.face[i] = pr.p[9 + i];
-        d.out = o.p;
+        d.out = (int32_t*)direct(env, out, (jlong)width * height * 4, "The developed picture is too small", true);
         d.run();
     } catch (...) {
         raise(env);
+    }
+}
+
+static void lightBounds(jint srcW, jint srcH, jint frameX, jint frameY, jint frameW, jint frameH) {
+    if (srcW <= 0 || srcH <= 0 || frameW <= 0 || frameH <= 0) throw std::runtime_error("The picture or the frame is empty");
+    if (frameX < 0 || frameY < 0 || (int64_t)frameX + frameW > srcW || (int64_t)frameY + frameH > srcH)
+        throw std::runtime_error("The frame lies outside the picture");
+}
+
+static jfloatArray lightMapOf(JNIEnv* env, const int32_t* src, jint srcW, jint frameX, jint frameY, jint frameW, jint frameH, jfloat glow, jfloat leak, jint seed) {
+    PoolUser user;
+    const int cell = lightCell(frameW, frameH);
+    const int w = (frameW + cell - 1) / cell, h = (frameH + cell - 1) / cell;
+    Floats map;
+    if (glow <= 0) {
+        map = lightFor(nullptr, srcW, frameX, frameY, frameW, frameH, glow, leak, seed);
+    } else {
+        map = lightFromSpots(lightSpots(src, srcW, frameX, frameY, frameW, frameH, cell, w, h), w, h, glow, leak, seed);
+    }
+    if (map.empty()) return nullptr;
+    jfloatArray out = env->NewFloatArray((jsize)map.size());
+    if (!out) return nullptr;
+    env->SetFloatArrayRegion(out, 0, (jsize)map.size(), map.data());
+    return out;
+}
+
+/** As lightFor() in Light.kt. Null when there is nothing to add. */
+extern "C" JNIEXPORT jfloatArray JNICALL Java_com_xlab_core_NativeImage_lightFor(
+    JNIEnv* env, jclass, jintArray source, jint srcW, jint srcH, jint frameX, jint frameY, jint frameW, jint frameH, jfloat glow, jfloat leak, jint seed) {
+    try {
+        if (!source) throw std::runtime_error("The picture is missing");
+        lightBounds(srcW, srcH, frameX, frameY, frameW, frameH);
+        if ((int64_t)srcW * srcH > env->GetArrayLength(source)) throw std::runtime_error("The picture is too small");
+        PoolUser user;
+        const int cell = lightCell(frameW, frameH);
+        const int w = (frameW + cell - 1) / cell, h = (frameH + cell - 1) / cell;
+        Floats map;
+        if (glow <= 0) {
+            map = lightFor(nullptr, srcW, frameX, frameY, frameW, frameH, glow, leak, seed);
+        } else {
+            Floats spots;
+            {
+                Pinned s(env, source);
+                if (!s.p) throw std::bad_alloc();
+                spots = lightSpots((const int32_t*)s.p, srcW, frameX, frameY, frameW, frameH, cell, w, h);
+            }
+            map = lightFromSpots(std::move(spots), w, h, glow, leak, seed);
+        }
+        if (map.empty()) return nullptr;
+        jfloatArray out = env->NewFloatArray((jsize)map.size());
+        if (!out) return nullptr;
+        env->SetFloatArrayRegion(out, 0, (jsize)map.size(), map.data());
+        return out;
+    } catch (...) {
+        raise(env);
+        return nullptr;
+    }
+}
+
+/** As lightFor(), with the packed picture already off the Java heap. */
+extern "C" JNIEXPORT jfloatArray JNICALL Java_com_xlab_core_NativeImage_lightForDirect(
+    JNIEnv* env, jclass, jobject source, jint srcW, jint srcH, jint frameX, jint frameY, jint frameW, jint frameH, jfloat glow, jfloat leak, jint seed) {
+    try {
+        lightBounds(srcW, srcH, frameX, frameY, frameW, frameH);
+        auto* src = (const int32_t*)direct(env, source, (int64_t)srcW * srcH * 4, "The picture is too small");
+        return lightMapOf(env, src, srcW, frameX, frameY, frameW, frameH, glow, leak, seed);
+    } catch (...) {
+        raise(env);
+        return nullptr;
+    }
+}
+
+static void drawRows(JNIEnv* env, const int32_t* source, jint srcW, jint srcH, jfloatArray table, jint tableSize, jint frameX, jint frameY, jint frameW, jint frameH,
+    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
+    jint from, jint until, jintArray target) {
+    const int numbers = env->GetArrayLength(table);
+    Work lut(numbers + 1);
+    env->GetFloatArrayRegion(table, 0, numbers, lut.data());
+    Work rows((size_t)3 * frameW);
+    FloatArg li(env, light);
+    Pinned o(env, target, true);
+    if (!source || !o.p) return;
+    const Render r{source, srcW, srcH, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, lut.data(), Render::isPlain(lut.data(), tableSize), li.p, lightW, lightH, lightCell};
+    Render::Lines lines(r);
+    for (int row = from; row < until; row++) {
+        r.row(row, lines, &rows[0], &rows[frameW], &rows[(size_t)2 * frameW]);
+        auto* out = (uint32_t*)o.p + (size_t)(row - from) * frameW;
+        auto level = [](float v) { return (uint32_t)(int32_t)(clamp(v, 0, 255) + 0.5f); };
+        for (int x = 0; x < frameW; x++) out[x] = 0xff000000u | level(rows[x]) << 16 | level(rows[frameW + x]) << 8 | level(rows[(size_t)2 * frameW + x]);
     }
 }
 
@@ -3799,25 +4366,50 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_renderRows(
     jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
     jint from, jint until, jintArray target) {
     try {
-        const int numbers = env->GetArrayLength(table);
-        Work lut(numbers + 1);
-        env->GetFloatArrayRegion(table, 0, numbers, lut.data());
-        Work rows((size_t)3 * frameW);
-        FloatArg li(env, light);
-        Pinned s(env, source), o(env, target, true);
-        if (!s.p || !o.p) return;
-        const Render r{(const int32_t*)s.p, srcW, srcH, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, lut.data(), Render::isPlain(lut.data(), tableSize), li.p, lightW, lightH, lightCell};
-        Render::Lines lines(r);
-        const float *R = &rows[0], *G = &rows[frameW], *B = &rows[(size_t)2 * frameW];
-        for (int row = from; row < until; row++) {
-            r.row(row, lines, &rows[0], &rows[frameW], &rows[(size_t)2 * frameW]);
-            auto* out = (uint32_t*)o.p + (size_t)(row - from) * frameW;
-            auto level = [](float v) { return (uint32_t)(int32_t)(clamp(v, 0, 255) + 0.5f); };
-            for (int x = 0; x < frameW; x++) out[x] = 0xff000000u | level(R[x]) << 16 | level(G[x]) << 8 | level(B[x]);
-        }
+        Pinned s(env, source);
+        drawRows(env, (const int32_t*)s.p, srcW, srcH, table, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, light, lightW, lightH, lightCell, from, until, target);
     } catch (...) {
         raise(env);
     }
+}
+
+/** As renderRows(), with the packed picture already off the Java heap. */
+extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_renderRowsDirect(
+    JNIEnv* env, jclass, jobject source, jint srcW, jint srcH, jfloatArray table, jint tableSize, jint frameX, jint frameY, jint frameW, jint frameH,
+    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
+    jint from, jint until, jintArray target) {
+    try {
+        auto* s = (const int32_t*)direct(env, source, (jlong)srcW * srcH * 4, "The picture to draw is too small");
+        drawRows(env, s, srcW, srcH, table, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, light, lightW, lightH, lightCell, from, until, target);
+    } catch (...) {
+        raise(env);
+    }
+}
+
+static jbyteArray jpegOf(JNIEnv* env, const int32_t* source, jint srcW, jint srcH, jfloatArray table, jint tableSize, jint frameX, jint frameY, jint frameW, jint frameH,
+    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
+    jint border, jint borderLevel, jint quality) {
+    PoolUser user;
+    const int numbers = env->GetArrayLength(table);
+    Work lut(numbers + 1);
+    env->GetFloatArrayRegion(table, 0, numbers, lut.data());
+    FloatArg li(env, light);
+    const Render r{source, srcW, srcH, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, lut.data(), Render::isPlain(lut.data(), tableSize), li.p, lightW, lightH, lightCell, border, borderLevel};
+    std::vector<uint8_t> header;
+    const auto parts = Jpeg::encode(r, quality, header);
+    size_t total = header.size();
+    for (auto& part : parts) total += part.used;
+    std::vector<uint8_t> bytes(total);
+    memcpy(bytes.data(), header.data(), header.size());
+    size_t at = header.size();
+    for (auto& part : parts) {
+        memcpy(bytes.data() + at, part.data.data(), part.used);
+        at += part.used;
+    }
+    jbyteArray file = env->NewByteArray((jsize)total);
+    if (!file) return nullptr;
+    env->SetByteArrayRegion(file, 0, (jsize)total, (const jbyte*)bytes.data());
+    return file;
 }
 
 /** The finished JPEG file, without any notes about the photo. */
@@ -3826,26 +4418,22 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_com_xlab_core_NativeImage_encode(
     jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
     jint border, jint borderLevel, jint quality) {
     try {
-        PoolUser user;
-        const int numbers = env->GetArrayLength(table);
-        Work lut(numbers + 1);
-        env->GetFloatArrayRegion(table, 0, numbers, lut.data());
         IntArg s(env, source);
-        FloatArg li(env, light);
-        const Render r{s.p, srcW, srcH, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, lut.data(), Render::isPlain(lut.data(), tableSize), li.p, lightW, lightH, lightCell, border, borderLevel};
-        std::vector<uint8_t> header;
-        const auto parts = Jpeg::encode(r, quality, header);
-        size_t total = header.size();
-        for (auto& part : parts) total += part.used;
-        jbyteArray file = env->NewByteArray((jsize)total);
-        if (!file) return nullptr;
-        env->SetByteArrayRegion(file, 0, (jsize)header.size(), (const jbyte*)header.data());
-        jsize at = (jsize)header.size();
-        for (auto& part : parts) {
-            env->SetByteArrayRegion(file, at, (jsize)part.used, (const jbyte*)part.data.data());
-            at += (jsize)part.used;
-        }
-        return file;
+        return jpegOf(env, s.p, srcW, srcH, table, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, light, lightW, lightH, lightCell, border, borderLevel, quality);
+    } catch (...) {
+        raise(env);
+        return nullptr;
+    }
+}
+
+/** As encode(), with the packed picture already off the Java heap. */
+extern "C" JNIEXPORT jbyteArray JNICALL Java_com_xlab_core_NativeImage_encodeDirect(
+    JNIEnv* env, jclass, jobject source, jint srcW, jint srcH, jfloatArray table, jint tableSize, jint frameX, jint frameY, jint frameW, jint frameH,
+    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
+    jint border, jint borderLevel, jint quality) {
+    try {
+        auto* s = (const int32_t*)direct(env, source, (jlong)srcW * srcH * 4, "The picture to write is too small");
+        return jpegOf(env, s, srcW, srcH, table, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, light, lightW, lightH, lightCell, border, borderLevel, quality);
     } catch (...) {
         raise(env);
         return nullptr;
@@ -3901,17 +4489,10 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_xlab_core_NativeImage_timing(JNIEn
     return env->NewStringUTF(watch.read().c_str());
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_yuvRows(
-    JNIEnv* env, jclass, jobject yBuffer, jint yStride, jobject uBuffer, jobject vBuffer, jint cStride, jint cStep, jint width, jint height, jint from, jint until,
-    jintArray target) {
-    auto* Y = (const uint8_t*)env->GetDirectBufferAddress(yBuffer);
-    auto* U = (const uint8_t*)env->GetDirectBufferAddress(uBuffer);
-    auto* V = (const uint8_t*)env->GetDirectBufferAddress(vBuffer);
+static void yuvBand(const uint8_t* Y, jint yStride, const uint8_t* U, const uint8_t* V, jint cStride, jint cStep, jint width, jint height, jint from, jint until, int32_t* target) {
     const int cw = width / 2, ch = height / 2;
     Floats us(cw), vs(cw);
     std::vector<uint8_t> line(width);
-    Pinned o(env, target, true);
-    if (!Y || !U || !V || !o.p) return;
     auto pack = [](float v) { return min(max((int)(v * (1023 / 255.f) + 0.5f), 0), 1023); };
     for (int row = from; row < until; row++) {
         memcpy(line.data(), Y + (size_t)row * yStride, width);
@@ -3923,12 +4504,39 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_yuvRows(
             us[i] = U[a] * (1 - ay) + U[b] * ay - 128;
             vs[i] = V[a] * (1 - ay) + V[b] * ay - 128;
         }
-        int32_t* out = (int32_t*)o.p + (size_t)row * width;
+        int32_t* out = target + (size_t)row * width;
         for (int x = 0; x < width; x++) {
             float fx = clamp((x - 0.5f) / 2, 0, cw - 1.f);
             int x0 = (int)fx, x1 = min(x0 + 1, cw - 1);
             float ax = fx - x0, cb = us[x0] + (us[x1] - us[x0]) * ax, cr = vs[x0] + (vs[x1] - vs[x0]) * ax, l = line[x];
             out[x] = pack(l + 1.402f * cr) << 20 | pack(l - 0.344136f * cb - 0.714136f * cr) << 10 | pack(l + 1.772f * cb);
         }
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_yuvRows(
+    JNIEnv* env, jclass, jobject yBuffer, jint yStride, jobject uBuffer, jobject vBuffer, jint cStride, jint cStep, jint width, jint height, jint from, jint until,
+    jintArray target) {
+    auto* Y = (const uint8_t*)env->GetDirectBufferAddress(yBuffer);
+    auto* U = (const uint8_t*)env->GetDirectBufferAddress(uBuffer);
+    auto* V = (const uint8_t*)env->GetDirectBufferAddress(vBuffer);
+    Pinned o(env, target, true);
+    if (!Y || !U || !V || !o.p) return;
+    yuvBand(Y, yStride, U, V, cStride, cStep, width, height, from, until, (int32_t*)o.p);
+}
+
+/** As yuvRows(), writing the packed picture off the Java heap. */
+extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_yuvRowsDirect(
+    JNIEnv* env, jclass, jobject yBuffer, jint yStride, jobject uBuffer, jobject vBuffer, jint cStride, jint cStep, jint width, jint height, jint from, jint until,
+    jobject target) {
+    try {
+        auto* Y = (const uint8_t*)env->GetDirectBufferAddress(yBuffer);
+        auto* U = (const uint8_t*)env->GetDirectBufferAddress(uBuffer);
+        auto* V = (const uint8_t*)env->GetDirectBufferAddress(vBuffer);
+        auto* out = (int32_t*)direct(env, target, (jlong)width * height * 4, "The packed picture is too small", true);
+        if (!Y || !U || !V) throw std::runtime_error("A YUV plane is missing");
+        yuvBand(Y, yStride, U, V, cStride, cStep, width, height, from, until, out);
+    } catch (...) {
+        raise(env);
     }
 }

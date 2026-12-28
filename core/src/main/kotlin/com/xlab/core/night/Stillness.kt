@@ -131,6 +131,18 @@ private const val SURE = 3f
 private const val EDGE = 10f
 private const val ODD = 0.004f
 
+/**
+ * Whether the live picture shows a lamp: at least [LAMP_POINTS] points as good as white, which one faulty or glinting point is not, and
+ * at most [LAMP_MOST] of the picture, which a white wall or a bright sky is not.
+ */
+fun lampIn(p: SmallPicture): Boolean {
+    val white = p.light.count { it >= WHITE }
+    return white >= LAMP_POINTS && white <= LAMP_MOST * p.light.size
+}
+
+private const val LAMP_POINTS = 2
+private const val LAMP_MOST = 0.15f
+
 /** From here on a point of the live picture is as good as white. */
 private const val WHITE = 0.95f
 

@@ -400,14 +400,14 @@ fun mergeBurst(
     require(pattern == null || pattern.width == width && pattern.height >= height) { "The pattern does not fit the frames" }
     val direct = frames.filterIsInstance<DirectRaw>()
     if (native && direct.size == frames.size && direct.all { it.stride == direct[0].stride && it.buffer.isDirect }) {
-        val sum = FloatArray(width * height)
-        val weight = FloatArray((width / 2) * (height / 2))
-        NativeImage.merge(
+        val sum = NativeImage.directBytes(width * height * 4)
+        val weight = NativeImage.directBytes((width / 2) * (height / 2) * 4)
+        val frames = NativeImage.merge(
             Array(direct.size) { direct[it].buffer }, direct[0].stride, width, height, meta.black, meta.white, meta.noiseS, meta.noiseO, reference ?: -1, sum, weight,
             light?.let { l -> FloatArray(3 * l.size) { l[it / 3].run { if (it % 3 == 0) ratio else if (it % 3 == 1) noiseS else noiseO } } }, brightestWhite(meta),
             pattern?.direct(), pattern?.stride ?: 0, amounts,
         )
-        return MergedRaw(BayerImage(width, height, sum), weight.average().toFloat(), weight)
+        return MergedRaw(BayerImage(width, height, null, sum), frames, null, weight)
     }
     val raw = ShortArray(frames[0].width * frames[0].height)
     val brightest = light?.maxOf { it.ratio } ?: 1f

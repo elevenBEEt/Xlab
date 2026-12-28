@@ -58,22 +58,11 @@ fun Settings.correction() = Correction(
 /** The picture that shows what each look does. It is always the same one, so looks are easy to compare. */
 fun Context.samplePicture(): Bitmap = assets.open("sample.jpg").use { checkNotNull(BitmapFactory.decodeStream(it)) }
 
-fun lookSample(picture: Bitmap, table: CubeLut): Bitmap {
-    val pixels = IntArray(picture.width * picture.height)
-    picture.getPixels(pixels, 0, picture.width, 0, 0, picture.width, picture.height)
-    val c = FloatArray(3)
-    val out = IntArray(pixels.size) {
-        val v = pixels[it]
-        table.sample((v shr 16 and 255) / 255f, (v shr 8 and 255) / 255f, (v and 255) / 255f, c)
-        (0xff shl 24) or ((c[0] * 255f + 0.5f).toInt() shl 16) or ((c[1] * 255f + 0.5f).toInt() shl 8) or (c[2] * 255f + 0.5f).toInt()
-    }
-    return Bitmap.createBitmap(out, picture.width, picture.height, Bitmap.Config.ARGB_8888)
-}
-
 class CameraModel(application: Application) : AndroidViewModel(application) {
     val app = application as App
     val camera = CameraController(app)
     private val shooter = Shooter(app, camera)
+    val testingShot get() = shooter.testingShot
 
     /** Lets the shooter look at the live picture while there is one. */
     fun peekAt(preview: LookPreview) {
@@ -127,17 +116,16 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
         .map { (all, correction) ->
             val picture = samplePicture
             all.associate { look ->
-                // the size of the grain does not show in something this small
-                val made = look.copy(grain = 0f, name = "") to correction
+                val made = lookPreviewKey(look) to correction
                 val small = finished[look.id]?.takeIf { it.first == made }?.second
-                    ?: lookSample(picture, bakeLook(look, correction, app.looks.table(look), 17)).also { finished[look.id] = made to it }
+                    ?: lookSample(picture, bakeLook(look, correction, app.looks.table(look), 17), look).also { finished[look.id] = made to it }
                 look.id to small
             }
         }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyMap())
 
-    private val samplePicture by lazy { app.samplePicture() }
+    private val samplePicture by lazy { smallThumbnail(app.samplePicture()) }
     private val finished = HashMap<String, Pair<Any, Bitmap>>()
 
     init {

@@ -45,6 +45,7 @@ object Keys {
     const val NIGHT_FRAMES = "nightFrames"
     const val NIGHT_EXPOSURE = "nightExposure"
     const val NIGHT_BRIGHTNESS = "nightBrightness"
+    const val NIGHT_LAMP = "nightLamp"
     const val GLOW = "glow"
     const val LEAK = "leak"
     const val BORDER = "border"
@@ -116,6 +117,7 @@ val specs: List<Spec> = listOf(
     slider(Keys.NIGHT_FRAMES, "HDR and Night", "Night frames", "More frames mean less noise and a longer wait.", 10f, 4f, 15f, whole = true),
     choice(Keys.NIGHT_EXPOSURE, "HDR and Night", "Longest night frame", "By itself takes long frames only while you and the phone hold still. Longer is cleaner but blurs what moves.", "auto", "auto" to "By itself", "17" to "1/60", "33" to "1/30", "67" to "1/15", "125" to "1/8"),
     slider(Keys.NIGHT_BRIGHTNESS, "HDR and Night", "Night brightness", "In stops, compared with what the phone measures.", 0.3f, -1f, 2f),
+    toggle(Keys.NIGHT_LAMP, "HDR and Night", "Keep lamps at night", "With a lamp in view, Night takes every frame a stop darker, so the lamp keeps its shape. A little more grain in deep shade.", true),
 
     slider(Keys.GLOW, "Film extras", "Film glow", "The red glow around lamps and bright windows that real film has. How much depends on the film. It shows in the finished photo, not on the live picture.", 1f, 0f, 1.5f),
     choice(Keys.LEAK, "Film extras", "Light leak", "Warm light from one side, different in every photo.", "off", "off" to "Off", "soft" to "Soft", "strong" to "Strong"),

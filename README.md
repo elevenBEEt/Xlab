@@ -45,8 +45,9 @@ What it aims for:
 - **Edit later.** Xlab keeps a clean original, so you can change the film, light, cut or angle and get a new photo.
 - **Film extras.** Red glow around lamps, light leaks, a border and a printed date. You can turn each of them off.
 - **Lock.** Hold a finger on the picture to lock focus and exposure.
-- **Faces lit well.** Faces are kept from turning out black or white.
-- **Warm light stays warm.** Some of the golden color of lamps is left in the photo. This can be turned off.
+- **Faces lit well.** Faces are kept from turning out black or white. Skin beside a lamp keeps its color even when a face was not found.
+- **Warm light stays warm.** Some of the golden color of lamps is left in the photo. This can be turned off. In HDR a lamp's beam still
+  goes over into white. At night a lamp can keep its shape: Night then takes every frame a stop darker.
 
 ## The looks
 
@@ -78,6 +79,11 @@ flowchart TD
 This is the usual way. "Fast 8 MP" skips the burst and uses the camera chip's own picture. Photo mode switches to it by itself when
 memory is low or the flash fires.
 
+The camera keeps the photo and RAW outputs open, so the shutter does not wait for a restart. Each burst takes every frame the reader
+already has, then copies those frames and gives the camera buffers back before the merge. The look and the JPEG are written from the
+developed picture in one pass. A kept original is a second JPEG of that same picture, without the look, written while the finished
+file is saved.
+
 <details>
 <summary><b>Which frames are taken</b></summary>
 
@@ -88,7 +94,7 @@ memory is low or the flash fires.
 - **HDR** also takes one frame that is two stops darker than the short one. It takes the short one's place only when that is too bright
   for the sensor in more than half a percent of the picture and the darker one saves a good part of it, or a third of a percent of the
   picture (`needsDarker` in `BracketPlan.kt`). Otherwise it is dropped before any work is done.
-- **Night** merges up to 15 frames that are all exposed alike, so nothing protects bright lamps there yet (`BurstPlan.kt`).
+- **Night** merges up to 15 frames that are all exposed alike (`BurstPlan.kt`). With a lamp in view, and "Keep lamps at night" on, every frame is taken a stop darker so the lamp keeps its shape. Develop brightens the picture back. Deep shade gets a little more grain. The setting can turn this off.
 - **People** get a shutter of 1/50 s in Photo and HDR where there is light enough, as by day in a room, and 1/30 s where it is a bit
   darker (`shutterForPeople` in `BracketPlan.kt`). By lamplight, where the picture needs the light more, nothing changes.
 - **In dim places** Xlab looks right after the button is pressed whether the phone and the scene hold still (`Stillness.kt`,
@@ -117,7 +123,7 @@ memory is low or the flash fires.
 <br>
 
 - Bright spots glow red as on real film. How much depends on the look.
-- The glow and the light leak are one small map that is added to the picture before the look (`Light.kt`). Date and border come with it
+- The glow and the light leak are one small map that is added to the picture before the look (`Light.kt`, `xlab.cpp`). Date and border come with it
   (`Extras.kt`).
 - The kept original has none of them, so Edit can make a new photo from it with another film, brightness, cut or angle (`Turn.kt`,
   `EditScreen.kt`).
@@ -130,7 +136,9 @@ memory is low or the flash fires.
 <br>
 
 Heat never makes a photo smaller or takes frames away, in any mode. A phone that is really hot shows a warning, works on photos with
-fewer threads on its economical cores, and draws the preview less often (`Heat.kt`, `PhoneState.kt`, `Crew` in `xlab.cpp`).
+fewer threads on its economical cores, and draws the preview less often (`Heat.kt`, `PhoneState.kt`, `Crew` in `xlab.cpp`). If the
+phone itself holds the work to fewer cores, Xlab starts only as many threads as those cores. That hold is a kernel cpuset:
+asking for every core again does not get the missing cores back.
 
 </details>
 
@@ -154,7 +162,8 @@ A name says when, how and with which look the photo was taken. Galleries show pi
 files end in `.bin`. Remove that ending to open them.
 
 **Test mode** (Settings, Testing) writes how each photo was taken into its EXIF comment. HDR, Night and Manual photos made from sensor
-frames also get a test file: the merged sensor data at a sixteenth of the size. Think of both before you share a file.
+frames also get a test file: the merged sensor data at a sixteenth of the size. The live picture then also shows face boxes, whether
+HDR replaced the short frame, and the noise numbers. Think of the files before you share them.
 
 ## Build it
 
@@ -188,7 +197,8 @@ Install the release build. Android runs debug builds many times slower.
 - [`core/src/main/cpp`](core/src/main/cpp): the heavy parts again in C++, for speed. `NativeTest` compares them with the Kotlin versions
 - [`app`](app/src/main/java/com/xlab/camera): camera, preview, saving and screens
 - [`app/src/main/assets/looks`](app/src/main/assets/looks): the looks. Adding a `.properties` file adds a look
-- [`tools`](tools): signing, measuring noise, making the look tables
+- [`tools`](tools): signing, measuring noise, making the look tables, checking that planted bugs still fail the tests
+- [`docs/INVARIANTS.md`](docs/INVARIANTS.md): the rules that must not move
 - [`docs/measurements.md`](docs/measurements.md): what was measured, with which script and how well
 
 ## Licenses

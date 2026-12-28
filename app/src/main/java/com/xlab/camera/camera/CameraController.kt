@@ -26,6 +26,8 @@ import android.view.Surface
 import com.xlab.camera.Diagnostics
 import com.xlab.core.camera.FocusWait
 import com.xlab.core.camera.Limits
+import com.xlab.core.camera.drainAvailable
+import com.xlab.core.camera.keptTimes
 import com.xlab.core.camera.Manual
 import com.xlab.core.camera.TOO_OLD
 import com.xlab.core.camera.brighter
@@ -35,6 +37,7 @@ import com.xlab.core.camera.previewShot
 import com.xlab.core.camera.readingBeforeTap
 import com.xlab.core.camera.settled
 import com.xlab.core.camera.skinOf
+import com.xlab.core.camera.wantsFlash as flashWanted
 import com.xlab.core.face.Area
 import com.xlab.core.night.Shot
 import com.xlab.core.raw.Spot
@@ -97,7 +100,17 @@ class SharedReader(size: Size, format: Int, private val maxImages: Int) {
     private var retired = false
     val surface: Surface = reader.surface
 
-    fun listen(handler: Handler, onImage: (Held) -> Unit) = reader.setOnImageAvailableListener({ take()?.let(onImage) }, handler)
+    fun listen(handler: Handler, onImage: (Held) -> Unit) = reader.setOnImageAvailableListener({ drain(onImage) }, handler)
+
+    /** Takes every image the reader already has. One callback can stand for several frames of a burst. */
+    fun drain(onImage: (Held) -> Unit) = drainAvailable(::take) { image ->
+        try {
+            onImage(image)
+        } catch (e: Throwable) {
+            image.close()
+            throw e
+        }
+    }
 
     @Synchronized
     private fun take(): Held? {
@@ -168,9 +181,7 @@ private class Collector(private val shots: Int, private val wantYuv: Boolean, pr
     @Synchronized fun finish(): Captured {
         ended = true
         val byTime = results.associateBy { it.get(CaptureResult.SENSOR_TIMESTAMP) }
-        val good = byTime.keys.filterNotNull().filter { t ->
-            (!wantYuv || yuv.any { it.timestamp == t }) && (!wantRaw || raw.any { it.timestamp == t })
-        }.sorted()
+        val good = keptTimes(byTime.keys, if (wantYuv) yuv.map { it.timestamp } else null, if (wantRaw) raw.map { it.timestamp } else null)
         val (keepYuv, dropYuv) = yuv.partition { it.timestamp in good }
         val (keepRaw, dropRaw) = raw.partition { it.timestamp in good }
         (dropYuv + dropRaw).forEach { it.close() }
@@ -197,6 +208,8 @@ class CameraController(context: Context) {
     private var yuvReader: SharedReader? = null
     private var rawReader: SharedReader? = null
     private val frames = MutableStateFlow(0L)
+    /** Preview frames so far. The testing overlay reads this; nothing else has to. */
+    val previewTick: MutableStateFlow<Long> get() = frames
 
     @Volatile private var collector: Collector? = null
 
@@ -344,6 +357,18 @@ class CameraController(context: Context) {
         fun Int.of(whole: Int) = (this / whole.toFloat()).coerceIn(0f, 1f)
         return Area(b.left.of(array.width()), b.top.of(array.height()), b.right.of(array.width()), b.bottom.of(array.height()))
             .takeIf { it.right - it.left > 0.02f && it.bottom - it.top > 0.02f }
+    }
+
+    /** Every face the camera sees in the live picture, each side from 0 to 1. Used only by the testing overlay. */
+    fun liveFaces(result: CaptureResult? = lastResult): List<Area> {
+        val array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return emptyList()
+        val all = result?.get(CaptureResult.STATISTICS_FACES) ?: return emptyList()
+        fun Int.of(whole: Int) = (this / whole.toFloat()).coerceIn(0f, 1f)
+        return all.mapNotNull { face ->
+            val b = face.bounds
+            Area(b.left.of(array.width()), b.top.of(array.height()), b.right.of(array.width()), b.bottom.of(array.height()))
+                .takeIf { it.right - it.left > 0.02f && it.bottom - it.top > 0.02f }
+        }
     }
 
     /** Fewer preview pictures a second, which spares the camera chip and the graphics. Photos stay as they are. */
@@ -542,7 +567,7 @@ class CameraController(context: Context) {
     fun hasRoomFor(rawFrames: Int) = (rawReader?.free() ?: 0) >= rawFrames
 
     /** Whether the next normal photo would fire the flash. */
-    fun wantsFlash() = flash == "on" || flash == "auto" && lastResult?.get(CaptureResult.CONTROL_AE_STATE) == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED
+    fun wantsFlash() = flashWanted(flash, lastResult?.get(CaptureResult.CONTROL_AE_STATE) == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED)
 
     /** What the preview measured, once the focus has settled. */
     suspend fun metered(): TotalCaptureResult {
@@ -635,6 +660,9 @@ class CameraController(context: Context) {
             }, handler)
             // a lost buffer is not always reported, so work with what arrived in time
             withTimeoutOrNull(4_000L + 700L * shots + extraMs) { wait.done.await() } ?: Diagnostics.log("Some frames never arrived")
+            // a callback that ran before the collector was set, or that left frames behind, must not keep reader slots
+            if (wantYuv) yuvReader?.drain { wait.yuv(it) }
+            if (wantRaw) rawReader?.drain { wait.raw(it) }
         } catch (e: Throwable) {
             wait.finish().close()
             throw e

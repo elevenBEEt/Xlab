@@ -1,6 +1,7 @@
 package com.xlab.core.render
 
 import com.xlab.core.NativeImage
+import com.xlab.core.NativeImage.directBytes
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.parallelChunks
@@ -31,6 +32,14 @@ fun viewToSensor(x: Float, y: Float, sensorOrientation: Int): Pair<Float, Float>
     90 -> y to 1f - x
     180 -> 1f - x to 1f - y
     270 -> 1f - y to x
+    else -> x to y
+}
+
+/** Position on the sensor (0..1) to position on an upright picture (0..1). Inverse of [viewToSensor]. */
+fun sensorToView(x: Float, y: Float, sensorOrientation: Int): Pair<Float, Float> = when (sensorOrientation) {
+    90 -> 1f - y to x
+    180 -> 1f - x to 1f - y
+    270 -> y to 1f - x
     else -> x to y
 }
 
@@ -65,11 +74,22 @@ const val GRAIN = 0.42f
 fun grainCell(size: Float, longSide: Int) = maxOf(1.01f, size * longSide / 1300f)
 
 /** The look applied and written as a JPEG file at once, much faster than one after the other. Only with [NativeImage]. */
-fun encodePhoto(src: PackedImage, lut: CubeLut, look: Look, frame: Frame, sharpen: Float, seed: Int, quality: Int, light: LightMap? = null, border: Border = Border.NONE): ByteArray = NativeImage.encode(
-    src.data, src.width, src.height, lut.data, lut.size, frame.x, frame.y, frame.width, frame.height,
-    1.2f * (sharpen + look.sharpen), grainCell(look.grainSize, maxOf(frame.width, frame.height)), look.vignette, look.grain, seed,
-    light?.data, light?.width ?: 0, light?.height ?: 0, light?.cell ?: 1, border.width, border.level, quality,
-)
+fun encodePhoto(src: PackedImage, lut: CubeLut, look: Look, frame: Frame, sharpen: Float, seed: Int, quality: Int, light: LightMap? = null, border: Border = Border.NONE): ByteArray {
+    val amount = 1.2f * (sharpen + look.sharpen)
+    val cell = grainCell(look.grainSize, maxOf(frame.width, frame.height))
+    val lightData = light?.data
+    val lightW = light?.width ?: 0
+    val lightH = light?.height ?: 0
+    val lightCell = light?.cell ?: 1
+    val pixels = src.direct
+    return if (pixels != null) NativeImage.encodeDirect(
+        pixels, src.width, src.height, lut.data, lut.size, frame.x, frame.y, frame.width, frame.height,
+        amount, cell, look.vignette, look.grain, seed, lightData, lightW, lightH, lightCell, border.width, border.level, quality,
+    ) else NativeImage.encode(
+        src.data, src.width, src.height, lut.data, lut.size, frame.x, frame.y, frame.width, frame.height,
+        amount, cell, look.vignette, look.grain, seed, lightData, lightW, lightH, lightCell, border.width, border.level, quality,
+    )
+}
 
 /** A small copy of the middle square, for the last-photo button. */
 fun smallSquare(src: PackedImage, side: Int): PackedImage {
@@ -86,7 +106,7 @@ fun smallSquare(src: PackedImage, side: Int): PackedImage {
         var g = 0
         var b = 0
         for (k in 0..3) {
-            val v = src.data[(y + k / 2 * step) * src.width + x + k % 2 * step]
+            val v = src[(y + k / 2 * step) * src.width + x + k % 2 * step]
             r += v shr 20 and 1023
             g += v shr 10 and 1023
             b += v and 1023
@@ -117,7 +137,11 @@ fun renderPhoto(
     parallelChunks(frame.height, ROWS) { from, until ->
         val pixels = IntArray(frame.width * (until - from))
         if (native) {
-            NativeImage.renderRows(
+            val pixelsIn = src.direct
+            if (pixelsIn != null) NativeImage.renderRowsDirect(
+                pixelsIn, src.width, src.height, lut.data, lut.size, frame.x, frame.y, frame.width, frame.height,
+                amount, cell, look.vignette, look.grain, seed, light?.data, light?.width ?: 0, light?.height ?: 0, light?.cell ?: 1, from, until, pixels,
+            ) else NativeImage.renderRows(
                 src.data, src.width, src.height, lut.data, lut.size, frame.x, frame.y, frame.width, frame.height,
                 amount, cell, look.vignette, look.grain, seed, light?.data, light?.width ?: 0, light?.height ?: 0, light?.cell ?: 1, from, until, pixels,
             )
@@ -180,13 +204,14 @@ fun yuvToPacked(
     u: ByteBuffer, v: ByteBuffer, uvRowStride: Int, uvPixelStride: Int,
     native: Boolean = NativeImage.available,
 ): PackedImage {
-    val out = PackedImage(width, height)
     val cw = width / 2
     val ch = height / 2
     if (native && y.isDirect && u.isDirect && v.isDirect) {
-        parallelChunks(height, ROWS) { from, until -> NativeImage.yuvRows(y, yRowStride, u, v, uvRowStride, uvPixelStride, width, height, from, until, out.data) }
-        return out
+        val out = directBytes(width * height * 4)
+        parallelChunks(height, ROWS) { from, until -> NativeImage.yuvRowsDirect(y, yRowStride, u, v, uvRowStride, uvPixelStride, width, height, from, until, out) }
+        return PackedImage(width, height, null, out)
     }
+    val out = PackedImage(width, height)
     parallelChunks(height, ROWS) { from, until ->
         val luma = y.duplicate()
         val line = ByteArray(width)

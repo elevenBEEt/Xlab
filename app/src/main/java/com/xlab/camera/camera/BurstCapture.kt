@@ -36,15 +36,12 @@ class BurstCapture(private val context: Context, private val camera: CameraContr
 
         progress("Hold still: ${plan.frames} frames")
         val captured = camera.captureBurst(List(plan.frames) { Shot(plan.exposureNs, plan.iso) })
-        val size = captured.raw.first().image.let { Size(it.width, it.height) }
+        val copies = captured.raw.map { held -> held.timestamp to held.copiedRaw() }
+        captured.close()
+        val size = copies.first().second.let { Size(it.width, it.height) }
         val crop = centerCrop(size.width, size.height, CROP)
         val results = captured.results.associateBy { it.get(CaptureResult.SENSOR_TIMESTAMP)!! }
-        val pixels = captured.use {
-            it.raw.associate { held ->
-                val plane = held.image.planes[0]
-                held.timestamp to cropRaw16(plane.buffer, plane.rowStride, crop)
-            }
-        }
+        val pixels = copies.associate { (stamp, frame) -> stamp to cropRaw16(frame.buffer, frame.stride, crop) }
 
         progress("Writing the burst")
         val stamps = results.keys.sorted()

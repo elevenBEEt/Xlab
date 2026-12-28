@@ -582,21 +582,272 @@ glow lies on the whole picture alike.
 
 The wall lamp developed from sensor data came out exactly as in 0.54. Not tried on the phone.
 
-## The white tip of a lamp's beam in version 0.56
+## Glow map in C++ in version 0.56
+
+`lightFor` in `Light.kt` was the last full 12 MP Kotlin scan on the finish path. It now runs in `xlab.cpp`, reading the packed frame in place. Kotlin stays as the twin.
+
+On this computer, a drawn 4080×3060 picture with a lamp, glow 0.5 and leak 0.3, eight rounds after three warmups:
+
+| | Kotlin | C++ |
+|---|---|---|
+| `lightFor` | 16.0, 15.75, 16.75 ms | 10.25, 10.0, 10.0 ms |
+| `lightFor` and JPEG encode | 173.5, 167.375, 168.5 ms | 158.25, 157.0, 156.375 ms |
+
+ARM instructions per pixel, `aarch64-linux-gnu-g++ -O3 -ffast-math` and `qemu-aarch64`. Startup is taken off, as in the older counts:
+
+| | 320×240 | 1280×960 | 4080×3060 |
+|---|---|---|---|
+| `lightFor` | 365 | 58 | 10.6 |
+| `lightFor` and JPEG encode | 504 | 171 | not counted |
+
+On 4080×3060, `lightFor` took 132140999 instructions more than filling the picture, over 12484800 pixels. The small pictures inflate the count. JPEG encode of 12 MP was not counted: the 1280×960 encode trace was already 25 GB. Not tried on the phone.
+
+## Less copying across JNI
+
+On a 12 MP photo, merge, develop and encode used to pass about 50 MB `float[]` / `int[]` arrays through `GetFloatArrayElements` /
+`GetIntArrayElements`. On ART those calls can copy the arrays. `GetPrimitiveArrayCritical` would avoid the copy, but merge and develop
+run for hundreds of milliseconds on several threads, and the JNI rules say a critical hold must be short: no blocking, and the VM may
+stop GC meanwhile. The large pictures now live in direct `ByteBuffer`s. C++ reads them with `GetDirectBufferAddress`. The Kotlin arrays
+stay, filled from those buffers, so the readable twins and `NativeTest` still compare the same numbers. Merge also returns the average
+weight, which it already sums, so Kotlin no longer walks `weight` again.
+
+Host, `NativeTest.fullSizeSpeed`, picture 4080×3060, three runs, C++ path:
+
+| | merge of 4 | develop | look |
+|---|---|---|---|
+| before | 139, 163, 147 ms | 324, 326, 322 ms | 80, 81, 76 ms |
+| after | 146, 131, 132 ms | 280, 286, 276 ms | 79, 78, 87 ms |
+
+ARM instructions per pixel (`tools/arm/count.sh`): merge of 6: 268 before and after, merge of a normal photo 249 and 249, develop 733
+and 732, develop without denoise 537 and 536. The math did not change. Not tried on the phone.
+
+The first version copied every direct buffer back into a Java array at once, about 112 MB on a 12 MP shot, and the date stamp wrote
+only the array, so encode missed it. The arrays are now made only when a caller reads them. The stamp writes both copies. After
+develop the merge buffers are released.
+
+Host, same 4080×3060 picture, three runs, C++ path, merge then develop then encode:
+
+| | merge of 4 | develop | encode |
+|---|---|---|---|
+| arrays copied at once | 133, 132, 133 ms | 285, 279, 291 ms | 102, 101, 100 ms |
+| arrays made when read | 114, 113, 114 ms | 263, 291, 264 ms | 101, 99, 101 ms |
+
+## Wider averaging of night blacks (`claude/night-blacks`, not taken)
+
+Commit `41d2cf4` on `claude/night-blacks` tried to calm grain on black cloth in a dark room. Where noise was at least half the light,
+brightness would come from 18x18 pixels instead of 7x7, compared by smoothed 2x2 blocks, and color would be cleaned more. That branch
+was never tested, never compared between Kotlin and C++, and never timed. It is 139 commits behind current `main`.
+
+The same drawn scenes as that branch, five frames at ISO 6400, develop with gain 4.7, denoise 0.6, auto 0.5. Grain is the spread of
+lightness on the cloth, in levels of 255. Folds and hairs are how much of the contrast without noise is still there after denoise.
+Kotlin, current `main` against that wider average put onto current denoise:
+
+| | grain on black cloth | 24 px folds kept | 2 px hairs kept | 8 px folds kept |
+|---|---|---|---|---|
+| current `main` | 9.30 | 0.85 | 0.78 | 0.53 |
+| 18x18 average, full blend | 4.53 | 0.75 | 0.65 | 0.25 |
+| same, 35 % of the blend | 7.16 | 0.81 | 0.74 | 0.42 |
+
+The wider average does calm the cloth. It also takes contrast from the folds and from hairs that catch the light. A smaller share of
+the blend still loses fine folds. Current `main` already averages 7x7 and keeps the whole cleaned pixel where the dark is mostly noise
+(`MOSTLY_NOISE` in `Develop.kt`). Putting the 18x18 path in would make night photos smoother and less detailed, so it is not in the app.
+
+Not tried on the phone. No ARM instruction count: the change was not kept.
+
+## Finish path and burst handoff
+
+The developed 12 MP picture already lived in a direct buffer, and look + JPEG already read that buffer. What was left: `renderPhoto`
+still asked for `PackedImage.data`, Fast 8 MP wrote YUV into an `IntArray`, a kept original called `lightFor` even with glow and leak
+off, the JPEG parts were copied into the Java file one by one, a reader callback took only one image, and merge held the camera RAW
+images until it was done.
+
+Host, drawn 4080×3060 picture after develop, C++ path, `NativeTest.finishPathSpeed`. Glow 0.5, look and JPEG quality 97, then the
+original at quality 97. Three runs, three rounds each, after one warmup:
+
+| | lightFor | look and JPEG | original |
+|---|---|---|---|
+| before | 13, 9, 9 ms | 118, 114, 112 ms | 35, 34, 35 ms |
+| after | 8, 8, 8 ms; 8, 8, 8 ms; 8, 8, 8 ms | 116, 114, 112 ms; 118, 114, 112 ms; 115, 113, 114 ms | 36, 34, 35 ms; 34, 33, 33 ms; 35, 36, 37 ms |
+
+Look and JPEG stayed within a few milliseconds: that pass was already on the direct buffer. The original no longer builds an empty
+glow map. On the phone the original encode now runs while the finished file is saved, so the extra wait is the longer of those two,
+not their sum. That overlap was not timed on this computer. JPEG bytes of the look and of the original match the array path.
+`renderPhoto` and Fast YUV no longer make the 50 MB array.
+
+The burst drain and the copy that frees camera buffers cannot be timed without the phone. `CaptureHandoffTest` checks that every
+waiting frame is taken and that a frame missing an image is left out. `RawCopyTest` checks that a copied RAW frame keeps every sensor
+value and the row padding. Not tried on the phone.
+
+## The color of lamp glow
+
+The light a lens spreads around a lamp was already taken out in its own color when the glow was weak. Stronger glow made the darker strengths look as if they would paint a dark ring, so they were refused. Then too little haze was found, its color was not seen, and black hair and a black shirt stayed bright and blue beside a cold lamp, or warm beside a warm one.
+
+Dark things in the glow now tell that the stronger haze is real. A pale ceiling with dark only far from the lamp still refuses those strengths, so no dark ring comes back. The color of the haze may also be a bit stronger than before, 0.6 of its light instead of 0.3.
+
+Drawn person before a pale wall, lamp behind, levels of 255. Color is red minus green and blue minus green. Grey glow leaves both at 0.
+
+| Hair | Weak glow, haze 1 | Strong glow, haze 2 | Stronger glow, haze 3 |
+|---|---|---|---|
+| Cold lamp, tint 0.5, before | -10.5, 9.0 | -34.9, 24.2 | -41.9, 29.4 |
+| Cold lamp, tint 0.5, now | -6.2, 5.7 | -1.2, 1.5 | -14.0, 11.0 |
+| Warm lamp, tint -0.5, before | 10.0, -11.7 | 26.2, -38.9 | 29.4, -41.9 |
+| Warm lamp, tint -0.5, now | 5.7, -6.7 | 1.0, -1.2 | 13.5, -17.2 |
+
+Hair in grey glow of strength 2 fell from 72 to 30. Weak glow of strength 1 stays about as light as before; its leftover color is smaller because more of the lamp's own color may be taken out. The pale wall beside the lamp stayed within 3 of the far wall. A ceiling with no glow, a window wall, a room whose HDR dark frame changes, a known face beside a lamp and warm light turning white stayed as they were. Kotlin and C++ agreed. Not tried on the phone.
+
+## Faster merge, same picture
+
+On the phone, merge of the 26 December notes was the slowest step: 12,460 ms across six shots. Align already used NEON for 16x16
+tiles. Adding a frame, starting a row, dividing by the weight, and the HDR compare and mend still walked one block at a time. Those
+loops now take four blocks at a time. The formulas are the ones in `Merge.kt`. Kotlin is unchanged. `NativeTest.mergeMatches` still
+agrees with Kotlin to an average of 2.2e-8.
+
+Host, drawn picture, C++ path, five runs after two warmups, this computer with 4 cores. Times in milliseconds:
+
+| | merge of 6, 4080×3060 | HDR bracket, 4080×3060 | Night of 10, 4080×3060 |
+|---|---|---|---|
+| `main` | 125, 117, 117, 118, 117 | 172, 173, 159, 158, 160 | 217, 212, 208, 213, 209 |
+| now | 126, 107, 103, 106, 110 | 141, 139, 141, 139, 144 | 211, 210, 204, 205, 198 |
+
+Mean: Photo 119 ms to 110 ms, HDR 165 ms to 141 ms, Night 212 ms to 206 ms.
+
+The same bench under `qemu-aarch64`, 1280×960, five runs:
+
+| | merge of 6 | HDR bracket | Night of 10 |
+|---|---|---|---|
+| `main` | 239, 249, 243, 261, 238 | 354, 372, 378, 361, 385 | 404, 424, 449, 389, 382 |
+| now | 243, 221, 216, 237, 249 | 279, 280, 272, 268, 266 | 324, 320, 326, 325, 321 |
+
+Mean: Photo 246 ms to 233 ms, HDR 370 ms to 273 ms, Night 409 ms to 323 ms. qemu is not the phone.
+
+ARM instructions per pixel (`tools/arm/count.sh`): merge of 6: 268 before and 259 now, merge of a normal photo 250 and 239, develop
+732 and 733, develop without denoise 537 and 537. Not tried on the phone.
+
+## The white tip of a lamp's beam, and a missed face beside it
+
+This sits on 0.57 after the colored lamp glow and the faster merge. `versionCode` and `versionName` stay 60 and 0.57.
 
 With darker frames, as in HDR, the sensor's limit is about 8 times brighter than white. The wall between a lamp and its beam came out as
-bright as can be and still cream, and the beam beyond it, where even those frames are full, was a white shape of its own. Now what a lamp
+bright as can be and still cream, and the beam beyond it, where even those frames are full, was a white shape of its own. What a lamp
 makes brighter than white loses its color little by little: all of it at about 4 times white.
 
 This is only done around a small lamp whose glow was recognised. By its color alone the wall cannot be told from a yellow wall in the sun
 outside a window, and that has to stay yellow.
 
-| Red minus blue, 0 to 255 | 0.55 | 0.56 |
+A known face beside a lamp already kept its color, from 0.55. Face detection can miss a profile at the edge of the picture. That skin is
+pale and warm like the wall, and in HDR it is shown brighter than white, so it lost its color the same way. A cream wall is low both in
+red minus blue, about 0.34 of its light, and in `(red + blue - 2 green) / light`, about -0.05. Pale and very pale skin are kept by that
+second count, about 0.09 to 0.12. Golden and olive skin are low on that count and are kept by red minus blue, about 0.50. Either count
+is enough. The beam still turns white. A beige, peach or tan wall can look like skin and keep more color. The skin check runs only when
+a small lamp was recognised.
+
+| Red minus blue, 0 to 255 | before this change | after |
 |---|---|---|
 | Drawn wall between lamp and beam | 23 | 6 |
 | The same wall further away | 22 | 22 |
-| Lamp from sensor data, between lamp and beam | 30 | 7 |
 | Drawn yellow wall outside a window | 23 | 23 |
 
-The glow was recognised in two lamp recordings at four brightnesses each, and hardly ever beside windows. Where it is not, the picture
-stays as in 0.55. Seven window scenes came out exactly as before. Not tried on the phone.
+| Color left, missed profile beside a lamp, HDR | Picture 4 times brighter | 6 times | 8 times |
+|---|---|---|---|
+| Tan skin, before | 0.063 of 0.207 | 0.007 of 0.180 | 0 of 0.183 |
+| Tan skin, after | 0.181 of 0.207 | 0.178 of 0.194 | 0.176 of 0.183 |
+| Light skin, after | 0.123 of 0.139 | 0.121 of 0.129 | 0.121 of 0.125 |
+
+| Red minus blue, pale missed face, gain 8 | red 0.50 | 0.60 | 0.72 |
+|---|---|---|---|
+| Pale `[1, 0.80, 0.70]`, main | 22.9 | 20.2 | 13.2 |
+| The same, first skin check | 2.2 | 0.0 | 0.0 |
+| The same, now | 22.9 | 22.7 | 22.4 |
+| Very pale `[1, 0.86, 0.80]`, main | 14.2 | 12.5 | 13.7 |
+| The same, now | 14.2 | 14.2 | 13.7 |
+| Golden `[1, 0.84, 0.58]`, main | 35.4 | 31.2 | 21.9 |
+| The same, now | 35.4 | 35.4 | 35.1 |
+
+With only the cast check, that golden face fell to 0 beside the lamp. Both counts together keep it.
+
+On this computer, `tools/arm/count.sh` develop of a picture with no lamp: 729 instructions per pixel, 732 on `main`. Without denoise 534 and 536. The skin check does not run when no small lamp was recognised.
+
+Kotlin and C++ gave the same numbers. Not tried on the phone.
+
+## Develop keeps the shading of the rows it still needs
+
+On 26 December, notes of six photos said developing took 8,779 ms together: 819 to 1,262 ms on a cool phone, 3,509 ms when the phone
+held the work to 4 of 8 cores. Develop was shading every finished row a second time, and `Crew` started one thread per core even when
+the phone had already held the process to fewer.
+
+Each tile now keeps the lens limit and the green shading of the rows the next steps still need. A finished row reads those, instead of
+working the lens map out again. `Crew` looks at the cores this process may use after `settle`, and starts no more threads than that.
+The test note ends with the thread count. Kotlin stays the twin: a division by 4 became a multiply by 0.25, which is the same number.
+
+The picture of the host bench is the same bit for bit, hash `94da38cb` on 4080×3060 and `92c23c95` on 1280×960. That bench uses a
+gentle lens map.
+
+Steep lens shading is a different check. Kotlin and C++ stay within 1 of 1023 at heights 80, 96 and 330. Against current `main`,
+the C++ picture can differ by 1 of 1023 on a few pixels when the library is built with `-ffast-math`. The same cases match bit for
+bit without `-ffast-math`. Leaving `readBayer` as on `main` and storing the shading in a second pass also matches bit for bit, so
+the stored row is the right row. The 1 of 1023 is rounding from compiling the extra stores, not a wrap of the row buffer. Height 80
+is not a cliff: the same 1 of 1023 shows up at 76 and at 96.
+
+`settle` runs before the thread count on purpose. A thread born on one core must be allowed to use every core again. On this
+computer a `taskset` hold of 2 cores was widened, and Develop still started 4 threads. A kernel cpuset of 2 cores could not be
+widened: affinity stayed 0-1, and Develop started 2 threads. The phone's thermal hold is that kind of cpuset. Not tried on the
+Redmi Note 13 Pro 4G: a photo while it holds 4 of 8 cores should say so in the test note and end with 4 threads.
+
+Host, drawn picture, C++ path, against current `main`, five runs after two warmups, this computer with 4 cores:
+
+| | 1280×960 | 4080×3060 | 4080×3060, 2 threads | 4080×3060, 1 thread |
+|---|---|---|---|---|
+| `main` | 28.8, 30.3, 30.0, 29.3, 29.3 ms | 285, 286, 309, 300, 293 ms | 540, 528, 505 ms | 942, 950, 948, 944, 947 ms |
+| this change | 28.4, 28.4, 29.3, 28.8, 32.0 ms | 281, 294, 282, 291, 284 ms | 525, 517, 489 ms | 1017, 932, 946, 925, 955 ms |
+
+Mean of 4080×3060 on 4 threads: 294 ms on `main`, 287 ms now. Two threads: 524 ms and 510 ms. One thread: 946 ms and 955 ms.
+
+ARM instructions per pixel (`tools/arm/count.sh`): develop 729 on `main` and 702 now, develop without denoise 534 and 510. Merge of 6
+is 258 on `main` and 259 now. A normal photo merge stays 239. Not tried on the phone.
+
+## Night keeps lamps (`claude/night-lamps`)
+
+Night took every frame as the camera metered, so a street lamp and the light around it were blown out in all of them: Night mode takes
+no darker frame (see above). Two ways were tried, the frames merged with the C++ of `main`, on a drawn night street with a lamp,
+10 frames, ARM instructions per pixel (`aarch64-linux-gnu-g++ -O3 -ffast-math -static`, `qemu-aarch64`, 128×96, startup taken off):
+
+| | merge of 10 Night frames |
+|---|---|
+| as metered, 10 alike (`main`) | 724 |
+| 9 alike and one short frame 2.5 stops darker, as in HDR | 849 |
+| 10 alike, one stop darker (this change) | 721 |
+
+A short frame sends Night down the HDR path, which does 17 % more work, so it was left out. Instead, as in HDR+ (Hasinoff et al. 2016,
+"Burst photography for high dynamic range and low-light imaging on mobile cameras"), every frame is taken one stop darker when the live
+picture shows a lamp: at least 2 of its 48×64 points as good as white, and at most 15 %. The shutter stays and the ISO halves, or the
+shutter gets shorter at the ISO floor, so taking the frames never takes longer. Develop brightens the picture back. Where it would have
+to brighten more than 32 times, nothing changes. The live picture is read while the camera meters, and waited for 40 ms at most after.
+
+`NightLampTest`, 160×120, ten frames with this sensor's noise at ISO 3200, and ISO 1600 one stop darker: of the lamp's glow between 1.05
+and 1.85 times what the sensor holds, more than 200 points are blown out as metered and come back within 5 % one stop darker, in Kotlin
+and in C++. Grain in deep shade (0.004 of the sensor's range) rises from 0.00095 to 0.00101, 6 %. Kotlin and C++ agree within 0.002.
+
+Seven planted bugs (one point taken for a lamp, a white wall taken for a lamp, no upper limit, no darker frames, no gain guard, a shutter
+not shortened at the ISO floor, an ISO below the floor) each made a test fail. `tools/mutation-check.sh` still catches all three KNEE
+changes.
+
+The same seven planted bugs were tried again after the setting and `Shooter.night` were wired through `nightLampOutcome`. Each still
+made a test fail, and the files were put back. `./gradlew --parallel --continue test lint :app:assembleRelease` succeeded: `:core` 374
+tests, 0 failed, 1 skipped (`NativeTest.crewStartsNoMoreThreadsThanAKernelHoldAllows`, this computer has no kernel cpuset); `:app` 109
+tests, 0 failed; lint 0 errors and 11 warnings, none from this change; `:app:assembleRelease` wrote the unsigned release APK. Not tried
+on the phone.
+
+## White walls in a lit room
+
+Dark wood and a bed pull the middle of the picture down, so the whole picture was made brighter and a large white wall glared. Now the
+lightest quarter of the picture, without its lamps, is held near 170 of 255. This is only done with a lamp in view, in a room as light as
+one with its lamps on, and less in a dim room, which is made darker already. With a face in the picture or after a tap nothing changes.
+
+| Brightness, 0 to 255 | Before | Now | The phone's camera |
+|---|---|---|---|
+| Large white wall in a lit room, rebuilt from a finished photo | 188 | 175 | 167 |
+| Middle of that picture | 144 | 133 | 138 |
+| Drawn wall, before the look | 170 | 160 | |
+
+Four other rooms and two portraits rebuilt the same way, seven window scenes and three lamps from sensor data came out exactly as before.
+White walls behind a face are still too bright. Not tried on the phone.

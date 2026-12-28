@@ -1,13 +1,20 @@
 # Working on Xlab
 
 A camera app for one phone, a Redmi Note 13 Pro 4G. It is not published. What it does is in [README.md](README.md), what was measured
-is in [docs/measurements.md](docs/measurements.md).
+is in [docs/measurements.md](docs/measurements.md). The rules that must not move are in [docs/INVARIANTS.md](docs/INVARIANTS.md).
 
 ## Who does what
 
 - **Roja** owns the app, decides, and tests on the phone. No session has a camera, so nothing counts as working until they tried it.
 - **Senja** is the session that develops: finds the cause, plans, writes, tests, and sends the app.
 - **Jeli** is the session that reviews every pull request and merges it. Nobody merges their own.
+- **Aurora** is a Grok Bot agent from xAI, the primary teammate developer: develops new features, fixes bugs, writes tests,
+  and plants bugs on purpose (mutation testing) to check that the tests actually catch real bugs instead of letting planted
+  bugs slip through.
+- **Vero** is a Grok Bot agent from xAI, the sharp, critical peer reviewer: pushes back hard on Aurora's and other agents'
+  pull requests, checks every claim and number, and never accepts comments or markdown notes in place of real fixes.
+
+**Aurora** and **Vero** are Grok Bot agents from xAI. They work on the team alongside Roja's Claude Code sessions, Senja and Jeli.
 
 A session that is asked to develop here is Senja, unless Roja says otherwise.
 
@@ -43,6 +50,31 @@ stay plain.
 2. The phone must not get hotter. Heat never blocks a photo or makes it smaller.
 3. Whoever is in the picture comes first.
 4. Keep detail, even if some grain stays. Warm light stays warm, black stays black.
+5. The glow a lens spreads around a lamp is taken out in the lamp's own color, weak or strong, when dark things lie in that glow. A pale ceiling with dark only far from the lamp still keeps its dark-ring guard. Kotlin in `Develop.kt` (and the helpers split from it: `Exposure.kt`, `Tone.kt`, `DenoiseDevelop.kt`, `FaceProtect.kt`) and C++ in `xlab.cpp` have to stay twins.
+
+Night photos: `claude/night-blacks` (`41d2cf4`) averaged dark brightness over 18x18 pixels. On current `main` that calmed drawn black
+cloth from 9.3 to 4.5 levels of grain, and also cut 24-pixel folds from 0.85 to 0.75 and 2-pixel hairs from 0.78 to 0.65. It is not in
+the app. The numbers are in [docs/measurements.md](docs/measurements.md).
+
+Night with a lamp in view: "Keep lamps at night" is on by default (`nightLamp` in `Settings.kt`). The live picture is read while the
+camera meters. At least 2 of its 48×64 points as good as white, and at most 15 %, counts as a lamp (`lampIn` in `Stillness.kt`). Every
+Night frame is then taken one stop darker: the same frames and shutter at a lower ISO, or a shorter shutter at the ISO floor
+(`darkerForLamp` in `BurstPlan.kt`). Develop brightens the picture back. Where that would need more than 32 times, the plan stays as
+metered. `Shooter.night` asks `nightLampOutcome` for the plan and the test note. Deep shade gets a little more grain. The numbers are
+in [docs/measurements.md](docs/measurements.md). Not tried on the phone.
+
+A lamp's beam in HDR has to go over into white, without a cream wall and a white tip as two shapes. The beam rule is for cream and
+off-white walls. Skin beside that lamp keeps its color even when face detection misses a profile at the edge, from very pale through
+golden, olive, tan, brown and deep. A cream wall is low both in red minus blue and in how far green sits toward blue. Pale skin is kept
+by that second count. Golden and olive skin are kept by red minus blue. `FaceProtect.kt` (`skinBesideLamp`) and `xlab.cpp` use both, and only when a small
+lamp was recognised. A beige, peach or tan wall can look like skin and keep more color. `main` is 0.57; several fixes can share one
+version bump.
+
+Develop is split by job, same package `com.xlab.core.raw`. `Develop.kt` keeps `DevelopParams`, `Spot`, `develop(...)`, and the stateful
+classes `Strip`, `ToneGrid`, `Haze`, `Exposure`, `Person` and `Range`. Pure helpers live in `Exposure.kt` (`autoFor`, `dimFor`,
+`measuredFor`, local-tone pull), `Tone.kt` (`displayTone`, `bendFor`, contrast and knee), `DenoiseDevelop.kt` (spatial denoise and
+near-black cleaning) and `FaceProtect.kt` (face and spot protection, skin beside a lamp). `variance` stays in `Strip`: it needs the
+merged frame weights and the shading map.
 
 ## How to work
 
@@ -50,10 +82,40 @@ stay plain.
 - Senja and Jeli send each other a message with every pull request and every fix. Senja: what it is for, what was wrong, what might break
   and what was not checked. Jeli: which of those worries are real, and what else is missing.
 - Test first. Before a pull request: `./gradlew --offline --parallel --continue test lint :app:assembleRelease`
+  Local Gradle build caching is on (`org.gradle.caching=true` in `gradle.properties`). After `clean`, Gradle can reuse task outputs from the local cache.
   Set `ANDROID_HOME` to the Android SDK first. On a new machine the first build runs without `--offline`, to fetch the libraries.
-- Heavy math is in `core/src/main/cpp/xlab.cpp` with a twin in Kotlin. Both have to agree within 1 of 255.
-- Raise `versionCode` and `versionName` with every change of the app, and update the README when it no longer fits.
+- Look `.table` files are a little-endian 16-bit size, then every color as 16-bit numbers. Loading in `CubeLut.parse` checks the size header (2..128) and the exact byte count, and fails fast with expected vs actual bytes. A valid table must still load with the same numbers.
+- Heavy math is in `core/src/main/cpp/xlab.cpp` with a twin in Kotlin (`Develop.kt` and the files split from it). Both have to agree within 1 of 255.
+- `NativePairs.kt` is the source of truth for every Kotlin ↔ C++ pair that must stay in lockstep: Kotlin entry, JNI binding,
+  tolerance, and the weights, search limits and `shown()` times that must not change on only one side. A new `external fun` on
+  `NativeImage` or a new `Java_com_xlab_core_NativeImage_*` export in `xlab.cpp` belongs in that list. `NativePairsTest` fails
+  when a JNI entry is missing from it. Direct-buffer forms (`*Direct`) are the same pair as the array form.
+- Merge (`align` and `add` in `xlab.cpp`) does the same formulas as `Merge.kt` and `Align.kt`. On the phone the hot loops run four
+  floats or eight 16-bit values at a time (NEON). Host tests use the same loops with SSE. HDR still works out `shown()` of every
+  block once, then reads that map while comparing and mending. Do not change a weight, a search limit, or a `shown()` time in only
+  one of those paths. Numbers from this change are in [docs/measurements.md](docs/measurements.md). The pair is listed in
+  `NativePairs.kt`.
+- Raise `versionCode` and `versionName` with every change of the app, and update the README when it no longer fits. Several fixes may share one later version bump; do not bump the version unless Roja asks.
+- After develop, the packed picture stays in a direct buffer. `encodePhoto`, `lightFor` and `renderPhoto` read that buffer. Do not call `PackedImage.data` on the finish path: that copies about 50 MB and the next encode writes it back.
+- Look tiles use one cached small thumbnail (`LookSample.kt`). Strength is in the baked table; grain is drawn on that thumbnail only. Do not change `Develop`, `Merge` or `RenderPhoto` for the preview.
+- A kept original is another JPEG of the same developed picture, quality 97, no look. It is encoded while the finished file is saved.
+- Camera2 keeps photo and RAW readers open (zero shutter lag). A reader callback must take every waiting image (`drainAvailable`). After capture, RAW and YUV frames are copied and the camera images closed before merge, so the next burst still has reader slots.
+- Pure Camera2 decisions live in `core/camera/`: `fastPhotoWhy` (when Photo uses Fast 8 MP), `photoFrames` / `photoRawSlots` (3 frames, 5 from ISO 800, and 5 RAW slots reserved even in good light), and `wantsFlash`. `Shooter` and `CameraController` only read camera and phone state and call those helpers. Heat is never a reason for Fast 8 MP.
+- Test mode (Settings, Testing) draws a diagnostic overlay on the live picture: face boxes, whether HDR replaced the short frame, and
+  the noise numbers (`noiseS`, `noiseO`, ISO). It is off with that flag, and then nothing extra is read or drawn. Photos stay the same.
+- Develop keeps the lens limits and the green shading of the rows it still needs, so a finished row is not shaded a second time.
+  Kotlin and C++ stay within 1 of 255. Under `-ffast-math`, steep lens shading can differ from an older C++ build by 1 of 1023;
+  that is rounding, not a wrong stored row. Without `-ffast-math` the same pictures match bit for bit.
+- `Crew` counts the cores this process may run on after `settle`. `settle` may lift a hold the thread was born with. A kernel
+  cpuset the phone set cannot be widened, so the thread count stays at those cores. A `taskset` hold on a computer can be widened
+  and is not the phone's hold. On the Redmi Note 13 Pro 4G, a photo taken while the phone holds 4 of 8 cores should say that in
+  the test note and end with 4 threads. The test note ends with how many threads ran.
 - The app is built and signed by the developing session with `tools/sign.sh`, not by GitHub.
+- Never leave comments or markdown docs to justify skipping a real fix. Either fix the code and prove it with tests, or say
+  plainly what is blocked.
+- Test the tests. Plant bugs on purpose and check that the tests fail when the behaviour breaks, instead of passing by accident.
+- Run `tools/mutation-check.sh` or `./gradlew :core:mutationCheck` on a clean tree. It changes `KNEE` in Kotlin, in C++, then in both,
+  expects `NativeTest` or `DevelopTest` to fail, and puts the files back even if it is stopped.
 
 ## Never in this repository
 

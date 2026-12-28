@@ -118,4 +118,16 @@ class StillnessTest {
         assertFalse(Stillness(0.002f, 60f).propped)
         assertFalse(Stillness(0.002f, 100f).still)
     }
+
+    private fun night(lit: (Int, Int) -> Float) = SmallPicture(48, 64, FloatArray(48 * 64) { lit(it % 48, it / 48) })
+
+    @Test fun aStreetLampIsALamp() = assertTrue(lampIn(night { x, y -> if (hypot(x - 30f, y - 12f) < 2f) 1f else 0.05f }))
+
+    @Test fun aLampOfTwoPointsIsALamp() = assertTrue(lampIn(night { x, y -> if (y == 20 && (x == 10 || x == 11)) 0.96f else 0.1f }))
+
+    @Test fun oneBrightPointIsNoLamp() = assertFalse(lampIn(night { x, y -> if (x == 10 && y == 20) 1f else 0.1f }))
+
+    @Test fun aDarkStreetIsNoLamp() = assertFalse(lampIn(night { x, _ -> 0.05f + 0.8f * x / 48f }))
+
+    @Test fun aWhiteWallOrABrightSkyIsNoLamp() = assertFalse(lampIn(night { _, y -> if (y < 24) 1f else 0.3f }))
 }

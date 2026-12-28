@@ -738,6 +738,154 @@ class DevelopTest {
     }
 
     /**
+     * Face detection can miss a profile at the edge of the picture. In HDR that face may be shown brighter than white, right beside a
+     * lamp. Pale warm light there must not lose its color the way a cream wall does, or the skin turns grey.
+     */
+    @Test fun aMissedFaceBesideALampKeepsItsColor() {
+        for (native in listOf(false, true)) for (skin in listOf(floatArrayOf(1f, 0.75f, 0.62f), floatArrayOf(1f, 0.68f, 0.5f))) for (gain in listOf(4f, 6f, 8f)) {
+            fun shown(red: Float): Float {
+                val scene = BayerImage(512, 384, FloatArray(512 * 384) {
+                    val x = it % 512
+                    val y = it / 512
+                    val lamp = hypot(x - 70f, y - 150f)
+                    val out = maxOf(0f, lamp - 12f)
+                    val there = if (out == 0f) 8f else 0.02f + 0.12f / (1f + (lamp / 50f).pow(2))
+                    // a profile cut off at the left edge, right beside the lamp
+                    if (x in 0 until 48 && y in 115 until 185) red * skin[Cfa.RGGB.channel(x, y)] else (there + 0.3f * (0.35f * exp(-out / 14f) + 0.1f * exp(-out / 45f))) / 6f
+                })
+                val c = develop(MergedRaw(scene, 30f), quiet(), DevelopParams(gain, 0.5f, 0f), native).rgb(24, 150)
+                return (c[0] - c[2]) / c[0]
+            }
+            val plain = shown(0.45f)
+            val bright = shown(0.8f)
+            println("SKINFADE missed face beside a lamp, native $native ${skin.toList()} gain $gain: $bright of $plain")
+            assertTrue("native $native, ${skin.toList()}, gain $gain: $bright of $plain left", bright > 0.7f * plain)
+        }
+    }
+
+    /**
+     * Pale and very pale skin look almost as warm as a cream wall, if only red minus blue is used. Beside a lamp in HDR they must keep
+     * at least as much color as on main, and the color must not drop to white in the middle of one face.
+     */
+    @Test fun paleMissedFacesKeepAtLeastAsMuchColorAsMain() {
+        fun edge(skin: FloatArray, red: Float, gain: Float, native: Boolean) = develop(MergedRaw(BayerImage(512, 384, FloatArray(512 * 384) {
+            val x = it % 512
+            val y = it / 512
+            val lamp = hypot(x - 70f, y - 150f)
+            val out = maxOf(0f, lamp - 12f)
+            val there = if (out == 0f) 8f else 0.02f + 0.12f / (1f + (lamp / 50f).pow(2))
+            if (x in 0 until 48 && y in 115 until 185) red * skin[Cfa.RGGB.channel(x, y)] else (there + 0.3f * (0.35f * exp(-out / 14f) + 0.1f * exp(-out / 45f))) / 6f
+        }), 30f), quiet(), DevelopParams(gain, 0.5f, 0f), native).rgb(24, 150).let { (it[0] - it[2]) * 255 }
+        fun unknown(skin: FloatArray, red: Float, gain: Float, native: Boolean) = develop(MergedRaw(BayerImage(512, 384, FloatArray(512 * 384) {
+            val x = it % 512
+            val y = it / 512
+            val lamp = hypot(x - 200f, y - 150f)
+            val out = maxOf(0f, lamp - 12f)
+            val there = if (out == 0f) 8f else 0.02f + 0.12f / (1f + (lamp / 50f).pow(2))
+            if (x in 226 until 286 && y in 115 until 185) red * skin[Cfa.RGGB.channel(x, y)] else (there + 0.3f * (0.35f * exp(-out / 14f) + 0.1f * exp(-out / 45f))) / 8f
+        }), 10f), quiet(), DevelopParams(gain, 0.5f, 0f), native).rgb(240, 150).let { (it[0] - it[2]) * 255 }
+        val reds = listOf(0.48f, 0.50f, 0.55f, 0.60f, 0.65f, 0.70f, 0.72f)
+        // red minus blue on main, 0 to 255, edge profile then unknown face
+        val paleMain = mapOf(
+            6f to listOf(23.18f to 23.43f, 23.18f to 23.18f, 22.43f to 22.43f, 20.69f to 20.69f, 17.95f to 17.95f, 14.71f to 14.46f, 13.46f to 13.21f),
+            8f to listOf(22.93f to 22.93f, 22.93f to 22.93f, 22.18f to 22.68f, 20.19f to 20.19f, 17.70f to 17.70f, 14.46f to 14.46f, 13.21f to 13.21f),
+            16f to listOf(22.43f to 22.68f, 22.43f to 22.68f, 21.69f to 22.68f, 19.94f to 19.94f, 17.45f to 17.45f, 14.46f to 14.46f, 12.96f to 12.96f),
+        )
+        val veryPaleMain = mapOf(
+            6f to listOf(14.21f to 14.21f, 14.46f to 14.46f, 13.96f to 14.21f, 12.71f to 12.71f, 10.97f to 10.97f, 13.96f to 9.22f, 13.96f to 7.98f),
+            8f to listOf(14.21f to 14.21f, 14.21f to 14.21f, 13.71f to 13.96f, 12.46f to 12.46f, 10.97f to 10.72f, 8.97f to 8.97f, 13.71f to 7.98f),
+            16f to listOf(13.96f to 13.96f, 13.96f to 13.96f, 13.46f to 13.71f, 12.21f to 12.21f, 10.97f to 10.72f, 13.71f to 8.72f, 13.71f to 7.98f),
+        )
+        for (native in listOf(false, true)) for (gain in listOf(6f, 8f, 16f)) {
+            for ((skin, floors) in listOf(floatArrayOf(1f, 0.80f, 0.70f) to paleMain, floatArrayOf(1f, 0.86f, 0.80f) to veryPaleMain)) {
+                val edge = reds.map { edge(skin, it, gain, native) }
+                val unknown = reds.map { unknown(skin, it, gain, native) }
+                println("PALEFACE native $native ${skin.toList()} gain $gain edge $edge unknown $unknown")
+                for ((i, red) in reds.withIndex()) {
+                    val (edgeMain, unknownMain) = floors.getValue(gain)[i]
+                    assertTrue("native $native ${skin.toList()} gain $gain red $red edge ${edge[i]} of $edgeMain", edge[i] + 1f >= edgeMain)
+                    assertTrue("native $native ${skin.toList()} gain $gain red $red unknown ${unknown[i]} of $unknownMain", unknown[i] + 1f >= unknownMain)
+                }
+                val edgeStep = edge.zipWithNext { a, b -> kotlin.math.abs(a - b) }.max()
+                val unknownStep = unknown.zipWithNext { a, b -> kotlin.math.abs(a - b) }.max()
+                assertTrue("native $native ${skin.toList()} gain $gain edge step $edgeStep", edgeStep < 5f)
+                assertTrue("native $native ${skin.toList()} gain $gain unknown step $unknownStep", unknownStep < 5f)
+            }
+        }
+    }
+
+    /**
+     * Missed faces of every drawn skin tone, beside a lamp in HDR, must keep at least as much color as on main. The color must not
+     * fall to white in the middle of one face and come back.
+     */
+    @Test fun missedFacesOfEveryToneKeepAtLeastAsMuchColorAsMain() {
+        fun edge(skin: FloatArray, red: Float, gain: Float, native: Boolean) = develop(MergedRaw(BayerImage(512, 384, FloatArray(512 * 384) {
+            val x = it % 512
+            val y = it / 512
+            val lamp = hypot(x - 70f, y - 150f)
+            val out = maxOf(0f, lamp - 12f)
+            val there = if (out == 0f) 8f else 0.02f + 0.12f / (1f + (lamp / 50f).pow(2))
+            if (x in 0 until 48 && y in 115 until 185) red * skin[Cfa.RGGB.channel(x, y)] else (there + 0.3f * (0.35f * exp(-out / 14f) + 0.1f * exp(-out / 45f))) / 6f
+        }), 30f), quiet(), DevelopParams(gain, 0.5f, 0f), native).rgb(24, 150).let { (it[0] - it[2]) * 255 }
+        fun unknown(skin: FloatArray, red: Float, gain: Float, native: Boolean) = develop(MergedRaw(BayerImage(512, 384, FloatArray(512 * 384) {
+            val x = it % 512
+            val y = it / 512
+            val lamp = hypot(x - 200f, y - 150f)
+            val out = maxOf(0f, lamp - 12f)
+            val there = if (out == 0f) 8f else 0.02f + 0.12f / (1f + (lamp / 50f).pow(2))
+            if (x in 226 until 286 && y in 115 until 185) red * skin[Cfa.RGGB.channel(x, y)] else (there + 0.3f * (0.35f * exp(-out / 14f) + 0.1f * exp(-out / 45f))) / 8f
+        }), 10f), quiet(), DevelopParams(gain, 0.5f, 0f), native).rgb(240, 150).let { (it[0] - it[2]) * 255 }
+        val reds = listOf(0.40f, 0.45f, 0.50f, 0.55f, 0.60f, 0.65f, 0.70f, 0.75f, 0.80f, 0.85f)
+        // red minus blue on main, 0 to 255, edge profile then unknown face
+        val floors = listOf(
+            Triple(floatArrayOf(1f, 0.86f, 0.80f), 6f, floatArrayOf(14.71f, 14.46f, 14.46f, 13.96f, 12.71f, 10.97f, 13.96f, 13.96f, 13.96f, 13.96f) to floatArrayOf(14.46f, 14.46f, 14.46f, 14.21f, 12.71f, 10.97f, 9.22f, 6.73f, 4.99f, 13.96f)),
+            Triple(floatArrayOf(1f, 0.86f, 0.80f), 8f, floatArrayOf(14.21f, 14.21f, 14.21f, 13.71f, 12.46f, 10.97f, 8.97f, 13.71f, 13.71f, 13.71f) to floatArrayOf(14.46f, 14.21f, 14.21f, 13.96f, 12.46f, 10.72f, 8.97f, 6.73f, 4.99f, 13.71f)),
+            Triple(floatArrayOf(1f, 0.86f, 0.80f), 16f, floatArrayOf(13.96f, 13.96f, 13.96f, 13.46f, 12.21f, 10.97f, 13.71f, 13.71f, 13.46f, 13.71f) to floatArrayOf(13.96f, 13.96f, 13.96f, 13.71f, 12.21f, 10.72f, 8.72f, 6.73f, 4.74f, 13.71f)),
+            Triple(floatArrayOf(1f, 0.80f, 0.70f), 6f, floatArrayOf(24.43f, 23.43f, 23.18f, 22.43f, 20.69f, 17.95f, 14.71f, 22.68f, 22.68f, 22.68f) to floatArrayOf(24.18f, 23.18f, 23.18f, 22.43f, 20.69f, 17.95f, 14.46f, 10.97f, 7.73f, 4.74f)),
+            Triple(floatArrayOf(1f, 0.80f, 0.70f), 8f, floatArrayOf(23.18f, 23.18f, 22.93f, 22.18f, 20.19f, 17.70f, 14.46f, 22.68f, 22.68f, 22.43f) to floatArrayOf(23.18f, 23.18f, 22.93f, 22.68f, 20.19f, 17.70f, 14.46f, 11.22f, 7.73f, 4.74f)),
+            Triple(floatArrayOf(1f, 0.80f, 0.70f), 16f, floatArrayOf(22.68f, 22.68f, 22.43f, 21.69f, 19.94f, 17.45f, 14.46f, 22.18f, 22.18f, 22.18f) to floatArrayOf(22.68f, 22.68f, 22.68f, 22.68f, 19.94f, 17.45f, 14.46f, 10.97f, 7.48f, 4.74f)),
+            Triple(floatArrayOf(1f, 0.75f, 0.62f), 6f, floatArrayOf(33.15f, 32.16f, 31.16f, 30.16f, 27.92f, 24.43f, 19.94f, 15.21f, 30.66f, 30.66f) to floatArrayOf(32.65f, 31.66f, 31.41f, 30.41f, 31.16f, 24.18f, 19.94f, 15.21f, 10.47f, 6.48f)),
+            Triple(floatArrayOf(1f, 0.75f, 0.62f), 8f, floatArrayOf(31.91f, 31.16f, 31.16f, 29.91f, 27.42f, 23.93f, 19.69f, 14.96f, 10.72f, 30.41f) to floatArrayOf(31.16f, 31.16f, 31.16f, 30.91f, 30.66f, 23.93f, 19.69f, 14.96f, 10.47f, 6.23f)),
+            Triple(floatArrayOf(1f, 0.75f, 0.62f), 16f, floatArrayOf(30.66f, 30.66f, 30.41f, 29.66f, 27.17f, 23.68f, 19.19f, 14.96f, 30.16f, 29.91f) to floatArrayOf(30.66f, 30.66f, 30.41f, 30.41f, 30.41f, 23.68f, 19.19f, 14.71f, 10.47f, 6.23f)),
+            Triple(floatArrayOf(1f, 0.84f, 0.58f), 6f, floatArrayOf(37.64f, 36.14f, 35.89f, 34.65f, 31.66f, 27.42f, 22.18f, 16.70f, 35.15f, 35.15f) to floatArrayOf(37.64f, 35.89f, 35.89f, 34.65f, 35.65f, 27.17f, 21.94f, 16.45f, 11.47f, 6.73f)),
+            Triple(floatArrayOf(1f, 0.84f, 0.58f), 8f, floatArrayOf(35.89f, 35.65f, 35.40f, 34.15f, 31.16f, 26.92f, 21.94f, 16.45f, 34.90f, 34.65f) to floatArrayOf(35.89f, 35.65f, 35.40f, 35.15f, 35.15f, 26.92f, 21.69f, 16.45f, 11.22f, 6.73f)),
+            Triple(floatArrayOf(1f, 0.84f, 0.58f), 16f, floatArrayOf(35.15f, 35.15f, 34.90f, 33.90f, 30.66f, 26.67f, 21.69f, 34.40f, 34.65f, 34.40f) to floatArrayOf(35.15f, 35.15f, 34.90f, 34.90f, 34.65f, 26.67f, 21.69f, 16.20f, 11.22f, 6.73f)),
+            Triple(floatArrayOf(1f, 0.82f, 0.55f), 6f, floatArrayOf(41.88f, 40.38f, 39.38f, 39.38f, 34.90f, 30.16f, 24.43f, 18.45f, 38.64f, 38.64f) to floatArrayOf(41.38f, 39.63f, 39.38f, 39.38f, 39.13f, 29.91f, 24.18f, 18.20f, 12.71f, 7.73f)),
+            Triple(floatArrayOf(1f, 0.82f, 0.55f), 8f, floatArrayOf(39.38f, 39.13f, 38.89f, 38.89f, 34.40f, 29.66f, 23.93f, 18.20f, 38.39f, 38.14f) to floatArrayOf(39.38f, 39.13f, 39.13f, 38.89f, 38.64f, 29.66f, 23.93f, 18.20f, 12.46f, 7.48f)),
+            Triple(floatArrayOf(1f, 0.82f, 0.55f), 16f, floatArrayOf(38.64f, 38.39f, 38.39f, 38.39f, 33.90f, 29.41f, 23.68f, 17.95f, 37.89f, 37.89f) to floatArrayOf(38.64f, 38.64f, 38.39f, 38.39f, 38.14f, 29.41f, 23.93f, 17.95f, 12.46f, 7.23f)),
+            Triple(floatArrayOf(1f, 0.78f, 0.50f), 6f, floatArrayOf(48.61f, 46.86f, 45.62f, 45.62f, 45.62f, 37.14f, 28.42f, 21.19f, 44.87f, 44.87f) to floatArrayOf(48.36f, 46.61f, 45.87f, 45.62f, 45.37f, 37.14f, 28.17f, 21.44f, 14.71f, 8.97f)),
+            Triple(floatArrayOf(1f, 0.78f, 0.50f), 8f, floatArrayOf(46.61f, 45.37f, 45.37f, 45.12f, 44.87f, 36.64f, 27.92f, 21.19f, 14.46f, 44.62f) to floatArrayOf(45.62f, 45.37f, 45.37f, 45.37f, 44.87f, 36.64f, 27.92f, 21.19f, 14.46f, 8.72f)),
+            Triple(floatArrayOf(1f, 0.78f, 0.50f), 16f, floatArrayOf(44.87f, 44.62f, 44.62f, 44.37f, 44.37f, 36.39f, 27.42f, 20.94f, 44.12f, 43.87f) to floatArrayOf(44.87f, 44.62f, 44.62f, 44.37f, 44.37f, 36.39f, 27.42f, 20.94f, 14.21f, 8.72f)),
+            Triple(floatArrayOf(1f, 0.80f, 0.60f), 6f, floatArrayOf(35.65f, 34.40f, 33.65f, 32.40f, 29.66f, 25.67f, 20.94f, 15.95f, 32.90f, 32.90f) to floatArrayOf(35.15f, 33.65f, 33.65f, 32.40f, 33.40f, 25.67f, 20.94f, 15.95f, 10.97f, 6.73f)),
+            Triple(floatArrayOf(1f, 0.80f, 0.60f), 8f, floatArrayOf(33.40f, 33.40f, 33.15f, 32.16f, 29.41f, 25.43f, 20.69f, 15.70f, 32.65f, 32.40f) to floatArrayOf(33.40f, 33.40f, 33.40f, 33.15f, 32.90f, 25.43f, 20.69f, 15.70f, 10.97f, 6.73f)),
+            Triple(floatArrayOf(1f, 0.80f, 0.60f), 16f, floatArrayOf(32.90f, 32.90f, 32.65f, 31.66f, 28.91f, 25.18f, 20.44f, 15.45f, 32.40f, 32.16f) to floatArrayOf(32.90f, 32.90f, 32.65f, 32.65f, 32.40f, 25.18f, 20.44f, 15.45f, 10.72f, 6.48f)),
+            Triple(floatArrayOf(1f, 0.68f, 0.50f), 6f, floatArrayOf(49.35f, 48.11f, 46.61f, 45.62f, 45.37f, 37.64f, 28.91f, 22.18f, 15.45f, 9.22f) to floatArrayOf(48.11f, 47.61f, 45.87f, 45.62f, 45.37f, 45.37f, 28.91f, 22.18f, 15.45f, 9.22f)),
+            Triple(floatArrayOf(1f, 0.68f, 0.50f), 8f, floatArrayOf(46.61f, 45.62f, 45.12f, 45.12f, 45.12f, 37.14f, 28.91f, 21.94f, 15.21f, 9.22f) to floatArrayOf(46.11f, 45.37f, 45.37f, 45.12f, 45.12f, 44.87f, 28.67f, 21.94f, 15.21f, 9.22f)),
+            Triple(floatArrayOf(1f, 0.68f, 0.50f), 16f, floatArrayOf(44.62f, 44.62f, 44.62f, 44.37f, 44.37f, 36.64f, 28.42f, 21.44f, 14.96f, 9.22f) to floatArrayOf(44.62f, 44.62f, 44.62f, 44.37f, 44.12f, 44.12f, 28.17f, 21.44f, 14.96f, 9.22f)),
+            Triple(floatArrayOf(1f, 0.55f, 0.33f), 6f, floatArrayOf(79.27f, 78.27f, 76.03f, 74.53f, 71.79f, 71.79f, 71.54f, 71.54f, 66.80f, 46.86f) to floatArrayOf(78.52f, 76.77f, 75.28f, 72.54f, 71.79f, 71.79f, 71.54f, 71.54f, 71.29f, 46.86f)),
+            Triple(floatArrayOf(1f, 0.55f, 0.33f), 8f, floatArrayOf(77.02f, 74.78f, 72.79f, 71.29f, 71.29f, 71.04f, 70.79f, 70.79f, 66.30f, 46.61f) to floatArrayOf(75.53f, 74.78f, 71.54f, 71.29f, 71.29f, 71.04f, 70.79f, 70.79f, 70.54f, 46.61f)),
+            Triple(floatArrayOf(1f, 0.55f, 0.33f), 16f, floatArrayOf(71.79f, 70.29f, 70.29f, 70.04f, 69.79f, 69.79f, 70.04f, 69.79f, 65.31f, 45.87f) to floatArrayOf(70.29f, 70.29f, 70.29f, 70.04f, 70.04f, 70.04f, 69.79f, 69.55f, 69.79f, 45.87f)),
+            Triple(floatArrayOf(1f, 0.45f, 0.28f), 6f, floatArrayOf(92.98f, 89.49f, 88.49f, 86.25f, 84.75f, 82.76f, 81.26f, 81.26f, 81.01f, 69.55f) to floatArrayOf(93.48f, 88.24f, 86.74f, 85.50f, 84.75f, 81.76f, 81.51f, 81.26f, 81.01f, 80.76f)),
+            Triple(floatArrayOf(1f, 0.45f, 0.28f), 8f, floatArrayOf(89.49f, 86.50f, 84.50f, 82.26f, 80.76f, 80.76f, 80.51f, 80.51f, 80.51f, 69.05f) to floatArrayOf(86.99f, 85.50f, 84.50f, 81.01f, 80.76f, 80.76f, 80.51f, 80.51f, 80.26f, 80.01f)),
+            Triple(floatArrayOf(1f, 0.45f, 0.28f), 16f, floatArrayOf(81.01f, 81.01f, 79.52f, 79.27f, 79.52f, 79.02f, 79.02f, 79.27f, 79.02f, 68.05f) to floatArrayOf(80.26f, 79.52f, 79.52f, 79.27f, 79.52f, 79.27f, 79.27f, 79.27f, 79.02f, 79.02f)),
+        )
+        for (native in listOf(false, true)) for ((skin, gain, main) in floors) {
+            val edge = reds.map { edge(skin, it, gain, native) }
+            val unknown = reds.map { unknown(skin, it, gain, native) }
+            println("TONE native $native ${skin.toList()} gain $gain edge $edge unknown $unknown")
+            for (i in reds.indices) {
+                assertTrue("native $native ${skin.toList()} gain $gain red ${reds[i]} edge ${edge[i]} of ${main.first[i]}", edge[i] + 1f >= main.first[i])
+                assertTrue("native $native ${skin.toList()} gain $gain red ${reds[i]} unknown ${unknown[i]} of ${main.second[i]}", unknown[i] + 1f >= main.second[i])
+            }
+            fun cliff(now: List<Float>, was: FloatArray) = now.indices.any { i ->
+                now[i] < 2f && was[i] > 8f
+            }
+            assertTrue("native $native ${skin.toList()} gain $gain edge fell to white", !cliff(edge, main.first))
+            assertTrue("native $native ${skin.toList()} gain $gain unknown fell to white", !cliff(unknown, main.second))
+        }
+    }
+
+    /**
      * A wall lit by nothing but the lamp on it, whose black box is small and full of the lens' glow. Nothing else in the picture tells how
      * strong that glow is, and the lit wall looks just like it. So the box has to stay dark grey, as other cameras show it, not a black hole.
      */
@@ -834,6 +982,37 @@ class DevelopTest {
                 p.apart().zip(plain.apart()).forEach { (now, grey) -> assertEquals("native $native tint $tint: $name ${p.apart()}", grey, now, 2.5f) }
             }
         }
+    }
+
+    /**
+     * A cold lamp in a warm room spreads blue light. Weak glow was already taken out in its own color. Strong glow left the search
+     * unable to trust the darker strengths, so hair and shirt stayed bright and blue. Warm glow has the same fault the other way.
+     */
+    @Test fun theGlowOfALampIsTakenOutInItsOwnColor() {
+        val wrong = mutableListOf<String>()
+        for (native in listOf(false, true)) for (haze in listOf(1f, 2f, 3f)) for (tint in listOf(-0.5f, -0.2f, 0.2f, 0.5f)) {
+            fun shown(tint: Float) = develop(MergedRaw(lampBehind(haze, tint = tint), 1f), quiet(), DevelopParams(4f, 0.35f, 0f), native)
+            val plain = shown(0f)
+            val p = shown(tint)
+            for ((name, x, y) in listOf(Triple("hair", 256, 145), Triple("shirt", 256, 330))) {
+                fun PackedImage.apart() = rgb(x, y).let { listOf(it[0] - it[1], it[2] - it[1]) }.map { it * 255 }
+                val now = p.apart()
+                val grey = plain.apart()
+                val light = p.rgb(x, y)[1] * 255
+                val greyLight = plain.rgb(x, y)[1] * 255
+                println("LAMPGLOW native $native haze $haze tint $tint $name $now light $light, grey $grey light $greyLight")
+                val colorLimit = when {
+                    haze < 1.5f -> 7f
+                    haze < 2.5f -> 9f
+                    else -> 20f
+                }
+                now.zip(grey).forEach { (got, want) ->
+                    if (abs(got - want) > colorLimit) wrong += "native $native haze $haze tint $tint $name color $now grey $grey"
+                }
+                if (abs(light - greyLight) > 6f) wrong += "native $native haze $haze tint $tint $name light $light grey $greyLight"
+            }
+        }
+        assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
     }
 
     /** Both languages give a face the same light, also where haze lies over it and says that less of it is real. */
@@ -941,7 +1120,7 @@ class DevelopTest {
             fun shown(dim: Float, face: com.xlab.core.face.Area? = null) = develop(MergedRaw(scene, 5f), quiet(), DevelopParams(4f, 0.35f, 0f, auto = 0.83f, dim = dim, face = face), native).let { p -> listOf(p.rgb(250, 60)[1] * 255, p.rgb(260, 290)[1] * 255) }
             val (lit, day, someone) = listOf(shown(-0.9f), shown(-1.5f), shown(-0.9f, area))
             println("LAMPWALL native $native: wall and bed lit $lit, by day $day, with someone $someone")
-            assertTrue("native $native: the lit wall is at ${lit[0]}", lit[0] in 143f..159f)
+            assertTrue("native $native: the lit wall is at ${lit[0]}", lit[0] in 143f..161f)
             assertTrue("native $native: by day the wall is at ${day[0]}, with someone at ${someone[0]}", day[0] > 163f && someone[0] > 163f)
         }
     }

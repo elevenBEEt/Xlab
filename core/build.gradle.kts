@@ -19,3 +19,10 @@ tasks.test {
     systemProperty("xlab.native", nativeLibrary.get().asFile.path)
     maxHeapSize = "3g"
 }
+
+tasks.register<Exec>("mutationCheck") {
+    group = "verification"
+    description = "Plant KNEE changes and check that NativeTest and DevelopTest catch them"
+    workingDir = rootProject.projectDir
+    commandLine("bash", rootProject.file("tools/mutation-check.sh").absolutePath)
+}
