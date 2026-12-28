@@ -200,6 +200,12 @@ private class Haze(private val width: Int, private val height: Int, private val 
     var blue = 0f
         private set
 
+    /** Which way the color of daylight leans right beside a window, in red and blue. Both 0 when there is no window or its glow is grey. */
+    private var towardRed = 0f
+    private var towardBlue = 0f
+    private var known = 0f
+    private var strongest = 1f
+
     /** How close every node is to the lamps, 1 at most. */
     private var close = FloatArray(columns * rows)
 
@@ -339,6 +345,10 @@ private class Haze(private val width: Int, private val height: Int, private val 
         var haze = 0f
         var r = 0f
         var b = 0f
+        var nearRed = 0f
+        var nearBlue = 0f
+        var nearHaze = 0f
+        strongest = maxOf(nodes.max(), 1e-6f)
         for (y in 0 until down) for (x in 0 until across / side) {
             var whole = 1e-6f
             var red = 0f
@@ -354,11 +364,34 @@ private class Haze(private val width: Int, private val height: Int, private val 
             haze += sure * v
             r += sure * red
             b += sure * blue
+            // the large dark places far away have more haze together than the few beside the window
+            val beside = smooth(CLEAR, CLEARER, 1.5f * v / whole) * smooth(BY_THE_WINDOW, AT_THE_WINDOW, v / (side * side * strongest))
+            nearHaze += beside * whole
+            nearRed += beside * red
+            nearBlue += beside * blue
+        }
+        if (nearHaze > 0f) {
+            val size = hypot(nearRed, nearBlue) / nearHaze
+            known = (1f - lamp) * minOf(1f, lit) * smooth(0.05f, 0.12f, size) * smooth(0f, 0.1f, (nearBlue - nearRed) / nearHaze)
+            towardRed = nearRed / nearHaze / maxOf(size, 1e-6f)
+            towardBlue = nearBlue / nearHaze / maxOf(size, 1e-6f)
         }
         if (haze <= 0f) return
         val known = lit * minOf(1f, haze / (ENOUGH * nodes.max() * down * side * (across / side) * side))
         red = known * (r / haze).coerceIn(-TINT, TINT)
         blue = known * (b / haze).coerceIn(-TINT, TINT)
+    }
+
+    /**
+     * How much of its color a place loses because daylight lies on it beside the window, 0 to 1. The lens spreads more there than can be
+     * proven, so black hair kept a deep blue. [own] is its light without the haze, [spread] the haze there and [hazy] how much of the whole
+     * light that was. The color has to lean about as that of the daylight does. Something with far more color than that is blue itself.
+     */
+    fun daylightIn(own: Float, hazy: Float, spread: Float, redder: Float, bluer: Float): Float {
+        val lean = redder * towardRed + bluer * towardBlue
+        if (lean <= 0f) return 0f
+        val alike = smooth(0.2f, 0.55f, lean * lean / maxOf(redder * redder + bluer * bluer, 1e-12f))
+        return known * alike * smooth(BY_THE_WINDOW, AT_THE_WINDOW, spread / strongest) * smooth(0.08f, 0.2f, hazy) * (1f - smooth(0.9f, 1.3f, lean / maxOf(own, 1e-6f)))
     }
 
     /** The larger the part of the light around the lamps that is haze for sure, the more of what is left there is likely haze too. */
@@ -483,6 +516,10 @@ private class Haze(private val width: Int, private val height: Int, private val 
 
         /** The color is known when as much haze shows it as on this share of the picture where the haze is strongest. */
         const val ENOUGH = 0.001f
+
+        /** From this share of the strongest haze on a place is beside the window, and from the second on right at it. */
+        const val BY_THE_WINDOW = 0.1f
+        const val AT_THE_WINDOW = 0.3f
 
         /** More color than this is not from the light. */
         const val TINT = 0.6f
@@ -874,6 +911,11 @@ private class Strip(
             val spread = haze?.at(x, row) ?: 0f
             var redder = red[i] - spread / p.exposureGain * (haze?.red ?: 0f)
             var bluer = blue[i] - spread / p.exposureGain * (haze?.blue ?: 0f)
+            if (haze != null) {
+                val daylight = haze.daylightIn(clean[i] - spread / p.exposureGain, spread / (clean[i] * p.exposureGain), spread, redder, bluer)
+                redder *= 1f - daylight
+                bluer *= 1f - daylight
+            }
             if (cooler != null && haze != null) {
                 val own = clean[i] - spread / p.exposureGain
                 val much = cooler.at(haze.at(cooler.nodes, x, row), (redder - bluer) / maxOf(own, 1e-6f))

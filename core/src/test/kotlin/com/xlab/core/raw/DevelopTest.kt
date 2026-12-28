@@ -568,6 +568,44 @@ class DevelopTest {
         }
     }
 
+    /**
+     * Daylight spread by the lens is far bluer right beside a window than what reaches the rest of the room. Black hair below the window and
+     * its black frame came out deep blue: the color taken out was that of the whole room, and only a part of the glow can be proven.
+     * A blue cup in the same glow is really blue and stays so.
+     */
+    @Test fun blackThingsBesideAWindowAreNotBlue() {
+        val cup = floatArrayOf(0.02f, 0.06f, 0.2f)
+        for (native in listOf(false, true)) for (near in listOf(0.3f, 0.5f)) {
+            fun shown(near: Float, far: Float): PackedImage {
+                fun beyond(at: Int, from: Int, until: Int) = maxOf(from - at, at - until + 1, 0).toFloat()
+                return develop(MergedRaw(BayerImage(512, 384, FloatArray(512 * 384) {
+                    val x = it % 512
+                    val y = it / 512
+                    val c = Cfa.RGGB.channel(x, y)
+                    val out = hypot(beyond(x, 216, 296), beyond(y, 90, 190))
+                    val there = when {
+                        out == 0f -> 8f
+                        out < 10f || hypot(x - 256f, y - 250f) < 60f -> 0.006f
+                        x in 316 until 346 && y in 120 until 160 -> cup[c]
+                        y > 270 -> 0.01f
+                        else -> 0.12f
+                    }
+                    (there + 0.35f * exp(-out / 14f) * (1f + near * (c - 1)) + 0.1f * exp(-out / 45f) * (1f + far * (c - 1))) / 8f
+                }), 1f), quiet(), DevelopParams(8f, 0.35f, 0f), native)
+            }
+            val p = shown(near, 0.15f)
+            val grey = shown(0f, 0f)
+            fun PackedImage.blue(x: Int, y: Int) = rgb(x, y).let { (it[2] - it[0]) * 255 }
+            fun PackedImage.light(x: Int, y: Int) = rgb(x, y).let { 0.2126f * it[0] + 0.7152f * it[1] + 0.0722f * it[2] } * 255
+            val places = mapOf("hair" to (256 to 202), "lower hair" to (256 to 215), "deep hair" to (256 to 240), "frame" to (211 to 140), "wall" to (190 to 140), "far wall" to (60 to 140), "cup" to (330 to 140), "panel" to (100 to 330))
+            val all = "native $native near $near: " + places.map { (n, at) -> "$n blue %.0f light %.0f (grey glow %.0f %.0f)".format(p.blue(at.first, at.second), p.light(at.first, at.second), grey.blue(at.first, at.second), grey.light(at.first, at.second)) }
+            println("WINDOWBLUE $all")
+            fun blue(name: String) = places.getValue(name).let { p.blue(it.first, it.second) }
+            for (dark in listOf("hair", "lower hair", "deep hair", "frame")) assertTrue("$dark: $all", blue(dark) in -6f..14f)
+            assertTrue("the cup: $all", blue("cup") > 0.8f * places.getValue("cup").let { grey.blue(it.first, it.second) })
+        }
+    }
+
     /** A lamp on a pale ceiling that is a bit lighter around it. Dark things are only far below, so nothing tells how much the lamp glows. */
     private fun lampOnACeiling(glow: Float, ceiling: Float, lighter: Float, radius: Float, lamp: Float = 8f, floor: Int = 300) = BayerImage(512, 384, FloatArray(512 * 384) {
         val away = hypot(it % 512 - 256f, it / 512 - 120f)
