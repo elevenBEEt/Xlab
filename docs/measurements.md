@@ -836,3 +836,18 @@ made a test fail, and the files were put back. `./gradlew --parallel --continue 
 tests, 0 failed, 1 skipped (`NativeTest.crewStartsNoMoreThreadsThanAKernelHoldAllows`, this computer has no kernel cpuset); `:app` 109
 tests, 0 failed; lint 0 errors and 11 warnings, none from this change; `:app:assembleRelease` wrote the unsigned release APK. Not tried
 on the phone.
+
+## White walls in a lit room
+
+Dark wood and a bed pull the middle of the picture down, so the whole picture was made brighter and a large white wall glared. Now the
+lightest quarter of the picture, without its lamps, is held near 170 of 255. This is only done with a lamp in view, in a room as light as
+one with its lamps on, and less in a dim room, which is made darker already. With a face in the picture or after a tap nothing changes.
+
+| Brightness, 0 to 255 | Before | Now | The phone's camera |
+|---|---|---|---|
+| Large white wall in a lit room, rebuilt from a finished photo | 188 | 175 | 167 |
+| Middle of that picture | 144 | 133 | 138 |
+| Drawn wall, before the look | 170 | 160 | |
+
+Four other rooms and two portraits rebuilt the same way, seven window scenes and three lamps from sensor data came out exactly as before.
+White walls behind a face are still too bright. Not tried on the phone.

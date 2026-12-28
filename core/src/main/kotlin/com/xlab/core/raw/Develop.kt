@@ -507,6 +507,8 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         // It counts by how often it doubles in size, from 0.02 to 0.6 % of the picture, so nothing jumps when it enters the picture
         val lamps = if (spot == null && person == null) (log2((LAMP until dark.size).sumOf { dark[it] } / dark.sum().toFloat() + 1e-6f) / 4.9f + 2.5f).coerceIn(0f, 1f) else 0f
         val indoors = auto * indoors(dim)
+        // An evening sky and snow are as light as a lit wall, so there has to be a lamp to see
+        val lamplit = smooth(-1.3f, -0.9f, dim) * lamps
         // An exposure set by hand is as dark as it was meant to be
         val dim = if (fixed) 0f else (dim + lamps * (-3.2f - seen).coerceIn(0f, 1.3f)).coerceIn(0f, 1f)
         this.dim = dim
@@ -528,7 +530,11 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
             val shown = if (spot == null) -2f else spot - asked + log2(pull(spot, lift, extra, squeeze, shade) * scene)
             return scene * 2f.pow((shown.coerceIn(-2.8f, -0.9f) - shown).coerceIn(-0.7f, LITTLE))
         }
-        val aimed = aimedBy(wish - indoors)
+        // a large white wall in a room with its lamps on would glare, when dark wood and a bed pull the middle of the picture down.
+        // A dim room got darker already
+        val wall = if (fixed || spot != null) 0f else paleIn(dark).let { log2(WALL) - (it - asked + log2(pull(it, lift, extra, squeeze, shade) * aimedBy(wish - indoors))) }
+            .coerceIn(-0.4f, 0f) * lamplit * (1f - this.dim)
+        val aimed = aimedBy(wish - indoors) * 2f.pow(wall)
         // whoever is in a room by day stays as light as without that
         val kept = log2(aimedBy(wish) / aimed)
         // Only skin is brightened for the sake of a face: black hair beside a bright wall and a black shirt are often just as light.
@@ -539,6 +545,14 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         val all = minOf(0f, wanted) * lit
         boost = aimed * 2f.pow(all)
         more = wanted - all
+    }
+
+    /** How light three quarters of the picture are at most, in stops, leaving out the lamps in it. */
+    private fun paleIn(dark: IntArray): Float {
+        var left = ((0 until LAMP).sumOf { dark[it] } * 3 / 4).toFloat()
+        var bin = 0
+        while (bin < LAMP - 1 && left >= dark[bin]) left -= dark[bin++]
+        return (bin + left / maxOf(1, dark[bin])) / 4f - 12f
     }
 
     /** From now on the night sky gets darker, given how much is taken away for [black]. */

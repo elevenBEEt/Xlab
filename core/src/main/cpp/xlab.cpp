@@ -2794,6 +2794,15 @@ struct Develop {
                 return scene * std::exp2(clamp(clamp(shown, -2.8f, -0.9f) - shown, -0.7f, 0.35f));   // as LITTLE in Develop.kt
             };
             boost = boostBy(wish - indoors);
+            // as WALL in Develop.kt: a large white wall in a room with its lamps on must not glare
+            if (!fixed && !count) {
+                int left = 0, bin = 0;
+                for (int i = 0; i < 51; i++) left += dark[i];
+                left = (int)((int64_t)left * 3 / 4);
+                while (bin < 50 && left >= dark[bin]) left -= dark[bin++];
+                const float pale = (bin + (float)left / (float)max(1, dark[bin])) / 4 - 12, shown = pale - asked + pulled(pale) + std::log2(boost);
+                boost *= std::exp2(clamp(std::log2(0.31f) - shown, -0.4f, 0) * smoothStep(-1.3f, -0.9f, this->dim) * lamps * (1 - dim));
+            }
             const float kept = std::log2(boostBy(wish) / boost);
             // only skin changes for the sake of a face, see Exposure in Develop.kt
             float moved = std::log2(boost);

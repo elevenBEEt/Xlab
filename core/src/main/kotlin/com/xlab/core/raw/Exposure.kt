@@ -67,5 +67,8 @@ private const val INDOORS = 0.5f
 
 internal fun indoors(dim: Float) = INDOORS * smooth(-2f, -1.3f, dim) * (1f - smooth(-1.1f, -0.3f, dim))
 
+/** How light a wall that fills a quarter of the picture may get in a room with its lamps on, before the display curve. About 170 of 255 in the photo. */
+internal const val WALL = 0.31f
+
 /** From this quarter of a stop on, counted from -12, light is far brighter than white: 1.7 times. */
 internal const val LAMP = 51
