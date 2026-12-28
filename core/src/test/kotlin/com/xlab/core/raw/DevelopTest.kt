@@ -337,11 +337,14 @@ class DevelopTest {
         }
     }
 
-    /** Outdoors and by lamplight nothing changes, and on the way there two photos in a row look alike. */
+    /** Outdoors nothing changes, by lamplight only a pale thing that would glare gets darker, and on the way there two photos in a row look alike. */
     @Test fun onlyARoomByDayGetsLessBrightAndNothingJumps() {
         for (native in listOf(false, true)) {
             fun wall(dim: Float) = byDay(bedroom(2.5f), dim, native).rgb(150, 60)[1] * 255
-            assertEquals("native $native", wall(-0.3f), wall(-2f), 0.01f)
+            assertEquals("native $native", wall(-3f), wall(-2f), 0.01f)
+            fun plain(dim: Float) = byDay(bedroom(1f), dim, native).rgb(150, 60)[1] * 255
+            println("SHEET native $native by lamplight: wall with a pale sheet ${wall(-0.3f)}, outdoors ${wall(-2f)}, with a plain one ${plain(-0.3f)}, outdoors ${plain(-2f)}")
+            assertTrue("native $native: the wall is not grey", plain(-0.3f) > 143f)
             // a tenth of a stop apart
             val all = List(53) { wall(-2f + it * 0.0387f) }
             println("SHEET native $native from outdoors to lamplight: ${all.filterIndexed { i, _ -> i % 4 == 0 }}")
@@ -917,6 +920,32 @@ class DevelopTest {
         }
     }
 
+    /**
+     * A white wall with two small lamps on it, above dark wood and a bed, in a room with its lamps on. The wood pulls the middle of the
+     * picture down, and the wall must not glare for it: 150 here is about 170 in the photo, and 170 is almost 200. By day, and with someone in front of it, nothing changes.
+     */
+    @Test fun aLargeWallInALitRoomDoesNotGlare() {
+        val scene = BayerImage(512, 384, FloatArray(512 * 384) {
+            val x = it % 512
+            val y = it / 512
+            val lamp = minOf(hypot(x - 60f, y - 90f), hypot(x - 450f, y - 90f))
+            when {
+                x in 230 until 290 && y in 260 until 330 -> 0.1f
+                y > 270 -> if ((x / 40 + y / 30) % 3 == 0) 0.05f else 0.12f
+                y > 165 -> 0.01f
+                else -> 0.27f + 3.2f * exp(-lamp / 8f)
+            } / 4f
+        })
+        val area = com.xlab.core.face.Area(230 / 512f, 260 / 384f, 290 / 512f, 330 / 384f)
+        for (native in listOf(false, true)) {
+            fun shown(dim: Float, face: com.xlab.core.face.Area? = null) = develop(MergedRaw(scene, 5f), quiet(), DevelopParams(4f, 0.35f, 0f, auto = 0.83f, dim = dim, face = face), native).let { p -> listOf(p.rgb(250, 60)[1] * 255, p.rgb(260, 290)[1] * 255) }
+            val (lit, day, someone) = listOf(shown(-0.9f), shown(-1.5f), shown(-0.9f, area))
+            println("LAMPWALL native $native: wall and bed lit $lit, by day $day, with someone $someone")
+            assertTrue("native $native: the lit wall is at ${lit[0]}", lit[0] in 143f..159f)
+            assertTrue("native $native: by day the wall is at ${day[0]}, with someone at ${someone[0]}", day[0] > 163f && someone[0] > 163f)
+        }
+    }
+
     /** A dark room with things in it, and maybe a lamp of [size] by [size] points that is far too bright for the sensor. */
     private fun darkRoom(lamp: Boolean, size: Int = 32) = BayerImage(512, 384, FloatArray(512 * 384) {
         val x = it % 512
@@ -1035,7 +1064,7 @@ class DevelopTest {
         val scene = BayerImage(512, 384, FloatArray(512 * 384) { 0.62f + 0.1f * (it % 512) / 512 })
         for (native in listOf(false, true)) {
             fun shown(dim: Float) = develop(MergedRaw(scene, 1f), quiet(), DevelopParams(3f, 0.35f, 0f, auto = 1f, dim = dim), native).rgb(256, 190)[1] * 255
-            val (lit, dim) = shown(0f) to shown(1f)
+            val (lit, dim) = shown(-2f) to shown(1f)
             println("LAMP pale native $native $lit $dim")
             assertTrue("native $native: $lit $dim", lit - dim > 50f)
         }
