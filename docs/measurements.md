@@ -878,3 +878,18 @@ per pixel. With a face and a warm lamp it is 724 instead of 707, counted on a sm
 should need less.
 
 All of this is drawn skin. It was not compared on a real photo of a person under warm lamps, and not tried on the phone.
+
+## Faces in Night
+
+Night is 0.3 stops brighter than the camera measured, by the slider "Night brightness". The limit for how light a face may get went up
+with it, so a face in good light burned out in Night and not in HDR. Now that slider lifts the room, and a dark face, but not a face that is
+light enough already. The exposure slider on the picture still lifts everyone.
+
+| Drawn face in good light, red of 255, Night a third of a stop up | Room with its lamps on | Dimmer room |
+|---|---|---|
+| Without that third | 189 | 179 |
+| Before | 210 | 199 |
+| Now | 189 | 179 |
+| The wall, before and now | 172, 172 | 153, 153 |
+
+Drawn pictures only. Not tried on the phone.
