@@ -18,6 +18,7 @@ import com.xlab.core.camera.FocusWait
 import com.xlab.core.camera.Manual
 import com.xlab.core.camera.fastPhotoWhy
 import com.xlab.core.camera.meteringFor
+import com.xlab.core.camera.handedOver
 import com.xlab.core.camera.photoFrames
 import com.xlab.core.camera.photoRawSlots
 import com.xlab.core.camera.planManual
@@ -277,8 +278,8 @@ class Shooter(private val app: App, private val camera: CameraController) {
         enqueue(shot) {
             val start = System.nanoTime()
             val metas = shot.results.map { rawMeta(camera.characteristics, it) }
-            val frames = shot.raw.map { it.copiedRaw() }
-            shot.close()
+            // copies are closed right away, the others once the last one is read
+            val frames = handedOver(shot.raw, copy = { it.copiedRaw() }, read = { ImageRaw(it.image) })
             val whole = Crop(0, 0, frames[0].width, frames[0].height)
             // the phone may have cut these frames itself, although it is asked not to
             val cut = if (cutByThePhone(shot.results[main])) whole else zoomCrop(whole.width, whole.height, recipe.zoom)
@@ -310,6 +311,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
             val between = System.nanoTime()
             val merging = steps()
             val rawProblem = if (kind == "Photo" && s.on(Keys.SAVE_RAW)) saveRaw(frames[main], metas[main], meta) else null
+            shot.close()
             val (light, spot) = meteringFor(now, before, tapped, face?.first)
             val auto = autoFor(light.exposureNs, light.iso, slider)
             val dim = dimFor(light.exposureNs, light.iso, slider)
