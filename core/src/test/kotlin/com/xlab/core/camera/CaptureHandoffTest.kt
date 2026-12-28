@@ -23,4 +23,14 @@ class CaptureHandoffTest {
         assertEquals(listOf(10L), keptTimes(listOf(10L, 20L), yuvTimes = listOf(10L), rawTimes = listOf(10L, 20L)))
         assertEquals(emptyList<Long>(), keptTimes(listOf(null, 7L), yuvTimes = null, rawTimes = emptyList()))
     }
+
+    /** A copy of a frame takes 25 MB of the app's own memory, so 15 of them for Night could end the app. */
+    @Test fun aLongBurstIsReadWhereItLiesAndAShortOneIsCopied() {
+        for (frames in listOf(1, 3, 5, 6, 7, 10, 15)) {
+            var copies = 0
+            val given = handedOver(List(frames) { it }, copy = { copies++; "copy $it" }, read = { "frame $it" })
+            assertEquals("$frames frames", if (frames <= 6) frames else 0, copies)
+            assertEquals("$frames frames, in order", List(frames) { if (frames <= 6) "copy $it" else "frame $it" }, given)
+        }
+    }
 }

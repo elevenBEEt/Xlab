@@ -836,3 +836,11 @@ made a test fail, and the files were put back. `./gradlew --parallel --continue 
 tests, 0 failed, 1 skipped (`NativeTest.crewStartsNoMoreThreadsThanAKernelHoldAllows`, this computer has no kernel cpuset); `:app` 109
 tests, 0 failed; lint 0 errors and 11 warnings, none from this change; `:app:assembleRelease` wrote the unsigned release APK. Not tried
 on the phone.
+
+## Memory of a Night photo
+
+Since the handoff above every RAW frame was copied before merge. On Android such a copy lies in the app's own memory, 25 MB for each
+frame, so 15 Night frames took about 376 MB beside the 110 MB the merge and the finished picture need. An app often gets 512 MB. This is
+worked out, nobody has seen it end the app. Now up to 6 frames are copied, at most 150 MB, and longer bursts are read where the camera
+left them, as before 0.57. The camera has room for 17 frames, so after a Night photo the next one may have to wait for its merge or be
+taken as Fast 8 MP. The recording of a burst keeps only the middle of each frame again. Not tried on the phone.
