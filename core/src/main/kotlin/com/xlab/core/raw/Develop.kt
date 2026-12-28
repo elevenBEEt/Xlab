@@ -35,6 +35,8 @@ data class DevelopParams(
     /** What part of the brightest light the frames can hold counts for how bright the room becomes and how much haze is in it.
      * The darker of the two dark frames in HDR sees more of the sky in a window, and the room must not depend on that. */
     val counted: Float = 1f,
+    /** How much of a lamp's warmth was kept, see [warmthKept]. 1 is none. */
+    val warm: Float = 1f,
 )
 
 /** A place on the picture as the sensor sees it, each from 0 to 1. */
@@ -85,6 +87,17 @@ private class ToneGrid(private val width: Int, private val height: Int, private 
             clear = blur(clear, stride)
             places = blur(places, stride)
         }
+    }
+
+    /** How much of the skin of a known person is around every node, 0 to 1. Around skin it reaches 1, as the color of each pixel decides the rest. */
+    fun skinNodes() = FloatArray(columns * rows) { node ->
+        var own = 0f
+        var all = 1e-4f
+        for (i in node * BINS until (node + 1) * BINS) {
+            own += skin[i]
+            all += count[i]
+        }
+        minOf(1f, 3f * own / all)
     }
 
     /** How much of a place counts as sky: all of it up to the very edge of a tree, or a light rim stays around the tree. */
@@ -418,7 +431,7 @@ private class Haze(private val width: Int, private val height: Int, private val 
 
     fun nearLampAt(x: Int, y: Int) = at(nearLamp, x, y)
 
-    private fun at(a: FloatArray, x: Int, y: Int): Float {
+    fun at(a: FloatArray, x: Int, y: Int): Float {
         val gx = x / cell
         val gy = y / cell
         val ax = x / cell.toFloat() - gx
@@ -591,6 +604,9 @@ private class Person(face: Area, private val samples: FloatArray, private val re
     private val redness: Float
     private val blueness: Float
 
+    /** How much more red than blue the skin has, as a share of its light. */
+    val warmth get() = redness - blueness
+
     /** How sure the color is. In light of a single color skin looks like everything else. */
     private val sure: Float
 
@@ -631,6 +647,22 @@ private class Person(face: Area, private val samples: FloatArray, private val re
         // what is far darker is mostly noise
         return maxOf(place, color) * smooth(this.light - 3.5f, this.light - 2f, stops)
     }
+}
+
+/** How much of the kept warmth of a lamp the skin of a known person loses again. With all of it, skin was far more orange than from the phone's camera. */
+private const val COOLED = 0.75f
+
+/**
+ * Takes a lamp's warmth back from skin. Skin is warm already, so the same step makes it orange while a white wall turns slightly cream.
+ * [nodes] tell where the person is, and only what is about as warm as their skin counts there: [warmth] is that of the face and [warm] what
+ * was kept, see [warmthKept].
+ */
+private class Cooler(val nodes: FloatArray, private val warmth: Float, warm: Float) {
+    val red = COOLED * (1f - 1f / warm)
+    val blue = COOLED * (warm - 1f)
+    private val sure = smooth(0.3f, 0.5f, warmth)
+
+    fun at(near: Float, warmth: Float) = near * sure * smooth(0.5f, 0.75f, warmth / maxOf(this.warmth, 1e-3f))
 }
 
 internal fun smooth(from: Float, to: Float, x: Float): Float {
@@ -674,7 +706,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
         NativeImage.develop(
             image, w, h, merged.frames, weights, IntArray(4) { meta.cfa.channel(it % 2, it / 2) }, IntArray(4) { meta.cfa.plane(it % 2, it / 2) }, wb,
             meta.colorMatrix, meta.noiseS, meta.noiseO, meta.shading?.columns ?: 0, meta.shading?.rows ?: 0, meta.shading?.gains,
-            floatArrayOf(p.exposureGain, p.localTone, p.denoise, p.contrast, p.auto, p.asked, p.spot?.x ?: -1f, p.spot?.y ?: -1f, if (p.fixed) 1f else 0f, p.face?.left ?: 0f, p.face?.top ?: 0f, p.face?.right ?: 0f, p.face?.bottom ?: 0f, p.dim, p.measured, p.rotation.toFloat(), p.counted), out,
+            floatArrayOf(p.exposureGain, p.localTone, p.denoise, p.contrast, p.auto, p.asked, p.spot?.x ?: -1f, p.spot?.y ?: -1f, if (p.fixed) 1f else 0f, p.face?.left ?: 0f, p.face?.top ?: 0f, p.face?.right ?: 0f, p.face?.bottom ?: 0f, p.dim, p.measured, p.rotation.toFloat(), p.counted, p.warm), out,
         )
         return PackedImage(w, h, null, out)
     }
@@ -686,6 +718,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
     var spotSum = 0.0
     var spotCount = 0
     var person: Person? = null
+    var cooler: Cooler? = null
     var sky: Sky? = null
 
     val cell = maxOf(16, maxOf(w, h) / 48)
@@ -731,6 +764,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
             }
         }
         smooth()
+        person?.let { if (p.warm > 1f) cooler = Cooler(skinNodes(), it.warmth, p.warm) }
     }
 
     // the darkest half percent of the scene becomes black, if it is dark enough to be meant as black
@@ -756,7 +790,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
     val range = Range(maxOf(1f, white), black)
     val blotches = if (p.denoise > 0f) Blotches(merged, meta, wb, p.denoise) else null
     if (blotches != null) sky?.leaveOut(blotches.light, blotches.columns, p.exposureGain)
-    parallelChunks(h, STRIP) { from, until -> Strip(merged, meta, p, wb, from, until).run(out, grid, haze, range, blotches, sky) }
+    parallelChunks(h, STRIP) { from, until -> Strip(merged, meta, p, wb, from, until).run(out, grid, haze, range, blotches, sky, cooler) }
     return out
 }
 
@@ -802,7 +836,7 @@ private class Strip(
 
     private val first = firstFull(wb)
 
-    fun run(out: PackedImage, grid: ToneGrid?, haze: Haze?, range: Range, blotches: Blotches?, sky: Sky?) {
+    fun run(out: PackedImage, grid: ToneGrid?, haze: Haze?, range: Range, blotches: Blotches?, sky: Sky?, cooler: Cooler?) {
         val bayer = balanced()
         val luma = FloatArray(w * h)
         val red = FloatArray(w * h)
@@ -835,8 +869,15 @@ private class Strip(
             val i = (row - top) * w + x
             val full = fullAt(m, wb, x / (w - 1f), row / (merged.image.height - 1f))
             val spread = haze?.at(x, row) ?: 0f
-            val redder = red[i] - spread / p.exposureGain * (haze?.red ?: 0f)
-            val bluer = blue[i] - spread / p.exposureGain * (haze?.blue ?: 0f)
+            var redder = red[i] - spread / p.exposureGain * (haze?.red ?: 0f)
+            var bluer = blue[i] - spread / p.exposureGain * (haze?.blue ?: 0f)
+            if (cooler != null && haze != null) {
+                val own = clean[i] - spread / p.exposureGain
+                val much = cooler.at(haze.at(cooler.nodes, x, row), (redder - bluer) / maxOf(own, 1e-6f))
+                val base = own - (redder + bluer) * 0.25f
+                redder -= (base + redder) * cooler.red * much
+                bluer += (base + bluer) * cooler.blue * much
+            }
             var gain = p.exposureGain
             if (grid != null) {
                 val own = stops(clean[i] * gain)

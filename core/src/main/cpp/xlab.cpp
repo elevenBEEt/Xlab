@@ -2059,6 +2059,7 @@ struct Develop {
     float measured = 0;  // the exposure the camera measured, in seconds times ISO
     int rotation = 0;    // degrees clockwise until the picture stands upright
     bool fixed = false;  // the exposure was set by hand and stays as it is
+    float warm = 1;      // how much of a lamp's warmth was kept, see DevelopParams
     int32_t* out;
 
     static constexpr int MARGIN = 12, TONES = 8192, AROUND = 6;
@@ -2092,6 +2093,16 @@ struct Develop {
     std::vector<float> nearLamp;      // how much every node belongs to the surroundings of a lamp, see Haze in Develop.kt. Empty when none does
     float hazeLamp = 0;               // 1 where the haze comes from a small lamp, 0 from a window
     float hazeRed = 0, hazeBlue = 0;  // how much more of these than green it has, as a share of its light
+
+    std::vector<float> skinNear;  // how much skin of a known person is around every node, see Cooler in Develop.kt. Empty when none is to be cooled
+    float skinWarmth = 1, coolRed = 0, coolBlue = 0;
+
+    /** Whether any skin to be cooled lies in this row between [left] and [right]. Most of a picture has none. */
+    bool skinIn(int row, int left, int right) const {
+        const float* a = &skinNear[(size_t)(row / hazeCell) * hazeColumns];
+        for (int c = left / hazeCell; c <= (right - 1) / hazeCell + 1; c++) if (a[c] > 0.01f || a[c + hazeColumns] > 0.01f) return true;
+        return false;
+    }
 
     std::vector<float> close;  // how close every node is to the lamps, 1 at most
     float glare = 0;           // by how many stops what is right beside them comes down at most
@@ -2723,6 +2734,7 @@ struct Develop {
                 person = (float)(light / max(n, 1));
                 hazy = (float)(veil / std::max(veil + n * std::exp2((double)person), 1e-9));
                 const float red = (float)(r / std::max(sum, 1e-9)), blue = (float)(b / std::max(sum, 1e-9)), size = red * red + blue * blue, sure = clamp((std::sqrt(size) - 0.1f) * 10, 0, 1);
+                skinWarmth = red - blue;
                 const float middleX = (face[0] + face[2]) / 2 * w, middleY = (face[1] + face[3]) / 2 * h, wide = 1 / max(1.f, (face[2] - face[0]) * w), high = 1 / max(1.f, (face[3] - face[1]) * h);
                 grid.skin.resize(grid.sum.size());
                 parallel(rows, 16, [&](int from, int until) {
@@ -2818,6 +2830,21 @@ struct Develop {
             float top = min(peak, fastExp2(level(0.998f, tops) + 1));
             white = top * fastExp2(change(stops(top)));
             grid.smooth();
+            if (lit && warm > 1 && !haze.empty()) {
+                // as Cooler in Develop.kt
+                const float sure = smoothStep(0.3f, 0.5f, skinWarmth);
+                coolRed = 0.75f * (1 - 1 / warm);
+                coolBlue = 0.75f * (warm - 1);
+                skinNear.resize(grid.sum.size() / ToneGrid::BINS);
+                for (size_t node = 0; node < skinNear.size(); node++) {
+                    float own = 0, every = 1e-4f;
+                    for (size_t i = node * ToneGrid::BINS; i < (node + 1) * ToneGrid::BINS; i++) {
+                        own += grid.skin[i];
+                        every += grid.count[i];
+                    }
+                    skinNear[node] = min(1.f, 3 * own / every) * sure;
+                }
+            }
             // whoever taps the sky wants to see it
             const float below = sky && count ? Sky::smoothly(sky->level + 0.5f, sky->level + 1.5f, spot) : 1;
             grid.decide([&](size_t node, float light, float s, float skin, float above, float level) {
@@ -3402,6 +3429,21 @@ struct Develop {
                 L = luma[row];
             }
             if (grid) tone(row, L, a, z);
+            if (!d.skinNear.empty() && d.skinIn(row, left, right)) {
+                // as in Develop.kt: skin loses most of a lamp's warmth again
+                d.hazeRow(d.skinNear, row, left, z - a, 1, &sum[a]);
+                const float *__restrict near = sum.data(), *__restrict v = veil.data(), *__restrict l = L, *__restrict inR = Cr, *__restrict inB = Cb;
+                float *__restrict oR = change.data(), *__restrict oB = change2.data();
+                const float least = 1 / d.gain, hr = d.hazeRed * least, hb = d.hazeBlue * least, reds = d.coolRed, blues = d.coolBlue, warmth = 1 / max(d.skinWarmth, 1e-3f);
+                for (int x = a; x < z; x++) {
+                    const float own = l[x] - v[x] * least, dr = inR[x] - hr * v[x], db = inB[x] - hb * v[x], base = own - (dr + db) * 0.25f;
+                    const float much = near[x] * smoothStep(0.5f, 0.75f, (dr - db) / max(own, 1e-6f) * warmth);
+                    oR[x] = inR[x] - (base + dr) * reds * much;
+                    oB[x] = inB[x] + (base + db) * blues * much;
+                }
+                Cr = oR;
+                Cb = oB;
+            }
             uint16_t *__restrict R = &index[0], *__restrict G = &index[w], *__restrict B = &index[(size_t)2 * w];
             // copies, so the compiler knows they stay the same and can do several pixels at once
             const float *c = d.matrix, scale = 1 / d.white, brightest = d.white, darkest = d.blackPoint, least = 1 / d.gain, *fu = full.data(), *li = lift.data(), *ve = veil.data(), *be = beside.data();
@@ -4264,6 +4306,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_develop(
         d.measured = pr.p[14];
         d.rotation = (int)pr.p[15];
         d.counted = pr.p[16];
+        d.warm = pr.p[17];
         for (int i = 0; i < 4; i++) d.face[i] = pr.p[9 + i];
         d.out = (int32_t*)direct(env, out, (jlong)width * height * 4, "The developed picture is too small", true);
         d.run();

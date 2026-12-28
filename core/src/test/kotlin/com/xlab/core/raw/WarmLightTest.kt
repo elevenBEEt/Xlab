@@ -77,4 +77,63 @@ class WarmLightTest {
             last = l
         }
     }
+
+    /**
+     * Someone before a white wall under warm lamps. The wall keeps its warmth, right up to the head, but skin is warm already and would
+     * turn orange. The colors are those of this phone, and yellow wood has to stay as it is as well. An arm far from the face is skin too.
+     */
+    @Test fun skinUnderWarmLampsIsNotOrangeAndTheRoomStaysWarm() {
+        val matrix = floatArrayOf(745f, -279f, 46f, -186f, 576f, 122f, -18f, -704f, 1234f).map { it / 512 }.toFloatArray()
+        val skin = floatArrayOf(0.15f, 0.112f, 0.096f)
+        val area = com.xlab.core.face.Area(0.4f, 0.35f, 0.6f, 0.65f)
+        for (native in listOf(false, true)) for (lamp in listOf(floatArrayOf(1.54f, 1f, 1f, 2.42f), floatArrayOf(1.34f, 1f, 1f, 2.63f))) {
+            fun shown(gains: FloatArray, warm: Float, face: com.xlab.core.face.Area? = area): PackedImage {
+                val m = meta(Cfa.GRBG, gains).let { RawMeta(it.cfa, it.black, it.white, gains, matrix, null, it.noiseS, it.noiseO) }
+                val image = BayerImage(512, 384, FloatArray(512 * 384) { i ->
+                    val (x, y) = i % 512 to i / 512
+                    val c = m.cfa.channel(x, y)
+                    val light = when {
+                        x in 205 until 307 && y in 134 until 250 -> skin[c]
+                        x in 180 until 332 && y >= 250 -> 0.004f
+                        x < 60 -> floatArrayOf(0.1f, 0.095f, 0.045f)[c]
+                        x > 450 && y > 200 -> skin[c] * 0.7f
+                        else -> 0.2f
+                    }
+                    light / lamp[m.cfa.plane(x, y)]
+                })
+                return develop(MergedRaw(image, 5f), m, DevelopParams(2f, 0.35f, 0f, 0.3f, face = face, warm = warm), native)
+            }
+            fun bright(p: PackedImage) = p.rgb(256, 190).let { 0.2126f * it[0] + 0.7152f * it[1] + 0.0722f * it[2] }
+            fun lean(p: PackedImage, x: Int, y: Int) = p.rgb(x, y).let { (it[0] - it[2]) * 255 }
+            val kept = keepWarm(lamp)
+            val (white, before, now) = listOf(shown(lamp, 1f), shown(kept, 1f), shown(kept, warmthKept(lamp, kept)))
+            val all = "native $native, lamp ${lamp.toList()}: skin ${lean(white, 256, 190)} without the warmth, ${lean(before, 256, 190)} with it, now ${lean(now, 256, 190)}, wall ${lean(before, 400, 60)} ${lean(now, 400, 60)}, beside the head ${lean(before, 200, 190)} ${lean(now, 200, 190)}, door ${lean(before, 30, 190)} ${lean(now, 30, 190)}"
+            println("WARMSKIN $all")
+            val added = lean(before, 256, 190) - lean(white, 256, 190)
+            assertTrue(all, lean(now, 256, 190) - lean(white, 256, 190) in 0.1f * added..0.4f * added)
+            assertEquals(all, lean(before, 400, 60), lean(now, 400, 60), 0.01f)
+            assertEquals(all, lean(before, 200, 190), lean(now, 200, 190), 1.5f)
+            assertEquals(all, lean(before, 30, 190), lean(now, 30, 190), 6f)
+            assertTrue("$all, arm ${lean(before, 480, 300)} ${lean(now, 480, 300)}", lean(now, 480, 300) < lean(before, 480, 300) - 0.5f * added)
+            assertEquals("$all: as bright", bright(before), bright(now), 0.03f)
+            assertTrue("native $native: without a face nothing changes", shown(kept, 1f, null).data.contentEquals(shown(kept, warmthKept(lamp, kept), null).data))
+        }
+    }
+
+    /** Both ways of developing have to cool skin alike, with haze, noise reduction and an edge between skin and wall. */
+    @Test fun bothWaysCoolSkinAlike() {
+        val area = com.xlab.core.face.Area(0.4f, 0.35f, 0.6f, 0.65f)
+        val lamp = floatArrayOf(1.4f, 1f, 1f, 2.5f)
+        val kept = keepWarm(lamp)
+        val m = meta(Cfa.GRBG, kept)
+        val image = BayerImage(512, 384, FloatArray(512 * 384) { i ->
+            val (x, y) = i % 512 to i / 512
+            val c = m.cfa.channel(x, y)
+            val away = kotlin.math.hypot(x - 256f, y - 190f)
+            val light = if (away < 60) floatArrayOf(0.15f, 0.112f, 0.096f)[c] * (0.4f + away / 60f) else if (y > 280) 0.006f else 0.2f
+            (light + 0.6f * kotlin.math.exp(-kotlin.math.hypot(x - 420f, y - 60f) / 30f) + 0.002f * ((i * 7919) % 13 - 6)) / lamp[m.cfa.plane(x, y)]
+        })
+        val (a, b) = listOf(false, true).map { develop(MergedRaw(image, 5f), m, DevelopParams(2f, 0.35f, 0.6f, 0.3f, face = area, warm = warmthKept(lamp, kept)), it) }
+        for (y in 0 until 384 step 3) for (x in 0 until 512 step 3) for (k in 0..2) assertEquals("$x $y", a.rgb(x, y)[k], b.rgb(x, y)[k], 1.5f / 255)
+    }
 }

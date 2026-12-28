@@ -859,3 +859,22 @@ frame, so 15 Night frames took about 376 MB beside the 110 MB the merge and the 
 worked out, nobody has seen it end the app. Now up to 6 frames are copied, at most 150 MB, and longer bursts are read where the camera
 left them, as before 0.57. The camera has room for 17 frames, so after a Night photo the next one may have to wait for its merge or be
 taken as Fast 8 MP. The recording of a burst keeps only the middle of each frame again. Not tried on the phone.
+
+## Skin under warm lamps
+
+Since 0.28 half of a warm lamp's lead of blue over red is taken back, so the room stays golden. Skin is warm already, and the same step
+made it orange: worked out with this phone's own color numbers, through to the finished photo in Neutral. Now a known person's skin gets
+three quarters of that step back. Only what is about as warm as the skin of the face counts, near the face, on arms and on the neck.
+
+| Color strength (chroma in CIELAB) | Without the kept warmth | With it | Now |
+|---|---|---|---|
+| Light, tan and dark skin, warm lamp | 25, 26, 28 | 39, 41, 41 | 28, 29, 31 |
+| The same, very warm lamp | 25, 26, 28 | 46, 49, 48 | 29, 30, 33 |
+| White wall, warm and very warm lamp | 1, 1 | 13 to 14, 20 | 13 to 14, 20 |
+
+Wood in the color of the skin is taken for skin and loses some warmth too, also far from the person. Skin stays orange when no face was
+found. Photos without a warm lamp or without a face come out exactly as before and cost the same: develop stays at 689 ARM instructions
+per pixel. With a face and a warm lamp it is 724 instead of 707, counted on a small drawn picture that is mostly skin, so a real photo
+should need less.
+
+All of this is drawn skin. It was not compared on a real photo of a person under warm lamps, and not tried on the phone.
