@@ -1,5 +1,7 @@
 package com.xlab.camera.camera
 
+import com.xlab.core.camera.Compared
+import com.xlab.core.camera.FAR
 import com.xlab.core.camera.misses
 import com.xlab.core.camera.trusted
 
@@ -33,6 +35,20 @@ suspend fun focusOnce(before: Float?, photo: () -> Boolean, attempt: suspend () 
         earlier = answer.distance
     }
     return Found.NOTHING
+}
+
+/**
+ * Leaves the lens far away when that is sharper, and else where it was, [near]. [move] ends once the lens rests, [take] takes a frame and
+ * [compare] looks at the one from near and the one from far. The first one too is taken with the lens held, or it could start to look in between.
+ */
+suspend fun <T : AutoCloseable> farWhenSharper(near: Float, move: suspend (Float) -> Unit, take: suspend () -> T, compare: suspend (T, T) -> Compared): Compared {
+    move(near)
+    val seen = take().use { a ->
+        move(FAR)
+        take().use { b -> compare(a, b) }
+    }
+    if (!seen.far) move(near)
+    return seen
 }
 
 /** What becomes of a tapped place while photos are taken. The camera says what happens, this remembers what is still to do. */

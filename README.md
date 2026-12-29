@@ -96,6 +96,7 @@ file is saved.
   for the sensor in more than half a percent of the picture and the darker one saves a good part of it, or a third of a percent of the
   picture (`needsDarker` in `BracketPlan.kt`). Otherwise it is dropped before any work is done.
 - **Night** merges up to 15 frames that are all exposed alike (`BurstPlan.kt`). With a lamp in view, and "Keep lamps at night" on, every frame is taken a stop darker so the lamp keeps its shape. Develop brightens the picture back. Deep shade gets a little more grain. The setting can turn this off.
+  In nearly no light, with no face in view and the lens close by, two test frames first tell whether the place is far away (`FarFocus.kt`).
 - **People** get a shutter of 1/50 s in Photo and HDR where there is light enough, as by day in a room, and 1/30 s where it is a bit
   darker (`shutterForPeople` in `BracketPlan.kt`). By lamplight, where the picture needs the light more, nothing changes.
 - **In dim places** Xlab looks right after the button is pressed whether the phone and the scene hold still (`Stillness.kt`,

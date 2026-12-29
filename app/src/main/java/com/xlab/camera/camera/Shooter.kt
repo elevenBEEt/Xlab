@@ -211,6 +211,8 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val limits = camera.limits
         val frames = s.number(Keys.NIGHT_FRAMES).toInt()
         val facts = linkedMapOf<String, Any?>("phone" to condition.facts)
+        // before looking whether everything holds still, which only counts right before the frames
+        camera.lookFar(r.shot.light, r.face)?.let { facts["looked far away"] = it }
         val chosen = s.text(Keys.NIGHT_EXPOSURE).toLongOrNull()
         val plain = if (chosen != null) planBurst(r.exposureNs, r.iso, limits.minIso, limits.maxIso, chosen * 1_000_000L, frames, minOf(15, frames * 3 / 2))
         else planNight(r.exposureNs, r.iso, limits, frames, if (nightWantsMore(r.shot.light)) holdsStill(NIGHT_WAIT_MS, facts) else Stillness(null, null))

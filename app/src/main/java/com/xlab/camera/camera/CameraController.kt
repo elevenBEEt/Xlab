@@ -24,7 +24,11 @@ import android.util.Range
 import android.util.Size
 import android.view.Surface
 import com.xlab.camera.Diagnostics
+import com.xlab.core.camera.Compared
+import com.xlab.core.camera.FAR
 import com.xlab.core.camera.FocusWait
+import com.xlab.core.camera.compare
+import com.xlab.core.camera.mayBeFar
 import com.xlab.core.camera.Limits
 import com.xlab.core.camera.drainAvailable
 import com.xlab.core.camera.keptTimes
@@ -46,6 +50,7 @@ import java.util.concurrent.Executor
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +67,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface CameraState {
@@ -223,6 +229,8 @@ class CameraController(context: Context) {
     /** A face the camera had missed, and that it focuses on until the photo is taken. */
     @Volatile private var faceAt: MeteringRectangle? = null
     private var leaving: Job? = null
+    /** Where the lens is kept until the photo is taken, in diopters, after [lookFar]. */
+    @Volatile private var kept: Float? = null
     private var seesFaces = false
     /** Looks for the tapped place, and [roaming] once that has failed: then the camera goes on focusing by itself. */
     private var focusing: Job? = null
@@ -404,6 +412,7 @@ class CameraController(context: Context) {
         held = null
         roaming = false
         faceAt = null
+        kept = null
         tap.tapped(sharpAt)
         val array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
         focusAt = if (point == null || array == null) null else {
@@ -501,11 +510,70 @@ class CameraController(context: Context) {
         return "a face at about $near, the lens at $lens, then at ${answer?.distance}${if (better) "" else ", not better"}".also { Diagnostics.log("Focus on a face: $it") }
     }
 
+    /**
+     * In the dark the camera sometimes stops close by and calls that sharp, for a place that is far away. Where that may be so, two frames
+     * tell, see [compare]: one as it is and one with the lens far away. The lens then stays at the better place until the photo is taken.
+     * Costs time only when that happens. A [face] seen while metering counts, as in the dark the camera may lose it for one picture.
+     * Returns what was done, or null.
+     */
+    suspend fun lookFar(light: Double, face: Area?): String? = lock.withLock {
+        if (focusAt != null || faceAt != null || held != null || manual?.focus != null || !hasRoomFor(2)) return null
+        val r = lastResult ?: return null
+        val near = r.get(CaptureResult.LENS_FOCUS_DISTANCE)
+        if (near == null || !canMoveLens || !mayBeFar(near, light, face ?: liveFace(r))) return null
+        val start = System.nanoTime()
+        val shot = listOf(Shot(TEST_NS, limits.maxIso))
+        var seen: Compared? = null
+        var why = "the time was up"
+        try {
+            seen = withTimeoutOrNull(2_500) {
+                farWhenSharper(near, ::keepLens, { captureRaw(shot, last = false) }) { a, b ->
+                    fun Captured.frame() = ImageRaw(checkNotNull(raw.firstOrNull()) { "a frame is missing" }.image)
+                    withContext(Dispatchers.Default) { compare(a.frame(), b.frame(), rawMeta(characteristics, a.results.first())) }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            why = e.message ?: e.toString()
+        } finally {
+            if (seen == null) leaveFace()
+        }
+        if (seen == null) withTimeoutOrNull(700) { awaitFocus() } else {
+            // a photo that is never taken must not leave the lens where it is
+            leaving?.cancel()
+            leaving = scope.launch { delay(8_000); leaveFace() }
+        }
+        val what = seen?.let { "${if (it.far) "now at $FAR" else "left there"}, $it" } ?: "gave up as $why"
+        "the lens at $near, $what, ${(System.nanoTime() - start) / 1_000_000} ms".also { Diagnostics.log("Looked far away: $it") }
+    }
+
+    private val canMoveLens: Boolean by lazy {
+        characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)?.contains(CaptureRequest.CONTROL_AF_MODE_OFF) == true &&
+            (characteristics.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f) > 0f
+    }
+
+    /** Puts the lens at [distance] diopters and waits until it is there and rests. */
+    private suspend fun keepLens(distance: Float) {
+        // a tap in the meantime has its own focus
+        check(focusAt == null) { "something was tapped" }
+        kept = distance
+        refresh()
+        val there = withTimeoutOrNull(700) {
+            frames.map { lastResult }.first { r ->
+                r?.get(CaptureResult.CONTROL_AF_MODE) == CaptureResult.CONTROL_AF_MODE_OFF && r.get(CaptureResult.LENS_STATE) != CaptureResult.LENS_STATE_MOVING &&
+                    r.get(CaptureResult.LENS_FOCUS_DISTANCE)?.let { kotlin.math.abs(it - distance) < 0.15f } == true
+            }
+        }
+        checkNotNull(there) { "the lens did not get to $distance" }
+    }
+
     private fun leaveFace() {
         leaving?.cancel()
         leaving = null
-        if (faceAt == null) return
+        if (faceAt == null && kept == null) return
         faceAt = null
+        kept = null
         news.ordered(frames.value)
         trigger(CaptureRequest.CONTROL_AF_TRIGGER_CANCEL, news::carried)
         refresh()
@@ -581,7 +649,12 @@ class CameraController(context: Context) {
     /** RAW frames in one go, each with its own exposure. */
     suspend fun captureBurst(shots: List<Shot>): Captured = lock.withLock {
         check(hasRoomFor(shots.size)) { "Still saving earlier photos" }
-        capture(shots.size, wantYuv = false, wantRaw = true, extraMs = shots.sumOf { it.exposureNs } / 500_000) { i ->
+        captureRaw(shots)
+    }
+
+    /** [last] tells that these are the photo itself, after which the lens is free again. */
+    private suspend fun captureRaw(shots: List<Shot>, last: Boolean = true): Captured =
+        capture(shots.size, wantYuv = false, wantRaw = true, extraMs = shots.sumOf { it.exposureNs } / 500_000, last = last) { i ->
             val (exposureNs, iso) = shots[i]
             applyControls(this, allowFlash = false)
             quickly(characteristics).forEach { (key, mode) -> set(key, mode) }
@@ -593,7 +666,6 @@ class CameraController(context: Context) {
             set(CaptureRequest.SENSOR_SENSITIVITY, iso)
             set(CaptureRequest.SENSOR_FRAME_DURATION, exposureNs)
         }
-    }
 
     /**
      * Reconfigures the camera with the preview plus [outputs], runs [block], then returns to
@@ -629,7 +701,7 @@ class CameraController(context: Context) {
     }
 
     private suspend fun capture(
-        shots: Int, wantYuv: Boolean, wantRaw: Boolean, extraMs: Long = 0, setup: CaptureRequest.Builder.(shot: Int) -> Unit,
+        shots: Int, wantYuv: Boolean, wantRaw: Boolean, extraMs: Long = 0, last: Boolean = true, setup: CaptureRequest.Builder.(shot: Int) -> Unit,
     ): Captured {
         val camera = checkNotNull(device) { "The camera is not open" }
         val current = checkNotNull(session) { "The camera is not ready" }
@@ -668,8 +740,10 @@ class CameraController(context: Context) {
             throw e
         } finally {
             collector = null
-            leaveFace()
-            photoEnds()
+            if (last) {
+                leaveFace()
+                photoEnds()
+            }
         }
         val captured = wait.finish()
         if (captured.results.isEmpty()) {
@@ -756,10 +830,14 @@ class CameraController(context: Context) {
         if (seesFaces) faceMode?.let { b.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, it) }
         val point = focusAt
         val onFace = faceAt
+        val still = kept
         if (point == null && onFace != null) {
             // only the focus: the camera would take skin for grey
             b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
             b.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(onFace))
+        } else if (point == null && still != null) {
+            b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+            b.set(CaptureRequest.LENS_FOCUS_DISTANCE, still)
         } else if (point == null) {
             b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
         } else {
@@ -937,6 +1015,7 @@ class CameraController(context: Context) {
         lastResult = null
         focusAt = null
         faceAt = null
+        kept = null
         leaving?.cancel()
         before = null
         roaming = false
@@ -954,6 +1033,9 @@ class CameraController(context: Context) {
     }
 
     companion object {
+        /** The shutter of the two frames that tell where the lens has to be. */
+        private const val TEST_NS = 50_000_000L
+
         const val RAW = ImageFormat.RAW_SENSOR
     }
 }
