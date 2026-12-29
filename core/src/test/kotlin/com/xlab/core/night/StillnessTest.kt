@@ -127,6 +127,9 @@ class StillnessTest {
 
     @Test fun oneBrightPointIsNoLamp() = assertFalse(lampIn(night { x, y -> if (x == 10 && y == 20) 1f else 0.1f }))
 
+    /** A lit sign or a pale shirt is bright, but far from white. */
+    @Test fun aLitSignIsNoLamp() = assertFalse(lampIn(night { x, y -> if (x in 20..24 && y in 10..14) 0.85f else 0.05f }))
+
     @Test fun aDarkStreetIsNoLamp() = assertFalse(lampIn(night { x, _ -> 0.05f + 0.8f * x / 48f }))
 
     @Test fun aWhiteWallOrABrightSkyIsNoLamp() = assertFalse(lampIn(night { _, y -> if (y < 24) 1f else 0.3f }))
