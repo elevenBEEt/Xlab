@@ -302,7 +302,28 @@ class BracketTest {
                 (0 until w * h).count { i -> p.rgb(i % w, i / w).let { (r, g, b) -> g - maxOf(r, b) > 0.15f || minOf(r, b) - g > 0.15f || minOf(r, g) - b > 0.4f } }
             }
             // 382 before
-            assertTrue("native $native: $glowing", glowing < 250)
+            assertTrue("native $native: $glowing", glowing < 200)
+        }
+    }
+
+    /**
+     * Someone walks past a window that is just full, with a steady hand. Beside them the dark frame shows another place or nothing at all, and that
+     * must not land on the window. What is wrong there already without looking at swings is the limit.
+     */
+    @Test fun whoWalksPastAWindowPutsNoWallOnIt() {
+        fun scene(light: Float, at: Int) = { x: Int, y: Int ->
+            val v = if (x in at until at + 46 && y > 50) 0.05f else if (x < 96) 0.25f + 0.2f * ((x / 7 + y / 9) % 2) + 0.1f * ((x / 3 + y / 5) % 3) else light
+            v / pale.wbGains[pale.cfa.plane(x, y)]
+        }
+        val limits = listOf(Triple(1.1f, 12, 30), Triple(1.1f, 40, 260), Triple(1.1f, 60, 2030), Triple(1.4f, 40, 1680), Triple(1.4f, 60, 3750), Triple(1.05f, -70, 70), Triple(1.05f, 50, 340))
+        for ((light, moved, most) in limits) for (native in listOf(false, true)) {
+            val frames = listOf(frame(0.25f, 1, scene(light, 150 - moved)), frame(1f, 2, scene(light, 150)), frame(1f, 3, scene(light, 153)))
+            val out = mergeBurst(frames.map { Direct(it) }, pale, 1, native, listOf(1f, 4f, 4f).map { FrameLight(it, m.noiseS, m.noiseO) }).image.data
+            val wrong = (0 until w * h).count { i ->
+                val (x, y) = i % w to i / w
+                x >= 100 && x !in 145 until 200 && y in 4 until h - 4 && abs(out[i] * 4f - scene(light, 150)(x, y)) > 0.06f
+            }
+            assertTrue("light $light, moved $moved, native $native: $wrong", wrong <= most)
         }
     }
 
@@ -316,8 +337,8 @@ class BracketTest {
                 val truth = develop(MergedRaw(com.xlab.core.raw.BayerImage(w, h, FloatArray(w * h) { minOf(1f, view(it % w, it / w) * 0.25f) }), 5f), pale, DevelopParams(4f, 0.35f, 0.6f), native)
                 (0 until w * h).count { i -> (0..2).maxOf { abs(p.rgb(i % w, i / w)[it] - truth.rgb(i % w, i / w)[it]) } > 0.1f }
             }
-            // 5770 when edges do not count
-            assertTrue("native $native: $off", off < 4700)
+            // 4405 when edges do not count
+            assertTrue("native $native: $off", off < 4200)
         }
     }
 

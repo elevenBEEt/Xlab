@@ -685,6 +685,8 @@ fun mergeBurst(
                     // since, and white light is closest to the truth. After a shake it is simply the edge that was smeared
                     val full = (0..3).filter { linear(refRaw, to, it) >= BLOWN }
                     fun tooDark() = if (full.isEmpty()) 0f else ((0.7f - full.sumOf { value[it].toDouble() }.toFloat() / full.size * times) / 0.15f).coerceIn(0f, 1f)
+                    // how much of it is only white light by guess. When the whole camera swung that is still the best there is
+                    var guessed = 0f
                     val beside = tooDark() * if (movedAt!![minOf(y / tile, motion.rows - 1) * motion.columns + minOf(x / tile, motion.columns - 1)]) 1f else 1f - shaken
                     if (beside > 0f) {
                         val mx = (px + 0.5f).toInt().coerceIn(1, w - 2)
@@ -692,6 +694,7 @@ fun mergeBurst(
                         val best = (0..8).map { 2 * (my + it / 3 - 1) * width + 2 * (mx + it % 3 - 1) }.maxBy { i -> (0..3).sumOf { linear(raw, i, it).toDouble() }.toFloat() }
                         for (p in 0..3) value[p] += (linear(raw, best, p) - value[p]) * beside
                         val moved = tooDark() * beside
+                        guessed = moved * (1f - shaken)
                         for (p in 0..3) value[p] += (minOf(whiteLight[p] / times, 1f) - value[p]) * moved
                     }
                     // beside an edge the two do not show quite the same. The colors the reference still sees then stay, and the blown out ones
@@ -712,19 +715,29 @@ fun mergeBurst(
                         differs = maxOf(differs, sees * apart[p])
                         faintest = minOf(faintest, was[p] / whiteLight[p])
                     }
-                    // after a swing of the camera both may show a whole area quite differently: white here, and there only one color full. Mixed, that
-                    // one would glow, so all four come from this frame. At an edge the two often disagree by a pixel, and there that would show as an outline
+                    // where one of them is far from full, the edge itself runs through these four, and the dark ones say nothing about the bright
+                    differs *= tints * ((faintest - NEAR_FULL) * 10f).coerceIn(0f, 1f)
+                    val alike = if (ownOpen <= 0f) 1f else 1f + ((seenOpen / ownOpen).coerceIn(0.125f, 8f) - 1f) * differs
+                    // After a swing of the camera both may show a whole area quite differently: white here, and there only one color full. Mixed, that
+                    // one would glow, so all four come from this frame. Not at an edge, where the two often disagree by a pixel and it would show as
+                    // an outline. Not where the mix is no stronger a color than this frame has. And not where this frame is darker than what was
+                    // full or only a guess: beside someone who walks past it may show another place
                     if (clash > 0f && least < 1f && share < 1f) {
                         fun even(from: ShortArray, bx: Int, by: Int): Float {
                             fun light(dx: Int, dy: Int) = (2 * (by + dy).coerceIn(0, h - 1) * width + 2 * (bx + dx).coerceIn(0, w - 1)).let { i -> linear(from, i, 0) + linear(from, i, 1) + linear(from, i, 2) + linear(from, i, 3) }
                             val a = floatArrayOf(light(0, 0), light(-1, 0), light(1, 0), light(0, -1), light(0, 1))
                             return ((a.min() / maxOf(a.max(), 1e-3f) - 0.6f) * 5f).coerceIn(0f, 1f)
                         }
-                        share += (1f - share) * clash * (1f - least) * tints * minOf(even(refRaw, x, y), even(raw, (px + 0.5f).toInt(), (py + 0.5f).toInt()))
+                        fun pale(of: (Int) -> Float) = FloatArray(4) { of(it) / whiteLight[it] }.let { a -> maxOf(a.min(), 0f) / maxOf(a.max(), 1e-6f) }
+                        val mix = pale { p ->
+                            val sees = least + (open(was[p]) - least) * apart[p]
+                            val alone = (1f - sees) * if (was[p] < BLOWN) open(value[p]) else 1f
+                            alone * value[p] * (if (was[p] < BLOWN) 1f else alike) * times + (1f - alone) * was[p]
+                        }
+                        val glows = ((pale { value[it] * times } - mix) * 5f).coerceIn(0f, 1f)
+                        val fits = full.minOfOrNull { ((value[it] * times / was[it] - 1f) * 5f).coerceIn(0f, 1f) } ?: 1f
+                        share += (1f - share) * clash * (1f - least) * tints * glows * fits * (1f - guessed) * minOf(even(refRaw, x, y), even(raw, (px + 0.5f).toInt(), (py + 0.5f).toInt()))
                     }
-                    // where one of them is far from full, the edge itself runs through these four, and the dark ones say nothing about the bright
-                    differs *= tints * ((faintest - NEAR_FULL) * 10f).coerceIn(0f, 1f)
-                    val alike = if (ownOpen <= 0f) 1f else 1f + ((seenOpen / ownOpen).coerceIn(0.125f, 8f) - 1f) * differs
                     for (p in 0..3) {
                         // where both show the same, all four colors come from one frame, or a small difference in brightness would be a tint
                         val sees = least + (open(was[p]) - least) * apart[p]
