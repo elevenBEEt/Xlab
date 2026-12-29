@@ -1016,3 +1016,25 @@ By full daylight nothing changes. The light for the skin must not spill onto the
 of skin gets it. Around drawn heads of 60 and 100 pixels the wall is at most 5 levels lighter than further away, without that it was up to 23.
 Where much of the light is haze the color says nothing, so a forehead in the haze of a window stays with the face (133, else 115 of 255).
 A wall in lamplight as warm as skin cannot be told apart and stays as light as before. Hair and clothes follow the room. Not tried on the phone.
+
+## A second look for close faces
+
+Hair over the brows, a tilted head or light from one side leave a close face with 3 to 6 votes, where 7 are needed. If nothing else was found,
+such a place is now searched again in finer steps, also in the mirror, when it is at least a quarter of the short side wide.
+
+| | Before | Now |
+|---|---|---|
+| Finished pictures and cuts of them, 757, each in two brightnesses: new finds | | 31, all real faces |
+| Drawn pictures of blobs without a face, 3000: false faces | 7 | 7 |
+| One search on a computer, average of 29 pictures | 15.0 ms | 16.1 ms |
+| Where a second look happens, on top | | 1.4 to 3.8 ms |
+
+It runs beside the merging, not after it. Not timed on the phone.
+
+**How much it helps is small.** Since version 0.27 the face the camera itself sees is used where this search finds none. In the notes of the 35 photos
+from 0.38 to 0.57 that show a face, the search found it 32 times and the camera all 35 times, so no photo went without. The 75 without a face
+in the notes show none either. The nine missed faces in the test photos are all from 0.25. In finished pictures the second look finds two of those, and
+two more only when they are brighter. A face in full shade with a lamp behind it at night still gets no votes at all.
+
+Only two of the small sensor files show a face, and they come without the lens shading. With three brightness curves, each with and without a
+guessed shading, one face had 2 to 7 votes and was found once of six before and twice now. The other had 1 to 4 votes and is not found. Not tried on the phone.
