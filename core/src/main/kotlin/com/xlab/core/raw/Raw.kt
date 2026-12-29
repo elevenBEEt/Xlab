@@ -149,7 +149,7 @@ class RawMeta(
 
 /** Sensor values scaled so black is 0 and full is 1. [direct] is the same picture off the Java heap, when C++ wrote it. */
 class BayerImage(val width: Int, val height: Int, pixels: FloatArray? = null, direct: ByteBuffer? = null) {
-    private var held = pixels
+    @Volatile private var held = pixels
     private var offheap = direct
 
     init {
@@ -158,9 +158,12 @@ class BayerImage(val width: Int, val height: Int, pixels: FloatArray? = null, di
 
     /** The Java array. Made from the direct buffer the first time a caller asks for it. */
     val data: FloatArray
-        get() = held ?: offheap!!.toFloatArray(width * height).also { held = it }
+        get() = held ?: synchronized(this) { held ?: offheap!!.toFloatArray(width * height).also { held = it } }
 
     val direct: ByteBuffer? get() = offheap
+
+    /** True once a caller has asked for [data], so the Java array exists. */
+    val arrayHeld: Boolean get() = held != null
 
     /** Lets go of the off-heap copy once develop has read it. The array is made first if a caller may still need it. */
     fun releaseDirect(keepPixels: Boolean) {
@@ -174,11 +177,11 @@ class BayerImage(val width: Int, val height: Int, pixels: FloatArray? = null, di
  * @param weights the same per 2x2 block, when it varies because something moved
  */
 class MergedRaw(val image: BayerImage, val frames: Float, weights: FloatArray? = null, weightDirect: ByteBuffer? = null) {
-    private var heldWeights = weights
+    @Volatile private var heldWeights = weights
     private var heldWeightDirect = weightDirect
 
     val weights: FloatArray?
-        get() = heldWeights ?: heldWeightDirect?.toFloatArray((image.width / 2) * (image.height / 2))?.also { heldWeights = it }
+        get() = heldWeights ?: synchronized(this) { heldWeights ?: heldWeightDirect?.toFloatArray((image.width / 2) * (image.height / 2))?.also { heldWeights = it } }
 
     val weightDirect: ByteBuffer? get() = heldWeightDirect
 
@@ -192,12 +195,12 @@ class MergedRaw(val image: BayerImage, val frames: Float, weights: FloatArray? =
 
 /** Finished display colors, 10 bits per channel. [direct] is the same picture off the Java heap, when C++ wrote it. */
 class PackedImage(val width: Int, val height: Int, pixels: IntArray? = null, direct: ByteBuffer? = null) {
-    private var held = pixels ?: if (direct == null) IntArray(width * height) else null
+    @Volatile private var held = pixels ?: if (direct == null) IntArray(width * height) else null
     private var offheap = direct
 
     /** The Java array. Made from the direct buffer the first time a caller asks for it. */
     val data: IntArray
-        get() = held ?: offheap!!.toIntArray(width * height).also { held = it }
+        get() = held ?: synchronized(this) { held ?: offheap!!.toIntArray(width * height).also { held = it } }
 
     /**
      * Off-heap pixels for native encode. If the array already exists, it is written back first, so a stamp or any other
@@ -250,13 +253,16 @@ fun smallCopy(merged: MergedRaw, m: RawMeta): Pair<ArrayRaw, RawMeta> {
     val w = from.width / 8 * 2
     val h = from.height / 8 * 2
     val out = ShortArray(w * h)
+    // read where it lies, as an array of the whole picture takes 50 MB
+    val lies = if (from.arrayHeld) null else from.direct
+    val pixels = lies?.duplicate()?.order(java.nio.ByteOrder.nativeOrder())?.asFloatBuffer() ?: java.nio.FloatBuffer.wrap(from.data)
     com.xlab.core.parallelChunks(h, 16) { start, until ->
         for (y in start until until) for (x in 0 until w) {
             // the 16 nearest sensor pixels of the same color
             val top = (y / 2) * 8 + (y and 1)
             val left = (x / 2) * 8 + (x and 1)
             var sum = 0f
-            for (j in 0..3) for (i in 0..3) sum += from.data[(top + 2 * j) * from.width + left + 2 * i]
+            for (j in 0..3) for (i in 0..3) sum += pixels.get((top + 2 * j) * from.width + left + 2 * i)
             out[y * w + x] = (SMALL_BLACK + sum / 16f * (SMALL_WHITE - SMALL_BLACK) + 0.5f).toInt().coerceIn(0, 65535).toShort()
         }
     }
