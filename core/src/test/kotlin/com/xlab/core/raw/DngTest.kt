@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import com.xlab.core.NativeImage.toDirect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -45,5 +46,34 @@ class DngTest {
         }
         assertEquals(meta.cfa, m.cfa)
         assertTrue(m.colorMatrix.contentEquals(meta.colorMatrix) && m.wbGains.contentEquals(meta.wbGains))
+    }
+
+    /** In Test mode every HDR and Night photo makes this copy. Each thread made its own array of the whole picture for it, up to 389 MB together. */
+    @Test fun theSmallCopyNeedsNoArrayOfTheWholePicture() {
+        val pixels = FloatArray(512 * 384) { (it % 977) / 977f }
+        val fromArray = smallCopy(MergedRaw(BayerImage(512, 384, pixels), 5f), meta).first
+        val image = BayerImage(512, 384, null, pixels.toDirect())
+        val fromBuffer = smallCopy(MergedRaw(image, 5f), meta).first
+        org.junit.Assert.assertArrayEquals(fromArray.data, fromBuffer.data)
+        org.junit.Assert.assertFalse("the array was made", image.arrayHeld)
+    }
+
+    /** Whoever asks for the pixels at the same time has to get the same array and not one each. */
+    @Test fun manyThreadsShareOneArray() {
+        fun <T : Any> same(what: String, ask: () -> T) {
+            val start = java.util.concurrent.CyclicBarrier(8)
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+            val got = try { List(8) { pool.submit<T> { start.await(); ask() } }.map { it.get() } } finally { pool.shutdown() }
+            org.junit.Assert.assertEquals(what, 1, got.map { System.identityHashCode(it) }.distinct().size)
+        }
+        repeat(5) {
+            val floats = FloatArray(2048 * 1536).toDirect()
+            val bayer = BayerImage(2048, 1536, null, floats)
+            same("sensor picture") { bayer.data }
+            val merged = MergedRaw(BayerImage(4096, 3072, null, floats), 5f, null, floats)
+            same("weights") { merged.weights!! }
+            val packed = PackedImage(2048, 1536, null, floats)
+            same("finished picture") { packed.data }
+        }
     }
 }
