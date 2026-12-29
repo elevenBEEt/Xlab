@@ -18,3 +18,6 @@ fun keepWarm(gains: FloatArray): FloatArray {
     val part = 2f.pow(KEPT * warm / 2)
     return floatArrayOf(gains[0] * part, gains[1], gains[2], gains[3] / part)
 }
+
+/** How many times more red, and less blue, [kept] holds than the camera's own [gains]. The skin of a known person gets most of it back. */
+fun warmthKept(gains: FloatArray, kept: FloatArray): Float = kept[0] / gains[0]

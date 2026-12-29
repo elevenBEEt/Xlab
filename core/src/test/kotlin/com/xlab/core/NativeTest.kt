@@ -281,7 +281,7 @@ class NativeTest {
         val plane = intArrayOf(0, 1, 2, 3)
         val wb = floatArrayOf(1f, 1f, 1f, 1f)
         val matrix = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
-        val params = FloatArray(17)
+        val params = FloatArray(18)
         fun developWith(src: ByteBuffer, dest: ByteBuffer = out) = NativeImage.develop(
             src, w, h, 1f, null, cfa, plane, wb, matrix, 1e-4f, 1e-6f, 0, 0, null, params, dest,
         )
