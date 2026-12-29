@@ -173,7 +173,7 @@ class WarmLightTest {
     }
 
     /**
-     * Orange cloth right above skin has its hue but is far more colorful, so it does not count as skin and only loses warmth by what lies below.
+     * Orange cloth right above or below skin has its hue but is far more colorful, so it does not count as skin and only loses warmth by the skin beside it.
      * So the nodes above and below a row have to differ, and by a strong lamp red and blue change by different steps.
      */
     @Test fun bothWaysCoolSkinAlikeUnderOrangeCloth() {
@@ -181,17 +181,19 @@ class WarmLightTest {
         val m = meta(Cfa.GRBG, keepWarm(lamp))
         val skin = floatArrayOf(0.15f, 0.112f, 0.096f)
         val cloth = floatArrayOf(0.34f, 0.112f, 0.02f)
-        for (edge in listOf(150, 166, 182, 198)) {
+        for (flipped in listOf(false, true)) for (edge in listOf(150, 166, 182, 198)) {
+            fun row(y: Int) = if (flipped) 383 - y else y
             val image = BayerImage(512, 384, FloatArray(512 * 384) { i ->
                 val (x, y) = i % 512 to i / 512
                 val c = m.cfa.channel(x, y)
-                (if (y > 320) 0.006f else if (x !in 170 until 342) 0.2f else if (y < edge) cloth[c] else skin[c]) / lamp[m.cfa.plane(x, y)]
+                (if (row(y) > 320) 0.006f else if (x !in 170 until 342) 0.2f else if (row(y) < edge) cloth[c] else skin[c]) / lamp[m.cfa.plane(x, y)]
             })
-            val area = com.xlab.core.face.Area(0.4f, edge / 384f + 0.1f, 0.6f, 0.8f)
+            val top = edge / 384f + 0.1f
+            val area = com.xlab.core.face.Area(0.4f, if (flipped) 0.2f else top, 0.6f, if (flipped) 1f - top else 0.8f)
             val shown = listOf(1.5f, 1f).map { warm -> listOf(false, true).map { develop(MergedRaw(image, 5f), m, DevelopParams(2f, 0.35f, 0f, 0.3f, face = area, warm = warm), it) } }
             val (a, b) = shown[0]
-            for (y in 0 until 384 step 2) for (x in 0 until 512 step 3) for (k in 0..2) assertEquals("edge $edge at $x $y, color $k", a.rgb(x, y)[k], b.rgb(x, y)[k], 1.5f / 255)
-            fun cooled(y: Int) = (shown[1][0].rgb(256, y)[0] - a.rgb(256, y)[0]) * 255
+            for (y in 0 until 384 step 2) for (x in 0 until 512 step 3) for (k in 0..2) assertEquals("flipped $flipped edge $edge at $x $y, color $k", a.rgb(x, y)[k], b.rgb(x, y)[k], 1.5f / 255)
+            fun cooled(y: Int) = (shown[1][0].rgb(256, row(y))[0] - a.rgb(256, row(y))[0]) * 255
             assertTrue("the skin is cooled, or this tests nothing: ${cooled(260)}", cooled(260) > 4f)
         }
     }

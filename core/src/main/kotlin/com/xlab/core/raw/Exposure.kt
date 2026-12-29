@@ -72,3 +72,6 @@ internal const val WALL = 0.31f
 
 /** From this quarter of a stop on, counted from -12, light is far brighter than white: 1.7 times. */
 internal const val LAMP = 51
+
+/** So much of a picture is its lightest part, which tells how light a room is. */
+internal const val PART = 0.15f

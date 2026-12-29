@@ -593,7 +593,7 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         val aim = seen + auto * (-1.9f + (seen + 2.3f) / 3f - seen) + asked - 1.6f * dim
         val wish = aim - average { it + asked + log2(pull(it + asked, lift, extra, squeeze, shade)) }
         // the bright areas have to end up light enough to look like white paint, but not past white
-        val top = bright + (withoutWindow(dark, bright) - bright) * smooth(-2f, -1.3f, measuredDim) * (1f - smooth(-0.6f, 0f, measuredDim)) * (1f - lamp * (1f - surelyWindow(dark)))
+        val top = bright + (lightestOf(dark, bright, lamp) - bright) * smooth(-2f, -1.3f, measuredDim) * (1f - smooth(-0.6f, 0f, measuredDim))
         val now = 2f.pow(top - asked) * pull(top, lift, extra, squeeze, shade)
         // a tap makes the camera read that one place, which may be further from what the whole scene needs
         fun aimedBy(wish: Float): Float {
@@ -633,29 +633,42 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
     /**
      * The brightest large areas of a room, in stops. A window is far brighter than white and stays white anyway. As soon as it filled a
      * twentieth of the picture it alone decided, and the whole room went dark at once. What fills most of it is the view itself, so the
-     * more it fills from a fifth on, the more it counts as [bright] as it is. A small lamp is no window, see [Haze.lamp], and neither is what
-     * is so bright in the evening.
+     * more it fills from a fifth on, the more it counts as it is. A [lamp] is no window, see [Haze.lamp], and neither is what is so bright
+     * in the evening.
      */
-    private fun withoutWindow(dark: IntArray, bright: Float): Float {
+    private fun lightestOf(dark: IntArray, bright: Float, lamp: Float): Float {
         val window = (LAMP until dark.size).sumOf { dark[it] }
-        val rest = dark.sum() - window
-        if (rest <= 0) return bright
-        var left = (rest * 0.95f).toInt()
-        var bin = 0
-        while (bin < LAMP - 1 && left >= dark[bin]) left -= dark[bin++]
-        // between two steps of the histogram as well, or a wall that gets a little lighter moves the whole room by a quarter of a stop
-        val room = (bin + (left / dark[bin].coerceAtLeast(1).toFloat()).coerceAtMost(1f) - 0.5f) / 4f - 12f
-        return room + (maxOf(bright, room) - room) * smooth(0.2f, 0.9f, window / dark.sum().toFloat())
+        if (window == dark.sum()) return bright
+        val whole = lightestPart(FloatArray(dark.size) { dark[it].toFloat() })
+        val room = lightestPart(FloatArray(dark.size) { if (it < LAMP) dark[it].toFloat() else 0f })
+        val without = room + (maxOf(whole, room) - room) * smooth(0.2f, 0.9f, window / dark.sum().toFloat())
+        return without + (whole - without) * lamp * (1f - surelyWindow(dark))
+    }
+
+    /**
+     * How light the lightest part of a picture is on average, in stops. Read at one point only, the light fell from the window onto the wall
+     * as soon as that point left the window, and the whole room changed at once.
+     */
+    private fun lightestPart(counts: FloatArray): Float {
+        val wanted = counts.sumOf { it.toDouble() } * PART
+        var got = 0.0
+        var sum = 0.0
+        for (bin in counts.indices.reversed()) {
+            val more = minOf(counts[bin].toDouble(), wanted - got)
+            sum += more * (bin / 4f - 12f)
+            got += more
+        }
+        return if (got > 0) (sum / got).toFloat() else -12f
     }
 
     /**
      * How sure it is that the picture has a window, from 0 to 1. [Haze.lamp] guesses from the haze alone, and with a window and a lamp in one
      * picture a slightly lighter wall turned that guess and with it the whole room. In photos with only lamps, less than 1 % of the picture
-     * was brighter than 1.25 stops and less than 2 % brighter than 0.75.
+     * was brighter than 1.25 stops.
      */
     private fun surelyWindow(dark: IntArray): Float {
-        fun share(from: Float, to: Float) = (dark.indices.sumOf { (dark[it] * smooth(from, to, it / 4f - 12f)).toDouble() } / maxOf(1, dark.sum())).toFloat()
-        return maxOf(smooth(0.02f, 0.05f, share(1.25f, 1.75f)), smooth(0.1f, 0.2f, share(0.5f, 1f)))
+        val far = dark.indices.sumOf { (dark[it] * smooth(1.25f, 1.75f, it / 4f - 12f)).toDouble() } / maxOf(1, dark.sum())
+        return smooth(0.015f, 0.03f, far.toFloat())
     }
 
     /** From now on the night sky gets darker, given how much is taken away for [black]. */
