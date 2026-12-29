@@ -1036,5 +1036,6 @@ from 0.38 to 0.57 that show a face, the search found it 32 times and the camera 
 in the notes show none either. The nine missed faces in the test photos are all from 0.25. In finished pictures the second look finds two of those, and
 two more only when they are brighter. A face in full shade with a lamp behind it at night still gets no votes at all.
 
-Only two of the small sensor files show a face, and they come without the lens shading. With three brightness curves, each with and without a
-guessed shading, one face had 2 to 7 votes and was found once of six before and twice now. The other had 1 to 4 votes and is not found. Not tried on the phone.
+Only two of the small sensor files show a face. With the lens map from the notes of the same photos and three brightness curves, one face had 4 or 5
+votes and the other 1 to 3. Neither is found before or now, so on sensor data the second look has not helped yet. On the phone itself the search
+did find the first one, before this change. Not tried on the phone.
