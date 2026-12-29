@@ -67,6 +67,26 @@ class MergeTest {
         }
     }
 
+    /** Every color has its own black. A pixel a bit less than twice as bright as its neighbors is a real thing in each of them, more is a fault. */
+    @Test fun everyColorIsMeasuredFromItsOwnBlack() {
+        // too dark and too bright, whichever two are mixed up
+        val blacks = floatArrayOf(50f, 110f, 100f, 40f)
+        val m = meta().copy(noiseS = 1e-7f, noiseO = 1e-9f).let { com.xlab.core.raw.RawMeta(it.cfa, blacks, it.white, it.wbGains, it.colorMatrix, null, it.noiseS, it.noiseO) }
+        fun black(x: Int, y: Int) = blacks[(y and 1) * 2 + (x and 1)]
+        val real = listOf(50 to 40, 71 to 40, 90 to 61, 111 to 61)
+        val faulty = real.map { (x, y) -> x to y + 50 }
+        val frame = com.xlab.core.raw.ArrayRaw(192, 144, ShortArray(192 * 144) { i ->
+            val at = i % 192 to i / 192
+            (black(at.first, at.second) + if (at in real) 94f else if (at in faulty) 106f else 50f).toInt().toShort()
+        })
+        for (native in listOf(false, true)) {
+            val out = mergeBurst(listOf(com.xlab.core.NativeTest.Direct(frame)), m, reference = 0, native = native).image
+            fun light(at: Pair<Int, Int>) = out.data[at.second * 192 + at.first] * (m.white - blacks.average().toFloat())
+            for (at in real) assertTrue("native $native, real at $at: ${light(at)}", light(at) > 80f)
+            for (at in faulty) assertTrue("native $native, faulty at $at: ${light(at)}", light(at) < 60f)
+        }
+    }
+
     /** Two faulty pixels side by side were taken for a lamp, and the outermost rows were never looked at. */
     @Test fun stuckPairsAndStuckPixelsAtTheEdgeDisappear() {
         val w = 190

@@ -157,6 +157,11 @@ class WarmLightTest {
 
     /** Both ways of developing have to cool skin alike, with haze, noise reduction and an edge between skin and wall. */
     @Test fun bothWaysCoolSkinAlike() {
+        // the paler ones are only half sure to turn orange, or not at all
+        for (skin in listOf(floatArrayOf(0.15f, 0.112f, 0.096f), floatArrayOf(0.116f, 0.112f, 0.105f), floatArrayOf(0.11f, 0.112f, 0.105f), floatArrayOf(0.1f, 0.112f, 0.106f))) bothWaysCoolSkinAlike(skin)
+    }
+
+    private fun bothWaysCoolSkinAlike(skin: FloatArray) {
         val area = com.xlab.core.face.Area(0.4f, 0.35f, 0.6f, 0.65f)
         val lamp = floatArrayOf(1.4f, 1f, 1f, 2.5f)
         val kept = keepWarm(lamp)
@@ -165,11 +170,11 @@ class WarmLightTest {
             val (x, y) = i % 512 to i / 512
             val c = m.cfa.channel(x, y)
             val away = kotlin.math.hypot(x - 256f, y - 190f)
-            val light = if (away < 60) floatArrayOf(0.15f, 0.112f, 0.096f)[c] * (0.4f + away / 60f) else if (y > 280) 0.006f else 0.2f
+            val light = if (away < 60) skin[c] * (0.4f + away / 60f) else if (y > 280) 0.006f else 0.2f
             (light + 0.6f * kotlin.math.exp(-kotlin.math.hypot(x - 420f, y - 60f) / 30f) + 0.002f * ((i * 7919) % 13 - 6)) / lamp[m.cfa.plane(x, y)]
         })
         val (a, b) = listOf(false, true).map { develop(MergedRaw(image, 5f), m, DevelopParams(2f, 0.35f, 0.6f, 0.3f, face = area, warm = warmthKept(lamp, kept)), it) }
-        for (y in 0 until 384 step 3) for (x in 0 until 512 step 3) for (k in 0..2) assertEquals("$x $y", a.rgb(x, y)[k], b.rgb(x, y)[k], 1.5f / 255)
+        for (y in 0 until 384 step 3) for (x in 0 until 512 step 3) for (k in 0..2) assertEquals("skin ${skin.toList()} at $x $y", a.rgb(x, y)[k], b.rgb(x, y)[k], 1.5f / 255)
     }
 
     /**

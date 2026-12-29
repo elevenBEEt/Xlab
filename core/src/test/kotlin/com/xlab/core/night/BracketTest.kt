@@ -306,6 +306,18 @@ class BracketTest {
         }
     }
 
+    /** Both ways of merging have to mend alike, after a swing and with a hand that is nearly still. */
+    @Test fun bothWaysMendASwingAlike() {
+        for ((bright, all) in swings) for (much in listOf(1f, 0.3f)) {
+            val a = all.map { it * much }
+            val frames = listOf(swung(bright, 9f * much, -7f * much, a[0], a[1]), swung(bright, 0f, 0f, a[2], a[3]), swung(bright, 5f, 12f, a[2], a[3])).mapIndexed { i, f -> Direct(frame(if (i == 0) 0.25f else 1f, 1L + i, f)) }
+            val (k, c) = listOf(false, true).map { mergeBurst(frames, pale, 1, it, listOf(1f, 4f, 4f).map { l -> FrameLight(l, m.noiseS, m.noiseO) }).image.data }
+            // where two choices are equally good, rounding decides in a few places
+            val apart = k.indices.count { abs(k[it] - c[it]) > 0.001f }
+            assertTrue("light $bright, swing x$much: $apart pixels differ", apart < 25)
+        }
+    }
+
     /**
      * Someone walks past a window that is just full, with a steady hand. Beside them the dark frame shows another place or nothing at all, and that
      * must not land on the window. What is wrong there already without looking at swings is the limit.

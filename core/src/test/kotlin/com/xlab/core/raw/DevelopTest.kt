@@ -1522,6 +1522,28 @@ class DevelopTest {
         }
     }
 
+    /** Only glow of a certain strength tells the color of what reaches the room. Here the glow is far bluer in a ring just above that. */
+    @Test fun bothWaysAgreeInTheGlowFurtherFromAWindow() {
+        for (ring in listOf(0.03f, 0.05f)) for (blue in listOf(0.3f, 0.9f)) sameInBothLanguages("ring $ring blue $blue") {
+            develop(MergedRaw(BayerImage(512, 384, FloatArray(512 * 384) {
+                val x = it % 512
+                val y = it / 512
+                val out = hypot(maxOf(216 - x, x - 295, 0).toFloat(), maxOf(90 - y, y - 189, 0).toFloat())
+                val glow = exp(-out / 30f)
+                val there = if (out == 0f) 8f else if (out < 10f || (x / 24 + y / 24) % 2 == 0) 0.004f else 0.06f
+                (there + glow * (1f + (if (glow in ring..2 * ring) blue else 0.03f) * (Cfa.RGGB.channel(x, y) - 1))) / 8f
+            }), 1f), quiet(), DevelopParams(8f, 0.35f, 0f), it)
+        }
+    }
+
+    /** Without a tap a dark picture is lifted by 1.15 stops at most, or its noise would show. */
+    @Test fun aDarkPictureIsOnlyLiftedSoFar() {
+        fun shown(light: Float, native: Boolean) = develop(
+            MergedRaw(BayerImage(256, 192, FloatArray(256 * 192) { (if (it % 256 < 128) light else light * 0.6f) / 8f }), 1f), quiet(), DevelopParams(8f, 0.35f, 0f, auto = 1f), native,
+        ).rgb(60, 90)[1] * 255
+        for (native in listOf(false, true)) shown(0.005f, native).let { assertTrue("native $native: $it", it in 40f..56f) }
+    }
+
     /** By day the lightest twentieth of the room beside a window tells how light it may get. Here another tenth of it is lighter than the rest. */
     @Test fun bothWaysAgreeOnTheLightestPartOfARoomWithAWindow() {
         for (share in listOf(0.08f, 0.12f)) for (light in listOf(0.3f, 0.6f)) {
