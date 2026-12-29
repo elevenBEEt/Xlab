@@ -46,7 +46,8 @@ What it aims for:
 - **Film extras.** Red glow around lamps, light leaks, a border and a printed date. You can turn each of them off.
 - **Lock.** Hold a finger on the picture to lock focus and exposure.
 - **Faces lit well.** Faces are kept from turning out black or white. Skin beside a lamp keeps its color even when a face was not found.
-- **Warm light stays warm.** Some of the golden color of lamps is left in the photo. This can be turned off. In HDR a lamp's beam still
+- **Warm light stays warm.** Some of the golden color of lamps is left in the photo, but the skin of a face the app found gets only a
+  little of it. This can be turned off. In HDR a lamp's beam still
   goes over into white. At night a lamp can keep its shape: Night then takes every frame a stop darker.
 
 ## The looks
