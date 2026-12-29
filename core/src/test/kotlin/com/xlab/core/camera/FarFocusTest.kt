@@ -78,12 +78,12 @@ class FarFocusTest {
     }
 
     /** Head and shoulders, as in a photo of oneself, from [left] on, as [light] and as [wide] as told, before a yard. */
-    private fun withPerson(seed: Long, left: Int, light: Float, wide: Int = 700): Compared {
+    private fun withPerson(seed: Long, left: Int, light: Float, wide: Int = 700, top: Int = 300): Compared {
         val behind = yard(seed)
         val person = if (light == 0f) FloatArray(w * h) { 0.002f } else yard(seed + 100, lamps = 0, light = light)
         val soft = blurred(behind, 17)
         val softPerson = blurred(person, 17)
-        fun inside(i: Int) = i % w in left until left + wide && i / w > 300
+        fun inside(i: Int) = i % w in left until left + wide && i / w > top
         val near = FloatArray(w * h) { if (inside(it)) person[it] else soft[it] }
         val far = FloatArray(w * h) { if (inside(it)) softPerson[it] else behind[it] }
         return compare(raw(near, seed + 10), raw(far, seed + 20, dx = 6), meta)
@@ -94,9 +94,33 @@ class FarFocusTest {
     }
 
     @Test fun staysForSomeoneAtTheEdge() {
-        val c = withPerson(3, 60, 0.03f)
+        val c = withPerson(3, 0, 0.06f, wide = 250, top = 0)
+        assertEquals("only the edge may get softer here, or this tests nothing: $c", 0, c.inside)
         assertTrue("the middle has to be sharper here, or this tests nothing: $c", c.middle >= 3)
         assertFalse("$c", c.far)
+    }
+
+    /** The lens stands right on a cup or a flower, and all of the yard behind it would get sharper. */
+    @Test fun staysForSomethingSmallCloseBy() {
+        for (seed in 1L..4L) {
+            val behind = yard(seed)
+            val thing = yard(seed + 100, lamps = 0, light = 0.06f)
+            val soft = blurred(behind, 17)
+            val softThing = blurred(thing, 17)
+            fun inside(i: Int) = i % w in 850 until 1250 && i / w in 500 until 1000
+            val near = FloatArray(w * h) { if (inside(it)) thing[it] else soft[it] }
+            val far = FloatArray(w * h) { if (inside(it)) softThing[it] else behind[it] }
+            val c = compare(raw(near, seed + 10), raw(far, seed + 20, dx = 6), meta)
+            assertFalse("$c", c.far)
+        }
+    }
+
+    /** Red and blue say nothing here, only green is looked at. */
+    @Test fun looksAtGreen() {
+        fun onlyGreen(a: FloatArray, seed: Long) = raw(a, seed).let { f -> ArrayRaw(w, h, ShortArray(w * h) { if ((it % w + it / w) % 2 == 0) f.data[it] else 64 }) }
+        val yard = yard(1)
+        val c = compare(onlyGreen(blurred(yard, 13), 11), onlyGreen(yard, 21), meta)
+        assertTrue("$c", c.far)
     }
 
     @Test fun staysForSomeoneTooDarkToSee() {
@@ -117,6 +141,6 @@ class FarFocusTest {
 
     @Test fun framesThatDoNotBelongTogetherChangeNothing() {
         val small = ArrayRaw(64, 64, ShortArray(64 * 64))
-        assertEquals(Compared(0, 0, 0, false), compare(small, raw(yard(6), 1), meta))
+        assertEquals(Compared(0, 0, 0, 0, false), compare(small, raw(yard(6), 1), meta))
     }
 }

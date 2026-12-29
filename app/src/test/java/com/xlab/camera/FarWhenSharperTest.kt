@@ -22,7 +22,7 @@ class FarWhenSharperTest {
         farWhenSharper(2.13f, { if (stuck && it == FAR) error("the lens did not get there"); lens = it }, { Frame(lens) }) { a, b ->
             assertEquals("the first frame", 2.13f, a.at)
             assertEquals("the second frame", FAR, b.at)
-            Compared(9, 9, 0, far)
+            Compared(9, 9, 0, 0, far)
         }
     }
 

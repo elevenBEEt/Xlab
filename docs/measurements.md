@@ -1025,8 +1025,8 @@ the background sharp instead, and a yard at 2.13 diopters, 47 cm. Always going f
 
 So Night takes two test frames when the light is at more than about half of what the live picture can show at most, the lens stands nearer
 than 1.2 diopters, the camera sees no face, and nothing was tapped or set by hand. That fits 2 of the 283 photos. One frame is taken as it is
-and one with the lens at 0.3 diopters. It stays far only if the middle gets sharper and next to nothing gets softer. Otherwise it goes back to
-where it was.
+and one with the lens at 0.3 diopters. It stays far only if the middle gets sharper, nothing gets softer except
+at the edge, and next to nothing there. Otherwise it goes back to where it was.
 
 Finished photos turned back into sensor frames with the grain of ISO 6400, one part of them blurred by 17 pixels, which is what 1.8 diopters
 do on this lens. Two levels of light:
@@ -1036,6 +1036,20 @@ do on this lens. Two levels of light:
 | Three far places, lens wrongly close | 52 to 100 % | 17 or more |
 | Three photos of a person close by | 8 to 36 % | 4.4 or less |
 | Limit | 45 % | 8 |
+
+Something small close by, like a cup on a table, used to go out of focus. In the same three far places a drawn thing in the middle was put
+in focus, in two levels of light for the place and for the thing. Without the thing
+five of these six rightly go far, and in none of the five did anything away from the edge get softer. The darkest one stays as it is.
+
+| Width of the thing | Goes far, before | Now |
+|---|---|---|
+| 200 pixels, 5 % of the long side | 10 of 12 | 7 of 12 |
+| 300 pixels, 7 % | 10 of 12 | 5 of 12 |
+| 400 pixels, 10 % | 9 of 12 | 1 of 12 |
+| 600 pixels, 15 % | 8 of 12 | 0 of 12 |
+
+So something thinner than about a tenth of the picture can still go out of focus. With faces switched off in the settings the camera reports none,
+and then only this comparison protects whoever is close by.
 
 A blur of 8 pixels is not noticed, so the lens stays. The other way round, a person blurred before a sharp background, is not covered when
 the camera sees no face. The two frames and moving the lens take time in those photos, by estimate 0.5 to 1 s and at most 3.2 s if the

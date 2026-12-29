@@ -412,6 +412,7 @@ class CameraController(context: Context) {
         held = null
         roaming = false
         faceAt = null
+        kept = null
         tap.tapped(sharpAt)
         val array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
         focusAt = if (point == null || array == null) null else {
@@ -512,13 +513,14 @@ class CameraController(context: Context) {
     /**
      * In the dark the camera sometimes stops close by and calls that sharp, for a place that is far away. Where that may be so, two frames
      * tell, see [compare]: one as it is and one with the lens far away. The lens then stays at the better place until the photo is taken.
-     * Costs time only when that happens. Returns what was done, or null.
+     * Costs time only when that happens. A [face] seen while metering counts, as in the dark the camera may lose it for one picture.
+     * Returns what was done, or null.
      */
-    suspend fun lookFar(light: Double): String? = lock.withLock {
-        if (focusAt != null || held != null || manual?.focus != null || !hasRoomFor(2)) return null
+    suspend fun lookFar(light: Double, face: Area?): String? = lock.withLock {
+        if (focusAt != null || faceAt != null || held != null || manual?.focus != null || !hasRoomFor(2)) return null
         val r = lastResult ?: return null
         val near = r.get(CaptureResult.LENS_FOCUS_DISTANCE)
-        if (near == null || !canMoveLens || !mayBeFar(near, light, liveFace(r))) return null
+        if (near == null || !canMoveLens || !mayBeFar(near, light, face ?: liveFace(r))) return null
         val start = System.nanoTime()
         val shot = listOf(Shot(TEST_NS, limits.maxIso))
         var seen: Compared? = null
@@ -553,6 +555,8 @@ class CameraController(context: Context) {
 
     /** Puts the lens at [distance] diopters and waits until it is there and rests. */
     private suspend fun keepLens(distance: Float) {
+        // a tap in the meantime has its own focus
+        check(focusAt == null) { "something was tapped" }
         kept = distance
         refresh()
         val there = withTimeoutOrNull(700) {
@@ -826,13 +830,14 @@ class CameraController(context: Context) {
         if (seesFaces) faceMode?.let { b.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, it) }
         val point = focusAt
         val onFace = faceAt
+        val still = kept
         if (point == null && onFace != null) {
             // only the focus: the camera would take skin for grey
             b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
             b.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(onFace))
-        } else if (point == null && kept != null) {
+        } else if (point == null && still != null) {
             b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
-            b.set(CaptureRequest.LENS_FOCUS_DISTANCE, kept)
+            b.set(CaptureRequest.LENS_FOCUS_DISTANCE, still)
         } else if (point == null) {
             b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
         } else {

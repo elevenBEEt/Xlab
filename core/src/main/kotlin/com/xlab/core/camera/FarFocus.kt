@@ -21,8 +21,11 @@ private const val DARK = 1000e9
  */
 fun mayBeFar(lens: Float?, light: Double, face: Area?): Boolean = lens != null && lens > NEAR && light >= DARK && face == null
 
-/** So many parts of the picture were clearly [sharper] with the lens far away, so many of them in the [middle], and so many [softer]. */
-data class Compared(val sharper: Int, val middle: Int, val softer: Int, val far: Boolean)
+/**
+ * So many parts of the picture were clearly [sharper] with the lens far away, so many of them in the [middle], and so many [softer]. [inside]
+ * counts the softer ones that are not close to the edge.
+ */
+data class Compared(val sharper: Int, val middle: Int, val softer: Int, val inside: Int, val far: Boolean)
 
 /** Pixels in a cell, so that most of the grain is gone and an edge that is out of focus is still wide. */
 private const val CELL = 8
@@ -42,6 +45,12 @@ private const val MOST = 0.45f
  */
 private const val FOR_EACH = 8
 
+/**
+ * Only parts closer to the edge than this share may get softer. Anywhere else a single one means that something is close by, like a cup on a
+ * table. In photos of far yards turned back into sensor frames there was none.
+ */
+private const val EDGE = 5
+
 /** So much more detail is clearly sharper, and so little more is already softer. */
 private const val SHARPER = 1.5f
 private const val SOFTER = 1.4f
@@ -51,10 +60,10 @@ private const val SURE = 3f
 
 /**
  * Compares a frame taken with the lens where the camera left it, [near], with one of the same place taken with the lens [far] away. Far is
- * only right when the middle gets clearly sharper and next to nothing gets softer: someone close by would get softer, whatever is behind them.
+ * only right when the middle gets clearly sharper, nothing there gets softer and next to nothing at the edge: someone close by would get softer, whatever is behind them.
  */
 fun compare(near: RawSource, far: RawSource, meta: RawMeta): Compared {
-    if (near.width != far.width || near.height != far.height) return Compared(0, 0, 0, false)
+    if (near.width != far.width || near.height != far.height) return Compared(0, 0, 0, 0, false)
     val a = Cells(near, meta)
     val b = Cells(far, meta)
     val white = BooleanArray(a.w * a.h) { a.white[it] || b.white[it] }
@@ -70,11 +79,13 @@ fun compare(near: RawSource, far: RawSource, meta: RawMeta): Compared {
         sharper[from] = after > SHARPER * before && after - before > SURE * unsure
         softer[from] = before > SOFTER * after && before - after > SURE * unsure
     }
-    val middle = (0 until across * down).filter { it % across in across / 3 until across - across / 3 && it / across in down / 3 until down - down / 3 }
+    fun within(part: Int) = (0 until across * down).filter { it % across in across / part until across - across / part && it / across in down / part until down - down / part }
+    val middle = within(3)
+    val inside = within(EDGE).count { softer[it] }
     val there = middle.count { sharper[it] }
     val up = sharper.count { it }
     val lost = softer.count { it }
-    return Compared(up, there, lost, there > 0 && there >= MOST * middle.size && up >= FOR_EACH * lost)
+    return Compared(up, there, lost, inside, inside == 0 && there > 0 && there >= MOST * middle.size && up >= FOR_EACH * lost)
 }
 
 /** The green of a frame in cells of [CELL] pixels, once from the rows with red and once from those with blue. The grain of the two has nothing in common. */
