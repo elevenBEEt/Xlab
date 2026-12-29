@@ -907,3 +907,33 @@ light enough already. The exposure slider on the picture still lifts everyone.
 | The wall, before and now | 172, 172 | 153, 153 |
 
 Drawn pictures only. Not tried on the phone.
+
+## Blue beside a window
+
+The lens spreads a window's daylight over what is beside it. That light was taken out in one color for the whole picture. The large dark
+places far away have more of it together than the few beside the window, so they decided the color, and right at the window it is bluer.
+Only a part of the light there can be proven as well, and what stayed kept its blue. So black hair and a black frame came out deep blue.
+
+Now places close to the window tell which way its daylight leans. What still leans that way there takes the color of the pale
+places a bit further out: grey by day, a little blue at dusk, or a yellow ring would lie around the window. How light it is does not
+change, so a pale glow stays. Lamps and pictures without a window are the same as before. Something with far more color than the
+glow, like a blue cup, stays blue.
+
+Drawn window with glow that leans 0.3 near it and 0.15 further out, blue minus red of 255, Kotlin and C++ within 1:
+
+| | Before | Now |
+|---|---|---|
+| Black hair right below the window | 53 | 0 |
+| Hair 12 pixels further | 41 | 0 |
+| Black frame | 54 | 0 |
+| White wall beside it | 20 | 0 |
+| Blue cup in the glow, 109 in grey glow | 128 | 129 |
+| Blue shirt 45 pixels from the window, 84 in grey glow | not measured | 61 |
+
+In a room that is a little blue itself the far wall is at 19, and the wall and the hair beside the window come out at 19 as well. Turned
+fully grey, that wall was at 1.
+
+Develop stays at 689 ARM instructions per pixel. Only pieces of rows with strong haze from a window take 33 more.
+
+How much color a thing needs to be blue itself depends on how much of its light is glow for sure: more on black hair, less on a shirt. A blue
+shirt right at the window, up to about 30 pixels in a picture 512 wide, still loses most of its color, and so does anything pale blue there. Not tried on the phone.

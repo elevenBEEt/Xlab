@@ -2095,6 +2095,8 @@ struct Develop {
     float hazeLamp = 0;               // 1 where the haze comes from a small lamp, 0 from a window
     float hazeRed = 0, hazeBlue = 0;  // how much more of these than green it has, as a share of its light
 
+    float towardRed = 0, towardBlue = 0, daylight = 0, usualLean = 0, strongestHaze = 1;  // which way daylight leans right beside a window, see Haze in Develop.kt. [daylight] is how sure that is, 0 without one
+
     std::vector<float> skinNear;  // how much skin of a known person is around every node, see Cooler in Develop.kt. Empty when none is to be cooled
     float skinWarmth = 1, skinRed = 0, skinBlue = 0, coolRed = 0, coolBlue = 0;
 
@@ -2313,11 +2315,12 @@ struct Develop {
             for (size_t i = 0; i < all; i++) nearLamp[i] = (1 - plain) * lit * clamp(12 * haze[i] / strongest - 0.6f, 0, 1) * awayFromFace(i);
         }
         const int side = max(1, cell / 8), down = rows / side, over = columns / side;
-        float hazy = 0, r = 0, b = 0;
+        float hazy = 0, r = 0, b = 0, nearHaze = 0, nearRed = 0, nearBlue = 0, around[4] = {};
+        strongestHaze = max(*std::max_element(haze.begin(), haze.end()), 1e-6f);
         Work middle(over);
         for (int y = 0; y < down; y++) {
             hazeRow(haze, (2 * (y * side) + side - 1) * 2, (side - 1) * 2, over, 4 * side, middle.data());
-            float sumV = 0, sumR = 0, sumB = 0;
+            float sumV = 0, sumR = 0, sumB = 0, nearV = 0, nearR = 0, nearB = 0, some[4] = {};
             for (int x = 0; x < over; x++) {
                 float whole = 1e-6f, red = 0, blue = 0;
                 for (int j = 0; j < side; j++) {
@@ -2332,10 +2335,29 @@ struct Develop {
                 sumV += sure * v;
                 sumR += sure * red;
                 sumB += sure * blue;
+                const float beside = smoothStep(0.4f, 0.8f, 1.5f * v / whole) * smoothStep(0.1f, 0.3f, v / (side * side * strongestHaze));
+                nearV += beside * whole;
+                nearR += beside * red;
+                nearB += beside * blue;
+                const float place = v / (side * side * strongestHaze), further = smoothStep(0.02f, 0.04f, place) * (1 - smoothStep(0.06f, 0.1f, place)) * (1 - smoothStep(0.7f, 2, whole / (side * side)));
+                some[0] += further * max(0.f, whole - v);
+                some[1] += further * red;
+                some[2] += further * blue;
+                some[3] += further * v;
             }
+            for (int k = 0; k < 4; k++) around[k] += some[k];
+            nearHaze += nearV;
+            nearRed += nearR;
+            nearBlue += nearB;
             hazy += sumV;
             r += sumR;
             b += sumB;
+        }
+        if (nearHaze > 0) {
+            const float size = std::hypot(nearRed, nearBlue) / nearHaze;
+            daylight = (1 - hazeLamp) * min(1.f, lit) * smoothStep(0.05f, 0.12f, size) * smoothStep(0, 0.1f, (nearBlue - nearRed) / nearHaze);
+            towardRed = nearRed / nearHaze / max(size, 1e-6f);
+            towardBlue = nearBlue / nearHaze / max(size, 1e-6f);
         }
         // how much of the light around the lamps is haze, as Haze.glare in Develop.kt
         Work closeness(few);
@@ -2359,6 +2381,7 @@ struct Develop {
         const float known = lit * min(1.f, hazy / (0.001f * *std::max_element(haze.begin(), haze.end()) * down * side * over * side));
         hazeRed = known * clamp(r / hazy, -TINT, TINT);
         hazeBlue = known * clamp(b / hazy, -TINT, TINT);
+        usualLean = max(0.f, (around[1] - hazeRed * around[3]) * towardRed + (around[2] - hazeBlue * around[3]) * towardBlue) / max(around[0], 1e-6f);
     }
 
     /** The night sky, as Sky.kt. */
@@ -3434,6 +3457,20 @@ struct Develop {
                 L = luma[row];
             }
             if (grid) tone(row, L, a, z);
+            if (d.daylight > 0 && max(veil[a], *std::max_element(veil.begin() + a, veil.begin() + z)) > 0.1f * d.strongestHaze) {
+                // as Haze.daylightIn in Develop.kt: what the lens spreads beside a window and cannot be proven leaves with its color
+                const float *__restrict v = veil.data(), *__restrict l = L, *__restrict inR = Cr, *__restrict inB = Cb;
+                float *__restrict oR = likely.data(), *__restrict oB = limit.data();
+                const float least = 1 / d.gain, gain = d.gain, hr = d.hazeRed * least, hb = d.hazeBlue * least, tr = d.towardRed, tb = d.towardBlue, most = 1 / d.strongestHaze, known = d.daylight, usual = d.usualLean;
+                for (int x = a; x < z; x++) {
+                    const float dr = inR[x] - hr * v[x], db = inB[x] - hb * v[x], lean = max(0.f, dr * tr + db * tb), own = max(l[x] - v[x] * least, 1e-6f), share = lean / own, hazy = v[x] / (l[x] * gain), limit = 0.75f + 0.25f * smoothStep(0.25f, 0.5f, hazy);
+                    const float gone = known * smoothStep(0, 0.08f, share - usual) * smoothStep(0.2f, 0.55f, lean * lean / max(dr * dr + db * db, 1e-12f)) * smoothStep(0.1f, 0.3f, v[x] * most) * smoothStep(0.08f, 0.2f, hazy) * (1 - smoothStep(0, 0.3f, share - limit));
+                    oR[x] = inR[x] + gone * (own * usual * tr - dr);
+                    oB[x] = inB[x] + gone * (own * usual * tb - db);
+                }
+                Cr = oR;
+                Cb = oB;
+            }
             if (!d.skinNear.empty() && d.skinIn(row, left, right)) {
                 // as in Develop.kt: skin loses most of a lamp's warmth again
                 d.hazeRow(d.skinNear, row, left, z - a, 1, &sum[a]);
