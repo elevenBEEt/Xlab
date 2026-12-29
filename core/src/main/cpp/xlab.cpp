@@ -2857,20 +2857,28 @@ struct Develop {
                 extra = liftBy(localTone) - lift;
                 const float aim = seen + automatic * (-1.9f + (seen + 2.3f) / 3 - seen) + asked - 1.6f * dim;
                 const float wish = aim - average([&](float v) { return v + asked + pulled(v + asked); });
-                // as withoutWindow() in Develop.kt: a window is white anyway and must not turn the whole room dark
+                // as lightestOf() in Develop.kt: a window is white anyway and must not turn the whole room dark
                 float lightest = bright;
                 if (beyond < all) {
                     // as surelyWindow() in Develop.kt
-                    auto share = [&](float from, float to) {
-                        double sum = 0;
-                        for (int i = 0; i < 68; i++) sum += (double)((float)dark[i] * smoothStep(from, to, i / 4.f - 12));
-                        return (float)(sum / max(all, 1));
+                    double far = 0;
+                    for (int i = 0; i < 68; i++) far += (double)((float)dark[i] * smoothStep(1.25f, 1.75f, i / 4.f - 12));
+                    const float sure = smoothStep(0.015f, 0.03f, (float)(far / max(all, 1)));
+                    // as lightestPart() in Develop.kt
+                    auto part = [&](bool room) {
+                        float counts[68];
+                        double wanted = 0, got = 0, sum = 0;
+                        for (int i = 0; i < 68; i++) wanted += counts[i] = room && i >= 51 ? 0.f : (float)dark[i];
+                        wanted *= 0.15f;
+                        for (int i = 67; i >= 0; i--) {
+                            const double more = std::min((double)counts[i], wanted - got);
+                            sum += more * (i / 4.f - 12);
+                            got += more;
+                        }
+                        return got > 0 ? (float)(sum / got) : -12.f;
                     };
-                    const float sure = max(smoothStep(0.015f, 0.03f, share(1.25f, 1.75f)), smoothStep(0.1f, 0.2f, share(0.5f, 1)));
-                    int left = (int)((all - beyond) * 0.95f), bin = 0;
-                    while (bin < 50 && left >= dark[bin]) left -= dark[bin++];
-                    const float room = (bin + min((float)left / (float)max(1, dark[bin]), 1.f) - 0.5f) / 4 - 12, without = room + (max(bright, room) - room) * smoothStep(0.2f, 0.9f, (float)beyond / all);
-                    lightest += (without - bright) * smoothStep(-2, -1.3f, this->dim) * (1 - smoothStep(-0.6f, 0, this->dim)) * (1 - hazeLamp * (1 - sure));
+                    const float whole = part(false), room = part(true), without = room + (max(whole, room) - room) * smoothStep(0.2f, 0.9f, (float)beyond / all);
+                    lightest += (without + (whole - without) * hazeLamp * (1 - sure) - bright) * smoothStep(-2, -1.3f, this->dim) * (1 - smoothStep(-0.6f, 0, this->dim));
                 }
                 const float now = std::exp2(lightest - asked) * fastExp2(pulled(lightest));
                 auto boostBy = [&](float wish) {

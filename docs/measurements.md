@@ -958,26 +958,28 @@ white. A lamp that was not recognised counts as a window, and its room may get a
 
 ## A window and a lamp in one picture
 
-Whether haze comes from a lamp is guessed from the haze alone. With a window and a lamp in one room a slightly lighter wall could turn that
-guess, and with it the rule for windows above, so the whole room got lighter or darker at once. Now a clear window decides: 1.5 to 3 % of the
-picture brighter than about 1.5 stops, or 10 to 20 % brighter than about 0.75. In photos with only lamps it was less than 1 and 2 %.
+Two things made a whole room lighter or darker at once, from a tiny change:
 
-The light of the room was also read in quarters of a stop, and is now read in between as well.
+- Whether haze comes from a lamp is guessed from the haze alone. With a window and a lamp in one room a slightly lighter wall could turn that guess,
+  and with it the rule for windows above. Now a clear window decides: 1.5 to 3 % of the picture brighter than about 1.5 stops. In photos with
+  only lamps it was less than 1 %.
+- The light of the room was read at one point, the lightest twentieth. When a window or lampshade grew or got brighter, that point fell from it onto
+  the wall. Now it is the average of the lightest 15 %.
 
-A drawn room whose wall gets lighter by 1 % at a time jumped from 126 to 137 of 255. Now no step is larger than 0.5. In 330 drawn rooms with
-random windows, lamps and walls that get lighter by 3 % at a time:
+Largest step in drawn rooms, levels of 255:
 
-| Largest step | Before | Now |
-|---|---|---|
-| over 8 levels | 6 rooms | 2 rooms |
-| over 5 levels | 22 rooms | 9 rooms |
+| | Before both | Guess only | Now |
+|---|---|---|---|
+| Window and lamp, wall lighter by 1 % at a time | 11.5 | 0.5 | under 2 |
+| Lampshade growing past 5 % | 15.7 | 15.7 | under 2 |
+| Window dimmer at the bottom, 6 % more light at a time | | 24 to 28 | under 8 |
+| Same window, growing by 1 % of the width at a time | | 29 to 31 | under 16 |
+| 48 sweeps of light, size, wall and lamp: over 10 levels | | 32 | 12 |
+| same, over 20 levels | | 14 | 4 |
+| 330 random rooms, wall lighter by 3 % at a time: over 8 levels | 6 | 2 | 2 |
 
-A lampshade that grew past 5 % of a drawn picture made its room darker by 16 levels at once, now by less than 2. Its
-room stays lighter than before, as such a large bright part now counts as a window.
-
-The ones that are left jump without this guess too, so they have another cause, which is not fixed: the light of the room is read at one
-point, which can fall from the window onto the wall. A window that slowly grows or gets brighter still gives steps of 12 to 32 levels.
-18 photos rebuilt from their sensor data, 5 of them with lamps, came out exactly as before. Not tried on the phone.
+The four sweeps over 20 are those where the window reaches the place that was read. Of 18 photos rebuilt from their sensor data 16 came out exactly
+as before. Two with lamps changed by 2 levels lighter and 3 darker on average, 5 at most. Not tried on the phone.
 
 ## Glowing spots after a swing of the camera
 
