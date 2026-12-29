@@ -2814,7 +2814,15 @@ struct Develop {
             extra = liftBy(localTone) - lift;
             const float aim = seen + automatic * (-1.9f + (seen + 2.3f) / 3 - seen) + asked - 1.6f * dim;
             const float wish = aim - average([&](float v) { return v + asked + pulled(v + asked); });
-            const float now = std::exp2(bright - asked) * fastExp2(pulled(bright));
+            // as withoutWindow() in Develop.kt: a window is white anyway and must not turn the whole room dark
+            float lightest = bright;
+            if (beyond < all) {
+                int left = (int)((all - beyond) * 0.95f), bin = 0;
+                while (bin < 50 && left >= dark[bin]) left -= dark[bin++];
+                const float room = bin / 4.f - 12, without = room + (max(bright, room) - room) * smoothStep(0.2f, 0.9f, (float)beyond / all);
+                lightest += (without - bright) * smoothStep(-2, -1.3f, this->dim) * (1 - smoothStep(-0.6f, 0, this->dim)) * (1 - hazeLamp);
+            }
+            const float now = std::exp2(lightest - asked) * fastExp2(pulled(lightest));
             // the light of what was tapped
             double tapped = 0;
             int count = 0;

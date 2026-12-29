@@ -369,6 +369,60 @@ class DevelopTest {
         }
     }
 
+    /** A pale room with black wood and a window of [share] of the picture, [light] times as light as white. */
+    private fun roomWithAWindow(share: Float, light: Float) = BayerImage(512, 384, FloatArray(512 * 384) {
+        val x = it % 512
+        val y = it / 512
+        val half = sqrt(share * 512 * 384) / 2f
+        (if (abs(x - 300) < half * 1.1f && abs(y - 160) < half / 1.1f) light else if (y > 330) 0.01f else if (y > 270) 0.05f else 0.12f + 0.03f * x / 512) / 8f
+    })
+
+    /** Someone steps back or turns a little and the window fills more of the picture. It is white anyway, so the room must not go dark for it. */
+    @Test fun aWindowThatFillsMoreOfThePictureDoesNotDarkenTheRoom() {
+        for (native in listOf(false, true)) for (dim in listOf(-1.3f, -0.6f)) for (light in listOf(2f, 8f)) for (tone in listOf(0.35f, 0.5f)) {
+            val shares = listOf(0.03f, 0.04f, 0.045f, 0.05f, 0.055f, 0.06f, 0.08f, 0.12f, 0.16f, 0.18f, 0.2f, 0.22f, 0.25f, 0.3f, 0.35f, 0.4f)
+            val walls = shares.map { develop(MergedRaw(roomWithAWindow(it, light), 1f), quiet(), DevelopParams(8f, tone, 0f, dim = dim), native).rgb(40, 60)[1] * 255 }
+            val all = "native $native dim $dim window $light tone $tone: " + shares.zip(walls).joinToString { (s, w) -> "%.1f%% %.0f".format(s * 100, w) }
+            println("ROOMWINDOW $all")
+            assertTrue("$all: nothing jumps", walls.zipWithNext().all { (a, b) -> abs(a - b) < 8f })
+            assertTrue("$all: the room stays as light", walls.take(11).min() > walls[0] - 10f)
+        }
+    }
+
+    /** The wall lit by a lamp is no window. A lamp makes the camera measure as much light as by day, and with the rule for windows its room got lighter. */
+    @Test fun aWallLitByALampIsNoWindow() {
+        fun lamp(x: Int, y: Int) = minOf(hypot(x - 512f, y - 220f), hypot(x - 512f, y - 380f))
+        for (native in listOf(false, true)) {
+            fun shown(wide: Float) = develop(MergedRaw(BayerImage(1024, 768, FloatArray(1024 * 768) {
+                val x = it % 1024
+                val y = it / 1024
+                val there = when {
+                    lamp(x, y) < 24f -> 8f
+                    x in 472 until 552 && y in 260 until 340 -> 0.002f
+                    y > 720 -> 0.002f
+                    y > 480 -> 0.035f
+                    else -> 0.06f + 2.5f * exp(-(lamp(x, y) / wide).pow(4))
+                }
+                (there + 0.1f * exp(-lamp(x, y) / 110f)) / 8f
+            }), 30f), quiet(), DevelopParams(8f, 0.35f, 0f, dim = -1f), native).rgb(60, 600)[1] * 255
+            val wall = shown(110f)
+            // it came out at 90 with the rule for windows
+            assertTrue("native $native: the wall is at $wall", wall in 80f..88f)
+        }
+    }
+
+    /** In the evening and with a view that is most of the picture, the bright part still counts for how light the room may get. */
+    @Test fun theEveningAndAWideViewStillCountTheBrightPart() {
+        for (native in listOf(false, true)) {
+            fun wall(share: Float, dim: Float) = develop(MergedRaw(roomWithAWindow(share, 8f), 1f), quiet(), DevelopParams(8f, 0.35f, 0f, dim = dim), native).rgb(40, 60)[1] * 255
+            val evening = listOf(0.12f, 0.3f, 0.4f).map { wall(it, 0f) }
+            // with the rule for the day it was 124, 139 and 134, and white walls came out too light
+            assertTrue("native $native: evening $evening", evening.all { it in 90f..108f })
+            val view = listOf(0.12f, 0.4f, 0.55f).map { wall(it, -1.3f) }
+            assertTrue("native $native: view $view", view[0] - view[1] > 5f && view[1] - view[2] > 10f)
+        }
+    }
+
     /** Whoever is in the room stays as light as before. */
     @Test fun aRoomByDayLeavesAFaceAlone() {
         val face = com.xlab.core.face.Area(0.03f, 0.3f, 0.2f, 0.7f)
