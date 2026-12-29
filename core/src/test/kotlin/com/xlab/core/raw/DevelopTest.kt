@@ -1223,7 +1223,7 @@ class DevelopTest {
      * picture down, and the wall must not glare for it: 150 here is about 170 in the photo, and 170 is almost 200. By day, and with someone in front of it, nothing changes.
      */
     @Test fun aLargeWallInALitRoomDoesNotGlare() {
-        val scene = BayerImage(512, 384, FloatArray(512 * 384) {
+        fun scene(wall: Float) = BayerImage(512, 384, FloatArray(512 * 384) {
             val x = it % 512
             val y = it / 512
             val lamp = minOf(hypot(x - 60f, y - 90f), hypot(x - 450f, y - 90f))
@@ -1231,13 +1231,16 @@ class DevelopTest {
                 x in 230 until 290 && y in 260 until 330 -> 0.1f
                 y > 270 -> if ((x / 40 + y / 30) % 3 == 0) 0.05f else 0.12f
                 y > 165 -> 0.01f
-                else -> 0.27f + 3.2f * exp(-lamp / 8f)
+                else -> wall + 3.2f * exp(-lamp / 8f)
             } / 4f
         })
         val area = com.xlab.core.face.Area(230 / 512f, 260 / 384f, 290 / 512f, 330 / 384f)
         for (native in listOf(false, true)) {
-            fun shown(dim: Float, face: com.xlab.core.face.Area? = null) = develop(MergedRaw(scene, 5f), quiet(), DevelopParams(4f, 0.35f, 0f, auto = 0.83f, dim = dim, face = face), native).let { p -> listOf(p.rgb(250, 60)[1] * 255, p.rgb(260, 290)[1] * 255) }
+            fun shown(dim: Float, face: com.xlab.core.face.Area? = null, wall: Float = 0.27f) = develop(MergedRaw(scene(wall), 5f), quiet(), DevelopParams(4f, 0.35f, 0f, auto = 0.83f, dim = dim, face = face), native).let { p -> listOf(p.rgb(250, 60)[1] * 255, p.rgb(260, 290)[1] * 255) }
             val (lit, day, someone) = listOf(shown(-0.9f), shown(-1.5f), shown(-0.9f, area))
+            // a wall that is white already loses 0.4 stops at most: with 0.6 it was 179
+            val lighter = shown(-0.9f, null, 0.45f)[0]
+            assertTrue("native $native: the lighter wall is at $lighter", lighter in 183f..191f)
             println("LAMPWALL native $native: wall and bed lit $lit, by day $day, with someone $someone")
             assertTrue("native $native: the lit wall is at ${lit[0]}", lit[0] in 143f..161f)
             assertTrue("native $native: by day the wall is at ${day[0]}, with someone at ${someone[0]}", day[0] > 163f && someone[0] > 163f)

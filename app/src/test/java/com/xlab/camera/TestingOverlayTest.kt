@@ -13,6 +13,11 @@ import com.xlab.core.face.Area
 import com.xlab.core.raw.noiseFor
 import com.xlab.core.settings.Keys
 import com.xlab.core.settings.Settings
+import com.xlab.camera.ui.calmly
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -23,6 +28,20 @@ class TestingOverlayTest {
     private val face = Area(0.2f, 0.3f, 0.4f, 0.6f)
     private val off = Settings().with(Keys.TEST_MODE, "false")
     private val on = Settings()
+
+    /** Reading faces and noise for every live picture costs heat for nothing. */
+    @Test fun theOverlayIsWorkedOutAFewTimesASecond() = runBlocking {
+        val pictures = MutableStateFlow(0L)
+        val seen = mutableListOf<Long>()
+        val reader = launch { pictures.calmly().collect { seen += it } }
+        repeat(100) {
+            delay(10)
+            pictures.value++
+        }
+        reader.cancel()
+        assertTrue("$seen", seen.size in 2..6)
+        assertTrue("$seen: always the newest", seen.last() > 50)
+    }
 
     @Test fun overlayStaysOffWhenTestModeIsOff() {
         assertNull(

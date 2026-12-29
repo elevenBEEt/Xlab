@@ -8,6 +8,10 @@ import com.xlab.core.render.sensorToView
 import com.xlab.core.settings.Keys
 import com.xlab.core.settings.Settings
 import java.util.Locale
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.transform
 
 /** What the testing overlay draws. Built only while [Keys.TEST_MODE] is on. */
 data class TestingHud(
@@ -46,6 +50,12 @@ fun testingHud(
         noiseS = noise?.first,
         noiseO = noise?.second,
     )
+}
+
+/** The newest one a few times a second. Nobody reads faster, and working it out for every live picture would only make heat. */
+fun <T> Flow<T>.calmly(): Flow<T> = conflate().transform {
+    emit(it)
+    delay(300)
 }
 
 /** A sensor face, 0..1, onto the upright preview, including the current zoom around the middle. */

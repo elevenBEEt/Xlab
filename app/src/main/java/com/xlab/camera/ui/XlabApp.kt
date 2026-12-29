@@ -134,7 +134,7 @@ private fun CameraPage(
             testing = null
             return@LaunchedEffect
         }
-        model.camera.previewTick.collect {
+        model.camera.previewTick.calmly().collect {
             val r = model.camera.lastResult
             val claimed = r?.get(CaptureResult.SENSOR_NOISE_PROFILE)
             testing = testingHud(

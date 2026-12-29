@@ -6,12 +6,14 @@ import com.xlab.core.night.mergeBurst
 import com.xlab.core.night.meta
 import com.xlab.core.night.raw
 import com.xlab.core.raw.ArrayRaw
+import com.xlab.core.raw.BayerImage
 import com.xlab.core.raw.Cfa
 import com.xlab.core.raw.DevelopParams
 import com.xlab.core.raw.DirectRaw
 import com.xlab.core.NativeImage.toDirect
 import com.xlab.core.NativeImage.toFloatArray
 import com.xlab.core.NativeImage.toIntArray
+import com.xlab.core.raw.MergedRaw
 import com.xlab.core.raw.PackedImage
 import com.xlab.core.raw.ShadingMap
 import com.xlab.core.raw.develop
@@ -29,6 +31,7 @@ import java.nio.ByteOrder
 import java.util.Random
 import javax.imageio.ImageIO
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -157,6 +160,38 @@ class NativeTest {
             val merged = mergeBurst(frames, m, 0, native = true)
             val p = DevelopParams(6f, 0.35f, 0.6f, auto = 0.5f)
             compare("cut cells $w x $h", develop(merged, m, p, native = false), develop(merged, m, p, native = true), 0.1, 3)
+        }
+    }
+
+    /** A lamp's glow is whitened by how sure the lamp is, and its color counts only up to a limit. A strongly blue one reaches both. */
+    @Test fun developMatchesAroundAStronglyColoredLamp() {
+        val m = meta(Cfa.RGGB, floatArrayOf(1f, 1f, 1f, 1f))
+        fun lamp(x: Int, y: Int) = minOf(hypot(x - 256f, y - 150f), hypot(x - 256f, y - 230f))
+        for (glow in listOf(floatArrayOf(0.2f, 1f, 2.6f), floatArrayOf(2.4f, 1f, 0.2f), floatArrayOf(1.2f, 1f, 0.8f))) for (wall in listOf(0.35f, 3f)) {
+            val image = BayerImage(512, 384, FloatArray(512 * 384) {
+                val x = it % 512
+                val y = it / 512
+                val there = when {
+                    lamp(x, y) < 12f -> 6f
+                    x in 236 until 276 && y in 170 until 210 || y > 340 -> 0.002f
+                    else -> (0.03f + wall * exp(-lamp(x, y) / 45f)) * floatArrayOf(1.02f, 1f, 0.86f)[m.cfa.channel(x, y)]
+                }
+                (there + 0.1f * exp(-lamp(x, y) / 55f) * glow[m.cfa.channel(x, y)]) / 6f
+            })
+            val merged = MergedRaw(image, 30f)
+            val p = DevelopParams(6f, 0.5f, 0f)
+            compare("lamp ${glow.toList()} wall $wall", develop(merged, m, p, native = false), develop(merged, m, p, native = true), 0.1, 2)
+        }
+    }
+
+    /** The first column is as much part of the picture as the others, also where a color is full. */
+    @Test fun developMatchesWhereTheFirstColumnIsFull() {
+        for (cfa in listOf(Cfa.RGGB, Cfa.GRBG)) for (gains in listOf(floatArrayOf(1f, 1.3f, 1.3f, 2.4f), floatArrayOf(1.5f, 1.2f, 1.2f, 1f), floatArrayOf(1.9f, 1f, 1f, 1.6f))) {
+            val m = meta(cfa, gains)
+            val merged = mergeBurst(listOf(raw(96, 64, 7) { x, _ -> if (x < 6) 1.6f else 0.3f }), m, native = true)
+            val (a, b) = listOf(false, true).map { develop(merged, m, DevelopParams(0.5f, 0f, 0f, 0f), it) }
+            val most = (0 until 64).maxOf { y -> (0..2).maxOf { abs(a.rgb(0, y)[it] - b.rgb(0, y)[it]) } } * 1023
+            assertTrue("$cfa ${gains.toList()}: $most", most < 3f)
         }
     }
 
@@ -389,6 +424,24 @@ class NativeTest {
                 worst = maxOf(worst, d)
             }
             assertTrue("$w x $h: mean ${total / drawn.size / 3}, worst $worst", total / drawn.size / 3 < 1.2 && worst <= 12)
+        }
+    }
+
+    /** What grain pushes below black or above white is cut off in the first column too. */
+    @Test fun writtenFileCutsOffTheFirstColumn() {
+        val look = Look("x", "X", grain = 1f, grainSize = 1f)
+        // in color, as a reader cuts off what is grey by itself
+        val (red, cyan) = floatArrayOf(0.99f, 0.01f, 0.01f) to floatArrayOf(0.01f, 0.99f, 0.99f)
+        for (first in listOf(red, cyan)) {
+            val src = PackedImage(64, 48, IntArray(64 * 48) { PackedImage.pack(first[0], first[1], first[2]) })
+            val frame = Frame(0, 0, 64, 48)
+            val drawn = IntArray(64 * 48)
+            renderPhoto(src, CubeLut.identity(17), look, frame, 0.1f, 3, native = false) { y, rows, px -> px.copyInto(drawn, y * 64, 0, rows * 64) }
+            val shown = ImageIO.read(ByteArrayInputStream(encodePhoto(src, CubeLut.identity(17), look, frame, 0.1f, 3, 100)))
+            fun light(c: Int) = 0.299f * (c shr 16 and 255) + 0.587f * (c shr 8 and 255) + 0.114f * (c and 255)
+            val off = (0..3).map { x -> (0 until 48).map { y -> abs(light(drawn[y * 64 + x]) - light(shown.getRGB(x, y))) }.average() }
+            // 1.2 and 1.4 where the first column was left as it was
+            assertTrue("${first.toList()}: $off", off[0] < 1.1 && off[1] < 1.25)
         }
     }
 
