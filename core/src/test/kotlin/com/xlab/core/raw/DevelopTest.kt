@@ -1238,6 +1238,13 @@ class DevelopTest {
             assertEquals("$all: the wall", before[1], now[1], 1.5f)
             val dark = shown(0.03f, stops, stops)[0] to shown(0.03f, stops, 0f)[0]
             assertEquals("native $native, dim $dim: a dark face", dark.second, dark.first, 0.5f)
+            // with the slider far up the two limits of a face meet, and below 0 it may not make a face lighter
+            for (dimmer in listOf(dim, 1f)) for (much in listOf(1f, 2f)) {
+                val far = develop(MergedRaw(oneLamp(0.4f), 1f), quiet(), DevelopParams(2f.pow(much), 0.35f, 0f, auto = 0.5f, asked = much, face = area, dim = dimmer, forShade = much), native).rgb(256, 190)[0]
+                val without = develop(MergedRaw(oneLamp(0.4f), 1f), quiet(), DevelopParams(2f.pow(much), 0.35f, 0f, auto = 0.5f, asked = much, face = area, dim = dimmer), native).rgb(256, 190)[0]
+                assertTrue("native $native, dim $dimmer, slider $much: $far, $without without", far < without && far > 0.5f)
+            }
+            assertEquals("native $native, dim $dim: slider below 0", shown(0.4f, -0.5f, 0f)[0], shown(0.4f, -0.5f, -0.5f)[0], 0.01f)
         }
     }
 
