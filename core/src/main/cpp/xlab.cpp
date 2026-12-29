@@ -2080,7 +2080,9 @@ struct Develop {
     float extra = 0;  // how much more than a normal photo HDR lifts the shade
 
     /** By how many stops local tone changes light that measures [base] stops, see pull() in Develop.kt. */
-    float pulled(float base) const {
+    float pulled(float base) const { return pulled(base, lift, extra); }
+
+    float pulled(float base, float lift, float extra) const {
         const float away = MIDDLE - base;
         return away > 0 ? helped(away, shade) * lift + max(0.f, min(away, shade * (1 - (away - shade)))) * extra : away * squeeze;
     }
@@ -2773,7 +2775,9 @@ struct Develop {
                             const float place = (1 - smoothStep(0.6f, 0.9f, away)) * (1 - smoothStep(1.5f, 2.5f, std::fabs(s[c] - person)));
                             const float scale = 1 / max(size * fastExp2(s[c]), 1e-9f), along = (u[c] * red + v[c] * blue) * scale, beside = std::fabs(u[c] * blue - v[c] * red) * scale;
                             const float color = sure * smoothStep(0.4f, 0.8f, along) * (1 - smoothStep(2, 3, along)) * (1 - smoothStep(0.5f, 1, beside));
-                            o[c] = max(place, color) * smoothStep(person - 3.5f, person - 2, s[c]);
+                            const float veiled = o[c] / (o[c] + fastExp2(s[c]));
+                            const float other = (sure - color) * smoothStep(0.45f, 0.6f, away) * (1 - smoothStep(0.2f, 0.5f, veiled));
+                            o[c] = max(place * (1 - other), color) * smoothStep(person - 3.5f, person - 2, s[c]);
                         }
                     }
                 });
@@ -2864,13 +2868,15 @@ struct Develop {
                 moved += down;
                 boost *= std::exp2(down);
             };
+            // whoever is in the picture is shown as without the lamps, see alone in Develop.kt
             choose(lit ? 0 : lamps);
-            if (lit && lamps > 0) {
-                // whoever is in the picture stays as light as without the lamps, see Exposure in Develop.kt
-                const float before = change(person) + more;
-                choose(lamps);
-                more = before - change(person);
-            }
+            const float aloneLift = lift, aloneExtra = extra, aloneMoved = moved, aloneDim = dim, aloneMore = more;
+            if (lit && lamps > 0) choose(lamps);
+            // by how many stops skin changes
+            auto skinned = [&](float s) {
+                const float beyond = clamp(aloneMore > 0 ? s - person : person - s, 0, 2);
+                return pulled(s, aloneLift, aloneExtra) + aloneMoved - 0.2f * aloneDim * max(0.f, MIDDLE - 1 - s) + aloneMore * (1 - 0.25f * beyond);
+            };
             float s = level(0.005f, dark);
             blackPoint = min(0.025f, fastExp2(s + change(s)));
             // room for the brightest light that is really there, see Develop.kt
@@ -2895,7 +2901,8 @@ struct Develop {
             // whoever taps the sky wants to see it
             const float below = sky && count ? Sky::smoothly(sky->level + 0.5f, sky->level + 1.5f, spot) : 1;
             grid.decide([&](size_t node, float light, float s, float skin, float above, float level) {
-                return change(s) - (glare == 0 ? 0 : glareAt(node, light) * grid.besideLamp(s) * max(0.f, 1 - skin)) + more * skin * (1 - 0.25f * clamp(more > 0 ? s - person : person - s, 0, 2)) - (above == 0 ? 0 : sky->darker(level + change(level), blackPoint, asked) * below * above * Sky::concerns(s, level) * max(0.f, 1 - skin));
+                const float all = change(s);
+                return all + (skin > 0 ? (skinned(s) - all) * skin : 0) - (glare == 0 ? 0 : glareAt(node, light) * grid.besideLamp(s) * max(0.f, 1 - skin)) - (above == 0 ? 0 : sky->darker(level + change(level), blackPoint, asked) * below * above * Sky::concerns(s, level) * max(0.f, 1 - skin));
             }, this->usual);
         }
         white = max(1.f, white);

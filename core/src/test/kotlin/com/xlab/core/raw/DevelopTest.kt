@@ -1276,8 +1276,79 @@ class DevelopTest {
             val (unknown, known) = shown(null) to shown(area)
             val all = "native $native window $window dim $dim wall $wall skin $skin: unknown $unknown, known $known"
             assertEquals("the wall, $all", unknown[0], known[0], 3f)
-            // 102 to 113 and 122 to 129 before, only a dark face before a light wall in a dim room was at 94
-            assertTrue("the face, $all", known[1] in if (skin < 0.05f) (if (dim > 0f && wall > 0.2f) 91f..105f else 101f..116f) else 119f..133f)
+            // 104 to 113 and 122 to 129 before, only a dark face before a light wall in a dim room was at 94
+            assertTrue("the face, $all", known[1] in if (skin < 0.05f) (if (dim > 0f && wall > 0.2f) 91f..105f else 101f..116f) else 117f..133f)
+        }
+    }
+
+    /** A head [size] pixels wide with [hair] pixels of black hair around it, before a [wall] that is white or [warm], with a window that fills 6 % of the picture. In [cold] light the left half of the face is as grey as the wall. */
+    private fun headBeforeAWall(wall: Float, warm: Float, size: Int, hair: Int, cold: Boolean = false) = BayerImage(512, 384, FloatArray(512 * 384) {
+        val x = it % 512
+        val y = it / 512
+        val k = Cfa.RGGB.channel(x, y)
+        val r = size / 2f
+        when {
+            hypot((x - 280f) / r, (y - 190f) / (1.35f * r)) < 1f -> if (cold && x < 280) 0.12f else 0.12f * floatArrayOf(1.5f, 1f, 0.7f)[k]
+            hypot((x - 280f) / (r + hair), (y - 190f + hair) / (1.35f * r + hair)) < 1f -> 0.006f
+            y > 190 + 1.6f * r && abs(x - 280) < 2.4f * r -> 0.012f
+            x in 20 until 120 && y in 40 until 158 -> 4f
+            y > 340 -> if ((x / 40 + y / 30) % 3 == 0) 0.05f else 0.1f
+            else -> wall * floatArrayOf(1f + warm, 1f, 1f - warm)[k]
+        } / 4f
+    })
+
+    /**
+     * The room before a window gets darker and whoever is in it does not. The light for their skin used to spill onto the wall behind the head as a
+     * ring up to 23 levels lighter, and the skin itself came out up to 13 levels lighter than it was.
+     */
+    @Test fun aHeadHasNoLightRingAndKeepsItsLight() {
+        // face and hair in pixels, wall, dim, and how light the skin was before the room got darker
+        val scenes = listOf(listOf(60f, 8f, 0.12f, -0.3f, 138f), listOf(60f, 8f, 0.05f, -0.6f, 134f), listOf(60f, 8f, 0.05f, 0f, 134f),
+            listOf(100f, 4f, 0.12f, -0.3f, 137f), listOf(100f, 4f, 0.05f, -0.6f, 135f), listOf(100f, 4f, 0.05f, 0f, 130f))
+        for (native in listOf(false, true)) for ((size, hair, wall, dim, was) in scenes) for (warm in listOf(0f, 0.17f)) {
+            val r = size.toInt() / 2
+            val area = com.xlab.core.face.Area((280 - r) / 512f, (190 - 1.35f * r) / 384f, (280 + r) / 512f, (190 + 1.35f * r) / 384f)
+            val p = develop(MergedRaw(headBeforeAWall(wall, warm, size.toInt(), hair.toInt()), 5f), quiet(), DevelopParams(4f, 0.35f, 0f, auto = 0.9f, dim = dim, face = area), native)
+            val beside = listOf(6, 14, 22, 30, 38, 150).map { p.rgb(280 + r + hair.toInt() + it, 180)[1] * 255 }
+            val skin = listOf(280, 280 + r * 3 / 4).map { p.rgb(it, 190)[1] * 255 }
+            val all = "native $native, face $size, wall $wall, warm $warm, dim $dim: wall $beside, skin $skin"
+            assertTrue(all, beside.max() - beside.last() < 7f)
+            for (v in skin) assertEquals(all, was, v, 4f)
+        }
+    }
+
+    /** Cold light from a window takes the color of skin away on one side. It still belongs to the face. */
+    @Test fun theColdSideOfAFaceStaysAsLight() {
+        val area = com.xlab.core.face.Area(230 / 512f, 122 / 384f, 330 / 512f, 258 / 384f)
+        for (native in listOf(false, true)) for (dim in listOf(-0.6f, 0f)) {
+            val p = develop(MergedRaw(headBeforeAWall(0.05f, 0f, 100, 4, cold = true), 5f), quiet(), DevelopParams(4f, 0.35f, 0f, auto = 0.9f, dim = dim, face = area), native)
+            val (cold, warm) = listOf(258, 302).map { p.rgb(it, 190)[1] * 255 }
+            assertTrue("native $native, dim $dim: cold side $cold, warm side $warm", cold > 126f && warm > 126f)
+        }
+    }
+
+    /** The light of a window lies over the forehead, so it looks blue. It still belongs to the face. */
+    @Test fun aForeheadInTheHazeOfAWindowStaysAsLight() {
+        val area = com.xlab.core.face.Area(206 / 512f, 170 / 384f, 306 / 512f, 306 / 384f)
+        val scene = BayerImage(512, 384, FloatArray(512 * 384) {
+            val x = it % 512
+            val y = it / 512
+            val k = Cfa.RGGB.channel(x, y)
+            val there = when {
+                hypot((x - 256f) / 50f, (y - 238f) / 82f) < 1f -> 0.08f * floatArrayOf(1.5f, 1f, 0.7f)[k]
+                y > 310 -> 0.012f
+                x in 190 until 322 && y in 30 until 150 -> 4f
+                else -> 0.12f
+            }
+            // how far away the window is
+            val away = hypot(maxOf(190f - x, 0f, x - 322f), maxOf(30f - y, 0f, y - 150f))
+            (there + 0.25f * exp(-away / 25f) * floatArrayOf(0.6f, 1f, 1.5f)[k]) / 4f
+        })
+        // as light as it was before the room got darker
+        for (native in listOf(false, true)) for ((dim, was) in listOf(-0.6f to 145f, -0.3f to 146f, 0f to 133f)) {
+            val p = develop(MergedRaw(scene, 5f), quiet(), DevelopParams(4f, 0.35f, 0f, auto = 0.9f, dim = dim, face = area), native)
+            val forehead = p.rgb(256, 162)[1] * 255
+            assertEquals("native $native, dim $dim", was, forehead, 4f)
         }
     }
 

@@ -967,8 +967,10 @@ Drawn room in levels of 255, before the look, measured halfway between day and l
 |---|---|---|---|
 | Light wall, window in view | 152 | 173 | 152 |
 | Light wall, two lamps on it | 163 | 175 | 163 |
-| Light skin, window in view | 106 | 128 | 126 |
+| Light skin, window in view | 106 | 128 | 127 |
 | Dark skin, window in view | 58 | 105 | 105 |
 
-By full daylight nothing changes. Beside a face the wall is up to 14 levels lighter than further away in a dim room, before it was 7. Hair and
-clothes follow the room. Not tried on the phone.
+By full daylight nothing changes. The light for the skin must not spill onto the wall behind the head, so beside the face only what has the color
+of skin gets it. Around drawn heads of 60 and 100 pixels the wall is at most 5 levels lighter than further away, without that it was up to 23.
+Where much of the light is haze the color says nothing, so a forehead in the haze of a window stays with the face (133, else 115 of 255).
+A wall in lamplight as warm as skin cannot be told apart and stays as light as before. Hair and clothes follow the room. Not tried on the phone.

@@ -560,6 +560,9 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
     private val shade: Float
     private val more: Float
 
+    /** Whoever is in the picture comes first: when the room gets darker for its lamps, their skin is shown as it would be without that. */
+    private val alone: Exposure?
+
     /** How much is taken away at the end, see [dusk]. */
     private var black = 0f
 
@@ -615,9 +618,8 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         val all = minOf(0f, wanted(FACE_MOST)) * lit
         boost = aimed * 2f.pow(all)
         // what Night adds is for the room
-        // Whoever is in the picture comes first: a room that gets darker for its lamps leaves them as light as they would be without that
-        more = if (person == null || lamps == 0f) wanted(FACE_MOST - maxOf(0f, forShade)) - all
-        else Exposure(dark, bright, localTone, auto, asked, spot, person, fixed, measuredDim, sky, forShade, lamp, lampless = true).change(person.light, 1f) - usual(person.light)
+        more = wanted(FACE_MOST - maxOf(0f, forShade)) - all
+        alone = if (person == null || lamps == 0f) null else Exposure(dark, bright, localTone, auto, asked, spot, person, fixed, measuredDim, sky, forShade, lamp, lampless = true)
     }
 
     /** How light three quarters of the picture are at most, in stops, leaving out the lamps in it. */
@@ -660,6 +662,7 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
     fun change(stops: Float, skin: Float = 0f): Float {
         val all = usual(stops)
         if (person == null || skin == 0f) return all
+        if (alone != null) return all + (alone.change(stops, 1f) - all) * skin
         // the side of a face that is right already, by a window, changes half as much
         val beyond = if (more > 0f) stops - person.light else person.light - stops
         return all + more * skin * (1f - 0.25f * beyond.coerceIn(0f, 2f))
@@ -670,7 +673,7 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
  * Tells whose light [face] shows: how light it is, how much of that was haze and the color of its skin, so that neck and arms are known too.
  * [samples] holds the light of every fourth pixel without its haze, [red] and [blue] how much more of these it has than green.
  */
-private class Person(face: Area, private val samples: FloatArray, private val red: FloatArray, private val blue: FloatArray, private val across: Int, w: Int, h: Int, haze: Haze) {
+private class Person(face: Area, private val samples: FloatArray, private val red: FloatArray, private val blue: FloatArray, private val across: Int, w: Int, h: Int, private val haze: Haze) {
     /** In stops, on average. */
     val light: Float
     val hazy: Float
@@ -718,8 +721,12 @@ private class Person(face: Area, private val samples: FloatArray, private val re
         val along = (red[i] * redness + blue[i] * blueness) / size
         val beside = abs(red[i] * blueness - blue[i] * redness) / size
         val color = sure * smooth(0.4f, 0.8f, along) * (1f - smooth(2f, 3f, along)) * (1f - smooth(0.5f, 1f, beside))
+        // A grey wall right beside the head is no skin, or a light ring lies around it. In the face itself teeth and eyes belong to it.
+        // And where much of the light was haze, as on a forehead before a window, the color says nothing
+        val veil = haze.at(i % across * 4, i / across * 4)
+        val other = (sure - color) * smooth(0.45f, 0.6f, away) * (1f - smooth(0.2f, 0.5f, veil / (veil + 2f.pow(stops))))
         // what is far darker is mostly noise
-        return maxOf(place, color) * smooth(this.light - 3.5f, this.light - 2f, stops)
+        return maxOf(place * (1f - other), color) * smooth(this.light - 3.5f, this.light - 2f, stops)
     }
 }
 
