@@ -14,6 +14,7 @@ import com.xlab.core.raw.noiseFor
 import java.util.Random
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -266,6 +267,85 @@ class BracketTest {
             assertTrue("native $native, shaken ${shake.toList()}: $tinted", tinted < 60)
         }
     }
+
+    private val pale = RawMeta(Cfa.GRBG, FloatArray(4) { 64f }, 1023f, floatArrayOf(2.12f, 1f, 1f, 1.53f), floatArrayOf(1.63f, -0.68f, 0.05f, -0.19f, 1.15f, 0.04f, 0.12f, -1.14f, 2.02f), null, m.noiseS, m.noiseO)
+
+    /** Pale and orange things in [bright] light, as a camera sees them that moves by ([sx], [sy]) pixels during the frame. */
+    private fun swung(bright: Float, dx: Float, dy: Float, sx: Float, sy: Float): (Int, Int) -> Float {
+        // red, green and blue of white light, an orange cloth, a pale blue pane, a pale pink wall and dark wood
+        val colors = listOf(floatArrayOf(1f, 1f, 1f), floatArrayOf(0.8f, 0.45f, 0.3f), floatArrayOf(0.7f, 1f, 1.05f), floatArrayOf(1f, 0.85f, 0.95f), floatArrayOf(0.1f, 0.08f, 0.07f))
+        return { x, y ->
+            val k = pale.cfa.channel(x, y)
+            (0..12).sumOf {
+                val ax = x + dx + sx * it / 12f
+                val px = floor((ax + 600f) / 27f).toInt()
+                val py = floor((y + dy + sy * it / 12f + 600f + 0.2f * ax) / 21f).toInt()
+                (bright * colors[(px * 7 + py * 5 + px * py) % 5][k]).toDouble()
+            }.toFloat() / 13f / pale.wbGains[pale.cfa.plane(x, y)]
+        }
+    }
+
+    private fun mergedSwing(frames: List<(Int, Int) -> Float>, native: Boolean) = develop(
+        mergeBurst(frames.mapIndexed { i, f -> Direct(frame(if (i == 0) 0.25f else 1f, 1L + i, f)) }, pale, 1, native, listOf(1f, 4f, 4f).map { FrameLight(it, m.noiseS, m.noiseO) }),
+        pale, DevelopParams(4f, 0.35f, 0.6f), native,
+    )
+
+    /**
+     * The camera swings far during every frame. The dark frame then shows another color where the reference is partly blown out, and mixing
+     * both came out as glowing green, yellow or pink.
+     */
+    @Test fun aSwingingCameraPaintsNoGlowingBlotches() {
+        for (native in listOf(false, true)) {
+            val glowing = swings.sumOf { (bright, a) ->
+                val p = mergedSwing(listOf(swung(bright, 9f, -7f, a[0], a[1]), swung(bright, 0f, 0f, a[2], a[3]), swung(bright, 5f, 12f, a[2], a[3])), native)
+                // nothing in the scene is green, pink or yellow
+                (0 until w * h).count { i -> p.rgb(i % w, i / w).let { (r, g, b) -> g - maxOf(r, b) > 0.15f || minOf(r, b) - g > 0.15f || minOf(r, g) - b > 0.4f } }
+            }
+            // 382 before
+            assertTrue("native $native: $glowing", glowing < 200)
+        }
+    }
+
+    /**
+     * Someone walks past a window that is just full, with a steady hand. Beside them the dark frame shows another place or nothing at all, and that
+     * must not land on the window. What is wrong there already without looking at swings is the limit.
+     */
+    @Test fun whoWalksPastAWindowPutsNoWallOnIt() {
+        fun scene(light: Float, at: Int) = { x: Int, y: Int ->
+            val v = if (x in at until at + 46 && y > 50) 0.05f else if (x < 96) 0.25f + 0.2f * ((x / 7 + y / 9) % 2) + 0.1f * ((x / 3 + y / 5) % 3) else light
+            v / pale.wbGains[pale.cfa.plane(x, y)]
+        }
+        val limits = listOf(Triple(1.1f, 12, 30), Triple(1.1f, 40, 260), Triple(1.1f, 60, 2030), Triple(1.4f, 40, 1680), Triple(1.4f, 60, 3750), Triple(1.05f, -70, 70), Triple(1.05f, 50, 340))
+        for ((light, moved, most) in limits) for (native in listOf(false, true)) {
+            val frames = listOf(frame(0.25f, 1, scene(light, 150 - moved)), frame(1f, 2, scene(light, 150)), frame(1f, 3, scene(light, 153)))
+            val out = mergeBurst(frames.map { Direct(it) }, pale, 1, native, listOf(1f, 4f, 4f).map { FrameLight(it, m.noiseS, m.noiseO) }).image.data
+            val wrong = (0 until w * h).count { i ->
+                val (x, y) = i % w to i / w
+                x >= 100 && x !in 145 until 200 && y in 4 until h - 4 && abs(out[i] * 4f - scene(light, 150)(x, y)) > 0.06f
+            }
+            assertTrue("light $light, moved $moved, native $native: $wrong", wrong <= most)
+        }
+    }
+
+    /** With a steady hand the frames only disagree at edges, by a pixel. Taking the dark frame there draws outlines. */
+    @Test fun aSteadyHandKeepsColoredEdgesClean() {
+        for (native in listOf(false, true)) {
+            val off = swings.sumOf { (bright, all) ->
+                val a = all.map { it * 0.03f }
+                val p = mergedSwing(listOf(swung(bright, 3f, -2f, a[0], a[1]), swung(bright, 0f, 0f, a[2], a[3]), swung(bright, 5f, 12f, a[2], a[3])), native)
+                val view = swung(bright, 0f, 0f, a[2], a[3])
+                val truth = develop(MergedRaw(com.xlab.core.raw.BayerImage(w, h, FloatArray(w * h) { minOf(1f, view(it % w, it / w) * 0.25f) }), 5f), pale, DevelopParams(4f, 0.35f, 0.6f), native)
+                (0 until w * h).count { i -> (0..2).maxOf { abs(p.rgb(i % w, i / w)[it] - truth.rgb(i % w, i / w)[it]) } > 0.1f }
+            }
+            // 4405 when edges do not count
+            assertTrue("native $native: $off", off < 4200)
+        }
+    }
+
+    private val swings = listOf(
+        1.54f to floatArrayOf(3f, -12f, -17f, -36f), 1.87f to floatArrayOf(5f, -9f, 19f, -34f), 1.88f to floatArrayOf(8f, -17f, -30f, -35f), 1.57f to floatArrayOf(-19f, -18f, 33f, -23f),
+        1.02f to floatArrayOf(-4f, 15f, -29f, 31f), 2.31f to floatArrayOf(10f, -1f, 31f, -15f),
+    )
 
     /** A thin bar drowns in the light around it when the long frames shake. The short frame still has it. */
     @Test fun thinBarsBeforeABrightSkyAreNotEatenUp() {

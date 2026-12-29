@@ -1409,6 +1409,7 @@ struct Merge {
                 all /= 4;
                 if (std::fabs(own / 4 - all) > tolerance(all)) share *= clamp(2 - beyondSeen(l.seen, all, px, py, REACH) / tolerance(all), 0, 1);
             }
+            float guessed = 0;
             if (beside > 0) {
                 const int mx = min(max((int)(px + 0.5f), 1), w - 2), my = min(max((int)(py + 0.5f), 1), h - 2);
                 const uint16_t* best = nullptr;
@@ -1420,22 +1421,47 @@ struct Merge {
                 }
                 for (int k = 0; k < 4; k++) value[k] += (linear(best, k) - value[k]) * beside;
                 const float moved = tooDark() * beside;
+                guessed = moved * (1 - l.shaken);
                 for (int k = 0; k < 4; k++) value[k] += (min(whiteLight[k] * times, 1.f) - value[k]) * moved;
             }
             // beside an edge the two do not show quite the same. The colors the reference still sees then stay, and the blown out ones
             // come from this frame made as bright as those. Taken as they are they would paint a colored line around every lamp
-            float apart[4], seenOpen = 0, ownOpen = 0, differs = 0, faintest = 1;
+            float apart[4], seenOpen = 0, ownOpen = 0, differs = 0, clash = 0, faintest = 1;
             for (int k = 0; k < 4; k++) {
                 const float sees = open(seen[k]);
                 seenOpen += sees * seen[k];
                 ownOpen += sees * value[k] / times;
-                apart[k] = clamp((std::fabs(value[k] / times - seen[k]) / max(seen[k], 0.02f) - 0.1f) * 10, 0, 1);
+                const float off = std::fabs(value[k] / times - seen[k]) / max(seen[k], 0.02f);
+                apart[k] = clamp((off - 0.1f) * 10, 0, 1);
+                clash = max(clash, sees * clamp((off - 0.3f) * (1 / 0.3f), 0, 1));
                 differs = max(differs, sees * apart[k]);
                 faintest = min(faintest, seen[k] / whiteLight[k]);
             }
             // where one of them is far from full, the edge itself runs through these four, and the dark ones say nothing about the bright
             differs *= tints * clamp((faintest - 0.35f) * 10, 0, 1);
             const float alike = ownOpen <= 0 ? 1 : 1 + (clamp(seenOpen / ownOpen, 0.125f, 8) - 1) * differs;
+            // after a swing of the camera both may show a whole area quite differently. Mixed, their colors would glow, so all four come from this
+            // frame, but only where neither has an edge, where the mix really is a stronger color, and not on a guess, see Merge.kt
+            if (clash > 0 && least < 1 && share < 1) {
+                auto even = [&](const uint16_t* from, int bx, int by) {
+                    auto light = [&](int dx, int dy) {
+                        const uint16_t* p = from + (size_t)2 * min(max(by + dy, 0), h - 1) * width + 2 * min(max(bx + dx, 0), w - 1);
+                        return linear(p, 0) + linear(p, 1) + linear(p, 2) + linear(p, 3);
+                    };
+                    const float a[] = {light(0, 0), light(-1, 0), light(1, 0), light(0, -1), light(0, 1)};
+                    return clamp((*std::min_element(a, a + 5) / max(*std::max_element(a, a + 5), 1e-3f) - 0.6f) * 5, 0, 1);
+                };
+                float mix[4], own[4], fits = 1;
+                for (int k = 0; k < 4; k++) {
+                    const float sees = least + (open(seen[k]) - least) * apart[k], alone = (1 - sees) * (seen[k] < BLOWN ? open(value[k]) : 1);
+                    own[k] = value[k] / times / whiteLight[k];
+                    mix[k] = (alone * value[k] * (seen[k] < BLOWN ? 1 : alike) / times + (1 - alone) * seen[k]) / whiteLight[k];
+                    if (seen[k] >= BLOWN) fits = min(fits, clamp((value[k] / times / seen[k] - 1) * 5, 0, 1));
+                }
+                auto pale = [](const float* a) { return max(*std::min_element(a, a + 4), 0.f) / max(*std::max_element(a, a + 4), 1e-6f); };
+                const float glows = clamp((pale(own) - pale(mix)) * 5, 0, 1);
+                share += (1 - share) * clash * (1 - least) * tints * glows * fits * (1 - guessed) * min(even(ref.raw.data(), x, y), even(raw, (int)(px + 0.5f), (int)(py + 0.5f)));
+            }
             for (int k = 0; k < 4; k++) {
                 // where both show the same, all four colors come from one frame, or a small difference in brightness would be a tint
                 const float sees = least + (open(seen[k]) - least) * apart[k];
