@@ -59,19 +59,8 @@ fun DirectRaw.copied(): CopiedRaw {
     val need = stride * (height - 1) + width * 2
     val src = buffer.duplicate()
     val out = ByteBuffer.allocateDirect(need).order(ByteOrder.nativeOrder())
-    if (src.capacity() >= need) {
-        src.position(0)
-        src.limit(need)
-        out.put(src)
-    } else {
-        val row = ByteArray(width * 2)
-        for (y in 0 until height) {
-            src.position(y * stride)
-            src.get(row)
-            out.position(y * stride)
-            out.put(row)
-        }
-    }
+    src.position(0).limit(need)
+    out.put(src)
     out.clear()
     return CopiedRaw(width, height, stride, out)
 }

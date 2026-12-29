@@ -108,6 +108,17 @@ class SkyTest {
         }
     }
 
+    /** Sky behind a dark mast's arm, which only opens to the rest of it from below, belongs to the sky. */
+    @Test fun skyReachesUpBehindAnArm() = both { native ->
+        // held level, so up is y = 0. A dark arm from the left edge, with sky under it that is only reached around its end and then upwards
+        val scene = shot { x, y -> if (y > 400) 0.05f + 0.012f * (x / 3 % 2) else if (y in 90..150 && x < 520 || x in 460..520 && y in 90..260) 0.0005f else 0.0072f }
+        val p = night.copy(rotation = 0)
+        fun under(params: DevelopParams) = develop(scene, m, params, native).level(150..400, 190..230)
+        val (was, now) = under(p.copy(measured = 0f)) to under(p)
+        println("SKY native $native under an arm $was to $now")
+        assertTrue("native $native: $was to $now", now < 0.75 * was)
+    }
+
     /** A lamp at the edge spreads light over the sky. The sky must end up dark, not black, and what is black before it must not swallow it. */
     @Test fun aSkyBesideALampDoesNotTurnBlack() = both { native ->
         val lamp = shot { x, y ->
