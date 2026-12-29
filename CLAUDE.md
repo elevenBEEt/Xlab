@@ -8,6 +8,7 @@ is in [docs/measurements.md](docs/measurements.md). The rules that must not move
 - **Roja** owns the app, decides, and tests on the phone. No session has a camera, so nothing counts as working until they tried it.
 - **Senja** is the session that develops: finds the cause, plans, writes, tests, and sends the app.
 - **Jeli** is the session that reviews every pull request and merges it. Nobody merges their own.
+
 A session that is asked to develop here is Senja, unless Roja says otherwise.
 
 ## What they are like
