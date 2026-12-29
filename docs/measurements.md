@@ -921,3 +921,20 @@ fully grey, that wall was at 1.
 Develop stays at 689 ARM instructions per pixel. Only pieces of rows with strong haze from a window take 30 more.
 
 A pale blue thing right at a window is taken for glow and turns grey. Not tried on the phone.
+
+## A window that fills more of the picture
+
+How bright a room may get was limited by the lightest twentieth of the picture. A window is far brighter than white, so as soon as it
+filled 5 % it alone set that limit, and the whole room went dark at once. Now a window does not count for that by day, and only slowly comes
+in again from a fifth to nine tenths of the picture, where it is the view itself. Outdoors by day, in the evening and where a small lamp was
+recognised nothing changes: there the bright part is the sky or a lamp.
+
+Drawn pale room, window 8 times as light as white, wall in levels of 255, Kotlin and C++:
+
+| Window fills | 4.5 % | 5 % | 12 % | 20 % | 40 % |
+|---|---|---|---|---|---|
+| Photo, before | 130 | 105 | 103 | 101 | |
+| Photo, now | 130 | 130 | 128 | 125 | 119 |
+
+HDR lost only 3 levels there, and now none. A room with its lamps on still gets darker at once when more than 5 % is far brighter than
+white. A lamp that was not recognised counts as a window, and its room may get a little lighter. Not tried on the phone.

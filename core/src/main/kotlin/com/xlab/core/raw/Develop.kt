@@ -549,7 +549,7 @@ private class Haze(private val width: Int, private val height: Int, private val 
  * A camera's reading aims at grey, so it makes a pale hall glare and leaves what stands before a bright sky black. A third of
  * how much a scene differs from an ordinary one stays, or snow and night would both turn grey.
  */
-private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Float, private val asked: Float, private val spot: Float?, private val person: Person?, fixed: Boolean, dim: Float, private val sky: Sky?, forShade: Float) {
+private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Float, private val asked: Float, private val spot: Float?, private val person: Person?, fixed: Boolean, dim: Float, private val sky: Sky?, forShade: Float, lamp: Float) {
     private val dim: Float
     private val lift: Float
     private val extra: Float
@@ -577,6 +577,7 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         // An evening sky and snow are as light as a lit wall, so there has to be a lamp to see
         val lamplit = smooth(-1.3f, -0.9f, dim) * lamps
         // An exposure set by hand is as dark as it was meant to be
+        val measuredDim = dim
         val dim = if (fixed) 0f else (dim + lamps * (-3.2f - seen).coerceIn(0f, 1.3f)).coerceIn(0f, 1f)
         this.dim = dim
         // someone in the light of a window has more light than the room behind: that is the picture, and its shade may stay shade
@@ -588,7 +589,8 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         val aim = seen + auto * (-1.9f + (seen + 2.3f) / 3f - seen) + asked - 1.6f * dim
         val wish = aim - average { it + asked + log2(pull(it + asked, lift, extra, squeeze, shade)) }
         // the bright areas have to end up light enough to look like white paint, but not past white
-        val now = 2f.pow(bright - asked) * pull(bright, lift, extra, squeeze, shade)
+        val top = bright + (withoutWindow(dark, bright) - bright) * smooth(-2f, -1.3f, measuredDim) * (1f - smooth(-0.6f, 0f, measuredDim)) * (1f - lamp)
+        val now = 2f.pow(top - asked) * pull(top, lift, extra, squeeze, shade)
         // a tap makes the camera read that one place, which may be further from what the whole scene needs
         fun aimedBy(wish: Float): Float {
             if (fixed) return 1f
@@ -621,6 +623,23 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         var bin = 0
         while (bin < LAMP - 1 && left >= dark[bin]) left -= dark[bin++]
         return (bin + left / maxOf(1, dark[bin])) / 4f - 12f
+    }
+
+    /**
+     * The brightest large areas of a room, in stops. A window is far brighter than white and stays white anyway. As soon as it filled a
+     * twentieth of the picture it alone decided, and the whole room went dark at once. What fills most of it is the view itself, so the
+     * more it fills from a fifth on, the more it counts as [bright] as it is. A small lamp is no window, see [Haze.lamp], and neither is what
+     * is so bright in the evening.
+     */
+    private fun withoutWindow(dark: IntArray, bright: Float): Float {
+        val window = (LAMP until dark.size).sumOf { dark[it] }
+        val rest = dark.sum() - window
+        if (rest <= 0) return bright
+        var left = (rest * 0.95f).toInt()
+        var bin = 0
+        while (bin < LAMP - 1 && left >= dark[bin]) left -= dark[bin++]
+        val room = bin / 4f - 12f
+        return room + (maxOf(bright, room) - room) * smooth(0.2f, 0.9f, window / dark.sum().toFloat())
     }
 
     /** From now on the night sky gets darker, given how much is taken away for [black]. */
@@ -832,7 +851,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
             while (bin < 67 && left >= of[bin]) left -= of[bin++]
             return bin / 4f - 12f
         }
-        val e = Exposure(dark, level(0.95f), p.localTone, p.auto, p.asked, if (spotCount > 0) (spotSum / spotCount).toFloat() else null, person, p.fixed, p.dim, sky, p.forShade)
+        val e = Exposure(dark, level(0.95f), p.localTone, p.auto, p.asked, if (spotCount > 0) (spotSum / spotCount).toFloat() else null, person, p.fixed, p.dim, sky, p.forShade, haze?.lamp ?: 0f)
         val s = level(0.005f)
         black = minOf(0.025f, 2f.pow(s + e.change(s)))
         e.dusk(black)
