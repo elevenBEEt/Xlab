@@ -2095,7 +2095,7 @@ struct Develop {
     float hazeRed = 0, hazeBlue = 0;  // how much more of these than green it has, as a share of its light
 
     std::vector<float> skinNear;  // how much skin of a known person is around every node, see Cooler in Develop.kt. Empty when none is to be cooled
-    float skinWarmth = 1, coolRed = 0, coolBlue = 0;
+    float skinWarmth = 1, skinRed = 0, skinBlue = 0, coolRed = 0, coolBlue = 0;
 
     /** Whether any skin to be cooled lies in this row between [left] and [right]. Most of a picture has none. */
     bool skinIn(int row, int left, int right) const {
@@ -2735,6 +2735,8 @@ struct Develop {
                 hazy = (float)(veil / std::max(veil + n * std::exp2((double)person), 1e-9));
                 const float red = (float)(r / std::max(sum, 1e-9)), blue = (float)(b / std::max(sum, 1e-9)), size = red * red + blue * blue, sure = clamp((std::sqrt(size) - 0.1f) * 10, 0, 1);
                 skinWarmth = red - blue;
+                skinRed = red;
+                skinBlue = blue;
                 const float middleX = (face[0] + face[2]) / 2 * w, middleY = (face[1] + face[3]) / 2 * h, wide = 1 / max(1.f, (face[2] - face[0]) * w), high = 1 / max(1.f, (face[3] - face[1]) * h);
                 grid.skin.resize(grid.sum.size());
                 parallel(rows, 16, [&](int from, int until) {
@@ -3434,10 +3436,11 @@ struct Develop {
                 d.hazeRow(d.skinNear, row, left, z - a, 1, &sum[a]);
                 const float *__restrict near = sum.data(), *__restrict v = veil.data(), *__restrict l = L, *__restrict inR = Cr, *__restrict inB = Cb;
                 float *__restrict oR = change.data(), *__restrict oB = change2.data();
-                const float least = 1 / d.gain, hr = d.hazeRed * least, hb = d.hazeBlue * least, reds = d.coolRed, blues = d.coolBlue, warmth = 1 / max(d.skinWarmth, 1e-3f);
+                const float least = 1 / d.gain, hr = d.hazeRed * least, hb = d.hazeBlue * least, reds = d.coolRed, blues = d.coolBlue, warmth = 1 / max(d.skinWarmth, 1e-3f), sr = d.skinRed, sb = d.skinBlue, size = 1 / max(sr * sr + sb * sb, 1e-6f);
                 for (int x = a; x < z; x++) {
                     const float own = l[x] - v[x] * least, dr = inR[x] - hr * v[x], db = inB[x] - hb * v[x], base = own - (dr + db) * 0.25f;
-                    const float much = near[x] * smoothStep(0.5f, 0.75f, (dr - db) / max(own, 1e-6f) * warmth);
+                    const float yellower = max(0.f, dr * sb - db * sr), skin = 1 - smoothStep(0.02f, 0.11f, yellower * yellower * size / max(dr * dr + db * db, 1e-12f));
+                    const float much = near[x] * skin * smoothStep(0.5f, 0.75f, (dr - db) / max(own, 1e-6f) * warmth);
                     oR[x] = inR[x] - (base + dr) * reds * much;
                     oB[x] = inB[x] + (base + db) * blues * much;
                 }
