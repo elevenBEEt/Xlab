@@ -956,6 +956,48 @@ Drawn pale room, window 8 times as light as white, wall in levels of 255, Kotlin
 HDR lost only 3 levels there, and now none. A room with its lamps on still gets darker at once when more than 5 % is far brighter than
 white. A lamp that was not recognised counts as a window, and its room may get a little lighter. Not tried on the phone.
 
+## Glowing spots after a swing of the camera
+
+When the camera swings during the photo, the bright frame and the dark one may show quite different things at one place: there only green is
+full, here it is all white. Green then came from the dark frame and red from the bright one, and the spot glowed green, yellow or pink. Now all
+four pixels of such a place come from the dark frame, if the two differ by more than 30 to 60 %, neither has an edge there, and mixing them really
+would make a stronger color than the dark frame has.
+
+| Drawn scene, 60 random swings | Before | Now |
+|---|---|---|
+| Green, pink or yellow pixels that should not be there | 3087 | 1224 |
+| Hand held still, pixels that are clearly off | 59081 | 58983 |
+
+Without looking for edges 747 would be left, but a hand held still then got 10 % more pixels that are clearly off.
+
+Someone who walks past a window that is just full must not bring this about. The dark frame is misplaced beside them, or shows nothing. So it is
+not used where it is darker than what was full, or where the place is only a guess, unless the whole camera swung. Wrong pixels on the drawn
+window, when the person moved between the frames:
+
+| Window light, moved by | Before | Without that care | Now |
+|---|---|---|---|
+| 1.1, 40 pixels | 242 | 1805 | 242 |
+| 1.1, 60 pixels | 1995 | 4633 | 1995 |
+| 1.4, 40 pixels | 1644 | 2442 | 1644 |
+| 1.4, 60 pixels | 3680 | 5107 | 3680 |
+
+A photo with a swing stays blurred. The merge of a normal photo takes 248 instead of 240 ARM instructions per pixel, counted on a small drawn
+picture. Not tried on the phone.
+
+## Blue in Neutral
+
+Neutral took light out of blue, a rule from version 0.7, when blue came out of developing much paler. Since then it made a pale blue room deep
+blue, and dark blue lost all its red and green, so folds ran together. Now blue keeps its light. It is only turned slightly toward cyan, so
+a sky does not look purple, and gets a little stronger. Colors of 255, straight through the table of the look:
+
+| Going in | Before | Now | Without any rule |
+|---|---|---|---|
+| Pale blue wall 106 153 201 | 43 119 189 | 103 168 216 | 114 165 218 |
+| Sky 107 158 224 | 20 106 203 | 99 169 232 | 114 166 233 |
+| Blue cloth 26 64 150 | 0 0 118 | 9 73 163 | 21 65 164 |
+
+Skies come out lighter than before. The other looks are as they were. Not tried on the phone.
+
 ## White walls behind a known face
 
 A room that measures bright only because of its window or its lamps is made darker, so its walls do not glare. That was left out as soon as a
