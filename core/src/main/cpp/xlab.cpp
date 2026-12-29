@@ -1424,14 +1424,29 @@ struct Merge {
             }
             // beside an edge the two do not show quite the same. The colors the reference still sees then stay, and the blown out ones
             // come from this frame made as bright as those. Taken as they are they would paint a colored line around every lamp
-            float apart[4], seenOpen = 0, ownOpen = 0, differs = 0, faintest = 1;
+            float apart[4], seenOpen = 0, ownOpen = 0, differs = 0, clash = 0, faintest = 1;
             for (int k = 0; k < 4; k++) {
                 const float sees = open(seen[k]);
                 seenOpen += sees * seen[k];
                 ownOpen += sees * value[k] / times;
-                apart[k] = clamp((std::fabs(value[k] / times - seen[k]) / max(seen[k], 0.02f) - 0.1f) * 10, 0, 1);
+                const float off = std::fabs(value[k] / times - seen[k]) / max(seen[k], 0.02f);
+                apart[k] = clamp((off - 0.1f) * 10, 0, 1);
+                clash = max(clash, sees * clamp((off - 0.3f) * (1 / 0.3f), 0, 1));
                 differs = max(differs, sees * apart[k]);
                 faintest = min(faintest, seen[k] / whiteLight[k]);
+            }
+            // after a swing of the camera both may show a whole area quite differently. Mixed, their colors would glow, so all four come from this
+            // frame, but only where neither has an edge, see Merge.kt
+            if (clash > 0 && least < 1 && share < 1) {
+                auto even = [&](const uint16_t* from, int bx, int by) {
+                    auto light = [&](int dx, int dy) {
+                        const uint16_t* p = from + (size_t)2 * min(max(by + dy, 0), h - 1) * width + 2 * min(max(bx + dx, 0), w - 1);
+                        return linear(p, 0) + linear(p, 1) + linear(p, 2) + linear(p, 3);
+                    };
+                    const float a[] = {light(0, 0), light(-1, 0), light(1, 0), light(0, -1), light(0, 1)};
+                    return clamp((*std::min_element(a, a + 5) / max(*std::max_element(a, a + 5), 1e-3f) - 0.6f) * 5, 0, 1);
+                };
+                share += (1 - share) * clash * (1 - least) * tints * min(even(ref.raw.data(), x, y), even(raw, (int)(px + 0.5f), (int)(py + 0.5f)));
             }
             // where one of them is far from full, the edge itself runs through these four, and the dark ones say nothing about the bright
             differs *= tints * clamp((faintest - 0.35f) * 10, 0, 1);

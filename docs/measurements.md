@@ -955,3 +955,19 @@ Drawn pale room, window 8 times as light as white, wall in levels of 255, Kotlin
 
 HDR lost only 3 levels there, and now none. A room with its lamps on still gets darker at once when more than 5 % is far brighter than
 white. A lamp that was not recognised counts as a window, and its room may get a little lighter. Not tried on the phone.
+
+## Glowing spots after a swing of the camera
+
+When the camera swings during the photo, the bright frame and the dark one may show quite different things at one place: there only green is
+full, here it is all white. Green then came from the dark frame and red from the bright one, and the spot glowed green, yellow or pink. Now all
+four pixels of such a place come from the dark frame, if the two differ by more than 30 to 60 % and neither has an edge there.
+
+| Drawn scene, 60 random swings | Before | Now |
+|---|---|---|
+| Green, pink or yellow pixels that should not be there | 3087 | 886 |
+| Hand held still, average error in levels of 255 | 2.95 | 2.94 |
+| Small shake, average error in levels of 255 | 2.82 | 2.82 |
+
+The dark frame alone has 160 such pixels. Without looking for edges it was 402, but a hand held still then got 38 % more pixels that are
+clearly off. A photo with such a swing stays blurred. The merge of a normal photo takes 246 to 247 instead of 240 ARM instructions per pixel,
+counted on a small drawn picture. Not tried on the phone.

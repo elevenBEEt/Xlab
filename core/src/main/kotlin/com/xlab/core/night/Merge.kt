@@ -168,6 +168,9 @@ private fun open(value: Float) = ((0.95f - value) * 10f).coerceIn(0f, 1f)
 /** How bright a color must be, compared with one that is just full, to tell how bright the full ones beside it are. */
 private const val NEAR_FULL = 0.35f
 
+/** From this share of a color on, two frames do not show the same thing. At twice as much it is certain. */
+private const val CLASH = 0.3f
+
 /** From this much of the sensor's range on, a pixel counts as blown out. */
 private const val BLOWN = 0.95f
 
@@ -696,15 +699,28 @@ fun mergeBurst(
                     var seenOpen = 0f
                     var ownOpen = 0f
                     var differs = 0f
+                    var clash = 0f
                     var faintest = 1f
                     for (p in 0..3) {
                         was[p] = linear(refRaw, to, p)
                         val sees = open(was[p])
                         seenOpen += sees * was[p]
                         ownOpen += sees * value[p] * times
-                        apart[p] = ((abs(value[p] * times - was[p]) / maxOf(was[p], 0.02f) - 0.1f) * 10f).coerceIn(0f, 1f)
+                        val off = abs(value[p] * times - was[p]) / maxOf(was[p], 0.02f)
+                        apart[p] = ((off - 0.1f) * 10f).coerceIn(0f, 1f)
+                        clash = maxOf(clash, sees * ((off - CLASH) / CLASH).coerceIn(0f, 1f))
                         differs = maxOf(differs, sees * apart[p])
                         faintest = minOf(faintest, was[p] / whiteLight[p])
+                    }
+                    // after a swing of the camera both may show a whole area quite differently: white here, and there only one color full. Mixed, that
+                    // one would glow, so all four come from this frame. At an edge the two often disagree by a pixel, and there that would show as an outline
+                    if (clash > 0f && least < 1f && share < 1f) {
+                        fun even(from: ShortArray, bx: Int, by: Int): Float {
+                            fun light(dx: Int, dy: Int) = (2 * (by + dy).coerceIn(0, h - 1) * width + 2 * (bx + dx).coerceIn(0, w - 1)).let { i -> linear(from, i, 0) + linear(from, i, 1) + linear(from, i, 2) + linear(from, i, 3) }
+                            val a = floatArrayOf(light(0, 0), light(-1, 0), light(1, 0), light(0, -1), light(0, 1))
+                            return ((a.min() / maxOf(a.max(), 1e-3f) - 0.6f) * 5f).coerceIn(0f, 1f)
+                        }
+                        share += (1f - share) * clash * (1f - least) * tints * minOf(even(refRaw, x, y), even(raw, (px + 0.5f).toInt(), (py + 0.5f).toInt()))
                     }
                     // where one of them is far from full, the edge itself runs through these four, and the dark ones say nothing about the bright
                     differs *= tints * ((faintest - NEAR_FULL) * 10f).coerceIn(0f, 1f)
