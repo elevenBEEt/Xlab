@@ -997,3 +997,22 @@ a sky does not look purple, and gets a little stronger. Colors of 255, straight 
 | Blue cloth 26 64 150 | 0 0 118 | 9 73 163 | 21 65 164 |
 
 Skies come out lighter than before. The other looks are as they were. Not tried on the phone.
+
+## White walls behind a known face
+
+A room that measures bright only because of its window or its lamps is made darker, so its walls do not glare. That was left out as soon as a
+face was found, or the face would have got darker too. Now the room gets it either way, and the face alone stays as light as without it.
+
+Drawn room in levels of 255, before the look, measured halfway between day and lamplight (`dim` -0.6):
+
+| | Face not known | Known, before | Known, now |
+|---|---|---|---|
+| Light wall, window in view | 152 | 173 | 152 |
+| Light wall, two lamps on it | 163 | 175 | 163 |
+| Light skin, window in view | 106 | 128 | 127 |
+| Dark skin, window in view | 58 | 105 | 105 |
+
+By full daylight nothing changes. The light for the skin must not spill onto the wall behind the head, so beside the face only what has the color
+of skin gets it. Around drawn heads of 60 and 100 pixels the wall is at most 5 levels lighter than further away, without that it was up to 23.
+Where much of the light is haze the color says nothing, so a forehead in the haze of a window stays with the face (133, else 115 of 255).
+A wall in lamplight as warm as skin cannot be told apart and stays as light as before. Hair and clothes follow the room. Not tried on the phone.
