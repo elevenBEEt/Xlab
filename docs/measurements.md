@@ -917,11 +917,13 @@ Drawn window with glow that leans 0.3 near it and 0.15 further out, blue minus r
 | Hair 12 pixels further | 41 | 0 |
 | Black frame | 54 | 0 |
 | White wall beside it | 20 | 0 |
-| Blue cup in the glow, 109 in grey glow | 128 | 99 |
+| Blue cup in the glow, 109 in grey glow | 128 | 129 |
+| Blue shirt 45 pixels from the window, 84 in grey glow | not measured | 61 |
 
 In a room that is a little blue itself the far wall is at 19, and the wall and the hair beside the window come out at 19 as well. Turned
 fully grey, that wall was at 1.
 
-Develop stays at 689 ARM instructions per pixel. Only pieces of rows with strong haze from a window take 30 more.
+Develop stays at 689 ARM instructions per pixel. Only pieces of rows with strong haze from a window take 33 more.
 
-A pale blue thing right at a window is taken for glow and turns grey. Not tried on the phone.
+How much color a thing needs to be blue itself depends on how much of its light is glow for sure: more on black hair, less on a shirt. A blue
+shirt right at the window, up to about 30 pixels in a picture 512 wide, still loses most of its color, and so does anything pale blue there. Not tried on the phone.

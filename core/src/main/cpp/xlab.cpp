@@ -3463,8 +3463,8 @@ struct Develop {
                 float *__restrict oR = likely.data(), *__restrict oB = limit.data();
                 const float least = 1 / d.gain, gain = d.gain, hr = d.hazeRed * least, hb = d.hazeBlue * least, tr = d.towardRed, tb = d.towardBlue, most = 1 / d.strongestHaze, known = d.daylight, usual = d.usualLean;
                 for (int x = a; x < z; x++) {
-                    const float dr = inR[x] - hr * v[x], db = inB[x] - hb * v[x], lean = max(0.f, dr * tr + db * tb), own = max(l[x] - v[x] * least, 1e-6f), share = lean / own;
-                    const float gone = known * smoothStep(0, 0.08f, share - usual) * smoothStep(0.2f, 0.55f, lean * lean / max(dr * dr + db * db, 1e-12f)) * smoothStep(0.1f, 0.3f, v[x] * most) * smoothStep(0.08f, 0.2f, v[x] / (l[x] * gain)) * (1 - smoothStep(0.9f, 1.3f, share));
+                    const float dr = inR[x] - hr * v[x], db = inB[x] - hb * v[x], lean = max(0.f, dr * tr + db * tb), own = max(l[x] - v[x] * least, 1e-6f), share = lean / own, hazy = v[x] / (l[x] * gain), limit = 0.75f + 0.25f * smoothStep(0.25f, 0.5f, hazy);
+                    const float gone = known * smoothStep(0, 0.08f, share - usual) * smoothStep(0.2f, 0.55f, lean * lean / max(dr * dr + db * db, 1e-12f)) * smoothStep(0.1f, 0.3f, v[x] * most) * smoothStep(0.08f, 0.2f, hazy) * (1 - smoothStep(0, 0.3f, share - limit));
                     oR[x] = inR[x] + gone * (own * usual * tr - dr);
                     oB[x] = inB[x] + gone * (own * usual * tb - db);
                 }

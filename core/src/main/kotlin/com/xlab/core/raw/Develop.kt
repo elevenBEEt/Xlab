@@ -400,8 +400,10 @@ private class Haze(private val width: Int, private val height: Int, private val 
     fun daylightIn(own: Float, hazy: Float, spread: Float, redder: Float, bluer: Float): Float {
         val lean = redder * towardRed + bluer * towardBlue
         if (lean <= 0f) return 0f
+        // black hair is mostly glow, a blue shirt is not, so there less color is enough to be its own
+        val most = 0.75f + 0.25f * smooth(0.25f, 0.5f, hazy)
         val alike = smooth(0.2f, 0.55f, lean * lean / maxOf(redder * redder + bluer * bluer, 1e-12f))
-        return known * alike * smooth(0f, 0.08f, lean / maxOf(own, 1e-6f) - usualLean) * smooth(BY_THE_WINDOW, AT_THE_WINDOW, spread / strongest) * smooth(0.08f, 0.2f, hazy) * (1f - smooth(0.9f, 1.3f, lean / maxOf(own, 1e-6f)))
+        return known * alike * smooth(0f, 0.08f, lean / maxOf(own, 1e-6f) - usualLean) * smooth(BY_THE_WINDOW, AT_THE_WINDOW, spread / strongest) * smooth(0.08f, 0.2f, hazy) * (1f - smooth(0f, 0.3f, lean / maxOf(own, 1e-6f) - most))
     }
 
     /** The color of the room on a place with [own] light. */
