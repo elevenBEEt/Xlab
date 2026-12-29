@@ -1220,7 +1220,7 @@ class DevelopTest {
 
     /**
      * A white wall with two small lamps on it, above dark wood and a bed, in a room with its lamps on. The wood pulls the middle of the
-     * picture down, and the wall must not glare for it: 150 here is about 170 in the photo, and 170 is almost 200. By day, and with someone in front of it, nothing changes.
+     * picture down, and the wall must not glare for it: 150 here is about 170 in the photo, and 170 is almost 200. By day nothing changes, and whoever stands in front of it stays as light.
      */
     @Test fun aLargeWallInALitRoomDoesNotGlare() {
         fun scene(wall: Float) = BayerImage(512, 384, FloatArray(512 * 384) {
@@ -1243,7 +1243,41 @@ class DevelopTest {
             assertTrue("native $native: the lighter wall is at $lighter", lighter in 183f..191f)
             println("LAMPWALL native $native: wall and bed lit $lit, by day $day, with someone $someone")
             assertTrue("native $native: the lit wall is at ${lit[0]}", lit[0] in 143f..161f)
-            assertTrue("native $native: by day the wall is at ${day[0]}, with someone at ${someone[0]}", day[0] > 163f && someone[0] > 163f)
+            assertTrue("native $native: by day the wall is at ${day[0]}", day[0] > 163f)
+            assertEquals("native $native: the wall with someone", lit[0], someone[0], 2f)
+        }
+    }
+
+    /** A pale room with a window or two small lamps, and maybe someone in a dark coat with [skin] times the light on it. */
+    private fun roomWithSomeone(window: Boolean, wall: Float, skin: Float?) = BayerImage(512, 384, FloatArray(512 * 384) {
+        val x = it % 512
+        val y = it / 512
+        val k = Cfa.RGGB.channel(x, y)
+        val lamp = minOf(hypot(x - 60f, y - 90f), hypot(x - 450f, y - 90f))
+        when {
+            skin != null && hypot((x - 256f) / 30f, (y - 200f) / 42f) < 1f -> skin * floatArrayOf(1.5f, 1f, 0.75f)[k]
+            y > 235 && abs(x - 256) < 70 -> 0.02f
+            window && x in 370 until 480 && y in 60 until 200 -> 4f
+            y > 270 -> if ((x / 40 + y / 30) % 3 == 0) 0.05f else 0.1f
+            y > 215 -> 0.01f
+            else -> (wall + if (window) 0f else 3.2f * exp(-lamp / 8f)) * floatArrayOf(1.03f, 1f, 0.92f)[k]
+        } / 4f
+    })
+
+    /**
+     * A room that measures bright only for its window or its lamps gets darker. With a known face in it that was left out, and white walls came
+     * out up to 30 levels lighter. Now the wall is the same whether the face is known or not, and the face as light as it was.
+     */
+    @Test fun aKnownFaceDoesNotMakeTheWallLighter() {
+        val area = com.xlab.core.face.Area(226 / 512f, 158 / 384f, 286 / 512f, 242 / 384f)
+        for (native in listOf(false, true)) for (window in listOf(true, false)) for (dim in listOf(-1.5f, -0.9f, -0.6f, -0.3f, 0.4f)) for (wall in listOf(0.12f, 0.27f)) for (skin in listOf(0.03f, 0.1f)) {
+            val scene = roomWithSomeone(window, wall, skin)
+            fun shown(face: com.xlab.core.face.Area?) = develop(MergedRaw(scene, 5f), quiet(), DevelopParams(4f, 0.35f, 0f, auto = 0.9f, dim = dim, face = face), native).let { p -> listOf(p.rgb(130, 130)[1] * 255, p.rgb(256, 200)[1] * 255) }
+            val (unknown, known) = shown(null) to shown(area)
+            val all = "native $native window $window dim $dim wall $wall skin $skin: unknown $unknown, known $known"
+            assertEquals("the wall, $all", unknown[0], known[0], 3f)
+            // 102 to 113 and 122 to 129 before, only a dark face before a light wall in a dim room was at 94
+            assertTrue("the face, $all", known[1] in if (skin < 0.05f) (if (dim > 0f && wall > 0.2f) 91f..105f else 101f..116f) else 119f..133f)
         }
     }
 
@@ -1269,8 +1303,8 @@ class DevelopTest {
             assertTrue("native $native: the wall beside the lamp $lit $dim", lit - dim > 12f)
             assertEquals("native $native: as in a room that is known to be dim", shown(true, 1f), dim, 3f)
             assertEquals("native $native: without a lamp nothing changes", shown(false, -2f), shown(false, -0.3f), 0f)
-            fun someone(dim: Float) = develop(MergedRaw(darkRoom(true), 1f), quiet(), DevelopParams(2f, 0.35f, 0f, auto = 0.7f, dim = dim, face = com.xlab.core.face.Area(0.6f, 0.4f, 0.7f, 0.6f)), native).data.toList()
-            assertEquals("native $native: with someone in it neither", someone(-2f), someone(-0.3f))
+            fun someone(dim: Float) = develop(MergedRaw(darkRoom(true), 1f), quiet(), DevelopParams(2f, 0.35f, 0f, auto = 0.7f, dim = dim, face = com.xlab.core.face.Area(0.6f, 0.4f, 0.7f, 0.6f)), native).rgb(333, 192)[1] * 255
+            assertEquals("native $native: who is in it stays as light", someone(-2f), someone(-0.3f), 4f)
         }
     }
 

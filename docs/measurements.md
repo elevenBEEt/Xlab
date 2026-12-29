@@ -955,3 +955,20 @@ Drawn pale room, window 8 times as light as white, wall in levels of 255, Kotlin
 
 HDR lost only 3 levels there, and now none. A room with its lamps on still gets darker at once when more than 5 % is far brighter than
 white. A lamp that was not recognised counts as a window, and its room may get a little lighter. Not tried on the phone.
+
+## White walls behind a known face
+
+A room that measures bright only because of its window or its lamps is made darker, so its walls do not glare. That was left out as soon as a
+face was found, or the face would have got darker too. Now the room gets it either way, and the face alone stays as light as without it.
+
+Drawn room in levels of 255, before the look, measured halfway between day and lamplight (`dim` -0.6):
+
+| | Face not known | Known, before | Known, now |
+|---|---|---|---|
+| Light wall, window in view | 152 | 173 | 152 |
+| Light wall, two lamps on it | 163 | 175 | 163 |
+| Light skin, window in view | 106 | 128 | 126 |
+| Dark skin, window in view | 58 | 105 | 105 |
+
+By full daylight nothing changes. Beside a face the wall is up to 14 levels lighter than further away in a dim room, before it was 7. Hair and
+clothes follow the room. Not tried on the phone.

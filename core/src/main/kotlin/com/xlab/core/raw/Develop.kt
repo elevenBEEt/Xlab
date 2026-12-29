@@ -551,7 +551,7 @@ private class Haze(private val width: Int, private val height: Int, private val 
  * A camera's reading aims at grey, so it makes a pale hall glare and leaves what stands before a bright sky black. A third of
  * how much a scene differs from an ordinary one stays, or snow and night would both turn grey.
  */
-private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Float, private val asked: Float, private val spot: Float?, private val person: Person?, fixed: Boolean, dim: Float, private val sky: Sky?, forShade: Float, lamp: Float) {
+private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Float, private val asked: Float, private val spot: Float?, private val person: Person?, fixed: Boolean, dim: Float, private val sky: Sky?, forShade: Float, lamp: Float, lampless: Boolean = false) {
     private val dim: Float
     private val lift: Float
     private val extra: Float
@@ -572,9 +572,8 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         val seen = average { it }
         shade = shadeFor(seen)
         // A lamp in the picture makes the camera measure a bright place. How dark the rest is tells how dim it really is there.
-        // But whoever is in the picture comes first, and would get darker with it.
         // It counts by how often it doubles in size, from 0.02 to 0.6 % of the picture, so nothing jumps when it enters the picture
-        val lamps = if (spot == null && person == null) (log2((LAMP until dark.size).sumOf { dark[it] } / dark.sum().toFloat() + 1e-6f) / 4.9f + 2.5f).coerceIn(0f, 1f) else 0f
+        val lamps = if (spot == null && !lampless) (log2((LAMP until dark.size).sumOf { dark[it] } / dark.sum().toFloat() + 1e-6f) / 4.9f + 2.5f).coerceIn(0f, 1f) else 0f
         val indoors = auto * indoors(dim)
         // An evening sky and snow are as light as a lit wall, so there has to be a lamp to see
         val lamplit = smooth(-1.3f, -0.9f, dim) * lamps
@@ -616,7 +615,9 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         val all = minOf(0f, wanted(FACE_MOST)) * lit
         boost = aimed * 2f.pow(all)
         // what Night adds is for the room
-        more = wanted(FACE_MOST - maxOf(0f, forShade)) - all
+        // Whoever is in the picture comes first: a room that gets darker for its lamps leaves them as light as they would be without that
+        more = if (person == null || lamps == 0f) wanted(FACE_MOST - maxOf(0f, forShade)) - all
+        else Exposure(dark, bright, localTone, auto, asked, spot, person, fixed, measuredDim, sky, forShade, lamp, lampless = true).change(person.light, 1f) - usual(person.light)
     }
 
     /** How light three quarters of the picture are at most, in stops, leaving out the lamps in it. */

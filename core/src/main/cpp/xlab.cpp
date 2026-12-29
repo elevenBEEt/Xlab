@@ -2803,26 +2803,7 @@ struct Develop {
             shade = clamp(MIDDLE - seen + 1.5f, 2.4f, 4.5f);
             int beyond = 0;
             for (int i = 51; i < 68; i++) beyond += dark[i];
-            const float lamps = spotX < 0 && !lit ? clamp(std::log2((float)beyond / max(all, 1) + 1e-6f) / 4.9f + 2.5f, 0, 1) : 0;
-            // as indoors() in Develop.kt
-            const float indoors = 0.5f * automatic * smoothStep(-2, -1.3f, this->dim) * (1 - smoothStep(-1.1f, -0.3f, this->dim));
-            const float dim = fixed ? 0 : clamp(this->dim + lamps * clamp(-3.2f - seen, 0, 1.3f), 0, 1);
-            // as lit in Develop.kt
-            const float t = lit ? clamp((person - asked - seen - 0.5f) / 1.5f, 0, 1) : 0, window = t * t * (3 - 2 * t);
-            auto liftBy = [&](float tone) { return fixed ? 0 : (1 - 0.7f * dim) * min(0.6f, tone * (0.45f + 1.3f * automatic * clamp((-2.4f - seen) / 1.5f, 0, 1))) * (1 - 0.65f * window); };
-            lift = liftBy(min(localTone, 0.35f));
-            extra = liftBy(localTone) - lift;
-            const float aim = seen + automatic * (-1.9f + (seen + 2.3f) / 3 - seen) + asked - 1.6f * dim;
-            const float wish = aim - average([&](float v) { return v + asked + pulled(v + asked); });
-            // as withoutWindow() in Develop.kt: a window is white anyway and must not turn the whole room dark
-            float lightest = bright;
-            if (beyond < all) {
-                int left = (int)((all - beyond) * 0.95f), bin = 0;
-                while (bin < 50 && left >= dark[bin]) left -= dark[bin++];
-                const float room = bin / 4.f - 12, without = room + (max(bright, room) - room) * smoothStep(0.2f, 0.9f, (float)beyond / all);
-                lightest += (without - bright) * smoothStep(-2, -1.3f, this->dim) * (1 - smoothStep(-0.6f, 0, this->dim)) * (1 - hazeLamp);
-            }
-            const float now = std::exp2(lightest - asked) * fastExp2(pulled(lightest));
+            const float lamps = spotX < 0 ? clamp(std::log2((float)beyond / max(all, 1) + 1e-6f) / 4.9f + 2.5f, 0, 1) : 0;
             // the light of what was tapped
             double tapped = 0;
             int count = 0;
@@ -2832,34 +2813,64 @@ struct Develop {
                 count++;
             }
             const float spot = count ? (float)(tapped / count) : 0;
-            auto boostBy = [&](float wish) {
-                if (fixed) return 1.f;
-                const float scene = max(min(std::exp2(clamp(wish, -0.75f - dim, count ? 3.f : 1.15f)), max(1.f, 1.7f / now)), min((0.41f - 0.05f * dim) / now, 1.5f));
-                if (!count) return scene;
-                const float shown = spot - asked + pulled(spot) + std::log2(scene);
-                return scene * std::exp2(clamp(clamp(shown, -2.8f, -0.9f) - shown, -0.7f, 0.35f));   // as LITTLE in Develop.kt
-            };
-            boost = boostBy(wish - indoors);
-            // as WALL in Develop.kt: a large white wall in a room with its lamps on must not glare
-            if (!fixed && !count) {
-                int left = 0, bin = 0;
-                for (int i = 0; i < 51; i++) left += dark[i];
-                left = (int)((int64_t)left * 3 / 4);
-                while (bin < 50 && left >= dark[bin]) left -= dark[bin++];
-                const float pale = (bin + (float)left / (float)max(1, dark[bin])) / 4 - 12, shown = pale - asked + pulled(pale) + std::log2(boost);
-                boost *= std::exp2(clamp(std::log2(0.31f) - shown, -0.4f, 0) * smoothStep(-1.3f, -0.9f, this->dim) * lamps * (1 - dim));
-            }
-            const float kept = std::log2(boostBy(wish) / boost);
-            // only skin changes for the sake of a face, see Exposure in Develop.kt
-            float moved = std::log2(boost);
+            float dim = 0, moved = 0, more = 0;
             auto usual = [&](float s) { return pulled(s) + moved; };
             auto change = [&](float s) { return usual(s) - 0.2f * dim * max(0.f, MIDDLE - 1 - s); };
-            const float shown = person - asked + kept + usual(person), least = -2.4f + 0.1f * dim;
-            auto wanted = [&](float most) { return lit ? clamp(clamp(shown, least, max(least, most - 0.4f * dim)) - shown, -0.9f - window, 1.2f - 0.6f * hazy + 1.4f * dim) + kept : 0; };
-            // what Night adds is for the room
-            const float down = min(0.f, wanted(-1.7f)) * window, more = wanted(-1.7f - max(0.f, forShade)) - down;
-            moved += down;
-            boost *= std::exp2(down);
+            auto choose = [&](float lamps) {
+                // as indoors() in Develop.kt
+                const float indoors = 0.5f * automatic * smoothStep(-2, -1.3f, this->dim) * (1 - smoothStep(-1.1f, -0.3f, this->dim));
+                dim = fixed ? 0 : clamp(this->dim + lamps * clamp(-3.2f - seen, 0, 1.3f), 0, 1);
+                // as lit in Develop.kt
+                const float t = lit ? clamp((person - asked - seen - 0.5f) / 1.5f, 0, 1) : 0, window = t * t * (3 - 2 * t);
+                auto liftBy = [&](float tone) { return fixed ? 0 : (1 - 0.7f * dim) * min(0.6f, tone * (0.45f + 1.3f * automatic * clamp((-2.4f - seen) / 1.5f, 0, 1))) * (1 - 0.65f * window); };
+                lift = liftBy(min(localTone, 0.35f));
+                extra = liftBy(localTone) - lift;
+                const float aim = seen + automatic * (-1.9f + (seen + 2.3f) / 3 - seen) + asked - 1.6f * dim;
+                const float wish = aim - average([&](float v) { return v + asked + pulled(v + asked); });
+                // as withoutWindow() in Develop.kt: a window is white anyway and must not turn the whole room dark
+                float lightest = bright;
+                if (beyond < all) {
+                    int left = (int)((all - beyond) * 0.95f), bin = 0;
+                    while (bin < 50 && left >= dark[bin]) left -= dark[bin++];
+                    const float room = bin / 4.f - 12, without = room + (max(bright, room) - room) * smoothStep(0.2f, 0.9f, (float)beyond / all);
+                    lightest += (without - bright) * smoothStep(-2, -1.3f, this->dim) * (1 - smoothStep(-0.6f, 0, this->dim)) * (1 - hazeLamp);
+                }
+                const float now = std::exp2(lightest - asked) * fastExp2(pulled(lightest));
+                auto boostBy = [&](float wish) {
+                    if (fixed) return 1.f;
+                    const float scene = max(min(std::exp2(clamp(wish, -0.75f - dim, count ? 3.f : 1.15f)), max(1.f, 1.7f / now)), min((0.41f - 0.05f * dim) / now, 1.5f));
+                    if (!count) return scene;
+                    const float shown = spot - asked + pulled(spot) + std::log2(scene);
+                    return scene * std::exp2(clamp(clamp(shown, -2.8f, -0.9f) - shown, -0.7f, 0.35f));   // as LITTLE in Develop.kt
+                };
+                boost = boostBy(wish - indoors);
+                // as WALL in Develop.kt: a large white wall in a room with its lamps on must not glare
+                if (!fixed && !count) {
+                    int left = 0, bin = 0;
+                    for (int i = 0; i < 51; i++) left += dark[i];
+                    left = (int)((int64_t)left * 3 / 4);
+                    while (bin < 50 && left >= dark[bin]) left -= dark[bin++];
+                    const float pale = (bin + (float)left / (float)max(1, dark[bin])) / 4 - 12, shown = pale - asked + pulled(pale) + std::log2(boost);
+                    boost *= std::exp2(clamp(std::log2(0.31f) - shown, -0.4f, 0) * smoothStep(-1.3f, -0.9f, this->dim) * lamps * (1 - dim));
+                }
+                const float kept = std::log2(boostBy(wish) / boost);
+                // only skin changes for the sake of a face, see Exposure in Develop.kt
+                moved = std::log2(boost);
+                const float shown = person - asked + kept + usual(person), least = -2.4f + 0.1f * dim;
+                auto wanted = [&](float most) { return lit ? clamp(clamp(shown, least, max(least, most - 0.4f * dim)) - shown, -0.9f - window, 1.2f - 0.6f * hazy + 1.4f * dim) + kept : 0; };
+                // what Night adds is for the room
+                const float down = min(0.f, wanted(-1.7f)) * window;
+                more = wanted(-1.7f - max(0.f, forShade)) - down;
+                moved += down;
+                boost *= std::exp2(down);
+            };
+            choose(lit ? 0 : lamps);
+            if (lit && lamps > 0) {
+                // whoever is in the picture stays as light as without the lamps, see Exposure in Develop.kt
+                const float before = change(person) + more;
+                choose(lamps);
+                more = before - change(person);
+            }
             float s = level(0.005f, dark);
             blackPoint = min(0.025f, fastExp2(s + change(s)));
             // room for the brightest light that is really there, see Develop.kt
