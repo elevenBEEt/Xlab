@@ -859,3 +859,13 @@ frame, so 15 Night frames took about 376 MB beside the 110 MB the merge and the 
 worked out, nobody has seen it end the app. Now up to 6 frames are copied, at most 150 MB, and longer bursts are read where the camera
 left them, as before 0.57. The camera has room for 17 frames, so after a Night photo the next one may have to wait for its merge or be
 taken as Fast 8 MP. The recording of a burst keeps only the middle of each frame again. Not tried on the phone.
+
+## Test mode and memory
+
+In Test mode every HDR and Night photo also makes a small copy of the merged picture. Since the merge stays in a direct buffer, each thread
+that worked on that copy made its own Java array of the whole picture, 50 MB each. On this computer that was 203 MB more, or up to 389 MB
+by another count, on top of the merge. Now the copy reads the buffer where it lies: 2 MB, and 3 ms instead of about 40. `data` and
+`weights` also give every thread the same array now. If the small copy fails, the photo is still saved.
+
+The time for "develop" in the notes of 0.57 has the small copy in it for HDR and Night in Test mode, so it does not compare with older notes.
+From now on it does not. Not measured on the phone.
