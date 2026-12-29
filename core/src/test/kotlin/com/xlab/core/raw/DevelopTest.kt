@@ -389,7 +389,6 @@ class DevelopTest {
         }
     }
 
-    /** Whoever is in the room stays as light as before. */
     /** The wall lit by a lamp is no window. A lamp makes the camera measure as much light as by day, and with the rule for windows its room got lighter. */
     @Test fun aWallLitByALampIsNoWindow() {
         fun lamp(x: Int, y: Int) = minOf(hypot(x - 512f, y - 220f), hypot(x - 512f, y - 380f))
@@ -412,6 +411,19 @@ class DevelopTest {
         }
     }
 
+    /** In the evening and with a view that is most of the picture, the bright part still counts for how light the room may get. */
+    @Test fun theEveningAndAWideViewStillCountTheBrightPart() {
+        for (native in listOf(false, true)) {
+            fun wall(share: Float, dim: Float) = develop(MergedRaw(roomWithAWindow(share, 8f), 1f), quiet(), DevelopParams(8f, 0.35f, 0f, dim = dim), native).rgb(40, 60)[1] * 255
+            val evening = listOf(0.12f, 0.3f, 0.4f).map { wall(it, 0f) }
+            // with the rule for the day it was 124, 139 and 134, and white walls came out too light
+            assertTrue("native $native: evening $evening", evening.all { it in 90f..108f })
+            val view = listOf(0.12f, 0.4f, 0.55f).map { wall(it, -1.3f) }
+            assertTrue("native $native: view $view", view[0] - view[1] > 5f && view[1] - view[2] > 10f)
+        }
+    }
+
+    /** Whoever is in the room stays as light as before. */
     @Test fun aRoomByDayLeavesAFaceAlone() {
         val face = com.xlab.core.face.Area(0.03f, 0.3f, 0.2f, 0.7f)
         for (native in listOf(false, true)) for (skin in listOf(0.03f, 0.09f)) for (times in listOf(1f, 4f)) {
@@ -613,10 +625,11 @@ class DevelopTest {
     /**
      * Daylight spread by the lens is far bluer right beside a window than what reaches the rest of the room. Black hair below the window and
      * its black frame came out deep blue: the color taken out was that of the whole room, and only a part of the glow can be proven.
-     * A blue cup in the same glow is really blue and stays so.
+     * A blue cup and a blue shirt in the same glow are really blue and stay so.
      */
     @Test fun blackThingsBesideAWindowAreNotBlue() {
         val cup = floatArrayOf(0.02f, 0.06f, 0.2f)
+        val shirt = floatArrayOf(0.03f, 0.06f, 0.14f)
         for (native in listOf(false, true)) for (near in listOf(0.3f, 0.5f)) for (room in listOf(0f, 0.12f)) {
             // at dusk the whole room is a little blue, and a grey ring around the window would look yellow
             fun shown(near: Float, far: Float): PackedImage {
@@ -630,6 +643,7 @@ class DevelopTest {
                         out == 0f -> 8f
                         out < 10f || hypot(x - 256f, y - 250f) < 60f -> 0.006f
                         x in 316 until 346 && y in 120 until 160 -> cup[c]
+                        x in 313 until 400 && y in 165 until 190 -> shirt[c]
                         y > 270 -> 0.01f
                         else -> 0.12f
                     }
@@ -640,13 +654,36 @@ class DevelopTest {
             val grey = shown(0f, 0f)
             fun PackedImage.blue(x: Int, y: Int) = rgb(x, y).let { (it[2] - it[0]) * 255 }
             fun PackedImage.light(x: Int, y: Int) = rgb(x, y).let { 0.2126f * it[0] + 0.7152f * it[1] + 0.0722f * it[2] } * 255
-            val places = mapOf("hair" to (256 to 202), "lower hair" to (256 to 215), "deep hair" to (256 to 240), "frame" to (211 to 140), "wall" to (190 to 140), "near wall" to (165 to 140), "far wall" to (60 to 140), "cup" to (330 to 140), "panel" to (100 to 330))
+            val places = mapOf("hair" to (256 to 202), "lower hair" to (256 to 215), "deep hair" to (256 to 240), "frame" to (211 to 140), "wall" to (190 to 140), "near wall" to (165 to 140), "far wall" to (60 to 140), "cup" to (330 to 140), "shirt" to (340 to 177), "panel" to (100 to 330))
             val all = "native $native near $near room $room: " + places.map { (n, at) -> "$n blue %.0f light %.0f (grey glow %.0f %.0f)".format(p.blue(at.first, at.second), p.light(at.first, at.second), grey.blue(at.first, at.second), grey.light(at.first, at.second)) }
             println("WINDOWBLUE $all")
             fun blue(name: String) = places.getValue(name).let { p.blue(it.first, it.second) }
             for (dark in listOf("hair", "lower hair", "deep hair", "frame")) assertTrue("$dark: $all", blue(dark) in -6f..14f + 200f * room)
             for (wall in listOf("wall", "near wall")) assertEquals("no ring: $all", blue("far wall"), blue(wall), 6f)
+            assertTrue("the shirt: $all", blue("shirt") > 0.6f * places.getValue("shirt").let { grey.blue(it.first, it.second) })
             assertTrue("the cup: $all", blue("cup") > 0.8f * places.getValue("cup").let { grey.blue(it.first, it.second) })
+        }
+    }
+
+    /** The wall that a cold lamp lights is blue by that light, not by the lens. Only a window's glow loses its color. */
+    @Test fun aColdLampKeepsItsLightOnTheWall() {
+        fun lamp(x: Int, y: Int) = minOf(hypot(x - 512f, y - 300f), hypot(x - 512f, y - 460f))
+        val scene = BayerImage(1024, 768, FloatArray(1024 * 768) {
+            val x = it % 1024
+            val y = it / 1024
+            val there = when {
+                lamp(x, y) < 24f -> 6f
+                x in 472 until 552 && y in 340 until 420 -> 0.002f
+                y > 680 -> 0.002f
+                else -> 0.03f + 0.35f * exp(-lamp(x, y) / 90f)
+            }
+            (there + 0.1f * exp(-lamp(x, y) / 110f)) / 6f * (if (lamp(x, y) < 24f) 1f else 1f + 0.4f * exp(-lamp(x, y) / 100f) * (Cfa.RGGB.channel(x, y) - 1))
+        })
+        for (native in listOf(false, true)) {
+            val p = develop(MergedRaw(scene, 30f), quiet(), DevelopParams(6f, 0.5f, 0f), native)
+            val blue = listOf(570, 600, 640, 700).map { x -> p.rgb(x, 300).let { (it[2] - it[0]) * 255 } }
+            // with the rule for windows it was 22, 9 and 4
+            assertTrue("native $native: $blue", blue[0] > 30f && blue[1] > 19f && blue[2] > 9f)
         }
     }
 
@@ -1320,6 +1357,13 @@ class DevelopTest {
             assertEquals("$all: the wall", before[1], now[1], 1.5f)
             val dark = shown(0.03f, stops, stops)[0] to shown(0.03f, stops, 0f)[0]
             assertEquals("native $native, dim $dim: a dark face", dark.second, dark.first, 0.5f)
+            // with the slider far up the two limits of a face meet, and below 0 it may not make a face lighter
+            for (dimmer in listOf(dim, 1f)) for (much in listOf(1f, 2f)) {
+                val far = develop(MergedRaw(oneLamp(0.4f), 1f), quiet(), DevelopParams(2f.pow(much), 0.35f, 0f, auto = 0.5f, asked = much, face = area, dim = dimmer, forShade = much), native).rgb(256, 190)[0]
+                val without = develop(MergedRaw(oneLamp(0.4f), 1f), quiet(), DevelopParams(2f.pow(much), 0.35f, 0f, auto = 0.5f, asked = much, face = area, dim = dimmer), native).rgb(256, 190)[0]
+                assertTrue("native $native, dim $dimmer, slider $much: $far, $without without", far < without && far > 0.5f)
+            }
+            assertEquals("native $native, dim $dim: slider below 0", shown(0.4f, -0.5f, 0f)[0], shown(0.4f, -0.5f, -0.5f)[0], 0.01f)
         }
     }
 

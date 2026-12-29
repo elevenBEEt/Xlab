@@ -872,9 +872,13 @@ three quarters of that step back. Only what is about as warm as the skin of the 
 | The same, very warm lamp | 25, 26, 28 | 46, 49, 48 | 29, 30, 33 |
 | White wall, warm and very warm lamp | 1, 1 | 13 to 14, 20 | 13 to 14, 20 |
 
+A white wall beside a second, warmer lamp is as warm as skin, but it lacks more blue than it has red. By warmth alone it lost some partway and
+got a greenish band: 203, 160, 87 became 190, 168, 124. The direction of the color, compared with that of the face, now tells them apart, and
+that wall stays within 6 of 255.
+
 Wood in the color of the skin is taken for skin and loses some warmth too, also far from the person. Skin stays orange when no face was
 found. Photos without a warm lamp or without a face come out exactly as before and cost the same: develop stays at 689 ARM instructions
-per pixel. With a face and a warm lamp it is 724 instead of 707, counted on a small drawn picture that is mostly skin, so a real photo
+per pixel. With a face and a warm lamp it is 729 instead of 707, counted on a small drawn picture that is mostly skin, so a real photo
 should need less.
 
 All of this is drawn skin. It was not compared on a real photo of a person under warm lamps, and not tried on the phone.
@@ -913,14 +917,17 @@ Drawn window with glow that leans 0.3 near it and 0.15 further out, blue minus r
 | Hair 12 pixels further | 41 | 0 |
 | Black frame | 54 | 0 |
 | White wall beside it | 20 | 0 |
-| Blue cup in the glow, 109 in grey glow | 128 | 99 |
+| Blue cup in the glow, 109 in grey glow | 128 | 129 |
+| Blue shirt 45 pixels from the window, 84 in grey glow | not measured | 61 |
 
 In a room that is a little blue itself the far wall is at 19, and the wall and the hair beside the window come out at 19 as well. Turned
 fully grey, that wall was at 1.
 
-Develop stays at 689 ARM instructions per pixel. Only pieces of rows with strong haze from a window take 30 more.
+Develop stays at 689 ARM instructions per pixel. Only pieces of rows with strong haze from a window take 33 more.
 
-A pale blue thing right at a window is taken for glow and turns grey. Not tried on the phone.
+How much color a thing needs to be blue itself depends on how much of its light is glow for sure: more on black hair, less on a shirt. A blue
+shirt right at the window, up to about 30 pixels in a picture 512 wide, still loses most of its color, and so does anything pale blue there.
+Not tried on the phone.
 
 ## A window that fills more of the picture
 

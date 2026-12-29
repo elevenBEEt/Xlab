@@ -96,7 +96,7 @@ class WarmLightTest {
                         x in 205 until 307 && y in 134 until 250 -> skin[c]
                         x in 180 until 332 && y >= 250 -> 0.004f
                         x < 60 -> floatArrayOf(0.1f, 0.095f, 0.045f)[c]
-                        x > 450 && y > 200 -> skin[c] * 0.7f
+                        x > 450 && y > 200 || x in 380 until 392 && y > 200 -> skin[c] * 0.7f
                         else -> 0.2f
                     }
                     light / lamp[m.cfa.plane(x, y)]
@@ -115,8 +115,43 @@ class WarmLightTest {
             assertEquals(all, lean(before, 200, 190), lean(now, 200, 190), 1.5f)
             assertEquals(all, lean(before, 30, 190), lean(now, 30, 190), 6f)
             assertTrue("$all, arm ${lean(before, 480, 300)} ${lean(now, 480, 300)}", lean(now, 480, 300) < lean(before, 480, 300) - 0.5f * added)
+            assertTrue("$all, thin arm ${lean(before, 386, 300)} ${lean(now, 386, 300)}", lean(now, 386, 300) < lean(before, 386, 300) - 0.45f * added)
             assertEquals("$all: as bright", bright(before), bright(now), 0.03f)
             assertTrue("native $native: without a face nothing changes", shown(kept, 1f, null).data.contentEquals(shown(kept, warmthKept(lamp, kept), null).data))
+        }
+    }
+
+    /**
+     * Beside a second, warmer lamp a white wall is as warm as skin, but by having little blue and not much red. With someone in the picture it
+     * lost its warmth partway and got a greenish band.
+     */
+    @Test fun aWallNearAWarmerLampGetsNoGreenBand() {
+        val matrix = floatArrayOf(745f, -279f, 46f, -186f, 576f, 122f, -18f, -704f, 1234f).map { it / 512 }.toFloatArray()
+        val skins = listOf(floatArrayOf(0.15f, 0.112f, 0.096f), floatArrayOf(0.24f, 0.19f, 0.165f), floatArrayOf(0.075f, 0.052f, 0.043f))
+        val area = com.xlab.core.face.Area(0.7f, 0.35f, 0.9f, 0.65f)
+        val lamp = floatArrayOf(1.4f, 1f, 1f, 2.55f)
+        val kept = keepWarm(lamp)
+        for (native in listOf(false, true)) for (skin in skins) for (much in listOf(1f, 1.5f, 2f)) {
+            fun shown(warm: Float): PackedImage {
+                val m = meta(Cfa.GRBG, kept).let { RawMeta(it.cfa, it.black, it.white, kept, matrix, null, it.noiseS, it.noiseO) }
+                val image = BayerImage(512, 384, FloatArray(512 * 384) { i ->
+                    val (x, y) = i % 512 to i / 512
+                    val c = m.cfa.channel(x, y)
+                    val near = (1f - x / 300f).coerceIn(0f, 1f) * much
+                    val light = if (x in 358 until 460 && y in 134 until 250) skin[c] else 0.2f * (1f - floatArrayOf(0f, 0.1f, 0.3f)[c] * near)
+                    light / lamp[m.cfa.plane(x, y)]
+                })
+                return develop(MergedRaw(image, 5f), m, DevelopParams(2f, 0.35f, 0f, 0.3f, face = area, warm = warm), native)
+            }
+            val (before, now) = shown(1f) to shown(warmthKept(lamp, kept))
+            val places = (10..330 step 20).toList()
+            fun of(p: PackedImage) = places.map { x -> p.rgb(x, 60).map { it * 255 } }
+            val all = "native $native skin ${skin.toList()} light $much: before ${of(before).map { c -> c.map { it.toInt() } }}, now ${of(now).map { c -> c.map { it.toInt() } }}"
+            for ((b, n) in of(before).zip(of(now))) for (k in 0..2) assertEquals(all, b[k], n[k], 6f)
+            // from far away toward the lamp
+            fun rises(p: PackedImage) = of(p).zipWithNext { near, far -> near[0] - near[2] - far[0] + far[2] }
+            for ((b, n) in rises(before).zip(rises(now))) assertTrue("warmth falls: $all", n > minOf(b, 0f) - 1.5f)
+            for ((b, n) in of(before).zip(of(now))) assertTrue("less red: $all", n[0] > b[0] - 3f)
         }
     }
 
