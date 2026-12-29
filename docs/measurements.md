@@ -983,3 +983,17 @@ window, when the person moved between the frames:
 
 A photo with a swing stays blurred. The merge of a normal photo takes 248 instead of 240 ARM instructions per pixel, counted on a small drawn
 picture. Not tried on the phone.
+
+## Blue in Neutral
+
+Neutral took light out of blue, a rule from version 0.7, when blue came out of developing much paler. Since then it made a pale blue room deep
+blue, and dark blue lost all its red and green, so folds ran together. Now blue keeps its light. It is only turned slightly toward cyan, so
+a sky does not look purple, and gets a little stronger. Colors of 255, straight through the table of the look:
+
+| Going in | Before | Now | Without any rule |
+|---|---|---|---|
+| Pale blue wall 106 153 201 | 43 119 189 | 103 168 216 | 114 165 218 |
+| Sky 107 158 224 | 20 106 203 | 99 169 232 | 114 166 233 |
+| Blue cloth 26 64 150 | 0 0 118 | 9 73 163 | 21 65 164 |
+
+Skies come out lighter than before. The other looks are as they were. Not tried on the phone.
