@@ -17,7 +17,7 @@ import com.xlab.camera.ui.calmly
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -29,18 +29,19 @@ class TestingOverlayTest {
     private val off = Settings().with(Keys.TEST_MODE, "false")
     private val on = Settings()
 
-    /** Reading faces and noise for every live picture costs heat for nothing. */
-    @Test fun theOverlayIsWorkedOutAFewTimesASecond() = runBlocking {
+    /** Reading faces and noise for every live picture costs heat for nothing. The time here is made up, so a busy computer changes nothing. */
+    @Test fun theOverlayIsWorkedOutAFewTimesASecond() = runTest {
         val pictures = MutableStateFlow(0L)
-        val seen = mutableListOf<Long>()
-        val reader = launch { pictures.calmly().collect { seen += it } }
+        val seen = mutableListOf<Pair<Long, Long>>()
+        val reader = launch { pictures.calmly().collect { seen += testScheduler.currentTime to it } }
         repeat(100) {
             delay(10)
             pictures.value++
         }
         reader.cancel()
-        assertTrue("$seen", seen.size in 2..6)
-        assertTrue("$seen: always the newest", seen.last() > 50)
+        assertEquals("$seen", listOf(0L, 300L, 600L, 900L), seen.map { it.first })
+        // picture n comes after 10 n ms
+        assertTrue("$seen: always the newest", seen.all { (at, picture) -> picture in at / 10 - 1..at / 10 })
     }
 
     @Test fun overlayStaysOffWhenTestModeIsOff() {

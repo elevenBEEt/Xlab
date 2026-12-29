@@ -623,6 +623,29 @@ class DevelopTest {
     }
 
     /**
+     * A window whose glow is bluer [near] it than [far] from it, over black hair, a black frame, a [cup] and a [shirt]. At dusk the whole [room] is a
+     * little blue, and a grey ring around the window would look yellow.
+     */
+    private fun windowGlow(near: Float, far: Float, room: Float, cup: FloatArray, shirt: FloatArray): BayerImage {
+        fun beyond(at: Int, from: Int, until: Int) = maxOf(from - at, at - until + 1, 0).toFloat()
+        return BayerImage(512, 384, FloatArray(512 * 384) {
+            val x = it % 512
+            val y = it / 512
+            val c = Cfa.RGGB.channel(x, y)
+            val out = hypot(beyond(x, 216, 296), beyond(y, 90, 190))
+            val there = when {
+                out == 0f -> 8f
+                out < 10f || hypot(x - 256f, y - 250f) < 60f -> 0.006f
+                x in 316 until 346 && y in 120 until 160 -> cup[c]
+                x in 313 until 400 && y in 165 until 190 -> shirt[c]
+                y > 270 -> 0.01f
+                else -> 0.12f
+            }
+            (there * (if (out == 0f) 1f else 1f + room * (c - 1)) + 0.35f * exp(-out / 14f) * (1f + near * (c - 1)) + 0.1f * exp(-out / 45f) * (1f + far * (c - 1))) / 8f
+        })
+    }
+
+    /**
      * Daylight spread by the lens is far bluer right beside a window than what reaches the rest of the room. Black hair below the window and
      * its black frame came out deep blue: the color taken out was that of the whole room, and only a part of the glow can be proven.
      * A blue cup and a blue shirt in the same glow are really blue and stay so.
@@ -631,25 +654,7 @@ class DevelopTest {
         val cup = floatArrayOf(0.02f, 0.06f, 0.2f)
         val shirt = floatArrayOf(0.03f, 0.06f, 0.14f)
         for (native in listOf(false, true)) for (near in listOf(0.3f, 0.5f)) for (room in listOf(0f, 0.12f)) {
-            // at dusk the whole room is a little blue, and a grey ring around the window would look yellow
-            fun shown(near: Float, far: Float): PackedImage {
-                fun beyond(at: Int, from: Int, until: Int) = maxOf(from - at, at - until + 1, 0).toFloat()
-                return develop(MergedRaw(BayerImage(512, 384, FloatArray(512 * 384) {
-                    val x = it % 512
-                    val y = it / 512
-                    val c = Cfa.RGGB.channel(x, y)
-                    val out = hypot(beyond(x, 216, 296), beyond(y, 90, 190))
-                    val there = when {
-                        out == 0f -> 8f
-                        out < 10f || hypot(x - 256f, y - 250f) < 60f -> 0.006f
-                        x in 316 until 346 && y in 120 until 160 -> cup[c]
-                        x in 313 until 400 && y in 165 until 190 -> shirt[c]
-                        y > 270 -> 0.01f
-                        else -> 0.12f
-                    }
-                    (there * (if (out == 0f) 1f else 1f + room * (c - 1)) + 0.35f * exp(-out / 14f) * (1f + near * (c - 1)) + 0.1f * exp(-out / 45f) * (1f + far * (c - 1))) / 8f
-                }), 1f), quiet(), DevelopParams(8f, 0.35f, 0f), native)
-            }
+            fun shown(near: Float, far: Float) = develop(MergedRaw(windowGlow(near, far, room, cup, shirt), 1f), quiet(), DevelopParams(8f, 0.35f, 0f), native)
             val p = shown(near, 0.15f)
             val grey = shown(0f, 0f)
             fun PackedImage.blue(x: Int, y: Int) = rgb(x, y).let { (it[2] - it[0]) * 255 }
@@ -1427,6 +1432,29 @@ class DevelopTest {
             println("TAP native $native: face, wall, shirt alone $alone, as it was ${shown(now, tap)}, tapped ${shown(m.light, m.spot)}, without the reading from before ${shown(now, null)}")
             assertEquals("native $native", alone, shown(m.light, m.spot))
             assertTrue("the case is a real one: ${shown(now, tap)}", shown(now, tap)[1] > alone[1] + 15f)
+        }
+    }
+
+    /** Every third pixel, all three colors. */
+    private fun sameInBothLanguages(what: String, show: (native: Boolean) -> PackedImage) {
+        val (a, b) = listOf(false, true).map(show)
+        for (y in 0 until a.height step 3) for (x in 0 until a.width step 3) for (c in 0..2) assertEquals("$what at $x $y, color $c", a.rgb(x, y)[c], b.rgb(x, y)[c], 1.5f / 255)
+    }
+
+    /** What the lens spreads beside a window loses its color by how much it is like daylight. A green and a red thing lie between like and unlike. */
+    @Test fun bothWaysAgreeBesideAWindow() {
+        val things = listOf(floatArrayOf(0.02f, 0.06f, 0.2f), floatArrayOf(0.03f, 0.06f, 0.05f), floatArrayOf(0.06f, 0.05f, 0.09f), floatArrayOf(0.02f, 0.05f, 0.05f))
+        for (near in listOf(0.3f, 0.5f)) for ((cup, shirt) in things.zipWithNext()) sameInBothLanguages("near $near cup ${cup.toList()}") {
+            develop(MergedRaw(windowGlow(near, 0.15f, 0f, cup, shirt), 1f), quiet(), DevelopParams(8f, 0.35f, 0f), it)
+        }
+    }
+
+    /** By day the lightest twentieth of the room beside a window tells how light it may get. Here another tenth of it is lighter than the rest. */
+    @Test fun bothWaysAgreeOnTheLightestPartOfARoomWithAWindow() {
+        for (share in listOf(0.08f, 0.12f)) for (light in listOf(0.3f, 0.6f)) {
+            val room = roomWithAWindow(share, 8f)
+            for (y in 0 until 384) for (x in 0 until 50) room.data[y * 512 + x] = light / 8f
+            sameInBothLanguages("window $share, light part $light") { develop(MergedRaw(room, 1f), quiet(), DevelopParams(8f, 0.35f, 0f, dim = -1.3f), it) }
         }
     }
 
