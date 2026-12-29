@@ -1016,3 +1016,27 @@ By full daylight nothing changes. The light for the skin must not spill onto the
 of skin gets it. Around drawn heads of 60 and 100 pixels the wall is at most 5 levels lighter than further away, without that it was up to 23.
 Where much of the light is haze the color says nothing, so a forehead in the haze of a window stays with the face (133, else 115 of 255).
 A wall in lamplight as warm as skin cannot be told apart and stays as light as before. Hair and clothes follow the room. Not tried on the phone.
+
+## Far places in the dark
+
+In the dark the camera sometimes stops with the lens close by and calls that sharp. Of 283 photos with a note three had the lens in a wrong place,
+all three in nearly no light, and the notes called all three sharp: a face at 7.06 diopters (since 0.27 checked by its size), a person with
+the background sharp instead, and a yard at 2.13 diopters, 47 cm. Always going far there would blur a photo of oneself taken in the same light.
+
+So Night takes two test frames when the light is at more than about half of what the live picture can show at most, the lens stands nearer
+than 1.2 diopters, the camera sees no face, and nothing was tapped or set by hand. That fits 2 of the 283 photos. One frame is taken as it is
+and one with the lens at 0.3 diopters. It stays far only if the middle gets sharper and next to nothing gets softer. Otherwise it goes back to
+where it was.
+
+Finished photos turned back into sensor frames with the grain of ISO 6400, one part of them blurred by 17 pixels, which is what 1.8 diopters
+do on this lens. Two levels of light:
+
+| | Middle that gets sharper | Parts sharper for each one softer |
+|---|---|---|
+| Three far places, lens wrongly close | 52 to 100 % | 17 or more |
+| Three photos of a person close by | 8 to 36 % | 4.4 or less |
+| Limit | 45 % | 8 |
+
+A blur of 8 pixels is not noticed, so the lens stays. The other way round, a person blurred before a sharp background, is not covered when
+the camera sees no face. The two frames and moving the lens take time in those photos, by estimate 0.5 to 1 s and at most 3.2 s if the
+lens does not answer. The note says how long. Everything else starts as fast as before. Not tried on the phone.
