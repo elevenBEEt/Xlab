@@ -204,6 +204,9 @@ private class Haze(private val width: Int, private val height: Int, private val 
     private var towardRed = 0f
     private var towardBlue = 0f
     private var known = 0f
+
+    /** How far the room around the window leans that way as well, as a share of its light. At dusk a grey place there would look yellow. */
+    private var usualLean = 0f
     private var strongest = 1f
 
     /** How close every node is to the lamps, 1 at most. */
@@ -348,6 +351,7 @@ private class Haze(private val width: Int, private val height: Int, private val 
         var nearRed = 0f
         var nearBlue = 0f
         var nearHaze = 0f
+        val around = FloatArray(4)
         strongest = maxOf(nodes.max(), 1e-6f)
         for (y in 0 until down) for (x in 0 until across / side) {
             var whole = 1e-6f
@@ -369,6 +373,11 @@ private class Haze(private val width: Int, private val height: Int, private val 
             nearHaze += beside * whole
             nearRed += beside * red
             nearBlue += beside * blue
+            val further = smooth(0.02f, 0.04f, v / (side * side * strongest)) * (1f - smooth(0.06f, 0.1f, v / (side * side * strongest))) * (1f - smooth(0.7f, 2f, whole / (side * side)))
+            around[0] += further * maxOf(0f, whole - v)
+            around[1] += further * red
+            around[2] += further * blue
+            around[3] += further * v
         }
         if (nearHaze > 0f) {
             val size = hypot(nearRed, nearBlue) / nearHaze
@@ -380,19 +389,25 @@ private class Haze(private val width: Int, private val height: Int, private val 
         val known = lit * minOf(1f, haze / (ENOUGH * nodes.max() * down * side * (across / side) * side))
         red = known * (r / haze).coerceIn(-TINT, TINT)
         blue = known * (b / haze).coerceIn(-TINT, TINT)
+        usualLean = maxOf(0f, (around[1] - red * around[3]) * towardRed + (around[2] - blue * around[3]) * towardBlue) / maxOf(around[0], 1e-6f)
     }
 
     /**
-     * How much of its color a place loses because daylight lies on it beside the window, 0 to 1. The lens spreads more there than can be
-     * proven, so black hair kept a deep blue. [own] is its light without the haze, [spread] the haze there and [hazy] how much of the whole
-     * light that was. The color has to lean about as that of the daylight does. Something with far more color than that is blue itself.
+     * How far the color of a place moves to that of the room, see [redAt], because daylight lies on it beside the window, 0 to 1. The lens
+     * spreads more there than can be proven, so black hair kept a deep blue. [own] is its light without the haze, [spread] the haze there
+     * and [hazy] how much of the whole light that was. The color has to lean about as that of the daylight does. Something with far more color than that is blue itself.
      */
     fun daylightIn(own: Float, hazy: Float, spread: Float, redder: Float, bluer: Float): Float {
         val lean = redder * towardRed + bluer * towardBlue
         if (lean <= 0f) return 0f
         val alike = smooth(0.2f, 0.55f, lean * lean / maxOf(redder * redder + bluer * bluer, 1e-12f))
-        return known * alike * smooth(BY_THE_WINDOW, AT_THE_WINDOW, spread / strongest) * smooth(0.08f, 0.2f, hazy) * (1f - smooth(0.9f, 1.3f, lean / maxOf(own, 1e-6f)))
+        return known * alike * smooth(0f, 0.08f, lean / maxOf(own, 1e-6f) - usualLean) * smooth(BY_THE_WINDOW, AT_THE_WINDOW, spread / strongest) * smooth(0.08f, 0.2f, hazy) * (1f - smooth(0.9f, 1.3f, lean / maxOf(own, 1e-6f)))
     }
+
+    /** The color of the room on a place with [own] light. */
+    fun redAt(own: Float) = own * usualLean * towardRed
+
+    fun blueAt(own: Float) = own * usualLean * towardBlue
 
     /** The larger the part of the light around the lamps that is haze for sure, the more of what is left there is likely haze too. */
     private fun glare(light: FloatArray, across: Int) {
@@ -912,9 +927,10 @@ private class Strip(
             var redder = red[i] - spread / p.exposureGain * (haze?.red ?: 0f)
             var bluer = blue[i] - spread / p.exposureGain * (haze?.blue ?: 0f)
             if (haze != null) {
-                val daylight = haze.daylightIn(clean[i] - spread / p.exposureGain, spread / (clean[i] * p.exposureGain), spread, redder, bluer)
-                redder *= 1f - daylight
-                bluer *= 1f - daylight
+                val own = clean[i] - spread / p.exposureGain
+                val daylight = haze.daylightIn(own, spread / (clean[i] * p.exposureGain), spread, redder, bluer)
+                redder += (haze.redAt(own) - redder) * daylight
+                bluer += (haze.blueAt(own) - bluer) * daylight
             }
             if (cooler != null && haze != null) {
                 val own = clean[i] - spread / p.exposureGain

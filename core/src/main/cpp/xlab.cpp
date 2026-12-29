@@ -2095,7 +2095,7 @@ struct Develop {
     float hazeLamp = 0;               // 1 where the haze comes from a small lamp, 0 from a window
     float hazeRed = 0, hazeBlue = 0;  // how much more of these than green it has, as a share of its light
 
-    float towardRed = 0, towardBlue = 0, daylight = 0, strongestHaze = 1;  // which way daylight leans right beside a window, see Haze in Develop.kt. [daylight] is how sure that is, 0 without one
+    float towardRed = 0, towardBlue = 0, daylight = 0, usualLean = 0, strongestHaze = 1;  // which way daylight leans right beside a window, see Haze in Develop.kt. [daylight] is how sure that is, 0 without one
 
     std::vector<float> skinNear;  // how much skin of a known person is around every node, see Cooler in Develop.kt. Empty when none is to be cooled
     float skinWarmth = 1, coolRed = 0, coolBlue = 0;
@@ -2315,12 +2315,12 @@ struct Develop {
             for (size_t i = 0; i < all; i++) nearLamp[i] = (1 - plain) * lit * clamp(12 * haze[i] / strongest - 0.6f, 0, 1) * awayFromFace(i);
         }
         const int side = max(1, cell / 8), down = rows / side, over = columns / side;
-        float hazy = 0, r = 0, b = 0, nearHaze = 0, nearRed = 0, nearBlue = 0;
+        float hazy = 0, r = 0, b = 0, nearHaze = 0, nearRed = 0, nearBlue = 0, around[4] = {};
         strongestHaze = max(*std::max_element(haze.begin(), haze.end()), 1e-6f);
         Work middle(over);
         for (int y = 0; y < down; y++) {
             hazeRow(haze, (2 * (y * side) + side - 1) * 2, (side - 1) * 2, over, 4 * side, middle.data());
-            float sumV = 0, sumR = 0, sumB = 0, nearV = 0, nearR = 0, nearB = 0;
+            float sumV = 0, sumR = 0, sumB = 0, nearV = 0, nearR = 0, nearB = 0, some[4] = {};
             for (int x = 0; x < over; x++) {
                 float whole = 1e-6f, red = 0, blue = 0;
                 for (int j = 0; j < side; j++) {
@@ -2339,7 +2339,13 @@ struct Develop {
                 nearV += beside * whole;
                 nearR += beside * red;
                 nearB += beside * blue;
+                const float place = v / (side * side * strongestHaze), further = smoothStep(0.02f, 0.04f, place) * (1 - smoothStep(0.06f, 0.1f, place)) * (1 - smoothStep(0.7f, 2, whole / (side * side)));
+                some[0] += further * max(0.f, whole - v);
+                some[1] += further * red;
+                some[2] += further * blue;
+                some[3] += further * v;
             }
+            for (int k = 0; k < 4; k++) around[k] += some[k];
             nearHaze += nearV;
             nearRed += nearR;
             nearBlue += nearB;
@@ -2375,6 +2381,7 @@ struct Develop {
         const float known = lit * min(1.f, hazy / (0.001f * *std::max_element(haze.begin(), haze.end()) * down * side * over * side));
         hazeRed = known * clamp(r / hazy, -TINT, TINT);
         hazeBlue = known * clamp(b / hazy, -TINT, TINT);
+        usualLean = max(0.f, (around[1] - hazeRed * around[3]) * towardRed + (around[2] - hazeBlue * around[3]) * towardBlue) / max(around[0], 1e-6f);
     }
 
     /** The night sky, as Sky.kt. */
@@ -3452,12 +3459,12 @@ struct Develop {
                 // as Haze.daylightIn in Develop.kt: what the lens spreads beside a window and cannot be proven leaves with its color
                 const float *__restrict v = veil.data(), *__restrict l = L, *__restrict inR = Cr, *__restrict inB = Cb;
                 float *__restrict oR = likely.data(), *__restrict oB = limit.data();
-                const float least = 1 / d.gain, gain = d.gain, hr = d.hazeRed * least, hb = d.hazeBlue * least, tr = d.towardRed, tb = d.towardBlue, most = 1 / d.strongestHaze, known = d.daylight;
+                const float least = 1 / d.gain, gain = d.gain, hr = d.hazeRed * least, hb = d.hazeBlue * least, tr = d.towardRed, tb = d.towardBlue, most = 1 / d.strongestHaze, known = d.daylight, usual = d.usualLean;
                 for (int x = a; x < z; x++) {
-                    const float dr = inR[x] - hr * v[x], db = inB[x] - hb * v[x], lean = max(0.f, dr * tr + db * tb);
-                    const float gone = known * smoothStep(0.2f, 0.55f, lean * lean / max(dr * dr + db * db, 1e-12f)) * smoothStep(0.1f, 0.3f, v[x] * most) * smoothStep(0.08f, 0.2f, v[x] / (l[x] * gain)) * (1 - smoothStep(0.9f, 1.3f, lean / max(l[x] - v[x] * least, 1e-6f)));
-                    oR[x] = inR[x] - gone * dr;
-                    oB[x] = inB[x] - gone * db;
+                    const float dr = inR[x] - hr * v[x], db = inB[x] - hb * v[x], lean = max(0.f, dr * tr + db * tb), own = max(l[x] - v[x] * least, 1e-6f), share = lean / own;
+                    const float gone = known * smoothStep(0, 0.08f, share - usual) * smoothStep(0.2f, 0.55f, lean * lean / max(dr * dr + db * db, 1e-12f)) * smoothStep(0.1f, 0.3f, v[x] * most) * smoothStep(0.08f, 0.2f, v[x] / (l[x] * gain)) * (1 - smoothStep(0.9f, 1.3f, share));
+                    oR[x] = inR[x] + gone * (own * usual * tr - dr);
+                    oB[x] = inB[x] + gone * (own * usual * tb - db);
                 }
                 Cr = oR;
                 Cb = oB;

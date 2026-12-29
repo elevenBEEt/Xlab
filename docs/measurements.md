@@ -900,8 +900,9 @@ The lens spreads a window's daylight over what is beside it. That light was take
 places far away have more of it together than the few beside the window, so they decided the color, and right at the window it is bluer.
 Only a part of the light there can be proven as well, and what stayed kept its blue. So black hair and a black frame came out deep blue.
 
-Now places close to the window tell which way its daylight leans. What still leans that way there turns grey. How light it is does not
-change, so a pale glow stays. Lamps, night and pictures without a window are the same as before. Something with far more color than the
+Now places close to the window tell which way its daylight leans. What still leans that way there takes the color of the pale
+places a bit further out: grey by day, a little blue at dusk, or a yellow ring would lie around the window. How light it is does not
+change, so a pale glow stays. Lamps and pictures without a window are the same as before. Something with far more color than the
 glow, like a blue cup, stays blue.
 
 Drawn window with glow that leans 0.3 near it and 0.15 further out, blue minus red of 255, Kotlin and C++ within 1:
@@ -914,6 +915,9 @@ Drawn window with glow that leans 0.3 near it and 0.15 further out, blue minus r
 | White wall beside it | 20 | 0 |
 | Blue cup in the glow, 109 in grey glow | 128 | 99 |
 
-Develop stays at 689 ARM instructions per pixel. Only pieces of rows with strong haze from a window take 25 more.
+In a room that is a little blue itself the far wall is at 19, and the wall and the hair beside the window come out at 19 as well. Turned
+fully grey, that wall was at 1.
+
+Develop stays at 689 ARM instructions per pixel. Only pieces of rows with strong haze from a window take 30 more.
 
 A pale blue thing right at a window is taken for glow and turns grey. Not tried on the phone.

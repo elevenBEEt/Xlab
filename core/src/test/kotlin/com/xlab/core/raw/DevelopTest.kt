@@ -575,7 +575,8 @@ class DevelopTest {
      */
     @Test fun blackThingsBesideAWindowAreNotBlue() {
         val cup = floatArrayOf(0.02f, 0.06f, 0.2f)
-        for (native in listOf(false, true)) for (near in listOf(0.3f, 0.5f)) {
+        for (native in listOf(false, true)) for (near in listOf(0.3f, 0.5f)) for (room in listOf(0f, 0.12f)) {
+            // at dusk the whole room is a little blue, and a grey ring around the window would look yellow
             fun shown(near: Float, far: Float): PackedImage {
                 fun beyond(at: Int, from: Int, until: Int) = maxOf(from - at, at - until + 1, 0).toFloat()
                 return develop(MergedRaw(BayerImage(512, 384, FloatArray(512 * 384) {
@@ -590,18 +591,19 @@ class DevelopTest {
                         y > 270 -> 0.01f
                         else -> 0.12f
                     }
-                    (there + 0.35f * exp(-out / 14f) * (1f + near * (c - 1)) + 0.1f * exp(-out / 45f) * (1f + far * (c - 1))) / 8f
+                    (there * (if (out == 0f) 1f else 1f + room * (c - 1)) + 0.35f * exp(-out / 14f) * (1f + near * (c - 1)) + 0.1f * exp(-out / 45f) * (1f + far * (c - 1))) / 8f
                 }), 1f), quiet(), DevelopParams(8f, 0.35f, 0f), native)
             }
             val p = shown(near, 0.15f)
             val grey = shown(0f, 0f)
             fun PackedImage.blue(x: Int, y: Int) = rgb(x, y).let { (it[2] - it[0]) * 255 }
             fun PackedImage.light(x: Int, y: Int) = rgb(x, y).let { 0.2126f * it[0] + 0.7152f * it[1] + 0.0722f * it[2] } * 255
-            val places = mapOf("hair" to (256 to 202), "lower hair" to (256 to 215), "deep hair" to (256 to 240), "frame" to (211 to 140), "wall" to (190 to 140), "far wall" to (60 to 140), "cup" to (330 to 140), "panel" to (100 to 330))
-            val all = "native $native near $near: " + places.map { (n, at) -> "$n blue %.0f light %.0f (grey glow %.0f %.0f)".format(p.blue(at.first, at.second), p.light(at.first, at.second), grey.blue(at.first, at.second), grey.light(at.first, at.second)) }
+            val places = mapOf("hair" to (256 to 202), "lower hair" to (256 to 215), "deep hair" to (256 to 240), "frame" to (211 to 140), "wall" to (190 to 140), "near wall" to (165 to 140), "far wall" to (60 to 140), "cup" to (330 to 140), "panel" to (100 to 330))
+            val all = "native $native near $near room $room: " + places.map { (n, at) -> "$n blue %.0f light %.0f (grey glow %.0f %.0f)".format(p.blue(at.first, at.second), p.light(at.first, at.second), grey.blue(at.first, at.second), grey.light(at.first, at.second)) }
             println("WINDOWBLUE $all")
             fun blue(name: String) = places.getValue(name).let { p.blue(it.first, it.second) }
-            for (dark in listOf("hair", "lower hair", "deep hair", "frame")) assertTrue("$dark: $all", blue(dark) in -6f..14f)
+            for (dark in listOf("hair", "lower hair", "deep hair", "frame")) assertTrue("$dark: $all", blue(dark) in -6f..14f + 200f * room)
+            for (wall in listOf("wall", "near wall")) assertEquals("no ring: $all", blue("far wall"), blue(wall), 6f)
             assertTrue("the cup: $all", blue("cup") > 0.8f * places.getValue("cup").let { grey.blue(it.first, it.second) })
         }
     }
