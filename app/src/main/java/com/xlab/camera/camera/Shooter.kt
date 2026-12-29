@@ -318,8 +318,9 @@ class Shooter(private val app: App, private val camera: CameraController) {
             val dim = dimFor(light.exposureNs, light.iso, slider)
             // the phone brightens its own pictures after the sensor; RAW needs the same help
             val gain = ((chosen ?: light).light / taken[darkest].light * brighter).toFloat().coerceIn(0.5f, 32f)
+            // not part of the time that developing takes, and a problem with it must never cost the photo
+            val test = if (s.on(Keys.TEST_MODE) && kind != "Photo") runCatching { smallCopy(merged, raw) }.onFailure { Diagnostics.log("No small copy for the test file", it) }.getOrNull() else null
             val developing = System.nanoTime()
-            val test = if (s.on(Keys.TEST_MODE) && kind != "Photo") smallCopy(merged, raw) else null
             val picture = develop(merged, raw, DevelopParams(gain, maxOf(localTone, LEAST_TONE), s.number(Keys.DENOISE), s.number(Keys.RAW_CONTRAST), auto, asked, spot, fixed = chosen != null, face = face?.first, dim = dim, measured = measuredFor(light.exposureNs, light.iso) * brighter.toFloat(), rotation = meta.rotation, counted = counted, warm = warmthKept(metas[main].wbGains, white)))
             merged.releaseDirect(keepPixels = false)
             facts["work"] = "${shot.raw.size} frames, merge ${(between - start) / 1_000_000} ms$merging, develop ${since(developing)} ms${steps()}, average kept ${merged.frames}, gain $gain, own exposure $auto, dim $dim, asked $asked stops, tapped ${tapped?.let { "%.2f %.2f".format(java.util.Locale.ROOT, it.x, it.y) } ?: "nowhere"}${if (tapped != null && spot == null) ", on the face, so lit as measured before: ${light.exposureNs} ns, ISO ${light.iso}" else ""}"
