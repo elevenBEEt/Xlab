@@ -1222,6 +1222,32 @@ class DevelopTest {
         }
     }
 
+    /** Night is a third of a stop brighter than the camera measured. That is for the room: a face in the light may not burn out for it, a dark one gets it. */
+    @Test fun nightBrightensTheRoomAndNotALightFace() {
+        val area = com.xlab.core.face.Area(0.42f, 0.4f, 0.58f, 0.6f)
+        val stops = 0.33f
+        for (native in listOf(false, true)) for (dim in floatArrayOf(0f, 0.42f)) {
+            fun shown(face: Float, asked: Float, forShade: Float) =
+                develop(MergedRaw(oneLamp(face), 1f), quiet(), DevelopParams(2f.pow(asked), 0.35f, 0f, auto = 0.5f, asked = asked, face = area, dim = dim, forShade = forShade), native)
+                    .let { p -> listOf(p.rgb(256, 190)[0] * 255, p.rgb(50, 200)[1] * 255) }
+            val (usual, before, now) = listOf(shown(0.4f, 0f, 0f), shown(0.4f, stops, 0f), shown(0.4f, stops, stops))
+            val all = "native $native, dim $dim: face and wall $usual, asked for more $before, in Night $now"
+            println("NIGHTFACE $all")
+            assertTrue("$all: this face was too light", before[0] > usual[0] + 6f)
+            assertEquals("$all: the face", usual[0], now[0], 2f)
+            assertEquals("$all: the wall", before[1], now[1], 1.5f)
+            val dark = shown(0.03f, stops, stops)[0] to shown(0.03f, stops, 0f)[0]
+            assertEquals("native $native, dim $dim: a dark face", dark.second, dark.first, 0.5f)
+            // with the slider far up the two limits of a face meet, and below 0 it may not make a face lighter
+            for (dimmer in listOf(dim, 1f)) for (much in listOf(1f, 2f)) {
+                val far = develop(MergedRaw(oneLamp(0.4f), 1f), quiet(), DevelopParams(2f.pow(much), 0.35f, 0f, auto = 0.5f, asked = much, face = area, dim = dimmer, forShade = much), native).rgb(256, 190)[0]
+                val without = develop(MergedRaw(oneLamp(0.4f), 1f), quiet(), DevelopParams(2f.pow(much), 0.35f, 0f, auto = 0.5f, asked = much, face = area, dim = dimmer), native).rgb(256, 190)[0]
+                assertTrue("native $native, dim $dimmer, slider $much: $far, $without without", far < without && far > 0.5f)
+            }
+            assertEquals("native $native, dim $dim: slider below 0", shown(0.4f, -0.5f, 0f)[0], shown(0.4f, -0.5f, -0.5f)[0], 0.01f)
+        }
+    }
+
     @Test fun theSameDimRoomTwiceLooksTheSame() {
         val area = com.xlab.core.face.Area(0.42f, 0.4f, 0.58f, 0.6f)
         val room = oneLamp(0.16f)

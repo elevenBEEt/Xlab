@@ -37,6 +37,8 @@ data class DevelopParams(
     val counted: Float = 1f,
     /** How much of a lamp's warmth was kept, see [warmthKept]. 1 is none. */
     val warm: Float = 1f,
+    /** How many of the [asked] stops are meant for a dark scene and not for a face that is light enough already, like the brightness of Night. */
+    val forShade: Float = 0f,
 )
 
 /** A place on the picture as the sensor sees it, each from 0 to 1. */
@@ -495,7 +497,7 @@ private class Haze(private val width: Int, private val height: Int, private val 
  * A camera's reading aims at grey, so it makes a pale hall glare and leaves what stands before a bright sky black. A third of
  * how much a scene differs from an ordinary one stays, or snow and night would both turn grey.
  */
-private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Float, private val asked: Float, private val spot: Float?, private val person: Person?, fixed: Boolean, dim: Float, private val sky: Sky?) {
+private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Float, private val asked: Float, private val spot: Float?, private val person: Person?, fixed: Boolean, dim: Float, private val sky: Sky?, forShade: Float) {
     private val dim: Float
     private val lift: Float
     private val extra: Float
@@ -553,11 +555,12 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         // Only skin is brightened for the sake of a face: black hair beside a bright wall and a black shirt are often just as light.
         // The more of its light was haze, the less can be made of what is left.
         // A dim room makes the picture darker, but not whoever is in it
-        val wanted = if (person == null) 0f else (person.light - asked + kept + log2(pull(person.light, lift, extra, squeeze, shade) * aimed)).let { (it.coerceIn(FACE_LEAST + 0.1f * dim, FACE_MOST - 0.4f * dim) - it).coerceIn(-0.9f - lit, 1.2f - 0.6f * person.hazy + 1.4f * dim) } + kept
+        fun wanted(most: Float) = if (person == null) 0f else (person.light - asked + kept + log2(pull(person.light, lift, extra, squeeze, shade) * aimed)).let { (it.coerceIn(FACE_LEAST + 0.1f * dim, maxOf(FACE_LEAST + 0.1f * dim, most - 0.4f * dim)) - it).coerceIn(-0.9f - lit, 1.2f - 0.6f * person.hazy + 1.4f * dim) } + kept
         // a face that is too light because the dim room around it was brightened means that the whole picture is
-        val all = minOf(0f, wanted) * lit
+        val all = minOf(0f, wanted(FACE_MOST)) * lit
         boost = aimed * 2f.pow(all)
-        more = wanted - all
+        // what Night adds is for the room
+        more = wanted(FACE_MOST - maxOf(0f, forShade)) - all
     }
 
     /** How light three quarters of the picture are at most, in stops, leaving out the lamps in it. */
@@ -711,7 +714,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
         NativeImage.develop(
             image, w, h, merged.frames, weights, IntArray(4) { meta.cfa.channel(it % 2, it / 2) }, IntArray(4) { meta.cfa.plane(it % 2, it / 2) }, wb,
             meta.colorMatrix, meta.noiseS, meta.noiseO, meta.shading?.columns ?: 0, meta.shading?.rows ?: 0, meta.shading?.gains,
-            floatArrayOf(p.exposureGain, p.localTone, p.denoise, p.contrast, p.auto, p.asked, p.spot?.x ?: -1f, p.spot?.y ?: -1f, if (p.fixed) 1f else 0f, p.face?.left ?: 0f, p.face?.top ?: 0f, p.face?.right ?: 0f, p.face?.bottom ?: 0f, p.dim, p.measured, p.rotation.toFloat(), p.counted, p.warm), out,
+            floatArrayOf(p.exposureGain, p.localTone, p.denoise, p.contrast, p.auto, p.asked, p.spot?.x ?: -1f, p.spot?.y ?: -1f, if (p.fixed) 1f else 0f, p.face?.left ?: 0f, p.face?.top ?: 0f, p.face?.right ?: 0f, p.face?.bottom ?: 0f, p.dim, p.measured, p.rotation.toFloat(), p.counted, p.warm, p.forShade), out,
         )
         return PackedImage(w, h, null, out)
     }
@@ -782,7 +785,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
             while (bin < 67 && left >= of[bin]) left -= of[bin++]
             return bin / 4f - 12f
         }
-        val e = Exposure(dark, level(0.95f), p.localTone, p.auto, p.asked, if (spotCount > 0) (spotSum / spotCount).toFloat() else null, person, p.fixed, p.dim, sky)
+        val e = Exposure(dark, level(0.95f), p.localTone, p.auto, p.asked, if (spotCount > 0) (spotSum / spotCount).toFloat() else null, person, p.fixed, p.dim, sky, p.forShade)
         val s = level(0.005f)
         black = minOf(0.025f, 2f.pow(s + e.change(s)))
         e.dusk(black)

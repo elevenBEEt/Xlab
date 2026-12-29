@@ -2059,6 +2059,7 @@ struct Develop {
     float measured = 0;  // the exposure the camera measured, in seconds times ISO
     int rotation = 0;    // degrees clockwise until the picture stands upright
     bool fixed = false;  // the exposure was set by hand and stays as it is
+    float forShade = 0;  // how many of the asked stops are not for a face that is light enough, see DevelopParams
     float warm = 1;      // how much of a lamp's warmth was kept, see DevelopParams
     int32_t* out;
 
@@ -2822,8 +2823,10 @@ struct Develop {
             float moved = std::log2(boost);
             auto usual = [&](float s) { return pulled(s) + moved; };
             auto change = [&](float s) { return usual(s) - 0.2f * dim * max(0.f, MIDDLE - 1 - s); };
-            const float shown = person - asked + kept + usual(person), wanted = lit ? clamp(clamp(shown, -2.4f + 0.1f * dim, -1.7f - 0.4f * dim) - shown, -0.9f - window, 1.2f - 0.6f * hazy + 1.4f * dim) + kept : 0;
-            const float down = min(0.f, wanted) * window, more = wanted - down;
+            const float shown = person - asked + kept + usual(person), least = -2.4f + 0.1f * dim;
+            auto wanted = [&](float most) { return lit ? clamp(clamp(shown, least, max(least, most - 0.4f * dim)) - shown, -0.9f - window, 1.2f - 0.6f * hazy + 1.4f * dim) + kept : 0; };
+            // what Night adds is for the room
+            const float down = min(0.f, wanted(-1.7f)) * window, more = wanted(-1.7f - max(0.f, forShade)) - down;
             moved += down;
             boost *= std::exp2(down);
             float s = level(0.005f, dark);
@@ -4310,6 +4313,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_develop(
         d.rotation = (int)pr.p[15];
         d.counted = pr.p[16];
         d.warm = pr.p[17];
+        d.forShade = pr.p[18];
         for (int i = 0; i < 4; i++) d.face[i] = pr.p[9 + i];
         d.out = (int32_t*)direct(env, out, (jlong)width * height * 4, "The developed picture is too small", true);
         d.run();

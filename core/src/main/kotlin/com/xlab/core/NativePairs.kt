@@ -65,7 +65,7 @@ object NativePairs {
             cpp = "Develop::run",
             tolerance = "Kotlin and C++ agree within 1 of 255. NativeTest.compare uses the 10-bit packed picture: parts and cut cells average below 0.1 and largest at most 3 of 1023; steep lens shading average below 0.035 and largest at most 1 of 1023. Under -ffast-math, steep lens shading can differ from an older C++ build by 1 of 1023; that is rounding. Without -ffast-math the same pictures match bit for bit.",
             critical = listOf(
-                "params layout: [0] exposureGain, [1] localTone, [2] denoise, [3] contrast, [4] auto, [5] asked, [6] spotX, [7] spotY, [8] fixed, [9..12] face left/top/right/bottom, [13] dim, [14] measured, [15] rotation, [16] counted, [17] warm. Missing spot is -1",
+                "params layout: [0] exposureGain, [1] localTone, [2] denoise, [3] contrast, [4] auto, [5] asked, [6] spotX, [7] spotY, [8] fixed, [9..12] face left/top/right/bottom, [13] dim, [14] measured, [15] rotation, [16] counted, [17] warm, [18] forShade. Missing spot is -1",
                 "KNEE 0.6, KEEP 0.7, MIDDLE -2.47, BRIGHT -0.515, SPOT 0.05, DEEP 0.45, LITTLE 0.35, LAMP 51",
                 "MOSTLY_NOISE 16, GENTLE 1.5, STRIP 64, NIGHT 150, FADES 1/0.15, FADES_EARLIER FADES-2, ALMOST_WHITE 0.45, WHITENS 0.35, VIVID 1.5, MARGIN 12, AROUND 6",
                 "lamp beam and missed-face skin: WALL_WARMTH 0.40, SKIN_WARMTH 0.48, WALL_CAST 0.00, SKIN_CAST 0.06. Both counts, and only when a small lamp was recognised",
