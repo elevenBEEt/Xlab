@@ -2860,10 +2860,17 @@ struct Develop {
                 // as withoutWindow() in Develop.kt: a window is white anyway and must not turn the whole room dark
                 float lightest = bright;
                 if (beyond < all) {
+                    // as surelyWindow() in Develop.kt
+                    auto share = [&](float from, float to) {
+                        double sum = 0;
+                        for (int i = 0; i < 68; i++) sum += (double)((float)dark[i] * smoothStep(from, to, i / 4.f - 12));
+                        return (float)(sum / max(all, 1));
+                    };
+                    const float sure = max(smoothStep(0.02f, 0.05f, share(1.25f, 1.75f)), smoothStep(0.1f, 0.2f, share(0.5f, 1)));
                     int left = (int)((all - beyond) * 0.95f), bin = 0;
                     while (bin < 50 && left >= dark[bin]) left -= dark[bin++];
-                    const float room = bin / 4.f - 12, without = room + (max(bright, room) - room) * smoothStep(0.2f, 0.9f, (float)beyond / all);
-                    lightest += (without - bright) * smoothStep(-2, -1.3f, this->dim) * (1 - smoothStep(-0.6f, 0, this->dim)) * (1 - hazeLamp);
+                    const float room = (bin + min((float)left / (float)max(1, dark[bin]), 1.f) - 0.5f) / 4 - 12, without = room + (max(bright, room) - room) * smoothStep(0.2f, 0.9f, (float)beyond / all);
+                    lightest += (without - bright) * smoothStep(-2, -1.3f, this->dim) * (1 - smoothStep(-0.6f, 0, this->dim)) * (1 - hazeLamp * (1 - sure));
                 }
                 const float now = std::exp2(lightest - asked) * fastExp2(pulled(lightest));
                 auto boostBy = [&](float wish) {

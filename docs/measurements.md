@@ -956,6 +956,25 @@ Drawn pale room, window 8 times as light as white, wall in levels of 255, Kotlin
 HDR lost only 3 levels there, and now none. A room with its lamps on still gets darker at once when more than 5 % is far brighter than
 white. A lamp that was not recognised counts as a window, and its room may get a little lighter. Not tried on the phone.
 
+## A window and a lamp in one picture
+
+Whether haze comes from a lamp is guessed from the haze alone. With a window and a lamp in one room a slightly lighter wall could turn that
+guess, and with it the rule for windows above, so the whole room got lighter or darker at once. Now a clear window decides: 2 to 5 % of the
+picture brighter than about 1.5 stops, or 10 to 20 % brighter than about 0.75. In photos with only lamps it was less than 1 and 2 %.
+
+The light of the room was also read in quarters of a stop, and is now read in between as well.
+
+A drawn room whose wall gets lighter by 1 % at a time jumped from 126 to 137 of 255. Now no step is larger than 0.5. In 330 drawn rooms with
+random windows, lamps and walls that get lighter by 3 % at a time:
+
+| Largest step | Before | Now |
+|---|---|---|
+| over 8 levels | 6 rooms | 2 rooms |
+| over 5 levels | 22 rooms | 9 rooms |
+
+The ones that are left jump without this guess too, so they have another cause, which is not fixed. 18 photos rebuilt from their sensor data, 5 of them
+with lamps, came out exactly as before. Not tried on the phone.
+
 ## Glowing spots after a swing of the camera
 
 When the camera swings during the photo, the bright frame and the dark one may show quite different things at one place: there only green is
