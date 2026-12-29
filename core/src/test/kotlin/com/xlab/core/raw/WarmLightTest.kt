@@ -171,4 +171,28 @@ class WarmLightTest {
         val (a, b) = listOf(false, true).map { develop(MergedRaw(image, 5f), m, DevelopParams(2f, 0.35f, 0.6f, 0.3f, face = area, warm = warmthKept(lamp, kept)), it) }
         for (y in 0 until 384 step 3) for (x in 0 until 512 step 3) for (k in 0..2) assertEquals("$x $y", a.rgb(x, y)[k], b.rgb(x, y)[k], 1.5f / 255)
     }
+
+    /**
+     * Orange cloth right above skin has its hue but is far more colorful, so it does not count as skin and only loses warmth by what lies below.
+     * So the nodes above and below a row have to differ, and by a strong lamp red and blue change by different steps.
+     */
+    @Test fun bothWaysCoolSkinAlikeUnderOrangeCloth() {
+        val lamp = floatArrayOf(1.4f, 1f, 1f, 2.5f)
+        val m = meta(Cfa.GRBG, keepWarm(lamp))
+        val skin = floatArrayOf(0.15f, 0.112f, 0.096f)
+        val cloth = floatArrayOf(0.34f, 0.112f, 0.02f)
+        for (edge in listOf(150, 166, 182, 198)) {
+            val image = BayerImage(512, 384, FloatArray(512 * 384) { i ->
+                val (x, y) = i % 512 to i / 512
+                val c = m.cfa.channel(x, y)
+                (if (y > 320) 0.006f else if (x !in 170 until 342) 0.2f else if (y < edge) cloth[c] else skin[c]) / lamp[m.cfa.plane(x, y)]
+            })
+            val area = com.xlab.core.face.Area(0.4f, edge / 384f + 0.1f, 0.6f, 0.8f)
+            val shown = listOf(1.5f, 1f).map { warm -> listOf(false, true).map { develop(MergedRaw(image, 5f), m, DevelopParams(2f, 0.35f, 0f, 0.3f, face = area, warm = warm), it) } }
+            val (a, b) = shown[0]
+            for (y in 0 until 384 step 2) for (x in 0 until 512 step 3) for (k in 0..2) assertEquals("edge $edge at $x $y, color $k", a.rgb(x, y)[k], b.rgb(x, y)[k], 1.5f / 255)
+            fun cooled(y: Int) = (shown[1][0].rgb(256, y)[0] - a.rgb(256, y)[0]) * 255
+            assertTrue("the skin is cooled, or this tests nothing: ${cooled(260)}", cooled(260) > 4f)
+        }
+    }
 }
