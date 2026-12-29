@@ -9,6 +9,7 @@ import kotlin.math.exp
 import kotlin.math.log2
 import kotlin.math.hypot
 import kotlin.math.pow
+import kotlin.math.sin
 import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -386,6 +387,39 @@ class DevelopTest {
             println("ROOMWINDOW $all")
             assertTrue("$all: nothing jumps", walls.zipWithNext().all { (a, b) -> abs(a - b) < 8f })
             assertTrue("$all: the room stays as light", walls.take(11).min() > walls[0] - 10f)
+        }
+    }
+
+    /** A window and a lamp together: whether the haze comes from the lamp is a guess that a slightly lighter wall can turn. The room must not change with it. */
+    @Test fun aLampBesideAWindowDoesNotMakeTheRoomJump() {
+        class Room(val share: Float, val window: Float, val glow: Float, val wide: Float, val lampX: Int, val lampY: Int, val radius: Float, val wall: Float, val floor: Int, val dark: Float, val dim: Float, val ring: Int = 2)
+        val rooms = listOf(
+            Room(0.246f, 4.15f, 0.147f, 45.6f, 147, 170, 11.8f, 0.168f, 318, 0.0165f, -0.89f),
+            Room(0.251f, 3.12f, 0.165f, 54f, 90, 38, 11.6f, 0.202f, 190, 0.0075f, -0.88f),
+            Room(0.271f, 4.51f, 0.235f, 37.7f, 120, 62, 10.7f, 0.088f, 276, 0.0113f, -0.84f),
+            // here the light of the room moves from one step of the histogram to the next
+            Room(0.224f, 2.84f, 0.06f, 38.8f, 45, 168, 4.3f, 0.241f, 323, 0.0036f, -1.22f, ring = 1),
+        )
+        for (room in rooms) for (native in listOf(false, true)) {
+            val half = sqrt(room.share * 512 * 384) / 2f
+            val walls = (0 until 24).map { step ->
+                val drawn = BayerImage(512, 384, FloatArray(512 * 384) {
+                    val x = it % 512
+                    val y = it / 512
+                    val out = hypot(maxOf(abs(x - 330) - half * 1.1f, 0f), maxOf(abs(y - 150) - half / 1.1f, 0f))
+                    val lamp = hypot((x - room.lampX).toFloat(), (y - room.lampY).toFloat())
+                    val light = if (out == 0f) room.window else if (lamp < room.radius) 8f else {
+                        val texture = (1f + 0.25f * sin(x * 0.05f) + 0.1f * sin(y * 0.9f)) * (0.7f + 0.6f * y / 384f)
+                        val shade = out < 8f || y > room.floor || abs(lamp - room.radius - 14f * room.ring) < 6f * room.ring
+                        val there = if (shade) room.dark else room.wall * (1.01f.pow(step) * texture + 0.4f * exp(-lamp / 60f))
+                        there + room.glow * (exp(-out / room.wide) + 0.7f * exp(-lamp / room.wide))
+                    }
+                    light / 8f
+                })
+                develop(MergedRaw(drawn, 1f), quiet(), DevelopParams(8f, 0.35f, 0f, dim = room.dim), native).rgb(200, 20)[1] * 255
+            }
+            val most = walls.zipWithNext().maxOf { (a, b) -> abs(a - b) }
+            assertTrue("native $native, window ${room.window}: $most in $walls", most < 2f)
         }
     }
 

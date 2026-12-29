@@ -593,7 +593,7 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         val aim = seen + auto * (-1.9f + (seen + 2.3f) / 3f - seen) + asked - 1.6f * dim
         val wish = aim - average { it + asked + log2(pull(it + asked, lift, extra, squeeze, shade)) }
         // the bright areas have to end up light enough to look like white paint, but not past white
-        val top = bright + (withoutWindow(dark, bright) - bright) * smooth(-2f, -1.3f, measuredDim) * (1f - smooth(-0.6f, 0f, measuredDim)) * (1f - lamp)
+        val top = bright + (withoutWindow(dark, bright) - bright) * smooth(-2f, -1.3f, measuredDim) * (1f - smooth(-0.6f, 0f, measuredDim)) * (1f - lamp * (1f - surelyWindow(dark)))
         val now = 2f.pow(top - asked) * pull(top, lift, extra, squeeze, shade)
         // a tap makes the camera read that one place, which may be further from what the whole scene needs
         fun aimedBy(wish: Float): Float {
@@ -643,8 +643,19 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
         var left = (rest * 0.95f).toInt()
         var bin = 0
         while (bin < LAMP - 1 && left >= dark[bin]) left -= dark[bin++]
-        val room = bin / 4f - 12f
+        // between two steps of the histogram as well, or a wall that gets a little lighter moves the whole room by a quarter of a stop
+        val room = (bin + (left / dark[bin].coerceAtLeast(1).toFloat()).coerceAtMost(1f) - 0.5f) / 4f - 12f
         return room + (maxOf(bright, room) - room) * smooth(0.2f, 0.9f, window / dark.sum().toFloat())
+    }
+
+    /**
+     * How sure it is that the picture has a window, from 0 to 1. [Haze.lamp] guesses from the haze alone, and with a window and a lamp in one
+     * picture a slightly lighter wall turned that guess and with it the whole room. In photos with only lamps, less than 1 % of the picture
+     * was brighter than 1.25 stops and less than 2 % brighter than 0.75.
+     */
+    private fun surelyWindow(dark: IntArray): Float {
+        fun share(from: Float, to: Float) = (dark.indices.sumOf { (dark[it] * smooth(from, to, it / 4f - 12f)).toDouble() } / maxOf(1, dark.sum())).toFloat()
+        return maxOf(smooth(0.02f, 0.05f, share(1.25f, 1.75f)), smooth(0.1f, 0.2f, share(0.5f, 1f)))
     }
 
     /** From now on the night sky gets darker, given how much is taken away for [black]. */
