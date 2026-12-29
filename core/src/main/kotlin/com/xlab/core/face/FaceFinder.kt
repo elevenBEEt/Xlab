@@ -25,6 +25,13 @@ object FaceFinder {
     /** So many overlapping squares must agree. A real face is found many times over, a chance likeness once or twice. */
     private const val AGREE = 7
 
+    /** Fewer than [AGREE] but at least this many are worth a second look, if the face would be a [CLOSE]th of the short side or larger. */
+    private const val MAYBE = 3
+    private const val CLOSE = 4
+
+    /** So many squares have to agree in the second look, in the picture as it is and in the mirror. Chance likenesses reached 11. */
+    private const val AGREE_AGAIN = 12
+
     /** Ends of every stage in [nodes] and what it takes to pass it. */
     private class Table(val ends: IntArray, val limits: FloatArray, val nodes: IntArray, val levels: FloatArray, val leaves: FloatArray)
 
@@ -80,7 +87,31 @@ object FaceFinder {
             }
             scale *= GROW
         }
-        return together(found).sortedByDescending { it.size }
+        val all = together(found).sortedByDescending { it.size }
+        return all.filter { it.votes >= AGREE }.ifEmpty { all.filter { it.votes >= MAYBE && CLOSE * it.size >= minOf(width, height) && isSure(light, width, height, it) } }
+    }
+
+    /**
+     * Looks once more and in finer steps at the one place where [face] may be. Hair over the brows or light from the side leaves a real face with
+     * few votes, but then it is found many times over, also in the mirror. A window or a basket is not: the table is not the same on both sides.
+     */
+    private fun isSure(light: IntArray, width: Int, height: Int, face: Face): Boolean {
+        val margin = face.size / 4
+        val left = maxOf(0, face.x - margin)
+        val top = maxOf(0, face.y - margin)
+        val w = minOf(width, face.x + face.size + margin) - left
+        val h = minOf(height, face.y + face.size + margin) - top
+        return listOf(false, true).all { mirrored ->
+            val part = IntArray(w * h) { light[(top + it / w) * width + left + if (mirrored) w - 1 - it % w else it % w] }
+            var votes = 0
+            for (step in -4..4) {
+                val scale = face.size * 1.05f.pow(step) / WINDOW
+                val across = (w / scale).toInt()
+                val down = (h / scale).toInt()
+                if (scale >= 1f && across > WINDOW && down > WINDOW) look(shrunk(part, w, h, across, down), across, down, table, 1) { _, _ -> votes++ }
+            }
+            votes >= AGREE_AGAIN
+        }
     }
 
     private fun shrunk(a: IntArray, width: Int, height: Int, w: Int, h: Int): IntArray {
@@ -185,7 +216,7 @@ object FaceFinder {
             val near = 0.2f * minOf(a.size, b.size)
             if (abs(a.x - b.x) <= near && abs(a.y - b.y) <= near && abs(a.x + a.size - b.x - b.size) <= near && abs(a.y + a.size - b.y - b.size) <= near) group[root(i)] = root(j)
         }
-        return all.indices.groupBy { root(it) }.values.filter { it.size >= AGREE }.map { g ->
+        return all.indices.groupBy { root(it) }.values.filter { it.size >= MAYBE }.map { g ->
             Face(g.sumOf { all[it].x } / g.size, g.sumOf { all[it].y } / g.size, g.sumOf { all[it].size } / g.size, g.size)
         }
     }

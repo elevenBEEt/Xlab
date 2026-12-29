@@ -58,6 +58,24 @@ class FaceFinderTest {
         }
     }
 
+    /** Hair down to the brows, a tilted head or light from one side leave a close face with 3 to 6 votes, where 7 are needed. */
+    @Test fun findsACloseFaceUnderHairOrTilted() {
+        for ((fringe, side, tilt) in listOf(Triple(0.3f, 0.6f, 0.2f), Triple(0.4f, 0f, 0f), Triple(0.4f, 0.3f, 0.12f), Triple(0.1f, 1f, 0.2f))) {
+            val light = IntArray(200 * 250) { i ->
+                val a = (i % 200 - 100.5f) / 45
+                val b = (i / 200 - 124.5f) / 45
+                val x = a + tilt * b
+                val y = b - tilt * a
+                val v = if (y < fringe - 0.5f && x * x + y * y / 1.6f < 1f) 0.02f else drawnFace(x, y, 0.2f, 0.5f)
+                (1023 * (v * (1f + side * x)).coerceIn(0f, 1f)).toInt()
+            }
+            val face = FaceFinder.find(light, 200, 250, 30).firstOrNull()
+            assertTrue("hair $fringe, side $side, tilt $tilt: nothing found", face != null)
+            assertEquals("across", 100f, face!!.x + face.size / 2f, 12f)
+            assertEquals("down", 125f, face.y + face.size / 2f, 15f)
+        }
+    }
+
     @Test fun seesNoFaceWhereThereIsNone() {
         val t = texture(800, 600)
         assertNull(FaceFinder.skinIn(raw(800, 600, 6) { x, y -> 0.02f + 0.5f * t.data[y * 800 + x] }, meta(), 0))
@@ -67,7 +85,8 @@ class FaceFinderTest {
 
     /** Soft blobs of any size and brightness look a little like a face here and there, once or up to five times over. */
     @Test fun aChanceLikenessIsNoFace() {
-        for (seed in 36L..43L) {
+        // 39 and the first four after 43 need the second look, the last three also its mirror
+        for (seed in (36L..43L) + listOf(105L, 111L, 170L, 241L) + listOf(1180L, 2458L, 3710L)) {
             val random = Random(seed)
             val blobs = List(60) { floatArrayOf(random.nextFloat() * 800, random.nextFloat() * 600, 8f + random.nextFloat() * 40, 8f + random.nextFloat() * 40, random.nextFloat() * 0.6f) }
             val frame = raw(800, 600, seed) { x, y ->
