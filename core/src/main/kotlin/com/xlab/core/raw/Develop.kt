@@ -656,11 +656,8 @@ private class Person(face: Area, private val samples: FloatArray, private val re
     private val middleY = (face.top + face.bottom) / 2f * h
     private val wide = maxOf(1f, (face.right - face.left) * w)
     private val high = maxOf(1f, (face.bottom - face.top) * h)
-    private val redness: Float
-    private val blueness: Float
-
-    /** How much more red than blue the skin has, as a share of its light. */
-    val warmth get() = redness - blueness
+    val redness: Float
+    val blueness: Float
 
     /** How sure the color is. In light of a single color skin looks like everything else. */
     private val sure: Float
@@ -709,15 +706,23 @@ private const val COOLED = 0.75f
 
 /**
  * Takes a lamp's warmth back from skin. Skin is warm already, so the same step makes it orange while a white wall turns slightly cream.
- * [nodes] tell where the person is, and only what is about as warm as their skin counts there: [warmth] is that of the face and [warm] what
- * was kept, see [warmthKept].
+ * [nodes] tell where the person is, and only what is about as warm as their skin counts there: [redness] and [blueness] are those of the
+ * face and [warm] what was kept, see [warmthKept]. A white wall near a lamp is as warm, but yellower: it lacks more blue than it has red.
  */
-private class Cooler(val nodes: FloatArray, private val warmth: Float, warm: Float) {
+private class Cooler(val nodes: FloatArray, private val redness: Float, private val blueness: Float, warm: Float) {
     val red = COOLED * (1f - 1f / warm)
     val blue = COOLED * (warm - 1f)
+    private val warmth = redness - blueness
     private val sure = smooth(0.3f, 0.5f, warmth)
+    private val size = 1f / maxOf(redness * redness + blueness * blueness, 1e-6f)
 
-    fun at(near: Float, warmth: Float) = near * sure * smooth(0.5f, 0.75f, warmth / maxOf(this.warmth, 1e-3f))
+    /** [redder] and [bluer] than green, of a place with [own] light. */
+    fun at(near: Float, own: Float, redder: Float, bluer: Float): Float {
+        // the sine of the angle between both colors
+        val yellower = maxOf(0f, redder * blueness - bluer * redness)
+        val skin = 1f - smooth(0.02f, 0.11f, yellower * yellower * size / maxOf(redder * redder + bluer * bluer, 1e-12f))
+        return near * sure * skin * smooth(0.5f, 0.75f, (redder - bluer) / maxOf(own, 1e-6f) / maxOf(warmth, 1e-3f))
+    }
 }
 
 internal fun smooth(from: Float, to: Float, x: Float): Float {
@@ -819,7 +824,7 @@ fun develop(merged: MergedRaw, meta: RawMeta, p: DevelopParams, native: Boolean 
             }
         }
         smooth()
-        person?.let { if (p.warm > 1f) cooler = Cooler(skinNodes(), it.warmth, p.warm) }
+        person?.let { if (p.warm > 1f) cooler = Cooler(skinNodes(), it.redness, it.blueness, p.warm) }
     }
 
     // the darkest half percent of the scene becomes black, if it is dark enough to be meant as black
@@ -934,7 +939,7 @@ private class Strip(
             }
             if (cooler != null && haze != null) {
                 val own = clean[i] - spread / p.exposureGain
-                val much = cooler.at(haze.at(cooler.nodes, x, row), (redder - bluer) / maxOf(own, 1e-6f))
+                val much = cooler.at(haze.at(cooler.nodes, x, row), own, redder, bluer)
                 val base = own - (redder + bluer) * 0.25f
                 redder -= (base + redder) * cooler.red * much
                 bluer += (base + bluer) * cooler.blue * much
