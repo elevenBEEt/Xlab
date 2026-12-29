@@ -651,11 +651,11 @@ private class Exposure(dark: IntArray, bright: Float, localTone: Float, auto: Fl
     /**
      * How sure it is that the picture has a window, from 0 to 1. [Haze.lamp] guesses from the haze alone, and with a window and a lamp in one
      * picture a slightly lighter wall turned that guess and with it the whole room. In photos with only lamps, less than 1 % of the picture
-     * was brighter than 1.25 stops and less than 2 % brighter than 0.75.
+     * was brighter than 1.25 stops and less than 2 % brighter than 0.75. Below about 5 % it makes no difference, see [withoutWindow].
      */
     private fun surelyWindow(dark: IntArray): Float {
         fun share(from: Float, to: Float) = (dark.indices.sumOf { (dark[it] * smooth(from, to, it / 4f - 12f)).toDouble() } / maxOf(1, dark.sum())).toFloat()
-        return maxOf(smooth(0.02f, 0.05f, share(1.25f, 1.75f)), smooth(0.1f, 0.2f, share(0.5f, 1f)))
+        return maxOf(smooth(0.015f, 0.03f, share(1.25f, 1.75f)), smooth(0.1f, 0.2f, share(0.5f, 1f)))
     }
 
     /** From now on the night sky gets darker, given how much is taken away for [black]. */

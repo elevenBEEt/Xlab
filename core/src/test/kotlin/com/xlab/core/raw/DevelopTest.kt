@@ -423,6 +423,24 @@ class DevelopTest {
         }
     }
 
+    /** Coming closer to a lampshade, or it filling a little more than a twentieth of the picture, must not turn the room dark either. */
+    @Test fun aLargeLampshadeDoesNotMakeTheRoomJump() {
+        for (native in listOf(false, true)) {
+            val walls = (38..48).map { radius ->
+                val room = BayerImage(400, 300, FloatArray(400 * 300) {
+                    val x = it % 400
+                    val y = it / 400
+                    val away = hypot(x - 60f, y - 50f) - radius
+                    val wall = if (y > 250) 0.03f else 0.12f * (1.35f - 0.75f * x / 400f) * (1f + 0.06f * sin(x * 0.9f + y * 0.4f))
+                    (if (away <= 0f) 3f else wall + 0.05f / (1f + away / 12f).pow(2)) / 8f
+                })
+                develop(MergedRaw(room, 1f), quiet(), DevelopParams(8f, 0.35f, 0f, dim = -1.2f), native).rgb(230, 60)[1] * 255
+            }
+            val most = walls.zipWithNext().maxOf { (a, b) -> abs(a - b) }
+            assertTrue("native $native: $most in $walls", most < 2f)
+        }
+    }
+
     /** The wall lit by a lamp is no window. A lamp makes the camera measure as much light as by day, and with the rule for windows its room got lighter. */
     @Test fun aWallLitByALampIsNoWindow() {
         fun lamp(x: Int, y: Int) = minOf(hypot(x - 512f, y - 220f), hypot(x - 512f, y - 380f))

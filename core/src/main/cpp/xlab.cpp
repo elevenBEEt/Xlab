@@ -2866,7 +2866,7 @@ struct Develop {
                         for (int i = 0; i < 68; i++) sum += (double)((float)dark[i] * smoothStep(from, to, i / 4.f - 12));
                         return (float)(sum / max(all, 1));
                     };
-                    const float sure = max(smoothStep(0.02f, 0.05f, share(1.25f, 1.75f)), smoothStep(0.1f, 0.2f, share(0.5f, 1)));
+                    const float sure = max(smoothStep(0.015f, 0.03f, share(1.25f, 1.75f)), smoothStep(0.1f, 0.2f, share(0.5f, 1)));
                     int left = (int)((all - beyond) * 0.95f), bin = 0;
                     while (bin < 50 && left >= dark[bin]) left -= dark[bin++];
                     const float room = (bin + min((float)left / (float)max(1, dark[bin]), 1.f) - 0.5f) / 4 - 12, without = room + (max(bright, room) - room) * smoothStep(0.2f, 0.9f, (float)beyond / all);
