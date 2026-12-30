@@ -87,6 +87,27 @@ class CropToolTest : EditorOnScreen() {
         assertEquals(1, steps)
     }
 
+    /** The white lines that Masking shows lie exactly on the edges of the photo, also when it is cut, set upright and has a border. */
+    @Test fun sharpenedEdgesLieWhereTheyAreInThePhoto() {
+        // a bright disc in the dark
+        val disc = PackedImage(600, 450, IntArray(270_000) { i -> if (kotlin.math.hypot(i % 600 - 330f, i / 600 - 200f) < 60f) PackedImage.pack(0.8f, 0.8f, 0.8f) else PackedImage.pack(0.1f, 0.1f, 0.1f) })
+        val adjust = com.xlab.core.edit.Adjust(sharpness = 0.5f, sharpMasking = 0.5f)
+        for (cut in listOf(Edit(), Edit(quarter = 1, shape = "1:1", vertical = 0.3f, zoom = 1.2f))) for (border in listOf("none", "white")) {
+            val e = PhotoEdit(adjust = adjust, cut = cut, extras = com.xlab.core.render.Extras(border = border))
+            val shown = com.xlab.camera.save.showEdited(disc, null, com.xlab.core.edit.bakeEdit(e, com.xlab.core.edit.Films(null, null), 17), e, 1L)
+            val edges = com.xlab.camera.save.edgesOf(com.xlab.core.edit.Worked(disc), e)
+            assertEquals(shown.width to shown.height, edges.width to edges.height)
+            // the middle of what is bright in the photo is the middle of the white ring
+            val inside = shown.width / 10 until shown.width * 9 / 10
+            fun middle(at: (Int, Int) -> Boolean) = (shown.height / 10 until shown.height * 9 / 10).flatMap { y -> inside.filter { at(it, y) }.map { it to y } }
+                .let { all -> (all.minOf { it.first } + all.maxOf { it.first }) / 2f to (all.minOf { it.second } + all.maxOf { it.second }) / 2f }
+            val a = middle { x, y -> shown.getPixel(x, y) and 255 > 110 }
+            val b = middle { x, y -> edges.getPixel(x, y) ushr 24 > 128 }
+            assertEquals("$border $cut", a.first, b.first, 1.5f)
+            assertEquals("$border $cut", a.second, b.second, 1.5f)
+        }
+    }
+
     @Test fun aPlainWallHasNoLinesAndSaysSo() {
         source = PackedImage(600, 450, IntArray(270_000) { PackedImage.pack(0.5f, 0.5f, 0.5f) })
         show()

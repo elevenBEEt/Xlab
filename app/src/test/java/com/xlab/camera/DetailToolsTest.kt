@@ -93,4 +93,15 @@ class DetailToolsTest : EditorOnScreen() {
         assertTrue(colored(seen()) > 1000)
         rule.onNodeWithContentDescription("Sharpening").performTouchInput { up() }
     }
+
+    /** A preset shows its vignette and its haze in the tile, but not what is too fine for it. */
+    @Test fun aTileShowsTheEffectsOfAPreset() {
+        val plain = android.graphics.Bitmap.createBitmap(IntArray(96 * 128) { 0xff808080.toInt() }, 96, 128, android.graphics.Bitmap.Config.ARGB_8888)
+        val dark = com.xlab.camera.ui.litSample(plain, com.xlab.core.edit.Adjust(vignette = -1f))
+        assertTrue("${dark.getPixel(1, 1) and 255}", dark.getPixel(1, 1) and 255 < 90)
+        assertEquals(128.0, (dark.getPixel(48, 64) and 255).toDouble(), 2.0)
+        val hazy = com.xlab.camera.ui.litSample(plain, com.xlab.core.edit.Adjust(haze = -1f))
+        assertTrue(hazy.getPixel(48, 64) and 255 > 140)
+        org.junit.Assert.assertSame(plain, com.xlab.camera.ui.litSample(plain, com.xlab.core.edit.Adjust(sharpness = 1f, noise = 1f)))
+    }
 }
