@@ -233,6 +233,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
     val pages = pagesOf(tab)
     val page = pages.getOrNull(t.pages[tab] ?: 0) ?: pages.firstOrNull()
     val masking = main == "Masks"
+    t.follow(edit.masks)
     val mask = t.maskOf(edit).takeIf { masking }
     // it can be gone after a step back, and its sliders with it
     if (masking && mask == null) t.maskSection = ""

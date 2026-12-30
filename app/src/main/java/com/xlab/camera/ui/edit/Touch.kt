@@ -14,8 +14,10 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.dp
 import com.xlab.camera.save.Preset
 import com.xlab.camera.ui.Bright
+import com.xlab.core.edit.Mask
 import com.xlab.core.edit.PhotoEdit
 import com.xlab.core.edit.Spot
+import com.xlab.core.edit.follow
 import com.xlab.core.raw.PackedImage
 import com.xlab.core.render.Guide
 import com.xlab.core.render.Placing
@@ -43,6 +45,22 @@ class EditTools {
     /** The mask that is chosen, and which of its parts. */
     var mask by mutableStateOf<Int?>(null)
     var piece by mutableIntStateOf(0)
+    /** The masks that [mask] was chosen from. */
+    private var masks = emptyList<Mask>()
+
+    /** Undo, paste and the cross change the masks too. The choice stays with the mask it was made for, and ends when that is gone. */
+    fun follow(now: List<Mask>) {
+        if (now == masks) return
+        val old = mask?.let(masks::getOrNull)
+        val at = mask?.let { masks.follow(it, now) }
+        piece = at?.let { old!!.pieces.follow(piece, now[it].pieces) } ?: 0
+        mask = at
+        masks = now
+    }
+
+    /** Chooses the mask [at] of [now], which are about to be the masks of the photo. */
+    fun choose(at: Int?, part: Int, now: List<Mask>) { masks = now; mask = at; piece = part }
+
     /** What the chosen mask is made of is listed under it. */
     var parts by mutableStateOf(true)
     /** Its sliders that are open, or none while it is shaped. */

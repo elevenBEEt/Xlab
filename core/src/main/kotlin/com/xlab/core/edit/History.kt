@@ -10,6 +10,8 @@ data class History<T>(val now: T, private val before: List<T> = emptyList(), pri
 
     fun put(value: T, key: String): History<T> = when {
         value == now -> this
+        // back where this step began, so there is nothing to take back
+        key == this.key && value == previous -> History(value, before.dropLast(1))
         key == this.key && canUndo -> copy(now = value, after = emptyList())
         // enough for a long evening, and brush strokes do not fill the memory
         else -> History(value, (before + now).takeLast(200), emptyList(), key)

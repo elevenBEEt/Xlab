@@ -67,6 +67,11 @@ class PhotoEditTest {
         assertFalse(History(0).canUndo)
         assertEquals(0, History(0).undo().redo().now)
         // a change to the same value is none
+        // what comes back to where it began was no step, and the one before stays its own
+        val back = History(0).put(1, "a").settled().put(2, "a").put(1, "a")
+        assertEquals(0, back.undo().now)
+        assertFalse(back.undo().canUndo)
+        assertEquals(1, back.put(3, "a").undo().now)
         // a long evening of brush strokes can be taken back, but not without end
         var long = (1..500).fold(History(0)) { a, n -> a.put(n, "$n") }
         var steps = 0

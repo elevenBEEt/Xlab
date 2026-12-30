@@ -1,5 +1,6 @@
 package com.xlab.camera
 
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.Role
@@ -130,6 +131,15 @@ class MaskToolTest : EditorOnScreen() {
             assertTrue(name, was != mask.pieces[0].v)
             assertEquals(name, n + 1, steps)
         }
+        // as it is seen on this photo, which was turned
+        fun middle() = mask.pieces[0].v.let { p -> com.xlab.core.render.Placing(edit.cut, source.width, source.height).fromOriginal(com.xlab.core.edit.Spot((p[0] + p[2]) / 2, (p[1] + p[3]) / 2)) }
+        for ((name, way) in listOf("Move it left" to (-1 to 0), "Move it right" to (1 to 0), "Move it up" to (0 to -1), "Move it down" to (0 to 1))) {
+            val was = middle()
+            action(name)
+            val now = middle()
+            assertEquals("$name across", 0.05f * way.first, now.x - was.x, 0.002f)
+            assertEquals("$name along", 0.05f * way.second, now.y - was.y, 0.002f)
+        }
     }
 
     @Test fun aBrushPaintsErasesAndItsNumbersAreDragged() {
@@ -179,6 +189,163 @@ class MaskToolTest : EditorOnScreen() {
         assertEquals(0.1f * s.size / 0.06f, s.points.last().x - s.points.first().x, 0.01f)
     }
 
+    private val kept = listOf("A", "B", "C").mapIndexed { i, n -> Mask(n, listOf(Piece(PieceKind.RADIAL, listOf(0.2f + 0.3f * i, 0.5f, 0.1f, 0.1f, 0f, 0.5f))), Adjust(contrast = 0.1f)) }
+
+    /** A step back changes the list under the choice. A slider must never change a mask nobody chose. */
+    @Test fun aStepBackNeverChoosesAnotherMask() {
+        show(PhotoEdit(masks = kept))
+        tool("Masks")
+        fun chosen() = listOf("A", "B", "C", "A copy").filter { there(it) && button(it).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected) == true }
+        press("A")
+        more("Duplicate")
+        assertEquals(listOf("A copy"), chosen())
+        undo()
+        assertEquals("it is gone", emptyList<String>(), chosen())
+        press("B")
+        more("Move up")
+        assertEquals(listOf("B"), chosen())
+        undo()
+        assertEquals(listOf("B"), chosen())
+        section("Light")
+        slide("Exposure", 1f)
+        rule.waitForIdle()
+        assertEquals(listOf(0f, 1f, 0f), edit.masks.map { it.adjust.exposure })
+        undo()
+        assertEquals("only its slider went back", listOf("B"), chosen())
+        rule.onNodeWithText("Exposure").assertIsDisplayed()
+        press("C")
+        more("Delete the mask")
+        press("B")
+        undo()
+        assertEquals(listOf("B"), chosen())
+    }
+
+    @Test fun aStepBackKeepsThePartThatWasChosen() {
+        show()
+        tool("Masks")
+        add("Linear")
+        part("Add to the mask", "Radial")
+        press("Part 1, Linear")
+        press("Delete this part")
+        undo()
+        press("Part 2, Radial")
+        undo()
+        // the part is gone, and what is left is not taken for it
+        assertEquals(listOf(PieceKind.LINEAR), mask.pieces.map { it.kind })
+        rule.onNodeWithText("Drag its ends", substring = true).assertIsDisplayed()
+    }
+
+    /** The first of two fingers takes hold of the mask before the second one comes. */
+    @Test fun lookingCloserAndShakingMoveNothing() {
+        show()
+        tool("Masks")
+        add("Radial")
+        val v = mask.pieces[0].v
+        val n = steps
+        on {
+            down(0, at(0.5f, 0.5f)); for (k in 1..8) moveBy(0, Offset(-9f, 0f))
+            down(1, at(0.6f, 0.5f)); for (k in 1..5) { moveBy(0, Offset(-10f, 0f)); moveBy(1, Offset(10f, 0f)) }; up(0); up(1)
+        }
+        assertEquals(v, mask.pieces[0].v)
+        assertEquals(n, steps)
+        on { down(at(0.5f, 0.5f)); moveBy(Offset(3f, 2f)); up() }
+        assertEquals(v to n, mask.pieces[0].v to steps)
+    }
+
+    @Test fun whatWouldNotFitIsNotDuplicated() {
+        val points = List(1_500) { com.xlab.core.edit.Spot((it % 50) / 50f, (it / 50) / 30f) }
+        show(PhotoEdit(masks = listOf(Mask("Full", listOf(Piece(PieceKind.BRUSH, strokes = List(6) { com.xlab.core.edit.Stroke(points, 0.005f) }))))))
+        tool("Masks")
+        press("Full")
+        more("Duplicate")
+        assertEquals(listOf("Full"), edit.masks.map { it.name })
+        rule.onNodeWithText("no room for more", substring = true).assertIsDisplayed()
+    }
+
+    /** With nothing before it, a part that takes away would leave a mask that covers nothing. */
+    @Test fun theFirstPartIsAlwaysAdded() {
+        show()
+        tool("Masks")
+        add("Linear")
+        part("Take away from it", "Radial")
+        press("Part 1, Linear")
+        press("Delete this part")
+        assertEquals(listOf(PieceKind.RADIAL to Join.ADD), mask.pieces.map { it.kind to it.join })
+    }
+
+    @Test fun copiesHaveNamesOfTheirOwn() {
+        show(PhotoEdit(masks = kept.take(1)))
+        tool("Masks")
+        press("A")
+        more("Duplicate")
+        press("A")
+        more("Duplicate")
+        assertEquals(setOf("A", "A copy", "A copy 2"), edit.masks.map { it.name }.toSet())
+    }
+
+    @Test fun theEdgesOfATurnedEllipseFollowTheFinger() {
+        // its wide side lies from the upper left to the lower right
+        show(PhotoEdit(masks = listOf(Mask("M", listOf(Piece(PieceKind.RADIAL, listOf(0.5f, 0.5f, 0.2f, 0.1f, 30f, 0.5f))), Adjust(contrast = 0.1f)))))
+        tool("Masks")
+        press("M")
+        on {
+            val c = kotlin.math.cos(Math.toRadians(30.0)).toFloat()
+            fun edge(r: Float) = Offset(width * (0.5f + r * c), height * 0.5f + width * r * 0.5f)
+            go(edge(0.2f), edge(0.3f))
+        }
+        assertEquals(listOf(0.3f, 0.1f, 30f), mask.pieces[0].v.slice(2..4).map { Math.round(it * 100) / 100f })
+    }
+
+    /** The photo stands and is cut, and the red with it. */
+    @Test fun theRedLiesWhereTheMaskDoes() {
+        show(PhotoEdit(cut = Edit(quarter = 1, shape = "1:1")))
+        tool("Masks")
+        // its full side is at the top of the screen
+        add("Linear")
+        repeat(4) { Thread.sleep(60); rule.waitForIdle() }
+        fun red(y: Float): Int {
+            val b = photo.getBoundsInRoot()
+            val pixels = rule.onRoot().captureToImage().asAndroidBitmap()
+            val scale = pixels.width / rule.onRoot().getBoundsInRoot().right.value
+            val wide = (b.right - b.left).value
+            // the photo is a square in the middle
+            val v = pixels.getPixel((wide * 0.62f * scale).toInt(), (((b.top + b.bottom).value / 2 + (y - 0.5f) * wide) * scale).toInt())
+            return (v shr 16 and 255) - (v and 255)
+        }
+        assertTrue("${red(0.1f)} ${red(0.9f)}", red(0.1f) > red(0.9f) + 60)
+    }
+
+    @Test fun toneBelongsToAllOfTheMaskAndResetTakesItBack() {
+        show(PhotoEdit(masks = kept.take(1)))
+        tool("Masks")
+        press("A")
+        section("Color")
+        slide("Tone", 0.5f)
+        slide("Tone color", 200f)
+        slide("Warmth", 0.3f)
+        rule.waitForIdle()
+        assertEquals(com.xlab.core.edit.Grading(all = com.xlab.core.edit.Shade(hue = 200f, saturation = 0.5f)), mask.adjust.grading)
+        tap("Reset")
+        rule.waitForIdle()
+        assertEquals("the light stays", Adjust(contrast = 0.1f), mask.adjust)
+    }
+
+    @Test fun aStrokeIsKeptShortOnThePhotoAndNoDenserThanAsked() {
+        show()
+        tool("Masks")
+        add("Brush")
+        more("Density of the brush")
+        rule.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextReplacement("40")
+        rule.onNodeWithText("Set").performClick()
+        rule.waitForIdle()
+        on { down(at(0.5f, 0.5f)); for (k in 1..200) moveTo(at(0.5f + 0.004f * k, 0.5f + 0.0015f * k)); up() }
+        val s = mask.pieces[0].strokes.single()
+        assertEquals(0.4f, s.density, 0f)
+        assertTrue("${s.points.size}", s.points.size < 60)
+        assertTrue(s.points.all { it.x in 0f..1f && it.y in 0f..1f })
+        assertEquals("where it left the photo", 1f to 0.6875f, s.points.first { it.x == 1f }.let { it.x to Math.round(it.y * 10_000) / 10_000f }.let { (x, y) -> x to if (kotlin.math.abs(y - 0.6875f) < 0.02f) 0.6875f else y })
+    }
+
     @Test fun aNewMaskTakesTheFirstFreeName() {
         show()
         tool("Masks")
@@ -213,6 +380,9 @@ class MaskToolTest : EditorOnScreen() {
         assertTrue("${mask.pieces[0].v}", mask.pieces[0].v[1] == 0.9f && mask.pieces[0].v[2] >= 0.9f)
         add("Color")
         assertEquals(2, edit.masks.size)
+        // the box is brown
+        on { click(at(0.5f, 0.7f)) }
+        edit.masks[1].pieces[0].v.let { (_, red, green, blue) -> assertTrue("$red $green $blue", red > green + 0.05f && green > blue + 0.05f) }
         repeat(7) { k -> on { click(at(0.1f + 0.1f * k, 0.2f + 0.1f * k)) } }
         // the first number is the range, and then at most five colors
         assertEquals(1 + 5 * 3, edit.masks[1].pieces[0].v.size)

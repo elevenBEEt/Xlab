@@ -43,6 +43,17 @@ data class Mask(
     val works get() = shown && amount > 0f && pieces.isNotEmpty() && adjust != Adjust()
 }
 
+/**
+ * Where the one at [at] is in [new], when somebody else changed the list, as a step back does. Null when it is no longer there. One that
+ * was only changed itself is still the same one, as long as the others are.
+ */
+fun <T> List<T>.follow(at: Int, new: List<T>): Int? {
+    val one = getOrNull(at) ?: return null
+    if (new.getOrNull(at) == one) return at
+    new.indexOf(one).let { if (it >= 0) return it }
+    return at.takeIf { new.size == size && indices.all { i -> i == at || this[i] == new[i] } }
+}
+
 /** What a mask can change, in the order it is offered. */
 val maskSliders: Map<String, Slider> = lightSliders + colorSliders + hueSlider + effectSliders + listOf("sharpness", "noise").associateWith { (sharpSliders + noiseSliders).getValue(it) }
 

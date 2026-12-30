@@ -111,7 +111,7 @@ fun drawn(strokes: List<Stroke>, src: PackedImage, there: Drawn? = null): Drawn 
 }
 
 /** Keeps what strokes cover, as they stay the same while a slider moves. A new one is only added to those before it. For one photo. */
-internal class Covers {
+class Covers {
     private var kept = emptyList<Pair<List<Stroke>, Drawn>>()
     private val used = ArrayList<Pair<List<Stroke>, Drawn>>()
 
@@ -138,7 +138,8 @@ class MaskWeights internal constructor(private val mask: Mask, private val src: 
         mask.pieces.forEachIndexed { k, p ->
             piece(p, brushes[k], y, tmp)
             if (p.inverted) for (x in 0 until w) tmp[x] = 1f - tmp[x]
-            when (p.join) {
+            // there is nothing yet that the first one could take away from
+            when (if (k == 0) Join.ADD else p.join) {
                 Join.ADD -> for (x in 0 until w) out[x] += (1f - out[x]) * tmp[x]
                 Join.SUBTRACT -> for (x in 0 until w) out[x] *= 1f - tmp[x]
                 Join.INTERSECT -> for (x in 0 until w) out[x] *= tmp[x]
@@ -209,9 +210,10 @@ internal fun roundAway(v: List<Float>, x: Float, y: Float, width: Int, height: I
 }
 
 /** The weights of a whole picture, from 0 to 255, to show what a mask covers. */
-fun maskPicture(mask: Mask, src: PackedImage): ByteArray {
+fun maskPicture(mask: Mask, src: PackedImage, covers: Covers = Covers()): ByteArray {
     val out = ByteArray(src.width * src.height)
-    val weights = MaskWeights(mask, src)
+    val weights = MaskWeights(mask, src, covers)
+    covers.tidy()
     parallelChunks(src.height, 16) { from, until ->
         val w = FloatArray(src.width)
         val tmp = FloatArray(src.width)

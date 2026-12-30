@@ -72,6 +72,7 @@ import com.xlab.camera.ui.Raised
 import com.xlab.camera.ui.TextAction
 import com.xlab.camera.ui.steady
 import com.xlab.core.edit.Adjust
+import com.xlab.core.edit.Covers
 import com.xlab.core.edit.Grading
 import com.xlab.core.edit.Join
 import com.xlab.core.edit.Mask
@@ -105,6 +106,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.withContext
+
+/** Leaves room for what sliders add to the notes later. */
+private const val MOST_STROKES = MOST_NOTES - 2_000
 
 /** The parts of a mask that change the photo, as those of the whole photo. */
 internal val maskSections = listOf("Light" to Glyph.LIGHT, "Color" to Glyph.COLOR, "Effects" to Glyph.EFFECTS, "Detail" to Glyph.DETAIL)
@@ -141,7 +145,7 @@ private val PieceKind.glyph get() = when (this) {
 
 /** What a finger does with the chosen part, in a line under the photo. */
 internal fun maskHint(edit: PhotoEdit, t: EditTools): String {
-    if (t.full) return "This photo has no room for more brush strokes."
+    if (t.full) return "This photo has no room for more brush strokes or masks."
     val m = t.maskOf(edit) ?: return if (edit.masks.isEmpty()) "A mask changes only a part of the photo. Tap the plus to add one." else "Tap a mask to change it, or the plus to add one."
     val p = m.pieces.getOrNull(t.pieceOf(m)) ?: return "Add a part to this mask."
     return when (p.kind) {
@@ -175,25 +179,28 @@ internal fun MaskPanel(edit: PhotoEdit, t: EditTools, act: EditActions, adjust: 
 internal fun MaskStrip(edit: PhotoEdit, t: EditTools, touch: Touching, act: EditActions, modifier: Modifier = Modifier) = Column(
     modifier.padding(end = 8.dp).clip(RoundedCornerShape(16.dp)).background(Raised.copy(alpha = 0.8f)).verticalScroll(rememberScrollState()).padding(4.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally,
 ) {
-    val choose = { i: Int?, piece: Int ->
+    val choose = { i: Int?, piece: Int, masks: List<Mask> ->
         t.leave()
         act.done()
-        t.mask = i
-        t.piece = piece
+        t.choose(i, piece, masks)
         t.parts = true
+    }
+    // what would never fit into the saved photo is not begun
+    val add = { i: Int, piece: Int, masks: List<Mask> ->
+        val to = edit.copy(masks = masks)
+        if (to.textWithin(MOST_STROKES) == null) { t.maskSection = ""; t.full = true } else { choose(i, piece, masks); act.once(to) }
     }
     KindMenu(Glyph.PLUS, "New mask", listOf(null)) { _, kind ->
         // the next number that is free
         val n = generateSequence(1) { it + 1 }.first { k -> edit.masks.none { it.name == "Mask $k" } }
-        choose(edit.masks.size, 0)
         t.maskSection = ""
-        act.once(edit.copy(masks = edit.masks + Mask("Mask $n", listOf(touch.newPiece(kind, Join.ADD)))))
+        add(edit.masks.size, 0, edit.masks + Mask("Mask $n", listOf(touch.newPiece(kind, Join.ADD))))
     }
     edit.masks.forEachIndexed { i, m ->
         val on = i == t.mask
         Box(
             Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(Raised).border(2.dp, if (on) Accent else Color.Transparent, RoundedCornerShape(12.dp))
-                .selectable(on, role = Role.RadioButton) { if (on) t.parts = !t.parts else choose(i, 0) }
+                .selectable(on, role = Role.RadioButton) { if (on) t.parts = !t.parts else choose(i, 0, edit.masks) }
                 .semantics { contentDescription = m.name; stateDescription = if (!m.shown) "Hidden" else if (on && t.parts) "Its parts are shown" else "" }, Alignment.Center,
         ) {
             MaskPreview(m, edit, touch.source, Modifier.size(42.dp).clip(RoundedCornerShape(9.dp)).alpha(if (m.shown) 1f else 0.35f))
@@ -204,7 +211,7 @@ internal fun MaskStrip(edit: PhotoEdit, t: EditTools, touch: Touching, act: Edit
                 val chosen = k == t.pieceOf(m)
                 Box(
                     Modifier.size(48.dp, 40.dp).clip(RoundedCornerShape(10.dp)).background(if (chosen) Accent.copy(alpha = 0.35f) else Color.Transparent)
-                        .selectable(chosen, role = Role.RadioButton) { choose(i, k); t.maskSection = "" }
+                        .selectable(chosen, role = Role.RadioButton) { choose(i, k, edit.masks); t.maskSection = "" }
                         .semantics { contentDescription = "Part ${k + 1}, ${p.kind.label}" + when (p.join) { Join.ADD -> ""; Join.SUBTRACT -> ", taken away"; Join.INTERSECT -> ", only where both are" } }, Alignment.Center,
                 ) {
                     GlyphIcon(p.kind.glyph, Modifier.size(20.dp))
@@ -212,11 +219,10 @@ internal fun MaskStrip(edit: PhotoEdit, t: EditTools, touch: Touching, act: Edit
                 }
             }
             KindMenu(Glyph.PLUS_MINUS, "Add or take away", Join.entries) { join, kind ->
-                choose(i, m.pieces.size)
                 t.maskSection = ""
-                act.once(edit.withMask(i, m.copy(pieces = m.pieces + touch.newPiece(kind, join!!))))
+                add(i, m.pieces.size, edit.withMask(i, m.copy(pieces = m.pieces + touch.newPiece(kind, join!!))).masks)
             }
-            MaskMenu(i, m, edit, t, act) { choose(it, 0) }
+            MaskMenu(i, m, edit, t, act, add) { at, masks -> choose(at, 0, masks); act.once(edit.copy(masks = masks)) }
         }
     }
 }
@@ -243,17 +249,15 @@ private fun KindRow(name: String, glyph: Glyph?, does: () -> Unit) =
 
 /** Everything else that can be done with a mask. */
 @Composable
-private fun MaskMenu(i: Int, m: Mask, edit: PhotoEdit, t: EditTools, act: EditActions, choose: (Int?) -> Unit) {
+private fun MaskMenu(i: Int, m: Mask, edit: PhotoEdit, t: EditTools, act: EditActions, add: (Int, Int, List<Mask>) -> Unit, put: (Int?, List<Mask>) -> Unit) {
     var naming by remember { mutableStateOf(false) }
     var thick by remember { mutableStateOf(false) }
-    fun put(masks: List<Mask>) = act.once(edit.copy(masks = masks))
     fun copied(inverted: Boolean) {
-        choose(i + 1)
-        put(edit.masks.take(i + 1) + m.copy(name = "${m.name} copy".take(30), inverted = inverted) + edit.masks.drop(i + 1))
+        val name = (generateSequence(2) { it + 1 }.map { " copy $it" }.let { sequenceOf(" copy") + it }).map { m.name.take(30 - it.length) + it }.first { n -> edit.masks.none { it.name == n } }
+        add(i + 1, 0, edit.masks.take(i + 1) + m.copy(name = name, inverted = inverted) + edit.masks.drop(i + 1))
     }
     fun moved(to: Int) {
-        choose(to)
-        put(edit.masks.toMutableList().apply { add(to, removeAt(i)) })
+        put(to, edit.masks.toMutableList().apply { add(to, removeAt(i)) })
     }
     MoreMenu("More about ${m.name}", buildList {
         if (m.pieces.getOrNull(t.pieceOf(m))?.kind == PieceKind.BRUSH) {
@@ -268,7 +272,7 @@ private fun MaskMenu(i: Int, m: Mask, edit: PhotoEdit, t: EditTools, act: EditAc
         add((if (m.shown) "Hide" else "Show again") to { act.once(edit.withMask(i, m.copy(shown = !m.shown))) })
         if (i > 0) add("Move up" to { moved(i - 1) })
         if (i < edit.masks.size - 1) add("Move down" to { moved(i + 1) })
-        add("Delete the mask" to { choose(null); put(edit.masks.filterIndexed { k, _ -> k != i }) })
+        add("Delete the mask" to { put(null, edit.masks.filterIndexed { k, _ -> k != i }) })
     })
     if (naming) TypeDialog("Name of the mask", m.name, KeyboardType.Text, "Save", { naming = false }) { name ->
         naming = false
@@ -308,13 +312,16 @@ internal fun PartStrip(edit: PhotoEdit, t: EditTools, act: EditActions, modifier
         GlyphAction(Glyph.DELETE, "Delete this part", size = 20.dp) {
             act.done()
             if (m.pieces.size > 1) {
-                t.piece = maxOf(0, k - 1)
-                act.once(edit.withMask(t.mask, m.copy(pieces = m.pieces.filterIndexed { i, _ -> i != k })))
+                // the first one has nothing before it to take away from
+                val left = m.pieces.filterIndexed { i, _ -> i != k }.mapIndexed { i, p -> if (i == 0) p.copy(join = Join.ADD) else p }
+                val to = edit.withMask(t.mask, m.copy(pieces = left))
+                t.choose(t.mask, maxOf(0, k - 1), to.masks)
+                act.once(to)
             } else {
                 // nothing would be left of it
-                val at = t.mask
-                t.mask = null
-                act.once(edit.copy(masks = edit.masks.filterIndexed { i, _ -> i != at }))
+                val left = edit.masks.filterIndexed { i, _ -> i != t.mask }
+                t.choose(null, 0, left)
+                act.once(edit.copy(masks = left))
             }
         }
     }
@@ -389,25 +396,26 @@ internal fun maskCover(ui: EditUi, t: EditTools): Cover? {
         lingers = t.finger
     }
     val wanted = m != null && t.maskSection.isEmpty() && !ui.comparing && (t.cover || t.finger || lingers || m.adjust == Adjust())
-    val asked by rememberUpdatedState(if (wanted) Asked(m, ui.edit.cut, ui.edit.extras) else null)
+    val asked by rememberUpdatedState(if (wanted) Asked(m, listOf(t.mask, ui.edit.masks.size), ui.edit.cut, ui.edit.extras) else null)
     var made by remember { mutableStateOf<Pair<Asked, Cover>?>(null) }
     val source = ui.source
+    val covers = remember(source) { Covers() }
     // one after the other, and only the newest, as a finger is faster than this
     LaunchedEffect(source) {
         if (source == null) return@LaunchedEffect
         snapshotFlow { asked }.conflate().collect { a ->
             made = if (a == null) null else a to withContext(Dispatchers.Default) {
-                Cover(coverOf(maskPicture(a.mask, source.picture), source.picture.width, source.picture.height, PhotoEdit(cut = a.cut, extras = a.extras), 0xff3b30, 0.5f))
+                Cover(coverOf(maskPicture(a.mask, source.picture, covers), source.picture.width, source.picture.height, PhotoEdit(cut = a.cut, extras = a.extras), 0xff3b30, 0.5f))
             }
         }
     }
     // the last one stays while the next is made, but never that of another mask
-    return made?.takeIf { wanted && it.first.mask.name == m!!.name }?.second
+    return made?.takeIf { wanted && it.first.at == listOf(t.mask, ui.edit.masks.size) }?.second
 }
 
-private class Asked private constructor(val mask: Mask, val cut: Edit, val extras: Extras, private val key: Any) {
+private class Asked private constructor(val mask: Mask, val at: List<Int?>, val cut: Edit, val extras: Extras, private val key: Any) {
     // what it changes does not matter for what it covers
-    constructor(mask: Mask, cut: Edit, extras: Extras) : this(mask, cut, extras, listOf(mask.name, mask.pieces, mask.inverted, cut, extras.border))
+    constructor(mask: Mask, at: List<Int?>, cut: Edit, extras: Extras) : this(mask, at, cut, extras, listOf(at, mask.pieces, mask.inverted, cut, extras.border))
     override fun equals(other: Any?) = other is Asked && other.key == key
     override fun hashCode() = key.hashCode()
 }
@@ -432,7 +440,7 @@ internal fun Touching.maskTouch(): PhotoTool? {
     return when (p.kind) {
         PieceKind.BRUSH -> brush { points, size ->
             val e = with(p.copy(strokes = p.strokes + Stroke(points, size, t.feather, t.flow, t.density, t.erase, t.auto).onPhoto().thinned()))
-            t.full = e.textWithin(MOST_NOTES) == null
+            t.full = e.textWithin(MOST_STROKES) == null
             if (!t.full) act.once(e)
         }
         PieceKind.LINEAR -> shaped(p.v, false) { act.change(with(p.copy(v = it)), "piece") }
@@ -487,7 +495,13 @@ private fun Touching.shaped(v: List<Float>, round: Boolean, set: (List<Float>) -
         "wide" to edge(turn, v[2]), "wide" to edge(turn + PI, v[2]), "high" to edge(turn + PI / 2, v[3]), "high" to edge(turn - PI / 2, v[3]),
         "turn" to edge(turn + PI / 4, maxOf(v[2], v[3]) + 0.08f / zoom), "all" to Spot(v[0], v[1]),
     ) else listOf("from" to Spot(v[0], v[1]), "to" to Spot(v[2], v[3]), "all" to Spot((v[0] + v[2]) / 2, (v[1] + v[3]) / 2))
-    fun moved(dx: Float, dy: Float) = v.mapIndexed { i, old -> if (i > 1 && round || i > 3) old else (old + if (i % 2 == 0) dx else dy).coerceIn(-1f, 2f) }
+    fun shifted(dx: Float, dy: Float) = v.mapIndexed { i, old -> if (i > 1 && round || i > 3) old else (old + if (i % 2 == 0) dx else dy).coerceIn(-1f, 2f) }
+    // as it is seen, however the photo is turned
+    fun moved(dx: Float, dy: Float): List<Float> {
+        val middle = handles(1f).last().second
+        val to = original(view(middle) + Offset(dx, dy))
+        return shifted(to.x - middle.x, to.y - middle.y)
+    }
     fun larger(by: Float) = if (round) v.mapIndexed { i, old -> if (i == 2 || i == 3) (old * by).coerceIn(0.01f, 2f) else old }
     else ((v[0] + v[2]) / 2 to (v[1] + v[3]) / 2).let { (x, y) -> v.mapIndexed { i, old -> (if (i % 2 == 0) x else y).let { it + (old - it) * by } } }
     fun turned(): List<Float> = if (round) v.mapIndexed { i, old -> if (i == 4) (old + 15f) % 360f else old } else {
@@ -496,6 +510,7 @@ private fun Touching.shaped(v: List<Float>, round: Boolean, set: (List<Float>) -
         val a = Math.toRadians(15.0)
         listOf(0, 2).flatMap { i -> val x = v[i] * w - cx; val y = v[i + 1] * h - cy; listOf(((cx + x * cos(a) - y * sin(a)) / w).toFloat(), ((cy + x * sin(a) + y * cos(a)) / h).toFloat()) }
     }
+    var rest = 0f
     fun over() { t.grab = null; t.finger = false; act.done() }
     fun step(name: String, to: () -> List<Float>) = name to { act.done(); set(to()); act.done() }
     return PhotoTool(
@@ -503,11 +518,14 @@ private fun Touching.shaped(v: List<Float>, round: Boolean, set: (List<Float>) -
             val (what, place) = handles(zoom).minBy { view(it.second).away(at, shape) }
             // anywhere else on the photo takes hold of the whole shape
             t.grab = Grab(if (view(place).away(at, shape) > near) "all" else what, at, v)
+            // 8 of the 30 dp that a finger can be off. One that only rests, or is the first of two, moves nothing
+            rest = near * 8 / 30
             t.finger = true
             true
         },
         { at ->
             t.grab?.let { g ->
+                if (g.at.away(at, shape) < rest && v == g.v) return@let
                 val from = original(g.at)
                 val to = original(at)
                 val dx = to.x - from.x
@@ -533,7 +551,7 @@ private fun Touching.shaped(v: List<Float>, round: Boolean, set: (List<Float>) -
                 set(o)
             }
         },
-        ::over, ::over,
+        ::over, { t.grab?.let { set(it.v) }; over() },
         listOf(
             step("Move it left") { moved(-0.05f, 0f) }, step("Move it right") { moved(0.05f, 0f) }, step("Move it up") { moved(0f, -0.05f) }, step("Move it down") { moved(0f, 0.05f) },
             step("Make it larger") { larger(1.2f) }, step("Make it smaller") { larger(1 / 1.2f) }, step("Turn it") { turned() },

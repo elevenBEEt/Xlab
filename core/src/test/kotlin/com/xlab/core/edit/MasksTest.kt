@@ -276,6 +276,21 @@ class MasksTest {
         assertNull(e(5_000).textWithin(60_000))
     }
 
+    @Test fun theFirstPartHasNothingToTakeAwayFrom() {
+        val radial = Piece(PieceKind.RADIAL, listOf(0.5f, 0.5f, 0.2f, 0.2f, 0f, 0.2f))
+        for (join in Join.entries) assertEquals("$join", 1f, cover(of(radial.copy(join = join)))(0.5f, 0.5f), 0.01f)
+    }
+
+    @Test fun aChoiceFollowsWhatWasChosen() {
+        val abc = listOf("a", "b", "c")
+        assertEquals(1, abc.follow(1, abc))
+        assertEquals("moved", 0, abc.follow(1, listOf("b", "a", "c")))
+        assertEquals("changed itself", 1, abc.follow(1, listOf("a", "x", "c")))
+        assertNull("gone", abc.follow(1, listOf("a", "c")))
+        assertNull("another list", abc.follow(1, listOf("x", "y", "z")))
+        assertNull(abc.follow(5, abc))
+    }
+
     @Test fun hueTurnsColorsAndLeavesGrey() {
         fun paint(a: Adjust, vararg p: Float) = p.also { EditColor(PhotoEdit(adjust = a), Films(null, null)).paint(it) }
         val p = paint(Adjust(hue = 2 / 3f), 0.6f, 0.3f, 0.3f)
