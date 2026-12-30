@@ -35,6 +35,22 @@ import androidx.compose.ui.unit.dp
 import com.xlab.core.look.Look
 import kotlinx.coroutines.flow.drop
 
+/** One thing about a look that a slider can change. */
+class Control(val name: String, val help: String, val range: ClosedFloatingPointRange<Float>, val get: (Look) -> Float, val set: (Look, Float) -> Look)
+
+val controls = listOf(
+    Control("Strength", "How much of the film's color is used.", 0f..1f, { it.strength }) { l, v -> l.copy(strength = v) },
+    Control("Grain", "Film grain.", 0f..1f, { it.grain }) { l, v -> l.copy(grain = v) },
+    Control("Grain size", "Small is fine film, large is fast film.", 0.5f..3f, { it.grainSize }) { l, v -> l.copy(grainSize = v) },
+    Control("Color chrome", "Deepens strong colors so they keep their detail.", 0f..1f, { it.colorChrome }) { l, v -> l.copy(colorChrome = v) },
+    Control("Warmth", "Left is cooler, right is warmer.", -1f..1f, { it.warmth }) { l, v -> l.copy(warmth = v) },
+    Control("Contrast", "", 0.5f..2f, { it.contrast }) { l, v -> l.copy(contrast = v) },
+    Control("Saturation", "", 0f..2f, { it.saturation }) { l, v -> l.copy(saturation = v) },
+    Control("Dark corners", "", 0f..1f, { it.vignette }) { l, v -> l.copy(vignette = v) },
+    Control("Glow", "Red glow around lamps and bright windows. It shows in the finished photo.", 0f..1f, { it.glow }) { l, v -> l.copy(glow = v) },
+    Control("Sharpness", "Added to the sharpening in Settings.", 0f..1f, { it.sharpen }) { l, v -> l.copy(sharpen = v) },
+)
+
 class LookActions(
     val back: () -> Unit = {},
     val save: (Look) -> Unit = {},
@@ -79,9 +95,9 @@ fun LookScreen(look: Look, sample: Bitmap?, builtIn: Boolean, changed: Boolean, 
                 }
             }
             CardGroup {
-                ToggleRow("Favourite", "Comes first in the camera. Holding its picture there does the same.", favourite, act.favourite)
+                ToggleRow("Favourite", "Comes first when you edit a photo.", favourite, act.favourite)
                 RowLine()
-                ToggleRow("Show in the camera", "", !hidden) { act.hide(!it) }
+                ToggleRow("Show in Edit", "", !hidden) { act.hide(!it) }
                 RowLine()
                 ActionRow(if (isStart) "This is your starting look" else "Make this the starting look", enabled = !isStart, onClick = act.start)
                 RowLine()

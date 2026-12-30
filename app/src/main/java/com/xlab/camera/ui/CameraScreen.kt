@@ -6,9 +6,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,13 +19,16 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -53,7 +56,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,8 +72,6 @@ import kotlinx.coroutines.delay
 
 data class CameraUi(
     val settings: Settings,
-    val looks: List<Look>,
-    val lookId: String,
     val mode: String = "photo",
     val flash: String = "off",
     val timer: String = "0",
@@ -91,10 +91,6 @@ data class CameraUi(
     val tilt: () -> Float? = { null },
     /** Which way up the phone is held, in degrees. */
     val turned: () -> Int = { 0 },
-    /** One fixed picture in each look. */
-    val samples: Map<String, Bitmap> = emptyMap(),
-    val tuning: Boolean = false,
-    val lookChanged: Boolean = false,
     val locked: Boolean = false,
     val zoom: Float = 1f,
     /** 1 when the camera cannot zoom. */
@@ -109,16 +105,10 @@ data class CameraUi(
 private const val TAKEN_MS = 1_200L
 
 /** An HDR or Night burst fills hundreds of megabytes, so it waits until earlier photos are done. */
-fun savingLimit(mode: String) = if (mode == "photo" || mode == "manual") 3 else 1
+fun savingLimit(mode: String) = if (mode == "photo" || mode == "raw" || mode == "manual") 3 else 1
 
 class CameraActions(
     val shutter: () -> Unit = {},
-    val look: (String) -> Unit = {},
-    val tune: () -> Unit = {},
-    val changeLook: (Look) -> Unit = {},
-    val keepLook: () -> Unit = {},
-    val resetLook: () -> Unit = {},
-    val moreLook: () -> Unit = {},
     val mode: (String) -> Unit = {},
     val flash: () -> Unit = {},
     val timer: () -> Unit = {},
@@ -130,7 +120,6 @@ class CameraActions(
     /** By how much more, as a pinch sends many small steps between two pictures of the screen. */
     val pinch: (Float) -> Unit = {},
     val manual: (Manual) -> Unit = {},
-    val favourite: (String) -> Unit = {},
     val photos: () -> Unit = {},
     val settings: () -> Unit = {},
     val retry: () -> Unit = {},
@@ -144,7 +133,7 @@ fun CameraScreen(ui: CameraUi, act: CameraActions, viewfinder: @Composable (Modi
             val flash = label(Keys.FLASH, ui.flash)
             if (s.on(Keys.SHOW_FLASH)) StatusPill(
                 flash, "Flash ${flash.lowercase()}", glyph = if (ui.flash == "off") Glyph.FLASH_OFF else Glyph.FLASH_ON,
-                active = ui.flash != "off", enabled = ui.mode == "photo", onClick = act.flash,
+                active = ui.flash != "off", enabled = ui.mode == "photo" || ui.mode == "raw", onClick = act.flash,
             )
             val timer = label(Keys.TIMER, ui.timer)
             if (s.on(Keys.SHOW_TIMER)) StatusPill(timer, "Timer ${timer.lowercase()}", glyph = Glyph.TIMER, active = ui.timer != "0", onClick = act.timer)
@@ -205,15 +194,7 @@ fun CameraScreen(ui: CameraUi, act: CameraActions, viewfinder: @Composable (Modi
             )
             }
         }
-        val look = ui.looks.find { it.id == ui.lookId }
-        if (ui.tuning && look != null) FilmPanel(look, ui.lookChanged, act.changeLook, act.keepLook, act.resetLook, act.moreLook)
-        else {
-            LookStrip(ui.looks, ui.lookId, ui.samples, s.favourites(), act.favourite, act.look)
-            if (s.on(Keys.SHOW_MODES)) Segments(
-                optionsOf(Keys.MODE), ui.mode, Modifier.align(Alignment.CenterHorizontally),
-                enabled = { !ui.busy && (it == "photo" || ui.hasRaw) }, onChoose = act.mode,
-            )
-        }
+        if (s.on(Keys.SHOW_MODES)) Choices(ui, act.mode)
         Spacer(Modifier.weight(0.01f))
         ShutterRow(ui, act)
     }
@@ -246,21 +227,41 @@ private fun ZoomButtons(zoom: Float, onZoom: (Float) -> Unit) = Row(Modifier.cli
 
 private fun label(key: String, value: String) = optionsOf(key).first { it.first == value }.second
 
+/** What each choice saves, so nobody has to guess before pressing the shutter. */
+private fun gives(mode: String) = when (mode) {
+    "raw" -> "12 MP sensor file, with a normal photo beside it"
+    "hdr" -> "12 MP from several frames, for bright and dark together"
+    "night" -> "Several frames for the dark. Hold still"
+    "manual" -> "12 MP with your own time, ISO and focus"
+    else -> "Your phone's own 8 MP photo"
+}
+
+/** The kind of photo the shutter takes, above it. With large text the row slides instead of cutting a name off. */
 @Composable
-fun LookStrip(
-    looks: List<Look>, chosen: String, samples: Map<String, Bitmap>, favourites: List<String> = emptyList(), onHold: ((String) -> Unit)? = null, onChoose: (String) -> Unit,
-) {
+private fun Choices(ui: CameraUi, choose: (String) -> Unit) = Column(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Text(
+        gives(ui.mode), Modifier.padding(horizontal = 24.dp), color = Quiet, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
+    )
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp)) {
+        for ((value, name) in optionsOf(Keys.MODE)) {
+            val on = value == ui.mode
+            val enabled = !ui.busy && (value == "photo" || ui.hasRaw)
+            Column(
+                Modifier.selectable(on, enabled = enabled, role = Role.RadioButton) { choose(value) }.heightIn(min = 48.dp).widthIn(min = 62.dp).padding(horizontal = 8.dp),
+                Arrangement.Center, Alignment.CenterHorizontally,
+            ) {
+                Text(name, style = MaterialTheme.typography.titleMedium, color = if (on) Signal else if (enabled) Bright else Track, maxLines = 1)
+                Box(Modifier.padding(top = 4.dp).size(18.dp, 3.dp).clip(CircleShape).background(if (on) Signal else Color.Transparent))
+            }
+        }
+    }
+}
+
+@Composable
+fun LookStrip(looks: List<Look>, chosen: String, samples: Map<String, Bitmap>, onChoose: (String) -> Unit) {
     val list = rememberLazyListState()
     LaunchedEffect(chosen, looks.size) {
         val i = looks.indexOfFirst { it.id == chosen }
-        if (i >= 0) list.animateScrollToItem(maxOf(0, i - 1))
-    }
-    var known by remember { mutableStateOf(favourites) }
-    LaunchedEffect(favourites) {
-        // a look jumps to another place when it is marked, so follow it there
-        val moved = (favourites - known.toSet()).firstOrNull() ?: (known - favourites.toSet()).firstOrNull()
-        known = favourites
-        val i = looks.indexOfFirst { it.id == moved }
         if (i >= 0) list.animateScrollToItem(maxOf(0, i - 1))
     }
     LazyRow(
@@ -269,21 +270,11 @@ fun LookStrip(
     ) {
         items(looks, key = { it.id }) { look ->
             val on = look.id == chosen
-            val favourite = look.id in favourites
-            Column(
-                Modifier.width(92.dp).combinedClickable(
-                    role = Role.RadioButton, onLongClickLabel = if (favourite) "No longer a favourite" else "Mark as favourite",
-                    onLongClick = onHold?.let { { it(look.id) } },
-                ) { onChoose(look.id) }.semantics {
-                    selected = on
-                    if (favourite) stateDescription = "Favourite"
-                },
-            ) {
+            Column(Modifier.width(92.dp).selectable(on, role = Role.RadioButton) { onChoose(look.id) }) {
                 Box(Modifier.fillMaxWidth().height(62.dp).border(1.5.dp, if (on) Bright else Color.Transparent, RoundedCornerShape(10.dp)).padding(3.dp)) {
                     val inside = Modifier.fillMaxSize().clip(RoundedCornerShape(7.dp))
                     val sample = samples[look.id]
                     if (sample != null) Image(sample.asImageBitmap(), null, inside, contentScale = ContentScale.Crop) else PatchStrip(look, inside)
-                    if (favourite) GlyphIcon(Glyph.STAR, Modifier.align(Alignment.TopEnd).padding(5.dp).size(13.dp), Bright)
                 }
                 val text = Modifier.padding(start = 4.dp)
                 Text(look.name, text, color = if (on) Bright else Quiet, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -322,15 +313,12 @@ private fun ShutterRow(ui: CameraUi, act: CameraActions) {
             if (ui.busy) CircularProgressIndicator(Modifier.size(80.dp), color = Signal, strokeWidth = 4.dp)
         }
     }
-    val edit = @Composable { Box(Modifier.width(96.dp), Alignment.Center) {
-        // with large text it is wider than its place, and grows to both sides
-        val whole = Modifier.wrapContentWidth(unbounded = true)
-        if (ui.tuning) FilledAction("Done", whole, onClick = act.tune) else TextAction("Edit film", whole, onClick = act.tune)
-    } }
+    // nothing is here, and the shutter stays in the middle
+    val space = @Composable { Spacer(Modifier.width(96.dp)) }
     val order = when (ui.settings.text(Keys.HAND)) {
-        "left" -> listOf(shutter, photos, edit)
-        "right" -> listOf(photos, edit, shutter)
-        else -> listOf(photos, shutter, edit)
+        "left" -> listOf(shutter, photos, space)
+        "right" -> listOf(photos, space, shutter)
+        else -> listOf(photos, shutter, space)
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) { order.forEach { it() } }
 }

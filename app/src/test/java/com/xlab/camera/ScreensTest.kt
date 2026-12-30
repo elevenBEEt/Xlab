@@ -43,7 +43,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -86,11 +85,11 @@ import java.io.File
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.pinch
 import com.xlab.camera.ui.ManualReach
 import com.xlab.camera.ui.focusText
 import com.xlab.core.camera.Manual
-import com.xlab.core.look.arranged
 import com.xlab.core.render.Edit
 import com.xlab.core.render.Extras
 import org.junit.Assert.assertEquals
@@ -125,47 +124,76 @@ class ScreensTest {
         Box(it.background(Brush.verticalGradient(listOf(Color(0xFF7FA6CF), Color(0xFFC9B79A), Color(0xFF4D5B33)))))
     }
 
-    @Test fun cameraTakesAPhotoAndSwitchesLook() {
+    @Test fun cameraTakesAPhoto() {
         var shots = 0
-        var look by mutableStateOf("neutral")
-        show("camera") {
-            CameraScreen(CameraUi(Settings().with(Keys.GRID, "true"), looks, look, tilt = { 0f }), CameraActions(shutter = { shots++ }, look = { look = it }), scene)
-        }
+        show("camera") { CameraScreen(CameraUi(Settings().with(Keys.GRID, "true"), tilt = { 0f }), CameraActions(shutter = { shots++ }), scene) }
         rule.onNodeWithContentDescription("Take photo").assertIsDisplayed().performClick()
         assertEquals(1, shots)
-        rule.onNodeWithText("Velvia").performClick()
-        assertEquals("velvia", look)
         rule.onNodeWithText("Night").assertIsDisplayed()
         rule.onNodeWithContentDescription("Settings").assertIsDisplayed().assertHasClickAction()
     }
 
-    /** With large text "Edit film" no longer fit its button, and only "Edit" was left. */
-    private fun theButtonBesideTheShutterIsWhole() {
-        var tuning by mutableStateOf(false)
-        show("camera-large-text") { CameraScreen(CameraUi(Settings(), looks, looks.first().id, tilt = { 0f }, tuning = tuning), CameraActions(), scene) }
-        for (word in listOf("Edit film", "Done")) {
-            tuning = word == "Done"
-            rule.waitForIdle()
-            val found = ArrayList<TextLayoutResult>()
-            rule.onNodeWithText(word, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(found) }
-            val text = found.single()
-            assertEquals("so much of $word is there", word.length, text.getLineEnd(0, visibleEnd = true))
-            assertTrue("$word is ${text.size.width} wide and needs ${text.multiParagraph.maxIntrinsicWidth}", text.size.width >= text.multiParagraph.maxIntrinsicWidth)
-            val place = rule.onNodeWithText(word, useUnmergedTree = true).getBoundsInRoot()
-            assertTrue("$word ends at ${place.right}", place.right < 393.dp - 8.dp)
+    @Test fun theCameraSaysWhatEachChoiceGives() {
+        var mode by mutableStateOf("photo")
+        show("camera-choices") { CameraScreen(CameraUi(Settings(), mode = mode, tilt = { 0f }), CameraActions(mode = { mode = it }), scene) }
+        val says = listOf(
+            "Normal" to "Your phone's own 8 MP photo",
+            "RAW" to "12 MP sensor file, with a normal photo beside it",
+            "HDR" to "12 MP from several frames, for bright and dark together",
+            "Night" to "Several frames for the dark. Hold still",
+            "Manual" to "12 MP with your own time, ISO and focus",
+        )
+        for ((name, line) in says) {
+            rule.onNodeWithText(name).performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+            rule.onNodeWithText(name).assertIsSelected()
+            rule.onNodeWithText(line).assertIsDisplayed()
+            picture("camera-choice-$name")
         }
+        assertEquals("manual", mode)
     }
 
-    @Test @Config(fontScale = 1.3f) fun theButtonIsWholeWithLargeText() = theButtonBesideTheShutterIsWhole()
+    @Test fun filmsAreNotOnTheCameraScreen() {
+        show("camera-no-films") { CameraScreen(CameraUi(Settings()), CameraActions(), scene) }
+        rule.onAllNodesWithText("Edit film").assertCountEquals(0)
+    }
 
-    @Test @Config(fontScale = 2f) fun theButtonIsWholeWithTheLargestText() = theButtonBesideTheShutterIsWhole()
+    private fun everyChoiceCanBeReached() {
+        var mode by mutableStateOf("photo")
+        show("camera-choices-large") { CameraScreen(CameraUi(Settings(), mode = mode), CameraActions(mode = { mode = it }), scene) }
+        rule.onNodeWithText("Manual").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals("manual", mode)
+        rule.onNodeWithContentDescription("Take photo").assertIsDisplayed()
+    }
+
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 1f) fun everyChoiceFitsASmallScreen() = everyChoiceCanBeReached()
+
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 2f) fun everyChoiceCanBeReachedWithTheLargestText() = everyChoiceCanBeReached()
+
+    @Test fun flashIsForNormalAndRawAndTheyDoNotWaitForEarlierPhotos() {
+        var mode by mutableStateOf("photo")
+        show("camera-raw-flash") { CameraScreen(CameraUi(Settings(), mode = mode, saving = 1), CameraActions(), scene) }
+        for (kind in listOf("photo", "raw")) {
+            mode = kind
+            rule.onNodeWithContentDescription("Flash off").assertIsEnabled()
+            rule.onNodeWithContentDescription("Take photo").assertIsEnabled()
+        }
+        mode = "hdr"
+        rule.onNodeWithContentDescription("Flash off").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Take photo").assertIsNotEnabled()
+    }
+
+    @Test fun aPhoneWithoutSensorFilesOffersOnlyNormal() {
+        show("camera-no-raw") { CameraScreen(CameraUi(Settings(), hasRaw = false), CameraActions(), scene) }
+        rule.onNodeWithText("Normal").assertIsEnabled()
+        for (name in listOf("RAW", "HDR", "Night", "Manual")) rule.onNodeWithText(name).assertIsNotEnabled()
+    }
 
     @Test fun pillsSayAndChangeTheirState() {
         var flash by mutableStateOf("off")
         var exposure by mutableStateOf(0.7f)
         show("camera-pills") {
             CameraScreen(
-                CameraUi(Settings().with(Keys.HAND, "left"), looks, "neutral", flash = flash, timer = "3", exposure = exposure, tilt = { 0f }),
+                CameraUi(Settings().with(Keys.HAND, "left"), flash = flash, timer = "3", exposure = exposure, tilt = { 0f }),
                 CameraActions(flash = { flash = "auto" }, exposure = { exposure = it }), scene,
             )
         }
@@ -179,7 +207,7 @@ class ScreensTest {
 
     @Test fun nightWhileBusyInWideShape() {
         val s = Settings().with(Keys.ASPECT, "16:9").with(Keys.HAND, "right")
-        show("camera-night") { CameraScreen(CameraUi(s, looks, "leica", mode = "night", busy = true, saving = 1, tilt = { 4f }), CameraActions(), scene) }
+        show("camera-night") { CameraScreen(CameraUi(s, mode = "night", busy = true, saving = 1, tilt = { 4f }), CameraActions(), scene) }
         rule.onNodeWithText("Hold still").assertIsDisplayed()
         rule.onNodeWithContentDescription("Take photo").assertIsNotEnabled()
     }
@@ -187,7 +215,7 @@ class ScreensTest {
     @Test fun everyModeSaysWhenToHoldStillAndWhenToMove() {
         var busy by mutableStateOf(true)
         rule.mainClock.autoAdvance = false
-        show("camera-hold") { CameraScreen(CameraUi(Settings(), looks, "neutral", busy = busy), CameraActions(), scene) }
+        show("camera-hold") { CameraScreen(CameraUi(Settings(), busy = busy), CameraActions(), scene) }
         rule.onNodeWithText("Hold still").assertIsDisplayed()
         busy = false
         rule.mainClock.advanceTimeBy(300)
@@ -202,7 +230,7 @@ class ScreensTest {
         var busy by mutableStateOf(true)
         var message by mutableStateOf<String?>(null)
         rule.mainClock.autoAdvance = false
-        show("camera-failed") { CameraScreen(CameraUi(Settings(), looks, "neutral", busy = busy, message = message), CameraActions(), scene) }
+        show("camera-failed") { CameraScreen(CameraUi(Settings(), busy = busy, message = message), CameraActions(), scene) }
         message = "The photo failed"
         busy = false
         rule.mainClock.advanceTimeBy(300)
@@ -213,7 +241,7 @@ class ScreensTest {
 
     @Test fun nightWaitsForEarlierPhotosButPhotoDoesNot() {
         var mode by mutableStateOf("photo")
-        show("camera-saving") { CameraScreen(CameraUi(Settings(), looks, "neutral", mode = mode, saving = 1), CameraActions(), scene) }
+        show("camera-saving") { CameraScreen(CameraUi(Settings(), mode = mode, saving = 1), CameraActions(), scene) }
         rule.onNodeWithContentDescription("Take photo").assertIsEnabled()
         mode = "night"
         rule.onNodeWithContentDescription("Take photo").assertIsNotEnabled()
@@ -222,7 +250,7 @@ class ScreensTest {
     @Test fun aHotPhoneWarnsButTheShutterStaysOpen() {
         var closed by mutableStateOf(0)
         show("camera-hot") {
-            CameraScreen(CameraUi(Settings(), looks, "neutral", mode = "night", heat = heatSign(Heat.HOT, 45.4f)), CameraActions(), scene)
+            CameraScreen(CameraUi(Settings(), mode = "night", heat = heatSign(Heat.HOT, 45.4f)), CameraActions(), scene)
             if (closed == 0) HeatWarning(Heat.HOT, 45.4f) { closed++ }
         }
         assertEquals(null, heatSign(Heat.FINE, 40f))
@@ -236,7 +264,7 @@ class ScreensTest {
 
     @Test fun zoomButtonsAndPinch() {
         var zoom by mutableStateOf(1f)
-        show("camera-zoom") { CameraScreen(CameraUi(Settings(), looks, "neutral", zoom = zoom), CameraActions(zoom = { zoom = it }, pinch = { zoom *= it }), scene) }
+        show("camera-zoom") { CameraScreen(CameraUi(Settings(), zoom = zoom), CameraActions(zoom = { zoom = it }, pinch = { zoom *= it }), scene) }
         rule.onNodeWithContentDescription("Zoom 1x").assertIsSelected().assertHeightIsAtLeast(48.dp)
         rule.onNodeWithContentDescription("Zoom 2x").performClick()
         assertEquals(2f, zoom)
@@ -252,7 +280,7 @@ class ScreensTest {
     }
 
     @Test fun aCameraWithoutZoomShowsNoButtons() {
-        show("camera-no-zoom") { CameraScreen(CameraUi(Settings(), looks, "neutral", maxZoom = 1f), CameraActions(), scene) }
+        show("camera-no-zoom") { CameraScreen(CameraUi(Settings(), maxZoom = 1f), CameraActions(), scene) }
         rule.onAllNodesWithContentDescription("Zoom 2x").assertCountEquals(0)
     }
 
@@ -261,7 +289,7 @@ class ScreensTest {
         var locked by mutableStateOf(false)
         show("camera-lock") {
             CameraScreen(
-                CameraUi(Settings(), looks, "neutral", focusPoint = 0.4f to 0.5f, locked = locked, heat = "Phone is hot".takeIf { locked }),
+                CameraUi(Settings(), focusPoint = 0.4f to 0.5f, locked = locked, heat = "Phone is hot".takeIf { locked }),
                 CameraActions(focus = { _, _ -> asked += "tap" }, lock = { _, _ -> asked += "hold"; locked = true }), scene,
             )
         }
@@ -276,7 +304,7 @@ class ScreensTest {
 
     @Test fun everythingCanBeSetByHandAndGivenBack() {
         var manual by mutableStateOf(Manual())
-        show("camera-manual") { CameraScreen(CameraUi(Settings(), looks, "neutral", mode = "manual", manual = manual, exposure = 0.7f), CameraActions(manual = { manual = it }), scene) }
+        show("camera-manual") { CameraScreen(CameraUi(Settings(), mode = "manual", manual = manual, exposure = 0.7f), CameraActions(manual = { manual = it }), scene) }
         rule.onNodeWithContentDescription("Exposure").assertIsDisplayed()
         rule.onNodeWithText("Shutter").performClick()
         rule.onNodeWithContentDescription("Shutter time").performSemanticsAction(SemanticsActions.SetProgress) { it(13f) }
@@ -300,27 +328,10 @@ class ScreensTest {
         assertEquals("40 % near", focusText(4f, ManualReach(knowsDistance = false)))
     }
 
-    @Test fun holdingALookMarksIt() {
-        var settings by mutableStateOf(Settings())
-        show("camera-favourites") {
-            CameraScreen(
-                CameraUi(settings, arranged(looks, settings.favourites()), "neutral"),
-                CameraActions(favourite = { settings = settings.withFavourite(it, it !in settings.favourites()) }), scene,
-            )
-        }
-        rule.onNodeWithText("Velvia").performTouchInput { longClick() }
-        assertEquals(listOf("velvia"), settings.favourites())
-        rule.waitForIdle()
-        rule.onNodeWithText("Velvia").assertIsDisplayed()
-        picture("camera-favourites")
-        rule.onNodeWithText("Velvia").performTouchInput { longClick() }
-        assertEquals(emptyList<String>(), settings.favourites())
-    }
-
     @Test fun deniedCameraExplainsAndRetries() {
         var again = 0
         show("camera-denied") {
-            CameraScreen(CameraUi(Settings(), looks, "neutral", ready = false, problem = "Xlab needs the camera."), CameraActions(retry = { again++ }), scene)
+            CameraScreen(CameraUi(Settings(), ready = false, problem = "Xlab needs the camera."), CameraActions(retry = { again++ }), scene)
         }
         rule.onNodeWithText("Try again").performClick()
         assertEquals(1, again)
@@ -414,31 +425,6 @@ class ScreensTest {
         val all = samples()
         assertEquals(looks.size, all.size)
         assertEquals(looks.size, all.values.map { b -> List(200) { b.getPixel(it * 37 % b.width, it * 11 % b.height) } }.distinct().size)
-    }
-
-    @Test fun filmIsChangedOnTheLivePicture() {
-        var shown by mutableStateOf(looks)
-        var tuning by mutableStateOf(false)
-        val samples = samples()
-        show("camera-films") {
-            CameraScreen(
-                CameraUi(Settings(), shown, "classic-chrome", samples = samples, tuning = tuning, focusPoint = 0.5f to 0.4f, lookChanged = shown != looks),
-                CameraActions(tune = { tuning = !tuning }, changeLook = { l -> shown = shown.map { if (it.id == l.id) l else it } }), scene,
-            )
-        }
-        rule.onNodeWithText("Edit film").performClick()
-        rule.waitForIdle()
-        picture("camera-tuning")
-        rule.onNodeWithText("Fuji Classic Chrome").assertIsDisplayed()
-        rule.onNodeWithText("Undo changes").assertDoesNotExist()
-        rule.onNodeWithContentDescription("Grain amount").performSemanticsAction(SemanticsActions.SetProgress) { it(0.8f) }
-        assertEquals(0.8f, shown.first { it.id == "classic-chrome" }.grain, 0.01f)
-        rule.onNodeWithText("Undo changes").assertIsDisplayed()
-        rule.onNodeWithText("Warmth").performScrollTo().performClick()
-        rule.waitForIdle()
-        picture("camera-warmth")
-        rule.onNodeWithText("Done").performClick()
-        rule.onNodeWithText("Night").assertIsDisplayed()
     }
 
     private fun tone(i: Int) = Bitmap.createBitmap(300, 400, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.HSVToColor(floatArrayOf(i * 47f % 360, 0.35f, 0.7f))) }
@@ -658,7 +644,7 @@ class ScreensTest {
     @Test fun testingOverlayIsMissingWhenTestModeIsOff() {
         val hud = TestingHud(listOf(Area(0.2f, 0.2f, 0.5f, 0.6f)), ShortFrame.REPLACED, 800, 0.0016f, 2.1e-5f)
         show("camera-testing-off") {
-            CameraScreen(CameraUi(Settings().with(Keys.TEST_MODE, "false"), looks, "neutral", testing = hud), CameraActions(), scene)
+            CameraScreen(CameraUi(Settings().with(Keys.TEST_MODE, "false"), testing = hud), CameraActions(), scene)
         }
         rule.onAllNodesWithContentDescription("Testing overlay").assertCountEquals(0)
         rule.onAllNodesWithText("short replaced").assertCountEquals(0)
@@ -668,7 +654,7 @@ class ScreensTest {
     @Test fun testingOverlayShowsFacesShortFrameAndNoiseWhenTestModeIsOn() {
         val hud = TestingHud(listOf(Area(0.2f, 0.2f, 0.5f, 0.6f)), ShortFrame.REPLACED, 800, 0.0016f, 2.1e-5f)
         show("camera-testing-on") {
-            CameraScreen(CameraUi(Settings(), looks, "neutral", testing = hud), CameraActions(), scene)
+            CameraScreen(CameraUi(Settings(), testing = hud), CameraActions(), scene)
         }
         rule.onNodeWithContentDescription("Testing overlay").assertIsDisplayed()
         rule.onNodeWithText("faces 1").assertIsDisplayed()

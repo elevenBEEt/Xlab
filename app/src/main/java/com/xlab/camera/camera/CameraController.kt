@@ -41,7 +41,6 @@ import com.xlab.core.camera.previewShot
 import com.xlab.core.camera.readingBeforeTap
 import com.xlab.core.camera.settled
 import com.xlab.core.camera.skinOf
-import com.xlab.core.camera.wantsFlash as flashWanted
 import com.xlab.core.face.Area
 import com.xlab.core.night.Shot
 import com.xlab.core.raw.Spot
@@ -183,7 +182,7 @@ private class Collector(private val shots: Int, private val wantYuv: Boolean, pr
         if (results.size >= good && (!wantYuv || yuv.size >= good) && (!wantRaw || raw.size >= good)) done.complete(Unit)
     }
 
-    /** Pairs images with their metadata and drops anything incomplete. */
+    /** Pairs images with their metadata and drops what no photo can be made from. Only a sensor frame beside the phone's picture may be missing. */
     @Synchronized fun finish(): Captured {
         ended = true
         val byTime = results.associateBy { it.get(CaptureResult.SENSOR_TIMESTAMP) }
@@ -633,9 +632,6 @@ class CameraController(context: Context) {
     }
 
     fun hasRoomFor(rawFrames: Int) = (rawReader?.free() ?: 0) >= rawFrames
-
-    /** Whether the next normal photo would fire the flash. */
-    fun wantsFlash() = flashWanted(flash, lastResult?.get(CaptureResult.CONTROL_AE_STATE) == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED)
 
     /** What the preview measured, once the focus has settled. */
     suspend fun metered(): TotalCaptureResult {

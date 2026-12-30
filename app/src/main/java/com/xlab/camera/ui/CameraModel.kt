@@ -25,6 +25,7 @@ import com.xlab.core.camera.AimEvent
 import com.xlab.core.camera.Heat
 import com.xlab.core.camera.Manual
 import com.xlab.core.camera.after
+import com.xlab.core.camera.keepsThePhonesPicture
 import com.xlab.core.look.Correction
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
@@ -46,6 +47,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** A look together with the table made from it. */
@@ -82,7 +84,8 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
     val looks = app.looks.looks
 
     private val start = settings.value
-    val lookId = MutableStateFlow(start.text(if (start.on(Keys.REMEMBER_LOOK)) Keys.LAST_LOOK else Keys.DEFAULT_LOOK))
+    /** The film Edit starts with. The camera itself takes no film. */
+    val lookId = MutableStateFlow(start.text(Keys.DEFAULT_LOOK))
     val mode = MutableStateFlow(remembered(Keys.MODE, "photo"))
     val flash = MutableStateFlow(remembered(Keys.FLASH, "off"))
     val timer = MutableStateFlow(remembered(Keys.TIMER, "0"))
@@ -101,32 +104,32 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
     /** The heat the owner was already warned about. */
     val warned = MutableStateFlow(Heat.FINE)
 
-    /** The current look, ready for preview and photo. */
-    val baked = combine(looks, lookId, settings) { all, id, s -> (all.find { it.id == id } ?: all.first()) to s.correction() }
+    /**
+     * What the preview shows and the next photo is made with: nothing on top for the phone's own picture, and Xlab's
+     * neutral colors for the photos it develops itself.
+     */
+    val baked = combine(looks, mode, settings, ::colorsOf)
         .distinctUntilChanged()
         .conflate()
-        .map { (look, correction) -> Baked(look, bakeLook(look, correction, app.looks.table(look))) }
+        .map(::bake)
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    /** The sample picture in every look. Each is made once, and again only when that look or the color tuning changes. */
-    val samples = combine(looks, settings) { all, s -> all to s.correction() }
-        .distinctUntilChanged()
-        .conflate()
-        .map { (all, correction) ->
-            val picture = samplePicture
-            all.associate { look ->
-                val made = lookPreviewKey(look) to correction
-                val small = finished[look.id]?.takeIf { it.first == made }?.second
-                    ?: lookSample(picture, bakeLook(look, correction, app.looks.table(look), 17), look).also { finished[look.id] = made to it }
-                look.id to small
-            }
-        }
-        .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.Lazily, emptyMap())
+    /**
+     * The colors for a photo of this [mode]. Right after a switch the preview's table is not ready, so the photo makes its
+     * own. It never waits for the preview: that may have gone on to another mode for good.
+     */
+    suspend fun bakedFor(mode: String): Baked =
+        baked.value?.takeIf { (it.look.id == "normal") == keepsThePhonesPicture(mode) }
+            ?: withContext(Dispatchers.Default) { bake(colorsOf(looks.value, mode, settings.value)) }
 
-    private val samplePicture by lazy { smallThumbnail(app.samplePicture()) }
-    private val finished = HashMap<String, Pair<Any, Bitmap>>()
+    /** Which look and correction a mode uses. None for the phone's own picture. */
+    private fun colorsOf(all: List<Look>, mode: String, s: Settings) =
+        if (keepsThePhonesPicture(mode)) null else all.first { it.id == "neutral" } to s.correction()
+
+    private fun bake(chosen: Pair<Look, Correction>?) =
+        if (chosen == null) Baked(Look("normal", "Normal"), CubeLut.identity(2))
+        else chosen.let { (look, correction) -> Baked(look, bakeLook(look, correction, app.looks.table(look))) }
 
     init {
         camera.setFlash(flash.value)
@@ -172,7 +175,6 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
 
     fun chooseLook(id: String) {
         lookId.value = id
-        set(Keys.LAST_LOOK, id)
     }
 
     fun chooseMode(value: String) {
@@ -211,7 +213,8 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
             countdown.value = 0
             return
         }
-        if (busy.value) return
+        // the last press may still be counting down or making its colors
+        if (busy.value || waiting?.isActive == true) return
         fun cue(it: Cue) {
             if (settings.value.on(Keys.SOUND)) sound.play(it.sound)
             feel(it)
@@ -223,16 +226,17 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
                 delay(1_000)
             }
             countdown.value = 0
-            val b = baked.value ?: return@launch
-            val recipe = Recipe(b.look, b.lut, settings.value, degrees(), zoom.value, manual.value)
             val kind = mode.value
-            run(when (kind) { "hdr" -> "The HDR photo"; "night" -> "The night photo"; "manual" -> "The manual photo"; else -> "The photo" }) {
+            val b = bakedFor(kind)
+            val recipe = Recipe(b.look, b.lut, settings.value, degrees(), zoom.value, manual.value)
+            run(when (kind) { "hdr" -> "The HDR photo"; "night" -> "The night photo"; "manual" -> "The manual photo"; "raw" -> "The RAW photo"; else -> "The photo" }) {
                 try {
                     signalled(::cue) {
                         when (kind) {
                             "hdr" -> shooter.hdr(recipe)
                             "night" -> shooter.night(recipe)
                             "manual" -> shooter.manual(recipe)
+                            "raw" -> shooter.raw(recipe)
                             else -> shooter.photo(recipe)
                         }
                     }
