@@ -1,6 +1,7 @@
 package com.xlab.camera
 
 import com.xlab.camera.camera.farWhenSharper
+import com.xlab.camera.camera.foundOrLeft
 import com.xlab.core.camera.Compared
 import com.xlab.core.camera.FAR
 import kotlinx.coroutines.runBlocking
@@ -41,5 +42,15 @@ class FarWhenSharperTest {
     @Test fun aLensThatDoesNotMoveCostsNoFrame() {
         assertThrows(IllegalStateException::class.java) { look(true, stuck = true) }
         assertEquals("frames left open", emptyList<Float>(), open)
+    }
+
+    @Test fun theLensIsFreeAgainOnlyWhenNothingWasFound() = runBlocking {
+        var left = 0
+        assertEquals("far", foundOrLeft({ left++ }) { "far" })
+        assertEquals(0, left)
+        assertEquals(null, foundOrLeft({ left++ }) { null })
+        assertEquals(1, left)
+        assertThrows(IllegalStateException::class.java) { runBlocking { foundOrLeft<String>({ left++ }) { error("no picture came") } } }
+        assertEquals(2, left)
     }
 }
