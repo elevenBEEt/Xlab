@@ -8,10 +8,8 @@ import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.sin
 
-/** What a photo's owner changed about it afterwards, besides its film and extras. */
+/** How a photo is cut and turned. */
 data class Edit(
-    /** Moves the middle tones, from -0.4 to 0.4. */
-    val brightness: Float = 0f,
     /** Quarter turns clockwise. */
     val quarter: Int = 0,
     /** Degrees clockwise, up to 15 either way. */
@@ -136,4 +134,18 @@ fun PackedImage.half(): PackedImage {
         out.data[y * out.width + x] = mean(mean(data[at], data[at + 1]), mean(data[at + width], data[at + width + 1]))
     }
     return out
+}
+
+/** The color at [x] and [y] of a picture that is cut and turned like [cut], as parts of its width and height. Noise is averaged out. */
+fun colorAt(picture: PackedImage, cut: Edit, x: Float, y: Float): Int {
+    val whole = turned(picture, cut.quarter, cut.angle)
+    val frame = cut.frame(whole.width, whole.height)
+    val cx = frame.x + (x * frame.width).toInt()
+    val cy = frame.y + (y * frame.height).toInt()
+    val sum = IntArray(3)
+    for (dy in -2..2) for (dx in -2..2) {
+        val v = whole.data[(cy + dy).coerceIn(0, whole.height - 1) * whole.width + (cx + dx).coerceIn(0, whole.width - 1)]
+        for (c in 0..2) sum[c] += v shr (20 - 10 * c) and 1023
+    }
+    return sum[0] / 25 shl 20 or (sum[1] / 25 shl 10) or sum[2] / 25
 }

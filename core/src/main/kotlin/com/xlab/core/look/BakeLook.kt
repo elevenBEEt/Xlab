@@ -72,7 +72,7 @@ fun curveThrough(points: List<Pair<Float, Float>>): (Float) -> Float {
  * The brightest and the darkest of the three colors follow the [curve] and the one between them keeps its place, so the hue stays.
  * Each on its own would turn light skin yellow and dark skin red.
  */
-private fun bendAlike(p: FloatArray, curve: (Float) -> Float) {
+internal fun bendAlike(p: FloatArray, curve: (Float) -> Float) {
     val high = maxOf(p[0], p[1], p[2])
     val low = minOf(p[0], p[1], p[2])
     val top = curve(high)
@@ -80,7 +80,7 @@ private fun bendAlike(p: FloatArray, curve: (Float) -> Float) {
     for (c in 0..2) p[c] = if (high - low < 1e-5f) curve(p[c]) else bottom + (top - bottom) * (p[c] - low) / (high - low)
 }
 
-private fun hueOf(p: FloatArray, max: Float, chroma: Float): Float {
+internal fun hueOf(p: FloatArray, max: Float, chroma: Float): Float {
     val h = when (max) {
         p[0] -> (p[1] - p[2]) / chroma
         p[1] -> (p[2] - p[0]) / chroma + 2f
@@ -124,10 +124,13 @@ private fun applyHues(p: FloatArray, hues: Map<String, HueRule>) {
 }
 
 /** Turns phone correction, recipe and sliders into the one table used by preview and photo. */
-fun bakeLook(look: Look, correction: Correction, table: CubeLut?, size: Int = LUT_SIZE): CubeLut {
+fun bakeLook(look: Look, correction: Correction, table: CubeLut?, size: Int = LUT_SIZE): CubeLut = CubeLut.build(size, lookPaint(look, correction, table))
+
+/** What [bakeLook] does to one color. It keeps notes while it works, so each thread needs one of its own. */
+internal fun lookPaint(look: Look, correction: Correction, table: CubeLut?): (FloatArray) -> Unit {
     val curve = if (look.curve.isEmpty()) null else curveThrough(look.curve)
     val before = FloatArray(3)
-    return CubeLut.build(size) { p ->
+    return { p ->
         p[0] = bend(p[0], correction.red + correction.brightness)
         p[1] = bend(p[1], correction.green + correction.brightness)
         p[2] = bend(p[2], correction.blue + correction.brightness)
