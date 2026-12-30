@@ -1,0 +1,129 @@
+package com.xlab.camera.ui.edit
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.xlab.camera.ui.Accent
+import com.xlab.camera.ui.Bright
+import com.xlab.camera.ui.Quiet
+import com.xlab.camera.ui.Track
+import com.xlab.camera.ui.steady
+import com.xlab.core.edit.Adjust
+import com.xlab.core.edit.Slider
+import com.xlab.core.edit.shown
+import java.util.Locale
+import kotlin.math.abs
+
+/** With the largest letters a name, its slider and its number no longer fit side by side. */
+@Composable
+private fun lettersAreLarge() = LocalDensity.current.fontScale > 1.5f
+
+/**
+ * A slider with its name and number in one line. It only moves by dragging, wherever the finger starts, so scrolling past it or a
+ * tap changes nothing. Two taps set it back to [usual].
+ */
+@Composable
+fun AdjustRow(
+    name: String, value: Float, range: ClosedFloatingPointRange<Float>, shown: String, usual: Float = 0f, onDone: () -> Unit = {}, onChange: (Float) -> Unit,
+) {
+    val now by rememberUpdatedState(value)
+    val change by rememberUpdatedState(onChange)
+    val done by rememberUpdatedState(onDone)
+    val span = range.endInclusive - range.start
+    fun reset() {
+        done()
+        change(usual)
+        done()
+    }
+    val label = @Composable { modifier: Modifier -> Text(name, modifier, style = MaterialTheme.typography.bodyMedium, color = Bright.copy(alpha = 0.82f), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    val number = @Composable { modifier: Modifier -> Text(shown, modifier, textAlign = TextAlign.End, style = MaterialTheme.typography.labelLarge.steady, color = if (value == usual) Bright else Accent, maxLines = 1) }
+    val line = @Composable { modifier: Modifier ->
+        Canvas(
+            modifier.height(40.dp).pointerInput(range.start, range.endInclusive) {
+                var at = 0f
+                detectHorizontalDragGestures(onDragStart = { at = now }, onDragEnd = { done() }, onDragCancel = { done() }) { touch, dx ->
+                    touch.consume()
+                    at = (at + dx / (size.width - 18.dp.toPx()) * span).coerceIn(range.start, range.endInclusive)
+                    // the start holds on a little, so it is easy to find again
+                    change(if (abs(at - usual) < span * 0.008f) usual else at)
+                }
+            },
+        ) {
+            val inset = 9.dp.toPx()
+            val y = size.height / 2
+            fun x(v: Float) = inset + (v - range.start) / span * (size.width - 2 * inset)
+            drawLine(Track, Offset(inset, y), Offset(size.width - inset, y), 3.dp.toPx(), StrokeCap.Round)
+            val from = if (range.start < 0f) 0f else range.start
+            if (value != from) drawLine(Accent, Offset(x(from), y), Offset(x(value), y), 3.dp.toPx(), StrokeCap.Round)
+            if (range.start < 0f) drawLine(Quiet, Offset(x(0f), y - 5.dp.toPx()), Offset(x(0f), y + 5.dp.toPx()), 1.5.dp.toPx(), StrokeCap.Round)
+            drawCircle(Bright, inset, Offset(x(value), y))
+        }
+    }
+    val whole = Modifier.fillMaxWidth().padding(horizontal = 18.dp).pointerInput(Unit) { detectTapGestures(onDoubleTap = { reset() }) }
+        .semantics(mergeDescendants = true) {
+            contentDescription = name
+            stateDescription = shown
+            progressBarRangeInfo = ProgressBarRangeInfo(value, range)
+            setProgress { change(it.coerceIn(range.start, range.endInclusive)); done(); true }
+            customActions = listOf(CustomAccessibilityAction("Set back") { reset(); true })
+        }
+    if (lettersAreLarge()) Column(whole.padding(top = 6.dp)) {
+        Row(Modifier.fillMaxWidth()) {
+            label(Modifier.weight(1f))
+            number(Modifier)
+        }
+        line(Modifier.fillMaxWidth())
+    } else {
+        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        Row(whole, verticalAlignment = Alignment.CenterVertically) {
+            label(Modifier.width((82 * scale).dp))
+            line(Modifier.weight(1f))
+            number(Modifier.width((44 * scale).dp))
+        }
+    }
+}
+
+/** From -1 to 1 as people count it, from -100 to 100. */
+internal fun hundred(v: Float) = Math.round(v * 100).let { if (it > 0) "+$it" else "$it" }
+
+@Composable
+fun SlidersPanel(sliders: Map<String, Slider>, adjust: Adjust, change: (Adjust, String) -> Unit, done: () -> Unit) =
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+        for ((key, s) in sliders) {
+            val v = s.get(adjust)
+            val shown = if (key == "exposure") String.format(Locale.US, if (v > 0f) "+%.2f" else "%.2f", v) else hundred(v)
+            AdjustRow(s.label, v, s.range, shown, onDone = done) { change(s.set(adjust, it), key) }
+        }
+    }

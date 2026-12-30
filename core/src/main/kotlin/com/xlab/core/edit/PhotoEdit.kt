@@ -10,9 +10,6 @@ import com.xlab.core.settings.specs
 /** One of the eight colors of the mixer, each value from -1 to 1. */
 data class Mix(val hue: Float = 0f, val saturation: Float = 0f, val lightness: Float = 0f)
 
-/** Points of a curve from left to right. None is a straight line. */
-typealias Points = List<Pair<Float, Float>>
-
 data class Curves(val all: Points = emptyList(), val red: Points = emptyList(), val green: Points = emptyList(), val blue: Points = emptyList())
 
 /** What the sliders, the curves and the mixer change. Zero is no change, and all go from -1 to 1 but [exposure]. */
@@ -80,29 +77,6 @@ data class PhotoEdit(
     }.joinToString(";")
 }
 
-/** A slider of the light or color tools. */
-class Slider(val label: String, val range: ClosedFloatingPointRange<Float>, val get: (Adjust) -> Float, val set: (Adjust, Float) -> Adjust)
-
-private val each = -1f..1f
-
-val lightSliders = linkedMapOf(
-    "exposure" to Slider("Exposure", -5f..5f, { it.exposure }) { a, v -> a.copy(exposure = v) },
-    "contrast" to Slider("Contrast", each, { it.contrast }) { a, v -> a.copy(contrast = v) },
-    "highlights" to Slider("Highlights", each, { it.highlights }) { a, v -> a.copy(highlights = v) },
-    "shadows" to Slider("Shadows", each, { it.shadows }) { a, v -> a.copy(shadows = v) },
-    "whites" to Slider("Whites", each, { it.whites }) { a, v -> a.copy(whites = v) },
-    "blacks" to Slider("Blacks", each, { it.blacks }) { a, v -> a.copy(blacks = v) },
-)
-
-val colorSliders = linkedMapOf(
-    "temperature" to Slider("Warmth", each, { it.temperature }) { a, v -> a.copy(temperature = v) },
-    "tint" to Slider("Tint", each, { it.tint }) { a, v -> a.copy(tint = v) },
-    "vibrance" to Slider("Vibrance", each, { it.vibrance }) { a, v -> a.copy(vibrance = v) },
-    "saturation" to Slider("Saturation", each, { it.saturation }) { a, v -> a.copy(saturation = v) },
-)
-
-private val sliders = lightSliders + colorSliders
-
 private const val HEAD = "Xlab edit 1"
 
 private fun choices(key: String) = (specs.first { it.key == key }.kind as Kind.Choice).options.map { it.first }
@@ -138,50 +112,3 @@ fun parsePhotoEdit(text: String): PhotoEdit? {
         values["start"] == "neutral",
     )
 }
-
-/** What was done, so it can be undone. Values that follow each other under one [key] are one step, until [settled]. */
-data class History<T>(val now: T, private val before: List<T> = emptyList(), private val after: List<T> = emptyList(), private val key: String? = null) {
-    val canUndo get() = before.isNotEmpty()
-    val canRedo get() = after.isNotEmpty()
-
-    fun put(value: T, key: String): History<T> = when {
-        value == now -> this
-        key == this.key && canUndo -> copy(now = value, after = emptyList())
-        else -> History(value, before + now, emptyList(), key)
-    }
-
-    /** The finger was lifted. */
-    fun settled() = copy(key = null)
-
-    fun undo() = if (canUndo) History(before.last(), before.dropLast(1), listOf(now) + after) else this
-    fun redo() = if (canRedo) History(after.first(), before + now, after.drop(1)) else this
-}
-
-/** The nearest two points of a curve can be. */
-const val CURVE_GAP = 0.02f
-
-private val straight: Points = listOf(0f to 0f, 1f to 1f)
-
-/** The points as a person sees them: a straight line has its two ends. */
-fun Points.shown(): Points = ifEmpty { straight }
-
-/** A straight line needs no points, so nothing counts as changed. */
-private fun Points.plain(): Points = if (this == straight) emptyList() else this
-
-/** With one more point, and which one that is. Null where the points beside it leave no room. */
-fun Points.withPoint(x: Float, y: Float): Pair<Points, Int>? {
-    val at = shown().count { it.first < x }.coerceIn(1, shown().size - 1)
-    if (shown()[at].first - shown()[at - 1].first < 2.01f * CURVE_GAP) return null
-    return shown().toMutableList().apply { add(at, x to y) }.moved(at, x, y) to at
-}
-
-/** Point [at] moved, but never past its neighbours. */
-fun Points.moved(at: Int, x: Float, y: Float): Points {
-    val p = shown()
-    val low = if (at == 0) 0f else p[at - 1].first + CURVE_GAP
-    val high = if (at == p.size - 1) 1f else p[at + 1].first - CURVE_GAP
-    return p.mapIndexed { i, point -> if (i == at) (if (low < high) x.coerceIn(low, high) else point.first) to y.coerceIn(0f, 1f) else point }.plain()
-}
-
-/** Without point [at]. The two ends stay. */
-fun Points.without(at: Int): Points = if (at <= 0 || at >= shown().size - 1) this else shown().filterIndexed { i, _ -> i != at }.plain()
