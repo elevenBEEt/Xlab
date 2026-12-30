@@ -1,0 +1,91 @@
+package com.xlab.camera.ui.edit
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.unit.dp
+import com.xlab.camera.ui.Bright
+import com.xlab.core.edit.PhotoEdit
+import com.xlab.core.edit.Spot
+import com.xlab.core.raw.PackedImage
+import com.xlab.core.render.Guide
+import com.xlab.core.render.Placing
+import com.xlab.core.render.turnedSize
+import kotlin.math.hypot
+
+/** What someone chose in the tools. It is no part of the edit, so undo leaves it alone. */
+class EditTools {
+    var crop by mutableStateOf(CropTouch.FRAME)
+    var guides by mutableStateOf(emptyList<Guide>())
+
+    /** Where the finger that draws has been, on the screen's photo from 0 to 1. */
+    var path by mutableStateOf(emptyList<Offset>())
+
+    /** Another tool was opened. */
+    fun leave() {
+        path = emptyList()
+        crop = CropTouch.FRAME
+    }
+}
+
+/**
+ * What one finger on the photo does while a tool is open. Places are parts of the shown photo from 0 to 1. Two fingers still look closer.
+ *
+ * @param down gets how close the photo is looked at and how far a finger can be off, and says whether the tool wants this touch
+ */
+class PhotoTool(
+    val down: (at: Offset, zoom: Float, near: Float) -> Boolean, val move: (Offset) -> Unit = {}, val up: () -> Unit = {},
+    /** A second finger came: it was no touch of this tool. */
+    val cancel: () -> Unit = {},
+    /** On top of the photo. [Seen] turns places of the photo into places on the screen. */
+    val draw: DrawScope.(Seen) -> Unit = {},
+)
+
+/** Where the photo lies on the screen. */
+class Seen(val width: Float, val height: Float, val zoom: Float, val offset: Offset) {
+    fun at(p: Offset) = Offset(width / 2 + (p.x - 0.5f) * width * zoom + offset.x, height / 2 + (p.y - 0.5f) * height * zoom + offset.y)
+    val long get() = maxOf(width, height) * zoom
+}
+
+private const val WIDTH = 2f
+
+internal fun DrawScope.edged(from: Offset, to: Offset, color: Color = Bright, dashed: Boolean = false) {
+    val dash = if (dashed) PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 5.dp.toPx())) else null
+    drawLine(Color.Black.copy(alpha = 0.45f), from, to, (WIDTH + 2).dp.toPx(), StrokeCap.Round, dash)
+    drawLine(color, from, to, WIDTH.dp.toPx(), StrokeCap.Round, dash)
+}
+
+internal fun DrawScope.knob(at: Offset, color: Color = Bright, size: Float = 8f) {
+    drawCircle(Color.Black.copy(alpha = 0.45f), (size + 1.5f).dp.toPx(), at)
+    drawCircle(color, size.dp.toPx(), at)
+}
+
+/** Everything a tool on the photo needs to know. What each of them does with it stands beside its panel. */
+class Touching(val edit: PhotoEdit, val act: EditActions, val t: EditTools, source: PackedImage) {
+    val w = source.width
+    val h = source.height
+    private val placing = Placing(edit.cut, w, h, edit.extras.border)
+    fun view(p: Spot) = placing.fromOriginal(p).let { Offset(it.x, it.y) }
+    fun original(p: Offset) = placing.toOriginal(p.x, p.y)
+    /** Width to height of what is shown, without a border. */
+    val shape: Float = turnedSize(w, h, edit.cut).let { (a, b) -> edit.cut.frame(a, b).let { it.width / it.height.toFloat() } }
+
+    fun forTab(tab: String): PhotoTool? = if (tab == "Crop") cropTouch() else null
+
+    /** A straight line someone draws, on top of what is there [before] it. */
+    fun line(before: DrawScope.(Seen) -> Unit = {}, finish: (Offset, Offset) -> Unit) = PhotoTool(
+        { at, _, _ -> t.path = listOf(at, at); true }, { t.path = listOf(t.path.first(), it) },
+        { val (a, b) = t.path; t.path = emptyList(); if (hypot(a.x - b.x, a.y - b.y) > 0.08f) finish(a, b) }, { t.path = emptyList() },
+    ) { seen ->
+        before(seen)
+        if (t.path.size == 2) {
+            edged(seen.at(t.path[0]), seen.at(t.path[1]))
+            t.path.forEach { knob(seen.at(it), size = 5f) }
+        }
+    }
+}

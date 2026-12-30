@@ -57,14 +57,14 @@ fun showCloseUp(picture: PackedImage, film: Look?, lut: CubeLut, edit: PhotoEdit
 
 /** Turned, straightened, with its vignette, and the frame that is kept. [keep] says that [picture] itself must stay as it is. */
 private fun cutOut(picture: PackedImage, edit: PhotoEdit, keep: Boolean): Pair<PackedImage, Frame> {
-    val whole = turned(picture, edit.cut.quarter, edit.cut.angle)
+    val whole = turned(picture, edit.cut)
     val frame = edit.cut.frame(whole.width, whole.height)
     return (if (keep && whole === picture) vignetted(whole, frame, edit.adjust) else vignetted(whole, frame, edit.adjust, whole)) to frame
 }
 
 /** The edges that are sharpened, as they lie in the edited photo: white where they are, and clear elsewhere. */
 fun edgesOf(from: Worked, edit: PhotoEdit): Bitmap {
-    val whole = turned(from.edges(edit), edit.cut.quarter, edit.cut.angle)
+    val whole = turned(from.edges(edit), edit.cut)
     val frame = edit.cut.frame(whole.width, whole.height)
     val border = borderFor(edit.extras.border, frame).width
     val out = Bitmap.createBitmap(frame.width + 2 * border, frame.height + 2 * border, Bitmap.Config.ARGB_8888)

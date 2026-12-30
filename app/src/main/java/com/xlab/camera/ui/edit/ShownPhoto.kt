@@ -1,6 +1,7 @@
 package com.xlab.camera.ui.edit
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -85,10 +86,12 @@ private fun IntSize.middle() = Offset(width / 2f, height / 2f)
 private fun IntSize.fitted(shape: Float) = if (width > height * shape) Size(height * shape, height.toFloat()) else Size(width.toFloat(), width / shape)
 
 @Composable
-internal fun Shown(ui: EditUi, tab: String, act: EditActions, edges: Bitmap?) {
+internal fun Shown(ui: EditUi, tab: String, act: EditActions, edges: Bitmap?, tool: PhotoTool?) {
     val picture = ui.picture ?: return
     val does by rememberUpdatedState(act)
-    val cutting = tab == "Crop" && !ui.working
+    val cutting = tab == "Crop" && !ui.working && tool == null
+    val touches = tool != null
+    val now by rememberUpdatedState(tool)
     val picking = tab == "Mixer" && !ui.working
     // it changes a little while a finger is down, and that must not end the touch
     val shape by rememberUpdatedState(picture.width.toFloat() / picture.height)
@@ -112,8 +115,33 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, edges: Bitmap?) {
     }
     Box(
         Modifier.fillMaxSize().clipToBounds().onSizeChanged { area = it }
-            .pointerInput(cutting) {
-                if (cutting) return@pointerInput
+            .pointerInput(cutting, touches) {
+                if (!touches) return@pointerInput
+                // one finger is for the tool, two look closer
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    val photo = size.fitted(shape)
+                    val near = 30.dp.toPx() / (photo.width * closer.scale)
+                    fun place(at: Offset) = closer.place(at - size.middle(), photo)
+                    val from = place(down.position)
+                    var mine = from.x in -0.02f..1.02f && from.y in -0.02f..1.02f && now?.down?.invoke(from, closer.scale, near) == true
+                    var several = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.changes.none { it.pressed }) break
+                        if (event.changes.count { it.pressed } > 1) several = true
+                        if (several) {
+                            if (mine) now?.cancel?.invoke()
+                            mine = false
+                            closer = closer.moved(event.calculatePan(), event.calculateZoom(), event.calculateCentroid(useCurrent = false).takeIf { it.isSpecified }?.minus(size.middle()) ?: Offset.Zero, photo, size.toSize())
+                        } else if (mine) event.changes.firstOrNull { it.id == down.id }?.let { if (it.positionChanged()) now?.move?.invoke(place(it.position)) }
+                        event.changes.forEach { it.consume() }
+                    }
+                    if (mine) now?.up?.invoke()
+                }
+            }
+            .pointerInput(cutting, touches) {
+                if (cutting || touches) return@pointerInput
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     var moving = false
@@ -132,7 +160,8 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, edges: Bitmap?) {
                     } while (event.changes.any { it.pressed })
                 }
             }
-            .pointerInput(cutting, picking) {
+            .pointerInput(cutting, touches, picking) {
+                if (touches) return@pointerInput
                 // asked for with each touch, as another tool can leave the photo more room or less
                 fun photo() = size.fitted(shape)
                 if (!cutting) {
@@ -195,7 +224,8 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, edges: Bitmap?) {
                 },
             )
         }
-        val word = if (ui.comparing) "As it was" else if (hint && !cutting && tab != "Curve" && closer.scale == 1f) "Hold to compare" else null
+        if (tool != null && !ui.comparing) Canvas(Modifier.aspectRatio(shape)) { tool.draw(this, Seen(size.width, size.height, closer.scale, closer.offset)) }
+        val word = if (ui.comparing) "As it was" else if (hint && !cutting && !touches && tab != "Curve" && closer.scale == 1f) "Hold to compare" else null
         if (word != null) Box(Modifier.aspectRatio(shape), if (tab == "Curve") Alignment.TopCenter else Alignment.BottomCenter) {
             Text(
                 // may be wider than a narrow photo
