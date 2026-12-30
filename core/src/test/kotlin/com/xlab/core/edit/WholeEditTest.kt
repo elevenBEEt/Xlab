@@ -132,4 +132,20 @@ class WholeEditTest {
         val night = photo { val v = if (it < 9_000) 0.03f else 0.8f; floatArrayOf(v, v, v) }
         assertTrue(autoLight(night, Adjust()).exposure <= 1.5f)
     }
+
+    /** The line and the colors were written by version 0.58 itself. Copies that are on the phone must never look different. */
+    @Test fun aCopySavedWithAnOlderVersionOpensAsItWas() {
+        val line = "Xlab edit 1;start=neutral;film=gold;strength=0.6;exposure=0.5;contrast=0.3;whites=0.2;blacks=-0.1;temperature=0.4;tint=-0.2;vibrance=0.3;saturation=0.15;curve.all=0.0:0.05,0.5:0.6,1.0:1.0;curve.blue=0.0:0.0,0.4:0.35,1.0:0.9;mixer.5=0.2,-0.4,0.1;quarter=1;angle=2.5;shape=1:1;zoom=1.5;x=0.4;y=0.6;glow=0.5;border=white;date=true;leak=strong"
+        val e = parsePhotoEdit(line)!!
+        val a = Adjust(0.5f, 0.3f, 0f, 0f, 0.2f, -0.1f, 0.4f, -0.2f, 0.3f, 0.15f).copy(curves = Curves(listOf(0f to 0.05f, 0.5f to 0.6f, 1f to 1f), blue = listOf(0f to 0f, 0.4f to 0.35f, 1f to 0.9f)), mixer = List(8) { if (it == 5) Mix(0.2f, -0.4f, 0.1f) else Mix() })
+        assertEquals(PhotoEdit("gold", 0.6f, a, com.xlab.core.render.Edit(quarter = 1, angle = 2.5f, shape = "1:1", zoom = 1.5f, x = 0.4f, y = 0.6f), com.xlab.core.render.Extras(glow = 0.5f, border = "white", date = true, leak = "strong"), true), e)
+        assertEquals(line, e.toText())
+        assertEquals(Adjust(highlights = -0.4f, shadows = 0.7f), parsePhotoEdit("Xlab edit 1;highlights=-0.4;shadows=0.7")!!.adjust)
+        val colors = EditColor(e.copy(film = ""), Films(null, null))
+        for ((from, to) in listOf(
+            floatArrayOf(0.1f, 0.12f, 0.2f) to floatArrayOf(0.17720272f, 0.18670955f, 0.21897969f), floatArrayOf(0.7f, 0.5f, 0.4f) to floatArrayOf(0.905384f, 0.631118f, 0.38980904f),
+            floatArrayOf(0.2f, 0.4f, 0.8f) to floatArrayOf(0.4101571f, 0.51983213f, 0.761337f), floatArrayOf(0.9f, 0.9f, 0.85f) to floatArrayOf(0.9706306f, 0.9655843f, 0.80505776f),
+            floatArrayOf(0.3f, 0.5f, 0.2f) to floatArrayOf(0.38709503f, 0.7091034f, 0.13225774f),
+        )) org.junit.Assert.assertArrayEquals(to, from.also { colors.paint(it) }, 1e-4f)
+    }
 }

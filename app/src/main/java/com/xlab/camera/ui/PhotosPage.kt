@@ -255,12 +255,13 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
         if (near != null && from != null) {
             val e = history.now
             val made = withContext(Dispatchers.Default) { oneAtATime.withLock { showCloseUp(from.of(e), filmOf(e), bakeEdit(e, films(e), LUT_SIZE), e, taken, 0f, near.wider(0.15f)) } }
-            if (clearClose != near to e) close = made
+            // someone can have moved on meanwhile
+            if (part == near && clearClose != near to e) close = made
         } else rough?.let { from ->
             val e = history.now
             val made = draw(from, e, LUT_SIZE)
-            if (clear == e) return@let
-            shown = made
+            if (clear != e) shown = made
+            // the clear picture has the same one, and leaves it to this
             bars = withContext(Dispatchers.Default) { brightnessOf(made) }
         }
     }
