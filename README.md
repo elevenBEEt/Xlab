@@ -139,8 +139,8 @@ pass. A kept original is a second JPEG of the same picture, cut to 4:3, written 
 - In Edit, bright spots glow red as on real film. How much depends on the look.
 - The glow and the light leak are one small map that is added to the picture before the look (`Light.kt`, `xlab.cpp`). Date and border come with it
   (`Extras.kt`).
-- The camera adds none of them. Edit makes a new photo from the kept original (`Turn.kt`, `EditScreen.kt`,
-  `EditPanels.kt`).
+- The camera adds none of them. Edit makes a new photo from the kept original (`Turn.kt`, and one file
+  for each tool in `ui/edit`).
 
 </details>
 

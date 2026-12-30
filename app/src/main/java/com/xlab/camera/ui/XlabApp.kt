@@ -1,6 +1,5 @@
 package com.xlab.camera.ui
 
-import com.xlab.camera.ui.edit.tools
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap

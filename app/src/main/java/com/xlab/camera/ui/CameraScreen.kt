@@ -1,6 +1,5 @@
 package com.xlab.camera.ui
 
-import com.xlab.camera.ui.edit.Shown
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState

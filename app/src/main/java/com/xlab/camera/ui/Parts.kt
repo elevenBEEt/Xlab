@@ -1,6 +1,5 @@
 package com.xlab.camera.ui
 
-import com.xlab.camera.ui.edit.tools
 import com.xlab.camera.R
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
