@@ -1,5 +1,6 @@
 package com.xlab.core.edit
 
+import com.xlab.core.look.LUT_SIZE
 import com.xlab.core.raw.PackedImage
 import com.xlab.core.render.half
 import kotlin.math.abs
@@ -164,7 +165,7 @@ class MasksTest {
             val p = two()
             val seen = Worked(p).of(e).data.copyOf()
             assertArrayEquals(seen, Worked(p, lean = true).of(e).data)
-            assertArrayEquals(seen, workedOnce(two(), e).data)
+            assertArrayEquals(seen, workedOnce(two(), e, LUT_SIZE).data)
             // looking never changes the photo that was opened
             assertArrayEquals(two().data, p.data)
         }
@@ -203,22 +204,22 @@ class MasksTest {
                 6 -> e.copy(adjust = e.adjust.copy(shadows = random.nextFloat(), clarity = random.nextInt(2) * 0.5f))
                 else -> e.copy(masks = e.masks.shuffled(random).take(2) + Mask("new", listOf(Piece(PieceKind.BRUSH, strokes = listOf(stroke()))), Adjust(temperature = 0.4f)))
             }
-            val fresh = workedOnce(PackedImage(photo.width, photo.height, photo.data.copyOf()), e).data
+            val fresh = workedOnce(PackedImage(photo.width, photo.height, photo.data.copyOf()), e, LUT_SIZE).data
             assertArrayEquals("$n", fresh, kept.of(e).data)
             assertArrayEquals("$n", fresh, lean.of(e).data)
         }
         assertArrayEquals(two().data, photo.data)
     }
 
-    /** The saved photo is as large as it gets, so it can have finer colors than the preview. */
-    @Test fun savingCanTakeAFinerTable() {
+    /** The saved photo is as large as it gets, so it gets finer colors than the preview. */
+    @Test fun savingTakesAFinerTable() {
         val e = PhotoEdit(masks = listOf(of(Piece(PieceKind.LINEAR, listOf(0.5f, 2f, 0.5f, 3f))).copy(adjust = Adjust(exposure = 3f, contrast = 1f))))
         fun at(size: Int) = workedOnce(two(), e, size).data
         // without any table
         val exact = EditColor(PhotoEdit(adjust = e.masks[0].adjust), Films(null, null)).let { color -> two().data.map { v -> FloatArray(3) { (v shr 20 - 10 * it and 1023) / 1023f }.also(color::paint)[1] * 1023f } }
         fun off(size: Int) = at(size).let { a -> a.indices.sumOf { i -> abs((a[i] shr 10 and 1023) - exact[i]).toDouble() } }
         assertTrue("${off(EDIT_TABLE)} ${off(33)}", off(EDIT_TABLE) < off(33) * 0.7)
-        assertArrayEquals(at(33), workedOnce(two(), e).data)
+        assertArrayEquals(at(EDIT_TABLE), workedOnce(two(), e).data)
     }
 
     @Test fun aSmallerCopyShowsTheSame() {

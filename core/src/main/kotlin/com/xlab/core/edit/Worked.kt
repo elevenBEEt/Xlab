@@ -82,7 +82,7 @@ class Worked(val picture: PackedImage, private val lean: Boolean = false) {
 }
 
 /** The same once and for all, with as little memory as it takes. [picture] is used up. The table of each mask has [size] steps. */
-fun workedOnce(picture: PackedImage, e: PhotoEdit, size: Int = LUT_SIZE): PackedImage {
+fun workedOnce(picture: PackedImage, e: PhotoEdit, size: Int = EDIT_TABLE): PackedImage {
     val a = e.adjust
     val masks = e.masks.filter { it.works }
     // some masks look for colors and brightness in the photo as it was
