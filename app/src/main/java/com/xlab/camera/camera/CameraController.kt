@@ -182,7 +182,7 @@ private class Collector(private val shots: Int, private val wantYuv: Boolean, pr
         if (results.size >= good && (!wantYuv || yuv.size >= good) && (!wantRaw || raw.size >= good)) done.complete(Unit)
     }
 
-    /** Pairs images with their metadata and drops anything incomplete. */
+    /** Pairs images with their metadata and drops what no photo can be made from. Only a sensor frame beside the phone's picture may be missing. */
     @Synchronized fun finish(): Captured {
         ended = true
         val byTime = results.associateBy { it.get(CaptureResult.SENSOR_TIMESTAMP) }

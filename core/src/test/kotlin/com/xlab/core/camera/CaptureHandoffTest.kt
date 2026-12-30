@@ -24,6 +24,16 @@ class CaptureHandoffTest {
         assertEquals(emptyList<Long>(), keptTimes(listOf(null, 7L), yuvTimes = null, rawTimes = emptyList()))
     }
 
+    /** A RAW photo also takes the phone's own picture. When only the sensor frame gets lost, that picture is still a photo. */
+    @Test fun aLostSensorFrameDoesNotCostThePictureBesideIt() {
+        assertEquals(listOf(10L), keptTimes(listOf(10L), yuvTimes = listOf(10L), rawTimes = emptyList()))
+        assertEquals(listOf(10L), keptTimes(listOf(10L), yuvTimes = listOf(10L), rawTimes = listOf(99L)))
+        // the other way round there is nothing to show
+        assertEquals(emptyList<Long>(), keptTimes(listOf(10L), yuvTimes = emptyList(), rawTimes = listOf(10L)))
+        // and in a burst the sensor frames are the photo
+        assertEquals(emptyList<Long>(), keptTimes(listOf(10L), yuvTimes = null, rawTimes = emptyList()))
+    }
+
     /** A copy of a frame takes 25 MB of the app's own memory, so 15 of them for Night could end the app. */
     @Test fun aLongBurstIsReadWhereItLiesAndAShortOneIsCopied() {
         for (frames in listOf(1, 3, 5, 6, 7, 10, 15)) {

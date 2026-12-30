@@ -9,12 +9,12 @@ fun <T> drainAvailable(take: () -> T?, onEach: (T) -> Unit) {
 }
 
 /**
- * Timestamps that have a result and every requested image. Anything incomplete is left out, as after a lost buffer.
+ * Timestamps that have a result and the image the photo is made from: the phone's own picture where one was asked for
+ * ([yuvTimes]), otherwise the sensor frame. A sensor frame beside the phone's picture may be missing, as after a lost buffer.
  */
 fun keptTimes(resultTimes: Collection<Long?>, yuvTimes: Collection<Long>?, rawTimes: Collection<Long>?): List<Long> {
-    val yuv = yuvTimes?.toSet()
-    val raw = rawTimes?.toSet()
-    return resultTimes.filterNotNull().filter { t -> (yuv == null || t in yuv) && (raw == null || t in raw) }.sorted()
+    val needed = (yuvTimes ?: rawTimes)?.toSet()
+    return resultTimes.filterNotNull().filter { needed == null || it in needed }.sorted()
 }
 
 /** As many RAW frames of a burst are copied at most. Each copy takes about 25 MB of the app's own memory. */
