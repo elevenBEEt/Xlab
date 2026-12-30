@@ -152,9 +152,9 @@ pass. A kept original is a second JPEG of the same picture, cut to 4:3, written 
 - **Nothing is final.** What was changed is written into the copy as one line of numbers (`PhotoEdit.kt`), so it can be opened again. It
   says nothing about the picture.
 - **Highlights and Shadows** come first, before the table. They look at how bright it is around each place, so a dark corner gets lighter as a
-  whole and the folds in it stay (`LocalLight.kt`, `xlab.cpp`).
+  whole and the folds in it stay (`LocalLight.kt`, `detail.h`).
 - In Edit, bright spots glow red as on real film. How much depends on the look.
-- The glow and the light leak are one small map that is added to the picture before the look (`Light.kt`, `xlab.cpp`). Date and border come with it
+- The glow and the light leak are one small map that is added to the picture before the look (`Light.kt`, `light.h`). Date and border come with it
   (`Extras.kt`).
 - The camera adds none of them. Edit makes a new photo from the kept original (`Turn.kt`, `Warp.kt`, and one file
   for each tool in `ui/edit`).
@@ -191,7 +191,7 @@ This is how merging works as long as it is part of the app.
 <br>
 
 Heat never makes a photo smaller or takes frames away, in any mode. A phone that is really hot shows a warning, works on photos with
-fewer threads on its economical cores, and draws the preview less often (`Heat.kt`, `PhoneState.kt`, `Crew` in `xlab.cpp`). If the
+fewer threads on its economical cores, and draws the preview less often (`Heat.kt`, `PhoneState.kt`, `Crew` in `crew.h`). If the
 phone itself holds the work to fewer cores, Xlab starts only as many threads as those cores. That hold is a kernel cpuset:
 asking for every core again does not get the missing cores back.
 

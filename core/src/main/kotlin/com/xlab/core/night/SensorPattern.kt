@@ -77,7 +77,7 @@ class SensorPattern(val width: Int, val height: Int, val data: ByteBuffer, val s
 /** A frame number for spreading what is lost when a whole number is taken away for a broken one: over some frames it evens out. */
 internal fun spread(x: Int, y: Int, frame: Int) = (x * 1597 + y * 2584 + frame * 2531) and 4095
 
-/** One frame without the [pattern]. As in xlab.cpp. A pixel near its limit stays, or a blown out one would no longer read as full. */
+/** One frame without the [pattern]. As in merge.h. A pixel near its limit stays, or a blown out one would no longer read as full. */
 internal fun SensorPattern.takeFrom(raw: ShortArray, w: Int, h: Int, amount: Int, frame: Int, white: Int) = parallelChunks(h, 32) { from, until ->
     for (y in from until until) for (x in 0 until w) {
         val v = raw[y * w + x].toInt() and 0xffff

@@ -3,16 +3,16 @@ package com.xlab.core
 /**
  * Source of truth for every Kotlin ↔ C++ pair that must stay in lockstep.
  *
- * Heavy math lives in `xlab.cpp` with a readable twin in Kotlin. Change a weight, a search limit, a `shown()` time, or a
+ * Heavy math lives in `core/src/main/cpp` with a readable twin in Kotlin. Change a weight, a search limit, a `shown()` time, or a
  * JNI name on one side only after updating this list and the twin. [com.xlab.core.NativePairsTest] fails when
- * `NativeImage` or `xlab.cpp` grows a JNI entry that is missing here.
+ * `NativeImage` or the C++ grows a JNI entry that is missing here.
  *
  * Direct-buffer JNI forms (`*Direct`) are the same pair as the array form: same formulas, picture already off the Java heap.
  */
 object NativePairs {
     /**
      * One lockstep pair. [native] lists every `NativeImage` JNI method that runs this pair.
-     * [jni] lists the matching `Java_com_xlab_core_NativeImage_*` exports in `xlab.cpp`.
+     * [jni] lists the matching `Java_com_xlab_core_NativeImage_*` exports in C++.
      */
     data class Pair(
         val name: String,
@@ -213,7 +213,7 @@ object NativePairs {
     val nativeMethods: Set<String> =
         (pairs.flatMap { it.native } + helpers.map { it.native }).toSet()
 
-    /** Every JNI export name in `xlab.cpp` for those methods. */
+    /** Every JNI export name in C++ for those methods. */
     val jniNames: Set<String> =
         (pairs.flatMap { it.jni } + helpers.map { it.jni }).toSet()
 
