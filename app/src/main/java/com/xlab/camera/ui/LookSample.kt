@@ -14,29 +14,6 @@ import com.xlab.core.render.grainCell
 import kotlin.math.floor
 import kotlin.math.sqrt
 
-/** Long side of the cached look thumbnail. Larger than the 92 dp tile, small enough to bake off the UI thread. */
-const val LOOK_THUMB_LONG = 192
-
-/** Fields that change the tile. Name, brand, order and id do not. */
-fun lookPreviewKey(look: Look): Look = look.copy(id = "", name = "", brand = "", order = 0f)
-
-/** Size that keeps the picture's shape and never grows past [longSide]. */
-fun thumbnailSize(width: Int, height: Int, longSide: Int = LOOK_THUMB_LONG): Pair<Int, Int> {
-    val w = width.coerceAtLeast(1)
-    val h = height.coerceAtLeast(1)
-    val long = maxOf(w, h)
-    if (long <= longSide) return w to h
-    val scale = longSide.toFloat() / long
-    return maxOf(1, (w * scale).toInt()) to maxOf(1, (h * scale).toInt())
-}
-
-/** One small copy, reused for every look. Returns [picture] when it is already small enough. */
-fun smallThumbnail(picture: Bitmap, longSide: Int = LOOK_THUMB_LONG): Bitmap {
-    val (w, h) = thumbnailSize(picture.width, picture.height, longSide)
-    if (w == picture.width && h == picture.height) return picture
-    return Bitmap.createScaledBitmap(picture, w, h, true)
-}
-
 /** Table first, then grain sized for this thumbnail so the specks still show. */
 fun lookPreviewPixels(src: IntArray, width: Int, height: Int, table: CubeLut, look: Look, seed: Int = 1): IntArray {
     val c = FloatArray(3)
