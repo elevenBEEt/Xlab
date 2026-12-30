@@ -122,6 +122,23 @@ class StoresTest {
         store.deleteAll()
     }
 
+    @Test fun presetsStayInTheOrderTheyWereMovedTo() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<App>()
+        val store = com.xlab.camera.save.PresetStore(app)
+        for (n in listOf("One", "Two", "Three")) store.add(n, com.xlab.core.edit.PhotoEdit("gold"))
+        fun names() = com.xlab.camera.save.PresetStore(app).presets.value.map { it.name }
+        assertEquals(listOf("One", "Two", "Three"), names())
+        store.move(store.presets.value[2].id, -1)
+        assertEquals(listOf("One", "Three", "Two"), names())
+        // no further than the ends
+        store.move(store.presets.value[0].id, -1)
+        store.move(store.presets.value[2].id, 1)
+        assertEquals(listOf("One", "Three", "Two"), names())
+        store.add("Four", com.xlab.core.edit.PhotoEdit("gold"))
+        assertEquals(listOf("One", "Three", "Two", "Four"), names())
+        store.deleteAll()
+    }
+
     @Test fun aPresetKeepsColorsAndNothingOfThePhotoItWasMadeOn() {
         val edit = com.xlab.core.edit.PhotoEdit("gold", 0.5f, com.xlab.core.edit.Adjust(shadows = 0.4f), com.xlab.core.render.Edit(quarter = 1), com.xlab.core.render.Extras(border = "white"))
         val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<App>()

@@ -86,8 +86,8 @@ private class Tile(val id: String, val name: String, val brand: String, val look
 /** Whether [e] looks as this preset makes it. */
 private fun Preset.fits(e: PhotoEdit) = e.taking(edit, shares) == e
 
-/** The preset that was put on last, how strong, and what the photo was like before, so the amount can still be changed. */
-class Laid(val preset: Preset, val before: PhotoEdit, val result: PhotoEdit, val amount: Float)
+/** The preset that was put on last, how strong, and what came of it, so the amount can still be changed. */
+class Laid(val preset: Preset, val result: PhotoEdit, val amount: Float)
 
 @Composable
 internal fun PresetPanel(ui: EditUi, t: EditTools, act: EditActions) {
@@ -108,9 +108,9 @@ internal fun PresetPanel(ui: EditUi, t: EditTools, act: EditActions) {
     val groups = listOfNotNull(FAVOURITES.takeIf { starred }, "Film", "Warm", "Cool", "B&W", MINE) + own
     if (group !in groups) group = "Film"
     fun lay(p: Preset, by: Float) {
-        val before = t.laid?.takeIf { it.preset.id == p.id && it.result == edit }?.before ?: if (p.fits(edit)) edit.taking(PhotoEdit(), p.shares) else edit
-        val to = before.withPreset(p.edit, p.shares, by)
-        t.laid = Laid(p, before, to, by)
+        // it replaces its parts whole, so another amount needs nothing of what was there before
+        val to = edit.withPreset(p.edit, p.shares, by)
+        t.laid = Laid(p, to, by)
         act.change(to, "preset.${p.id}")
     }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {

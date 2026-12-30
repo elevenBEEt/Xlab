@@ -2,6 +2,8 @@ package com.xlab.camera
 
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.SemanticsMatcher
@@ -77,7 +79,10 @@ class PresetToolTest : EditorOnScreen() {
         show(PhotoEdit(adjust = Adjust(tint = 0.1f)))
         tap("Mine")
         tap("Evening")
-        for (v in listOf(0f, 0.7f, 2f, 1f)) slide("Amount", v)
+        for (v in listOf(0f, 0.7f, 2f, 1f)) {
+            slide("Amount", v)
+            rule.onNodeWithContentDescription("Amount").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "${Math.round(v * 100)}"))
+        }
         assertEquals("a color preset brings its whole color", Adjust(temperature = 0.4f), edit.adjust)
         tap("Fog")
         assertEquals(Adjust(temperature = 0.4f, haze = -0.3f), edit.adjust)
@@ -116,6 +121,8 @@ class PresetToolTest : EditorOnScreen() {
         show()
         tap("Mine")
         tap("Evening")
+        // it is kept already
+        rule.onNodeWithText("+ Save").assertIsNotEnabled()
         tool("Color")
         slide("Warmth", 0.6f)
         tool("Presets")
