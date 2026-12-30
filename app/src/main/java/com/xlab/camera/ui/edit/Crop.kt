@@ -43,7 +43,7 @@ internal fun CropPanel(edit: PhotoEdit, t: EditTools, source: PackedImage?, act:
         TextAction("Turn", glyph = Glyph.TURN) { act.once(edit.copy(cut = cut.copy(quarter = (cut.quarter + 1) % 4))) }
         for ((shape, label) in shapes) ChoicePill(label, cut.shape == shape) { act.once(edit.copy(cut = cut.copy(shape = shape))) }
     }
-    AdjustRow("Straighten", cut.angle, -15f..15f, String.format(Locale.US, "%.1f°", cut.angle), onDone = act.done) { act.change(edit.copy(cut = cut.copy(angle = it)), "angle") }
+    AdjustRow("Straighten", cut.angle, -15f..15f, String.format(Locale.US, "%.1f°", cut.angle), onDone = act.done, unit = 1f) { act.change(edit.copy(cut = cut.copy(angle = it)), "angle") }
     PanelRow {
         ChoicePill("Draw a line", t.crop == CropTouch.LINE) { t.crop = if (t.crop == CropTouch.LINE) CropTouch.FRAME else CropTouch.LINE }
         for (how in Upright.entries) TextAction(how.label, enabled = source != null) {

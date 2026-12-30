@@ -27,6 +27,7 @@ import com.xlab.core.settings.Keys
 import com.xlab.core.settings.Settings
 import java.text.SimpleDateFormat
 import java.util.Locale
+import kotlin.math.ceil
 
 /** Reads a kept original, already turned upright, no larger than [longSide]. */
 fun Context.loadOriginal(uri: Uri, longSide: Int = Int.MAX_VALUE): PackedImage {
@@ -60,6 +61,23 @@ private fun cutOut(picture: PackedImage, edit: PhotoEdit, keep: Boolean): Pair<P
     val whole = turned(picture, edit.cut)
     val frame = edit.cut.frame(whole.width, whole.height)
     return (if (keep && whole === picture) vignetted(whole, frame, edit.adjust) else vignetted(whole, frame, edit.adjust, whole)) to frame
+}
+
+/** Red where the light of the [shown] photo is lost to white, and blue where it is lost to black. A border is meant to be so. */
+fun lostLight(shown: Bitmap, edit: PhotoEdit): Bitmap {
+    val w = shown.width
+    val h = shown.height
+    val pixels = IntArray(w * h)
+    shown.getPixels(pixels, 0, w, 0, 0, w, h)
+    // a border of 4 % of the shorter side of what is inside
+    val border = if (edit.extras.border == "none") 0 else ceil(minOf(w, h) * 0.04f / 1.08f).toInt() + 1
+    for (i in pixels.indices) {
+        val v = pixels[i]
+        val most = maxOf(v shr 16 and 255, v shr 8 and 255, v and 255)
+        val inside = i % w in border until w - border && i / w in border until h - border
+        pixels[i] = if (!inside) 0 else if (most >= 254) 0xffff3b30.toInt() else if (most <= 1) 0xff3f8cff.toInt() else 0
+    }
+    return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
 }
 
 /** The edges that are sharpened, as they lie in the edited photo: white where they are, and clear elsewhere. */

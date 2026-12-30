@@ -23,13 +23,13 @@ import com.xlab.core.raw.PackedImage
 private fun Adjust.without(these: Map<String, Slider>) = these.values.fold(this) { a, s -> s.set(a, s.usual) }
 
 @Composable
-internal fun LightPanel(edit: PhotoEdit, source: PackedImage?, act: EditActions, change: (Adjust, String) -> Unit) = Panel {
+internal fun LightPanel(edit: PhotoEdit, t: EditTools, source: PackedImage?, act: EditActions, change: (Adjust, String) -> Unit) = Panel {
     val a = edit.adjust
     PanelRow {
         TextAction("Auto", enabled = source != null) { act.once(edit.copy(adjust = autoLight(source!!, a))) }
         TextAction("Reset", enabled = a != a.without(lightSliders)) { act.once(edit.copy(adjust = a.without(lightSliders))) }
     }
-    Dials(lightSliders, a, change, act.done)
+    Dials(lightSliders, a, change, act.done, setOf("exposure", "whites", "blacks")) { t.held = it }
 }
 
 @Composable

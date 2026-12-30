@@ -18,12 +18,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.maxLength
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,12 +54,16 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xlab.camera.ui.Accent
 import com.xlab.camera.ui.Bright
 import com.xlab.camera.ui.Quiet
+import com.xlab.camera.ui.Raised
+import com.xlab.camera.ui.TextAction
 import com.xlab.camera.ui.Track
 import com.xlab.camera.ui.steady
 import com.xlab.core.edit.Adjust
@@ -64,11 +79,13 @@ internal fun lettersAreLarge() = LocalDensity.current.fontScale > 1.5f
 
 /**
  * A slider with its name and number in one line. It only moves by dragging, wherever the finger starts, so scrolling past it or a
- * tap changes nothing. Two taps set it back to [usual].
+ * tap changes nothing. Two taps set it back to [usual], and a tap on the number asks for another one.
  */
 @Composable
 fun AdjustRow(
     name: String, value: Float, range: ClosedFloatingPointRange<Float>, shown: String, usual: Float = 0f, onDone: () -> Unit = {},
+    /** What the number shows for a value of 1. */
+    unit: Float = 100f,
     /** Colors of the line from its left to its right end, where the slider changes a color. */
     track: List<Color>? = null,
     /** The name above the line, where there is little room beside it. */
@@ -81,6 +98,7 @@ fun AdjustRow(
     val change by rememberUpdatedState(onChange)
     val done by rememberUpdatedState(onDone)
     val hold by rememberUpdatedState(onHold)
+    var typing by remember { mutableStateOf(false) }
     val span = range.endInclusive - range.start
     fun reset() {
         done()
@@ -88,7 +106,7 @@ fun AdjustRow(
         done()
     }
     val label = @Composable { modifier: Modifier -> Text(name, modifier, style = MaterialTheme.typography.bodyMedium, color = Bright.copy(alpha = 0.82f), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-    val number = @Composable { modifier: Modifier -> Text(shown, modifier, textAlign = TextAlign.End, style = MaterialTheme.typography.labelLarge.steady, color = if (value == usual) Bright else Accent, maxLines = 1) }
+    val number = @Composable { modifier: Modifier -> Text(shown, modifier.pointerInput(Unit) { detectTapGestures { typing = true } }.padding(vertical = if (above) 3.dp else if (lettersAreLarge()) 5.dp else 10.dp), textAlign = TextAlign.End, style = MaterialTheme.typography.labelLarge.steady, color = if (value == usual) Bright else Accent, maxLines = 1) }
     val line = @Composable { modifier: Modifier ->
         Canvas(
             modifier.height(40.dp).then(if (onHold == null) Modifier else Modifier.pointerInput(Unit) {
@@ -129,10 +147,10 @@ fun AdjustRow(
             stateDescription = shown
             progressBarRangeInfo = ProgressBarRangeInfo(value, range)
             setProgress { change(it.coerceIn(range.start, range.endInclusive)); done(); true }
-            customActions = listOf(CustomAccessibilityAction("Set back") { reset(); true })
+            customActions = listOf(CustomAccessibilityAction("Set back") { reset(); true }, CustomAccessibilityAction("Type a number") { typing = true; true })
         }
-    if (above || lettersAreLarge()) Column(whole.padding(top = if (above) 2.dp else 6.dp)) {
-        Row(Modifier.fillMaxWidth().then(if (above) Modifier.offset(y = 5.dp) else Modifier)) {
+    if (above || lettersAreLarge()) Column(whole.padding(top = 2.dp)) {
+        Row(Modifier.fillMaxWidth().then(if (above) Modifier.offset(y = 5.dp) else Modifier), verticalAlignment = Alignment.CenterVertically) {
             label(Modifier.weight(1f))
             number(Modifier)
         }
@@ -145,31 +163,65 @@ fun AdjustRow(
             number(Modifier.width((44 * scale).dp))
         }
     }
+    if (typing) TypeDialog(name, String.format(Locale.US, if (unit == 100f) "%.0f" else "%.2f", value * unit), KeyboardType.Text, "Set", { typing = false }) { text ->
+        typing = false
+        // what is no number changes nothing
+        text.trim().replace(',', '.').toFloatOrNull()?.takeIf { it.isFinite() }?.let {
+            done()
+            change((it / unit).coerceIn(range.start, range.endInclusive))
+            done()
+        }
+    }
+}
+
+/** Asks for one line of text. */
+@Composable
+internal fun TypeDialog(title: String, start: String, keys: KeyboardType, action: String, close: () -> Unit, use: (String) -> Unit) {
+    val text = rememberTextFieldState(start)
+    LaunchedEffect(Unit) { text.edit { selection = TextRange(0, length) } }
+    AlertDialog(
+        onDismissRequest = close, containerColor = Raised,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                text, Modifier.fillMaxWidth(), inputTransformation = InputTransformation.maxLength(30), lineLimits = TextFieldLineLimits.SingleLine,
+                keyboardOptions = KeyboardOptions(keyboardType = keys), shape = RoundedCornerShape(16.dp),
+            )
+        },
+        confirmButton = { TextAction(action, enabled = text.text.isNotBlank()) { use(text.text.toString()) } },
+        dismissButton = { TextAction("Cancel", tone = Color.Transparent, onClick = close) },
+    )
 }
 
 /** From -1 to 1 as people count it, from -100 to 100. */
 internal fun hundred(v: Float) = Math.round(v * 100).let { if (it > 0) "+$it" else "$it" }
 
 /** The number beside a slider, as people count it. */
-private fun <T> Dial<T>.shown(v: Float): String = when {
+internal fun <T> Dial<T>.shown(v: Float): String = when {
     range.endInclusive > 1.6f -> String.format(Locale.US, if (range.start < 0f && v > 0f) "+%.2f" else "%.2f", v)
     range.start < 0f -> hundred(v)
     else -> "${Math.round(v * 100)}"
 }
 
-/** Every slider that has something to do now. */
+private val rainbow = listOf(0xFF8A8A8A, 0xFF9C6B66, 0xFFA8874B, 0xFF7E9A4A, 0xFF3FA394, 0xFF3E78D8, 0xFFA045D0, 0xFFE8387C).map { Color(it) }
+private val tracks = mapOf(
+    "temperature" to listOf(Color(0xFF3F7FE0), Color(0xFF8A8A8A), Color(0xFFECC83D)), "tint" to listOf(Color(0xFF4FAF52), Color(0xFF8A8A8A), Color(0xFFD04FB8)),
+    "vibrance" to rainbow, "saturation" to rainbow,
+)
+
+/** Every slider that has something to do now. [hold] is told which one a finger rests on, for those in [holds]. */
 @Composable
-fun <T> Dials(dials: Map<String, Dial<T>>, now: T, change: (T, String) -> Unit, done: () -> Unit, hold: Pair<String, (Boolean) -> Unit>? = null) {
+fun <T> Dials(dials: Map<String, Dial<T>>, now: T, change: (T, String) -> Unit, done: () -> Unit, holds: Set<String> = emptySet(), hold: (String?) -> Unit = {}) {
     for ((key, d) in dials) if (d.needed(now)) key(key) {
         val v = d.get(now)
-        AdjustRow(d.label, v, d.range, d.shown(v), d.usual, done, onHold = hold?.takeIf { it.first == key }?.second) { change(d.set(now, it), key) }
+        AdjustRow(d.label, v, d.range, d.shown(v), d.usual, done, if (d.range.endInclusive > 1.6f) 1f else 100f, tracks[key], onHold = if (key in holds) { on -> hold(key.takeIf { on }) } else null) { change(d.set(now, it), key) }
     }
 }
 
 /** A tool made of sliders, and [below] them whatever it still has to say. */
 @Composable
-fun SlidersPanel(sliders: Map<String, Slider>, adjust: Adjust, change: (Adjust, String) -> Unit, done: () -> Unit, hold: Pair<String, (Boolean) -> Unit>? = null, below: @Composable () -> Unit = {}) = Panel {
-    Dials(sliders, adjust, change, done, hold)
+fun SlidersPanel(sliders: Map<String, Slider>, adjust: Adjust, change: (Adjust, String) -> Unit, done: () -> Unit, holds: Set<String> = emptySet(), hold: (String?) -> Unit = {}, below: @Composable () -> Unit = {}) = Panel {
+    Dials(sliders, adjust, change, done, holds, hold)
     below()
 }
 
