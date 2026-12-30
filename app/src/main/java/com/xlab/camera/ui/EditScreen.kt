@@ -122,7 +122,9 @@ private val tools = listOf(
 @Composable
 fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
     var tab by rememberSaveable { mutableStateOf("Presets") }
+    var channel by rememberSaveable { mutableStateOf("All") }
     val edit = ui.edit
+    fun adjust(to: Adjust, key: String) = act.change(edit.copy(adjust = to), key)
     val ready = !ui.working && ui.picture != null
     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         TextAction("Cancel", enabled = !ui.working, tone = Color.Transparent, onClick = act.cancel)
@@ -135,17 +137,17 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
     }
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp), Alignment.Center) {
         if (ui.picture != null) Shown(ui, tab, act) else Text(ui.problem ?: "Opening the photo", color = Quiet)
+        if (ui.picture != null && tab == "Curve") CurveOverPhoto(edit.adjust.curves, channel, ui.histogram, ui.comparing, act.compare, { c, key -> adjust(edit.adjust.copy(curves = c), key) }, act.done)
     }
     if (ui.problem != null && ui.picture != null) Text(ui.problem, Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center)
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)).background(PanelSurface)) {
-        // one height for all, so the picture stays where it is
-        Box(Modifier.fillMaxWidth().height(250.dp).padding(top = 10.dp)) {
-            fun adjust(to: Adjust, key: String) = act.change(edit.copy(adjust = to), key)
+        // one height for all, so the picture stays where it is. Only the curve needs no more than a row, as it lies on the photo.
+        Box(Modifier.fillMaxWidth().then(if (tab == "Curve") Modifier.padding(bottom = 6.dp) else Modifier.height(250.dp)).padding(top = if (tab == "Curve") 6.dp else 10.dp)) {
             when (tab) {
                 "Presets" -> PresetPanel(ui, act)
                 "Light" -> SlidersPanel(lightSliders, edit.adjust, ::adjust, act.done)
                 "Color" -> SlidersPanel(colorSliders, edit.adjust, ::adjust, act.done)
-                "Curve" -> CurvePanel(edit.adjust.curves, ui.histogram, { c, key -> adjust(edit.adjust.copy(curves = c), key) }, act.done)
+                "Curve" -> CurvePanel(edit.adjust.curves, channel, { channel = it }, { c, key -> adjust(edit.adjust.copy(curves = c), key) }, act.done)
                 "Mixer" -> MixerPanel(edit.adjust.mixer, ui.family, act.family, { m, key -> adjust(edit.adjust.copy(mixer = m), key) }, act.done)
                 "Crop" -> CropPanel(edit.cut, { act.once(edit.copy(cut = it)) }, { act.change(edit.copy(cut = it), "angle") }, act.done)
                 else -> ExtrasPanel(edit.extras, (ui.looks.find { it.id == edit.film }?.glow ?: 0f) > 0f, { act.once(edit.copy(extras = it)) }, { act.change(edit.copy(extras = it), "glow") }, act.done)
@@ -178,7 +180,7 @@ private fun Shown(ui: EditUi, tab: String, act: EditActions) {
         delay(3_000)
         hint = false
     }
-    Box(Modifier.aspectRatio(picture.width.toFloat() / picture.height), Alignment.BottomCenter) {
+    Box(Modifier.aspectRatio(picture.width.toFloat() / picture.height), if (tab == "Curve") Alignment.TopCenter else Alignment.BottomCenter) {
         Image(
             picture.asImageBitmap(), "The photo as it will be saved",
             Modifier.fillMaxSize().drawWithContent {
@@ -216,7 +218,7 @@ private fun Shown(ui: EditUi, tab: String, act: EditActions) {
                     }
                 },
         )
-        val word = if (ui.comparing) "As it was" else if (hint && !cutting) "Hold to compare" else null
+        val word = if (ui.comparing) "As it was" else if (hint && !cutting && tab != "Curve") "Hold to compare" else null
         if (word != null) Text(
             // may be wider than a narrow photo
             word, Modifier.wrapContentWidth(unbounded = true).padding(10.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 12.dp, vertical = 5.dp),
