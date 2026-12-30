@@ -108,6 +108,23 @@ class CropToolTest : EditorOnScreen() {
         }
     }
 
+    /** On a photo that lies on its side, a line drawn upright still means upright as it is seen. */
+    @Test fun guidedLinesMeanWhatIsSeenAfterAQuarterTurn() {
+        for (quarter in listOf(0, 1)) {
+            if (quarter == 0) show() else rule.runOnUiThread { history = com.xlab.core.edit.History(PhotoEdit(cut = Edit(quarter = 1))) }
+            rule.waitForIdle()
+            tool("Crop")
+            tap("Guided")
+            // two walls that lean towards each other at the top
+            drag(0.3f to 0.1f, 0.26f to 0.5f, 0.22f to 0.9f)
+            drag(0.7f to 0.1f, 0.74f to 0.5f, 0.78f to 0.9f)
+            val c = edit.cut
+            assertTrue("$c", kotlin.math.abs(c.vertical) > 0.1f)
+            assertTrue("$c", kotlin.math.abs(c.angle) < 1.5f && kotlin.math.abs(c.horizontal) < 0.08f)
+            tap("Guided")
+        }
+    }
+
     @Test fun aPlainWallHasNoLinesAndSaysSo() {
         source = PackedImage(600, 450, IntArray(270_000) { PackedImage.pack(0.5f, 0.5f, 0.5f) })
         show()
