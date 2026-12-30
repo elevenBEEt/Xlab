@@ -130,6 +130,23 @@ object NativePairs {
             ),
         ),
         Pair(
+            name = "detail",
+            kotlin = "detailed",
+            kotlinFiles = listOf("edit/DetailWork.kt"),
+            native = listOf("detail"),
+            jni = listOf("Java_com_xlab_core_NativeImage_detail"),
+            cpp = "smoothed, blurred, calmed, MapRow, Java_com_xlab_core_NativeImage_detail",
+            tolerance = "DetailWorkTest.nativeMatches: each 10-bit channel within 1 of 1023, which is tighter than 1 of 255.",
+            critical = listOf(
+                "numbers: noise, noiseDetail, colorNoise, colorSmooth, sharpen, radius in pixels, fine, masking, texture, size against 4000 pixels, clarity, haze, showMasking",
+                "light 0.25 R + 0.5 G + 0.25 B; three levels for light with 0.028 * 0.6^octave, four for color with 0.07 * (0.5 + 0.4 * smooth)^octave; d keeps d^4 / (d^4 + t^4)",
+                "sharpen 1.6 with a soft limit of 0.03 + 0.12 * fine; masking from the slope of the blurred light over 0.05 * masking",
+                "texture between bells of 1 and 4 pixels, 1.3 up and 0.9 down, limit 0.15; clarity 1.1 up and 0.8 down times 4 L (1 - L)",
+                "haze 0.9 * veil taken out, or 0.5 * (0.6 + 0.4 * veil) of 0.88 added; both maps are made in Kotlin only",
+                "strips of 64 rows with a margin, so the size of a strip never shows",
+            ),
+        ),
+        Pair(
             name = "localLight",
             kotlin = "locallyLit",
             kotlinFiles = listOf("edit/LocalLight.kt"),

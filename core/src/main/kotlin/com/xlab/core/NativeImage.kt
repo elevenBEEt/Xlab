@@ -85,6 +85,12 @@ object NativeImage {
     /** Fills [target] with the middle of a picture turned clockwise by the angle with this cosine and sine. */
     @JvmStatic external fun slant(source: IntArray, srcW: Int, srcH: Int, cosine: Float, sine: Float, target: IntArray, width: Int, height: Int)
 
+    /** Noise, sharpness, texture, clarity and haze, as [com.xlab.core.edit.detailed]. [target] must not be [source]. */
+    @JvmStatic external fun detail(
+        source: IntArray, width: Int, height: Int, left: Int, top: Int, right: Int, bottom: Int, numbers: FloatArray,
+        slope: FloatArray?, level: FloatArray?, veilSlope: FloatArray?, veilLevel: FloatArray?, mapW: Int, mapH: Int, cell: Int, target: IntArray,
+    )
+
     /** Lights each place by how bright it is around there, as [com.xlab.core.edit.locallyLit]. [target] may be [source]. */
     @JvmStatic external fun localLight(
         source: IntArray, width: Int, height: Int, slope: FloatArray, level: FloatArray, mapW: Int, mapH: Int, cell: Int, gains: FloatArray, target: IntArray,
