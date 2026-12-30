@@ -84,10 +84,10 @@ fun encodePhoto(src: PackedImage, lut: CubeLut, look: Look, frame: Frame, sharpe
     val pixels = src.direct
     return if (pixels != null) NativeImage.encodeDirect(
         pixels, src.width, src.height, lut.data, lut.size, frame.x, frame.y, frame.width, frame.height,
-        amount, cell, look.vignette, look.grain, seed, lightData, lightW, lightH, lightCell, border.width, border.level, quality,
+        amount, cell, look.vignette, look.grain, look.grainRough, seed, lightData, lightW, lightH, lightCell, border.width, border.level, quality,
     ) else NativeImage.encode(
         src.data, src.width, src.height, lut.data, lut.size, frame.x, frame.y, frame.width, frame.height,
-        amount, cell, look.vignette, look.grain, seed, lightData, lightW, lightH, lightCell, border.width, border.level, quality,
+        amount, cell, look.vignette, look.grain, look.grainRough, seed, lightData, lightW, lightH, lightCell, border.width, border.level, quality,
     )
 }
 
@@ -143,10 +143,10 @@ fun renderPhoto(
             val pixelsIn = src.direct
             if (pixelsIn != null) NativeImage.renderRowsDirect(
                 pixelsIn, src.width, src.height, lut.data, lut.size, frame.x, frame.y, frame.width, frame.height,
-                amount, cell, look.vignette, look.grain, seed, light?.data, light?.width ?: 0, light?.height ?: 0, light?.cell ?: 1, from, until, pixels,
+                amount, cell, look.vignette, look.grain, look.grainRough, seed, light?.data, light?.width ?: 0, light?.height ?: 0, light?.cell ?: 1, from, until, pixels,
             ) else NativeImage.renderRows(
                 src.data, src.width, src.height, lut.data, lut.size, frame.x, frame.y, frame.width, frame.height,
-                amount, cell, look.vignette, look.grain, seed, light?.data, light?.width ?: 0, light?.height ?: 0, light?.cell ?: 1, from, until, pixels,
+                amount, cell, look.vignette, look.grain, look.grainRough, seed, light?.data, light?.width ?: 0, light?.height ?: 0, light?.cell ?: 1, from, until, pixels,
             )
             sink(from, until - from, pixels)
             return@parallelChunks
@@ -189,7 +189,9 @@ fun renderPhoto(
                 var add = hash(sx, sy, seed) / 255f
                 if (look.grain > 0f) {
                     val l = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]
-                    add += grainAt(col, row, cell, seed + 1) * GRAIN * look.grain * sqrt(maxOf(0f, 4f * l * (1f - l)))
+                    val rough = look.grainRough
+                    val speck = grainAt(col, row, cell, seed + 1).let { if (rough == 0f) it else it * (1f - 0.5f * rough) + 0.9f * rough * grainAt(col, row, 2.7f * cell, seed + 7) }
+                    add += speck * GRAIN * look.grain * sqrt(maxOf(0f, 4f * l * (1f - l)))
                 }
                 var argb = 255
                 for (i in 0..2) argb = (argb shl 8) or ((c[i] + add) * 255f + 0.5f).toInt().coerceIn(0, 255)

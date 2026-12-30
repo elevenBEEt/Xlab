@@ -1,5 +1,6 @@
 package com.xlab.camera.ui.edit
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -84,7 +85,7 @@ private fun IntSize.middle() = Offset(width / 2f, height / 2f)
 private fun IntSize.fitted(shape: Float) = if (width > height * shape) Size(height * shape, height.toFloat()) else Size(width.toFloat(), width / shape)
 
 @Composable
-internal fun Shown(ui: EditUi, tab: String, act: EditActions) {
+internal fun Shown(ui: EditUi, tab: String, act: EditActions, edges: Bitmap?) {
     val picture = ui.picture ?: return
     val does by rememberUpdatedState(act)
     val cutting = tab == "Crop" && !ui.working
@@ -169,6 +170,10 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions) {
                             translate(from.x, from.y)
                             scale((it.part.right - it.part.left) * size.width / it.bitmap.width, (it.part.bottom - it.part.top) * size.height / it.bitmap.height, Offset.Zero)
                         }) { drawImage(it.bitmap.asImageBitmap(), filterQuality = FilterQuality.Medium, dstSize = IntSize(it.bitmap.width, it.bitmap.height)) }
+                    }
+                    edges?.let {
+                        drawRect(Color.Black)
+                        drawImage(it.asImageBitmap(), dstSize = IntSize(size.width.toInt() + 1, size.height.toInt() + 1))
                     }
                     if (cutting) for (k in 1..2) {
                         val line = Color.White.copy(alpha = 0.5f)

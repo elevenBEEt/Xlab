@@ -1,10 +1,5 @@
 package com.xlab.camera.ui
 
-import com.xlab.camera.R
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -44,22 +39,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.xlab.camera.R
 import com.xlab.core.look.Correction
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
@@ -152,7 +152,7 @@ fun PatchStrip(look: Look, modifier: Modifier = Modifier) = Row(modifier) {
 }
 
 /** The few icons of the app, drawn as lines so they stay crisp at any size. */
-enum class Glyph { FLASH_ON, FLASH_OFF, TIMER, SETTINGS, BACK, SEARCH, CHECK, STAR, LOCK, FILM, LIGHT, COLOR, CURVE, MIXER, CROP, EXTRAS, SHARE, EDIT, DELETE, GRID, TURN, UNDO, REDO }
+enum class Glyph { FLASH_ON, FLASH_OFF, TIMER, SETTINGS, BACK, SEARCH, CHECK, STAR, LOCK, FILM, LIGHT, COLOR, CURVE, MIXER, CROP, EXTRAS, SHARE, EDIT, DELETE, GRID, TURN, UNDO, REDO, EFFECTS, DETAIL }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, modifier: Modifier = Modifier, color: Color = Bright) = Canvas(modifier.size(18.dp)) {
@@ -265,6 +265,14 @@ fun GlyphIcon(glyph: Glyph, modifier: Modifier = Modifier, color: Color = Bright
                 cubicTo(21f * unit, 9f * unit, 21f * unit, 20f * unit, 13f * unit, 20f * unit)
                 lineTo(8f * unit, 20f * unit)
             }, color, style = line)
+        }
+        Glyph.EFFECTS -> {
+            drawPath(path(3f, 18f, 8f, 9f, 12f, 15f, 15.5f, 11f, 21f, 18f, close = true), color, style = line)
+            for ((x, y) in listOf(4f to 5.5f, 9.5f to 4.5f, 15f to 5.5f, 20f to 4.5f)) drawCircle(color, 1.2f * unit, at(x, y))
+        }
+        Glyph.DETAIL -> {
+            drawPath(path(12f, 3.5f, 21f, 20f, 3f, 20f, close = true), color, style = line)
+            drawPath(path(12f, 9.5f, 12f, 20f), color, style = line)
         }
         Glyph.CHECK -> drawPath(path(5f, 12.5f, 10f, 17.5f, 19f, 7f), color, style = Stroke(2.6f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }

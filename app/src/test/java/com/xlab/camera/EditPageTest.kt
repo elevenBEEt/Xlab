@@ -106,7 +106,7 @@ class EditPageTest {
         shoot("Photo")
         val first = app.photos().single()
         open()
-        rule.onNodeWithText("Light").performClick()
+        rule.onNodeWithText("Light").performScrollTo().performClick()
         slide("Exposure", 1f)
         save(2)
         val copy = app.photos().first { it.uri != first.uri }
@@ -118,7 +118,7 @@ class EditPageTest {
 
         // the copy opens with what was changed about it
         edit()
-        rule.onNodeWithText("Light").performClick()
+        rule.onNodeWithText("Light").performScrollTo().performClick()
         rule.onNodeWithText("+1.00").assertIsDisplayed()
         rule.onNodeWithContentDescription("Undo").assertIsNotEnabled()
         slide("Exposure", 0f)
@@ -131,7 +131,7 @@ class EditPageTest {
         shoot("Photo")
         val first = app.photos().single()
         open()
-        rule.onNodeWithText("Light").performClick()
+        rule.onNodeWithText("Light").performScrollTo().performClick()
         slide("Shadows", 1f)
         val before = colorOf(first.uri, 0.8f)
         val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
@@ -144,6 +144,49 @@ class EditPageTest {
     }
 
     /** What someone sees close up has to be what is saved, with every pixel, its sharpening, grain, cut and border. */
+    /** Detail and the vignette come before the photo is cut, so a cut and turned one is the harder test. */
+    @Test fun effectsAndDetailAreSavedAsShown() {
+        val w = 640
+        val h = 480
+        fun original() = PackedImage(w, h, IntArray(w * h) { i -> (0.25f + 0.3f * ((i % w / 9 + i / w / 13) % 2) + 0.1f * (i % w) / w).let { PackedImage.pack(it, it * 0.9f, it * 0.8f) } })
+        val a = com.xlab.core.edit.Adjust(highlights = -0.4f, shadows = 0.5f, texture = 0.4f, clarity = 0.3f, haze = 0.2f, vignette = -0.8f, grain = 0.3f, sharpness = 0.6f, noise = 0.3f, colorNoise = 0.4f)
+        for (cut in listOf(Edit(), Edit(quarter = 1, angle = 2f, shape = "1:1", zoom = 1.2f))) {
+            val e = PhotoEdit(adjust = a, cut = cut)
+            val table = com.xlab.core.edit.bakeEdit(e, com.xlab.core.edit.Films(null, null))
+            val once = com.xlab.core.edit.workedOnce(original(), e)
+            val kept = once.data.copyOf()
+            val whole = com.xlab.camera.save.showEdited(once, null, table, e, 77L)
+            // the same picture is drawn from again with the next change
+            assertTrue("$cut", kept.contentEquals(once.data))
+            val close = showCloseUp(once, null, table, e, 77L, 0f, Part(0.2f, 0.3f, 1f, 1f))!!
+            val left = Math.round(close.part.left * whole.width)
+            val top = Math.round(close.part.top * whole.height)
+            for (y in 0 until close.bitmap.height step 3) for (x in 0 until close.bitmap.width step 3) assertEquals("$x $y", whole.getPixel(left + x, top + y), close.bitmap.getPixel(x, y))
+            fun light(x: Float, y: Float) = List(400) { whole.getPixel((x * whole.width).toInt() + it % 20, (y * whole.height).toInt() + it / 20) shr 8 and 255 }.average()
+            assertTrue("$cut ${light(0f, 0f)} ${light(0.5f, 0.5f)}", light(0f, 0f) < 0.6 * light(0.5f, 0.5f))
+        }
+    }
+
+    @Test fun aVignetteAndSharpeningLastUntilTheCopyIsOpenedAgain() {
+        shoot("Photo")
+        open()
+        rule.onNodeWithText("Effects").performScrollTo().performClick()
+        slide("Vignette", -1f)
+        rule.onNodeWithText("Detail").performScrollTo().performClick()
+        slide("Sharpening", 0.5f)
+        slide("Radius", 2f)
+        save(2)
+        val copy = app.photos().single { it.name.contains("Edited") }
+        val back = app.editOf(copy.uri)!!.adjust
+        assertEquals(listOf(-1f, 0.5f, 2f), listOf(back.vignette, back.sharpness, back.sharpRadius))
+        val saved = app.contentResolver.openInputStream(copy.uri)!!.use { BitmapFactory.decodeStream(it) }
+        fun light(x: Int, y: Int) = saved.getPixel(x, y).let { maxOf(it shr 16 and 255, it shr 8 and 255, it and 255) }
+        val start = app.contentResolver.openInputStream(app.photos().single { it.uri != copy.uri }.uri)!!.use { BitmapFactory.decodeStream(it) }
+        fun before(x: Int, y: Int) = start.getPixel(x, y).let { maxOf(it shr 16 and 255, it shr 8 and 255, it and 255) }
+        assertTrue("${before(2, 2)} ${light(2, 2)}", light(2, 2) < 0.6 * before(2, 2))
+        assertEquals(before(120, 160).toDouble(), light(120, 160).toDouble(), 6.0)
+    }
+
     @Test fun aCloseUpHasThePixelsThatAreSaved() {
         val w = 400
         val h = 300
@@ -164,7 +207,7 @@ class EditPageTest {
     @Test fun lookingCloserAndSavingWorkTogether() {
         shoot("Photo")
         open()
-        rule.onNodeWithText("Light").performClick()
+        rule.onNodeWithText("Light").performScrollTo().performClick()
         val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
         fun closer() = photo.fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == "Look closer" || it.label == "Show all of it" }
         rule.runOnIdle { closer().action() }
@@ -179,9 +222,9 @@ class EditPageTest {
         shoot("Photo")
         val before = colorOf(app.photos().single().uri, 0.8f)
         open()
-        rule.onNodeWithText("Light").performClick()
+        rule.onNodeWithText("Light").performScrollTo().performClick()
         slide("Shadows", 1f)
-        rule.onNodeWithText("Presets").performClick()
+        rule.onNodeWithText("Presets").performScrollTo().performClick()
         rule.onNodeWithText("+ Save").performScrollTo().performClick()
         rule.onNode(hasSetTextAction()).performTextInput("Soft")
         rule.onNodeWithText("Save").performClick()
@@ -194,7 +237,7 @@ class EditPageTest {
     @Test fun nothingIsLostWithoutAQuestion() {
         shoot("Photo")
         open()
-        rule.onNodeWithText("Color").performClick()
+        rule.onNodeWithText("Color").performScrollTo().performClick()
         slide("Warmth", 0.5f)
         rule.onNodeWithText("Cancel").performClick()
         rule.onNodeWithText("Leave without saving?").assertIsDisplayed()
@@ -211,7 +254,7 @@ class EditPageTest {
     @Test fun aTouchFindsTheColorAtThatPlaceOfThePhoto() {
         shoot("HDR")
         open()
-        rule.onNodeWithText("Mixer").performClick()
+        rule.onNodeWithText("Mixer").performScrollTo().performClick()
         for ((y, name) in listOf(0.2f to "Blue", 0.8f to "Orange")) {
             rule.onNodeWithContentDescription("The photo as it will be saved").performTouchInput { click(Offset(width * 0.5f, height * y)) }
             rule.waitUntil(20_000) { runCatching { rule.onNodeWithContentDescription(name).assertIsSelected() }.isSuccess }
@@ -264,10 +307,10 @@ class EditPageTest {
         open()
         val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
         fun shape() = photo.fetchSemanticsNode().size.let { it.width / it.height.toFloat() }
-        rule.onNodeWithText("Crop").performClick()
+        rule.onNodeWithText("Crop").performScrollTo().performClick()
         rule.onNodeWithText("1:1").performClick()
         rule.waitUntil(20_000) { shape() > 0.98f }
-        rule.onNodeWithText("Light").performClick()
+        rule.onNodeWithText("Light").performScrollTo().performClick()
         slide("Exposure", 2f)
         rule.runOnUiThread { photo.fetchSemanticsNode().config[SemanticsActions.CustomActions].first().action() }
         rule.waitUntil(20_000) { rule.onAllNodesWithText("As it was").fetchSemanticsNodes().isNotEmpty() }
@@ -307,7 +350,7 @@ class EditPageTest {
         app.saveJpeg(file, meta.copy(note = "Original"), original = true)
         val model = open()
         model.set(com.xlab.core.settings.Keys.SHARPEN, "0.0")
-        rule.onNodeWithText("Light").performClick()
+        rule.onNodeWithText("Light").performScrollTo().performClick()
         val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
         rule.runOnIdle { photo.fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == "Look closer" }.action() }
         // the pixels of a square in the middle, away from the words on the photo

@@ -1116,6 +1116,22 @@ In the table it was about 30 % at 0.5, worked out from its formula. An even wall
 Beside a hard edge from 0.15 to 0.85 the light is off by at most 4 levels of 255. A copy of half the size differs from the full photo by 0.11 levels on
 average. A photo of 12 MP takes 135 ms on the computer. Not measured on the phone.
 
+## Detail and effects in the editor
+
+Times for a photo of 12 MP on the computer with 4 cores (`DetailWorkTest.howLongItTakes`). Not measured on the phone, which takes longer.
+
+| Step | Time |
+|---|---|
+| Noise | 117 ms |
+| Color noise | 185 ms |
+| Sharpening | 99 ms |
+| Texture | 122 ms |
+| Clarity and haze | 151 to 362 ms, in two runs |
+
+One copy of 12 MP takes 49 MB of memory. Saving with these tools holds two at once, the photo and a second one to write into. Close up the editor
+keeps two as well (`lean` in `Worked`), and a third for a moment when Highlights or Shadows are used with them. If memory runs out there, the
+picture on the screen stays and the copy of 1800 pixels has to do.
+
 ## One frame in Manual
 
 Manual can take a single sensor frame, to compare with Night and with the phone's own picture. It is as bright as the camera measured and has no

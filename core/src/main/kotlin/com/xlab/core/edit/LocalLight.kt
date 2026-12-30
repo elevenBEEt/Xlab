@@ -37,30 +37,56 @@ private fun smooth(from: FloatArray, w: Int, h: Int): FloatArray {
     }
 }
 
-fun surroundingsOf(src: PackedImage): Surroundings {
-    val cell = maxOf(1, (maxOf(src.width, src.height) / POINTS.toFloat()).roundToInt())
-    val w = (src.width + cell - 1) / cell
-    val h = (src.height + cell - 1) / cell
-    val light = FloatArray(w * h)
-    // sixteen pixels or more of each square are enough
+/** One number for each square of the map, from about sixteen of its pixels. */
+private fun cells(src: PackedImage, cell: Int, w: Int, h: Int, start: Int, take: (sum: Int, pixel: Int) -> Int, end: (sum: Int, n: Int) -> Float): FloatArray {
+    val out = FloatArray(w * h)
     val step = maxOf(1, cell / 4)
     parallelChunks(h, 8) { from, until ->
         for (j in from until until) for (i in 0 until w) {
-            var sum = 0
+            var sum = start
             var n = 0
             for (y in j * cell until minOf((j + 1) * cell, src.height) step step) for (x in i * cell until minOf((i + 1) * cell, src.width) step step) {
-                val v = src[y * src.width + x]
-                sum += maxOf(v ushr 20, v shr 10 and 1023, v and 1023)
+                sum = take(sum, src[y * src.width + x])
                 n++
             }
-            light[j * w + i] = sum / (1023f * n)
+            out[j * w + i] = end(sum, n)
         }
     }
+    return out
+}
+
+internal fun brightest(v: Int) = maxOf(v ushr 20, v shr 10 and 1023, v and 1023)
+private fun darkest(v: Int) = minOf(v ushr 20, v shr 10 and 1023, v and 1023)
+
+/** Follows [target] smoothly, but changes where [light] has an edge. */
+private fun guided(light: FloatArray, target: FloatArray, cell: Int, w: Int, h: Int): Surroundings {
     val mean = smooth(light, w, h)
     val square = smooth(FloatArray(w * h) { light[it] * light[it] }, w, h)
-    val slope = FloatArray(w * h) { i -> maxOf(0f, square[i] - mean[i] * mean[i]).let { it / (it + TEXTURE) } }
-    val level = FloatArray(w * h) { mean[it] * (1f - slope[it]) }
+    val aim = if (target === light) mean else smooth(target, w, h)
+    val both = if (target === light) square else smooth(FloatArray(w * h) { light[it] * target[it] }, w, h)
+    val slope = FloatArray(w * h) { i -> (both[i] - mean[i] * aim[i]) / (maxOf(0f, square[i] - mean[i] * mean[i]) + TEXTURE) }
+    val level = FloatArray(w * h) { aim[it] - slope[it] * mean[it] }
     return Surroundings(cell, w, h, smooth(slope, w, h), smooth(level, w, h))
+}
+
+private inline fun <T> mapOf(src: PackedImage, make: (cell: Int, w: Int, h: Int) -> T): T {
+    val cell = maxOf(1, (maxOf(src.width, src.height) / POINTS.toFloat()).roundToInt())
+    return make(cell, (src.width + cell - 1) / cell, (src.height + cell - 1) / cell)
+}
+
+private fun lightOf(src: PackedImage, cell: Int, w: Int, h: Int) = cells(src, cell, w, h, 0, { sum, v -> sum + brightest(v) }) { sum, n -> sum / (1023f * n) }
+
+fun surroundingsOf(src: PackedImage): Surroundings = mapOf(src) { cell, w, h -> lightOf(src, cell, w, h).let { guided(it, it, cell, w, h) } }
+
+/** How much haze lies over each place: clear air leaves something dark or colorful nearly everywhere, haze does not. */
+fun veilOf(src: PackedImage): Surroundings = mapOf(src) { cell, w, h ->
+    val dark = cells(src, cell, w, h, 1023, { least, v -> minOf(least, darkest(v)) }) { least, _ -> least / 1023f }
+    val least = FloatArray(w * h) { i ->
+        var v = 1f
+        for (dy in -2..2) for (dx in -2..2) v = minOf(v, dark[(i / w + dy).coerceIn(0, h - 1) * w + (i % w + dx).coerceIn(0, w - 1)])
+        v
+    }
+    guided(lightOf(src, cell, w, h), least, cell, w, h)
 }
 
 /**
@@ -130,23 +156,4 @@ fun locallyLit(
         }
     }
     return out
-}
-
-/** Remembers how one [picture] was lit last, as most sliders leave that alone. Not for two threads at once. */
-class LitCopy(val picture: PackedImage) {
-    private val around by lazy { surroundingsOf(picture) }
-    private var asked: List<Float>? = null
-    private var made: PackedImage? = null
-
-    /** What this gives is only good until it is asked for the next. */
-    fun of(a: Adjust): PackedImage {
-        if (a.highlights == 0f && a.shadows == 0f) return picture
-        val now = listOf(a.highlights, a.shadows, a.exposure)
-        made?.let { if (now == asked) return it }
-        asked = null
-        return locallyLit(picture, a, around, made ?: PackedImage(picture.width, picture.height)).also {
-            made = it
-            asked = now
-        }
-    }
 }

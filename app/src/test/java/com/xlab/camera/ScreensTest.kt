@@ -682,20 +682,20 @@ class ScreensTest {
         thePhoto.performTouchInput { swipeRight() }
         assertEquals(0f, e.moved, 0f)
 
-        rule.onNodeWithText("Light").performClick()
+        rule.onNodeWithText("Light").performScrollTo().performClick()
         for ((name, slider) in lightSliders) {
             slide(slider.label, 0.5f)
             assertEquals(name, 0.5f, slider.get(e.edit.adjust), 0.001f)
         }
         picture("edit-light")
-        rule.onNodeWithText("Color").performClick()
+        rule.onNodeWithText("Color").performScrollTo().performClick()
         for ((name, slider) in colorSliders) {
             slide(slider.label, -0.25f)
             assertEquals(name, -0.25f, slider.get(e.edit.adjust), 0.001f)
         }
         picture("edit-color")
 
-        rule.onNodeWithText("Crop").performClick()
+        rule.onNodeWithText("Crop").performScrollTo().performClick()
         rule.onNodeWithText("1:1").performClick()
         rule.onNodeWithText("Turn").performClick()
         slide("Straighten", -3f)
@@ -716,7 +716,7 @@ class ScreensTest {
     @Test fun aSliderFollowsTheFingerAndTwoTapsSetItBack() {
         val e = Editing(PhotoEdit(), looks, tone(3))
         show("edit-slider") { e.Show() }
-        rule.onNodeWithText("Light").performClick()
+        rule.onNodeWithText("Light").performScrollTo().performClick()
         val shadows = rule.onNodeWithContentDescription("Shadows")
         // a tap is no change: it is how people stop a list that moves
         shadows.performTouchInput { click(centerRight.copy(x = width * 0.7f)) }
@@ -760,7 +760,7 @@ class ScreensTest {
     @Test fun aCurveIsBentByHand() {
         val e = Editing(PhotoEdit(), looks, tone(3))
         show("edit-curve") { e.Show() }
-        rule.onNodeWithText("Curve").performClick()
+        rule.onNodeWithText("Curve").performScrollTo().performClick()
         fun field(of: String) = rule.onNode(hasContentDescription("Curve of $of", substring = true))
         // a tap puts a point on the line, and the picture stays as it is
         field("all").performTouchInput { click(Offset(width * 0.3f, height * 0.6f)) }
@@ -785,7 +785,7 @@ class ScreensTest {
     @Test fun twoFingersLookCloserAndTwoTapsShowAllOfItAgain() {
         val e = Editing(PhotoEdit(), looks, tone(3))
         show("edit-zoom") { e.Show() }
-        rule.onNodeWithText("Light").performClick()
+        rule.onNodeWithText("Light").performScrollTo().performClick()
         assertEquals(null, e.part)
         val whole = thePhoto.getBoundsInRoot()
         // what lies between the fingers stays there
@@ -812,7 +812,7 @@ class ScreensTest {
         assertEquals(PhotoEdit(), e.edit)
 
         // it stays that close in another tool
-        rule.onNodeWithText("Color").performClick()
+        rule.onNodeWithText("Color").performScrollTo().performClick()
         rule.waitForIdle()
         assertTrue(e.part != null)
         rule.mainClock.advanceTimeBy(1_000)
@@ -825,7 +825,7 @@ class ScreensTest {
     @Test fun holdingStillComparesCloseUpAndCropShowsAllOfIt() {
         val e = Editing(PhotoEdit(), looks, tone(3))
         show("edit-zoom-hold") { e.Show() }
-        rule.onNodeWithText("Mixer").performClick()
+        rule.onNodeWithText("Mixer").performScrollTo().performClick()
         val room = rule.onRoot()
         room.performTouchInput { doubleClick(center.copy(y = height * 0.3f)) }
         rule.waitForIdle()
@@ -853,7 +853,7 @@ class ScreensTest {
         rule.mainClock.advanceTimeBy(1_000)
         rule.waitForIdle()
         assertEquals("$part", part.left + 0.9f * (part.right - part.left), e.touched!!.x, 0.02f)
-        rule.onNodeWithText("Crop").performClick()
+        rule.onNodeWithText("Crop").performScrollTo().performClick()
         rule.waitForIdle()
         assertEquals(null, e.part)
     }
@@ -862,7 +862,7 @@ class ScreensTest {
     @Test fun touchesFindThePhotoAfterItChangedItsShape() {
         val e = Editing(PhotoEdit(), looks, tone(3))
         show("edit-shapes") { e.Show() }
-        rule.onNodeWithText("Mixer").performClick()
+        rule.onNodeWithText("Mixer").performScrollTo().performClick()
         for ((w, h) in listOf(400 to 300, 300 to 500, 400 to 200)) {
             e.picture = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             rule.waitForIdle()
@@ -896,7 +896,7 @@ class ScreensTest {
         var high by mutableStateOf(700.dp)
         show("edit-sizes") { Box(Modifier.height(high)) { e.Show() } }
         for (tool in listOf("Crop", "Mixer")) {
-            rule.onNodeWithText(tool).performClick()
+            rule.onNodeWithText(tool).performScrollTo().performClick()
             for (h in listOf(700.dp, 520.dp)) {
                 high = h
                 rule.waitForIdle()
@@ -920,7 +920,7 @@ class ScreensTest {
         val e = Editing(PhotoEdit(), looks, tone(3))
         var high by mutableStateOf(700.dp)
         show("edit-curve-size") { Box(Modifier.height(high)) { e.Show() } }
-        rule.onNodeWithText("Curve").performClick()
+        rule.onNodeWithText("Curve").performScrollTo().performClick()
         val field = rule.onNode(hasContentDescription("Curve of all", substring = true))
         val inset = with(rule.density) { 14.dp.toPx() }
         for (h in listOf(700.dp, 480.dp, 640.dp)) {
@@ -944,7 +944,7 @@ class ScreensTest {
     @Test fun resetIsForTheChosenColorAndTheOthersKeepTheirMark() {
         val e = Editing(PhotoEdit(), looks, tone(3))
         show("edit-curve-reset") { e.Show() }
-        rule.onNodeWithText("Curve").performClick()
+        rule.onNodeWithText("Curve").performScrollTo().performClick()
         for (color in listOf("Red", "Blue")) {
             rule.onNodeWithText(color).performClick()
             rule.onNode(hasContentDescription("Curve of ${color.lowercase()}", substring = true)).performTouchInput { down(center); moveBy(Offset(0f, -height * 0.2f)); up() }
@@ -963,9 +963,9 @@ class ScreensTest {
     private fun theCurveIsLarge(share: Float) {
         val e = Editing(PhotoEdit(), looks, tone(3))
         show("edit-curve-large") { e.Show() }
-        rule.onNodeWithText("Light").performClick()
+        rule.onNodeWithText("Light").performScrollTo().performClick()
         val before = thePhoto.getBoundsInRoot()
-        rule.onNodeWithText("Curve").performClick()
+        rule.onNodeWithText("Curve").performScrollTo().performClick()
         val field = rule.onNode(hasContentDescription("Curve of all", substring = true)).getBoundsInRoot()
         val whole = rule.onRoot().getBoundsInRoot()
         assertTrue("${field.width} of ${whole.width}", field.width > whole.width * share)
@@ -992,7 +992,7 @@ class ScreensTest {
     @Test fun holdingCompareTakesTheCurveOffThePhoto() {
         val e = Editing(PhotoEdit(), looks, tone(3))
         show("edit-curve-compare") { e.Show() }
-        rule.onNodeWithText("Curve").performClick()
+        rule.onNodeWithText("Curve").performScrollTo().performClick()
         val field = hasContentDescription("Curve of all", substring = true)
         rule.onNodeWithText("Compare").performTouchInput { down(center) }
         rule.waitForIdle()
@@ -1017,7 +1017,7 @@ class ScreensTest {
     @Test fun theMixerTakesAColorFromThePhoto() {
         val e = Editing(PhotoEdit(), looks, tone(3))
         show("edit-mixer") { e.Show() }
-        rule.onNodeWithText("Mixer").performClick()
+        rule.onNodeWithText("Mixer").performScrollTo().performClick()
         thePhoto.performTouchInput { click(Offset(width * 0.25f, height * 0.5f)) }
         rule.mainClock.advanceTimeBy(1_000)
         rule.waitForIdle()
@@ -1062,7 +1062,7 @@ class ScreensTest {
         val e = Editing(PhotoEdit("gold"), looks, tone(3))
         show(name) { e.Show() }
         rule.onNodeWithText(if (name == "edit-largest") "Save" else "Save copy").assertIsDisplayed()
-        val parts = listOf("Light" to "Exposure", "Color" to "Warmth", "Curve" to "Green", "Mixer" to "Hue", "Crop" to "Straighten", "Extras" to "Border", "Presets" to "Gold")
+        val parts = listOf("Light" to "Exposure", "Color" to "Warmth", "Curve" to "Green", "Mixer" to "Hue", "Effects" to "Texture", "Detail" to "Sharpening", "Crop" to "Straighten", "Extras" to "Border", "Presets" to "Gold")
         for ((tool, part) in parts) {
             rule.onNodeWithText(tool).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
             rule.onNodeWithText(tool).assertIsSelected()

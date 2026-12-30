@@ -12,7 +12,7 @@ data class Mix(val hue: Float = 0f, val saturation: Float = 0f, val lightness: F
 
 data class Curves(val all: Points = emptyList(), val red: Points = emptyList(), val green: Points = emptyList(), val blue: Points = emptyList())
 
-/** What the sliders, the curves and the mixer change. Zero is no change, and all go from -1 to 1 but [exposure]. */
+/** What the sliders, the curves and the mixer change. It starts with no change at all, and most of it goes from -1 to 1. */
 data class Adjust(
     /** In stops, from -5 to 5. */
     val exposure: Float = 0f,
@@ -28,7 +28,31 @@ data class Adjust(
     val curves: Curves = Curves(),
     /** In the order of [families]. */
     val mixer: List<Mix> = List(8) { Mix() },
-)
+    val texture: Float = 0f,
+    val clarity: Float = 0f,
+    val haze: Float = 0f,
+    val vignette: Float = 0f,
+    val vignetteMiddle: Float = 0.5f,
+    val vignetteFeather: Float = 0.5f,
+    val vignetteRound: Float = 0f,
+    val vignetteLights: Float = 0f,
+    val grain: Float = 0f,
+    val grainSize: Float = 0.25f,
+    val grainRough: Float = 0.5f,
+    val sharpness: Float = 0f,
+    /** In pixels of the original. */
+    val sharpRadius: Float = 1f,
+    val sharpDetail: Float = 0.25f,
+    val sharpMasking: Float = 0f,
+    val noise: Float = 0f,
+    val noiseDetail: Float = 0.5f,
+    val noiseContrast: Float = 0f,
+    val colorNoise: Float = 0f,
+    val colorNoiseDetail: Float = 0.5f,
+    val colorNoiseSmooth: Float = 0.5f,
+) {
+    val detail get() = DetailParams(noise, noiseDetail, noiseContrast, colorNoise, colorNoiseDetail, colorNoiseSmooth, sharpness, sharpRadius, sharpDetail, sharpMasking, texture, clarity, haze)
+}
 
 /** Everything a person changed about a photo. The original stays as it is, so all of it can be changed again. */
 data class PhotoEdit(
@@ -48,7 +72,9 @@ data class PhotoEdit(
 
     /** What is drawn besides color: grain, glow and dark corners, as strong as the [look] is used. */
     fun finish(look: Look?): Look =
-        look?.copy(grain = look.grain * strength, glow = look.glow * strength, vignette = look.vignette * strength, sharpen = look.sharpen * strength) ?: Look("", "Edited")
+        (look?.copy(grain = look.grain * strength, glow = look.glow * strength, vignette = look.vignette * strength, sharpen = look.sharpen * strength) ?: Look("", "Edited")).let {
+            if (adjust.grain == 0f) it else it.copy(grain = it.grain + 0.6f * adjust.grain, grainSize = 0.6f + 2.4f * adjust.grainSize, grainRough = adjust.grainRough)
+        }
 
     /** One line of plain letters, kept inside the finished photo. */
     fun toText(): String = buildList {
@@ -57,7 +83,7 @@ data class PhotoEdit(
         put("start", if (neutral) "neutral" else "", "")
         put("film", film, "")
         put("strength", strength, 1f)
-        for ((name, slider) in sliders) put(name, slider.get(adjust), 0f)
+        for ((name, slider) in sliders) put(name, slider.get(adjust), slider.usual)
         for ((name, points) in listOf("all" to adjust.curves.all, "red" to adjust.curves.red, "green" to adjust.curves.green, "blue" to adjust.curves.blue)) {
             put("curve.$name", points.joinToString(",") { "${it.first}:${it.second}" }, "")
         }
@@ -97,7 +123,7 @@ fun parsePhotoEdit(text: String): PhotoEdit? {
     val plain = Extras()
     return PhotoEdit(
         values["film"].orEmpty(), number("strength", 1f, 0f..1f),
-        sliders.entries.fold(Adjust()) { a, (name, s) -> s.set(a, number(name, 0f, s.range)) }.copy(
+        sliders.entries.fold(Adjust()) { a, (name, s) -> s.set(a, number(name, s.usual, s.range)) }.copy(
             curves = Curves(points("all"), points("red"), points("green"), points("blue")),
             mixer = List(8) { i ->
                 val m = values["mixer.$i"]?.split(",")?.mapNotNull { it.toFloatOrNull()?.takeIf { v -> v in each } }.orEmpty()
