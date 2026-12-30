@@ -29,7 +29,9 @@ import com.xlab.camera.save.Photo
 import com.xlab.camera.save.deletePhoto
 import com.xlab.camera.save.deletePhotos
 import com.xlab.camera.save.editOf
+import com.xlab.camera.save.MOST_NOTES
 import com.xlab.camera.save.loadOriginal
+import com.xlab.core.edit.textWithin
 import com.xlab.camera.save.photos
 import com.xlab.camera.save.saveAgain
 import com.xlab.camera.save.showCloseUp
@@ -174,6 +176,7 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
     var full by remember { mutableStateOf<Worked?>(null) }
     // what was found to fill the place of removed things, the same for every size
     var fillings by remember { mutableStateOf<Fillings?>(null) }
+    val saving = model.app.pending.collectAsStateWithLifecycle().value > 0
     var part by remember { mutableStateOf<Part?>(null) }
     var close by remember { mutableStateOf<CloseUp?>(null) }
     var shown by remember { mutableStateOf<Bitmap?>(null) }
@@ -189,6 +192,8 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
     var leaving by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     var working by remember { mutableStateOf(false) }
+    // more brush strokes than a photo has room for
+    var crowded by remember { mutableStateOf(false) }
     val mine by model.app.presets.presets.collectAsStateWithLifecycle()
     val kept by model.app.copied.collectAsStateWithLifecycle()
     val lastText = settings.text(Keys.LAST_EDIT)
@@ -237,13 +242,17 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
             all.associate { (id, e) -> id to lookSample(litSample(from, e.adjust), bakeEdit(e, films(e), 17), e.finish(filmOf(e))) }
         }
     }
-    suspend fun draw(from: Worked, e: PhotoEdit, size: Int) = withContext(Dispatchers.Default) {
-        oneAtATime.withLock { showEdited(from.of(e), filmOf(e), bakeEdit(e, films(e), size), e, taken) }
+    /** Null if there was not enough memory. What is on the screen then stays, and the smaller copy has to do from there on. */
+    suspend fun <T> drawn(make: () -> T): T? = try {
+        withContext(Dispatchers.Default) { oneAtATime.withLock { make() } }
+    } catch (e: OutOfMemoryError) {
+        Diagnostics.log("Not enough memory to show an edit, ${memory()}", e)
+        full = null
+        null
     }
+    suspend fun draw(from: Worked, e: PhotoEdit, size: Int) = drawn { showEdited(from.of(e), filmOf(e), bakeEdit(e, films(e), size), e, taken) }
     suspend fun drawClose(of: Part, e: PhotoEdit, size: Int) = (full ?: picture)?.let { from ->
-        withContext(Dispatchers.Default) {
-            oneAtATime.withLock { showCloseUp(from.of(e), filmOf(e), bakeEdit(e, films(e), size), e, taken, settings.number(Keys.SHARPEN), of.wider(0.15f)) }
-        }
+        drawn { showCloseUp(from.of(e), filmOf(e), bakeEdit(e, films(e), size), e, taken, settings.number(Keys.SHARPEN), of.wider(0.15f)) }
     }
     // what the clear pictures on the screen were made from: a small copy that was finished late must not replace them
     var clear by remember { mutableStateOf<PhotoEdit?>(null) }
@@ -254,12 +263,12 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
         val from = picture
         if (near != null && from != null) {
             val e = history.now
-            val made = withContext(Dispatchers.Default) { oneAtATime.withLock { showCloseUp(from.of(e), filmOf(e), bakeEdit(e, films(e), LUT_SIZE), e, taken, 0f, near.wider(0.15f)) } }
+            val made = drawn { showCloseUp(from.of(e), filmOf(e), bakeEdit(e, films(e), LUT_SIZE), e, taken, 0f, near.wider(0.15f)) } ?: return@rememberUpdatedState
             // someone can have moved on meanwhile
             if (part == near && clearClose != near to e) close = made
         } else rough?.let { from ->
             val e = history.now
-            val made = draw(from, e, LUT_SIZE)
+            val made = draw(from, e, LUT_SIZE) ?: return@let
             if (clear != e) shown = made
             // the clear picture has the same one, and leaves it to this
             bars = withContext(Dispatchers.Default) { brightnessOf(made) }
@@ -274,14 +283,16 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
             val made = coroutineScope {
                 val turning = launch { delay(300); busy = true }
                 try { draw(from, edit, EDIT_TABLE) } finally { turning.cancel(); busy = false }
-            }
+            } ?: return@let
             shown = made
             clear = edit
             if (part != null) bars = withContext(Dispatchers.Default) { brightnessOf(made) }
         }
     }
-    LaunchedEffect(original, part != null) {
-        if (part == null || full != null) return@LaunchedEffect
+    LaunchedEffect(original, part != null, saving) {
+        // a photo that is being finished needs the memory more, and would be lost without it
+        if (saving) full = null
+        if (part == null || full != null || saving) return@LaunchedEffect
         withContext(Dispatchers.IO) { runCatching { Worked(context.loadOriginal(original), fillings ?: return@runCatching null, lean = true) } }
             .onSuccess {
                 full = it
@@ -293,14 +304,13 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
         clearClose = null
         if (near == null) close = null else {
             delay(250)
-            close = try { drawClose(near, edit, EDIT_TABLE) } catch (e: OutOfMemoryError) {
-                // the smaller copy is less sharp, but it can be worked with
-                Diagnostics.log("Not enough memory for all pixels", e)
-                full = null
-                null
-            }
+            close = drawClose(near, edit, EDIT_TABLE)
             if (close != null) clearClose = near to edit
         }
+    }
+    LaunchedEffect(edit) {
+        delay(250)
+        crowded = withContext(Dispatchers.Default) { edit.textWithin(MOST_NOTES) == null }
     }
     LaunchedEffect(comparing) {
         // only its cut stays, or the eye would compare two different pictures
@@ -323,7 +333,7 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
     )
     EditPhoto(
         EditUi(
-            before ?: shown, edit, visibleLooks(looks, settings, edit.film), samples, mine, history.canUndo, history.canRedo, bars.firstOrNull().orEmpty(), family, touched, before != null, problem, working,
+            before ?: shown, edit, visibleLooks(looks, settings, edit.film), samples, mine, history.canUndo, history.canRedo, bars.firstOrNull().orEmpty(), family, touched, before != null, problem ?: if (crowded) "Too many brush strokes to save. Undo the last ones." else null, working,
             if (before != null) beforeClose else close, bars.drop(1), rough?.picture, if (copied) PhotoEdit(neutral = start.neutral, cut = start.cut, extras = start.extras) else asSaved.copy(cut = fresh.cut), start,
             settings.favourites().toSet(), kept != null, last != null, history.undoes, history.redoes, settings.on(Keys.EDIT_HISTOGRAM), busy,
         ),

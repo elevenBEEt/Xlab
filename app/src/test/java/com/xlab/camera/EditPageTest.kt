@@ -58,6 +58,7 @@ import com.xlab.core.edit.Piece
 import com.xlab.core.edit.PieceKind
 import com.xlab.core.edit.Spot
 import com.xlab.core.edit.Stroke
+import com.xlab.core.edit.textWithin
 import com.xlab.core.edit.thinned
 import org.junit.Rule
 import org.junit.Test
@@ -332,6 +333,12 @@ class EditPageTest {
         rule.waitUntil(30_000) { Thread.sleep(50); plain = contrast(); plain > 15 }
         model.set(com.xlab.core.settings.Keys.SHARPEN, "1.0")
         rule.waitUntil(30_000) { Thread.sleep(50); contrast() > plain * 1.15 }
+        // a photo that is being finished gets the memory, and the smaller copy stands in
+        val sharp = contrast()
+        app.pending.value = 1
+        rule.waitUntil(30_000) { Thread.sleep(50); contrast() < sharp * 0.85 }
+        app.pending.value = 0
+        rule.waitUntil(30_000) { Thread.sleep(50); contrast() > sharp * 0.95 }
     }
 
     /** A border makes the photo another shape, and comparing takes it away while the finger is still down. */
@@ -401,6 +408,21 @@ class EditPageTest {
         val back = app.editOf(copy)!!
         assertEquals(e.toText(), back.toText())
         assertEquals(e.masks.map { it.name }, back.masks.map { it.name })
+    }
+
+    /** Told while painting, and not first when it is saved. */
+    @Test fun moreStrokesThanAPhotoHoldsAreToldAtOnce() {
+        shoot("Photo")
+        val e = PhotoEdit(masks = listOf(Mask("m", listOf(Piece(PieceKind.BRUSH, strokes = List(2_500) { Stroke(listOf(Spot(0.1f, 0.2f), Spot(0.3f, 0.4f)), 0.03f) })))))
+        assertEquals(null, e.textWithin(com.xlab.camera.save.MOST_NOTES))
+        app.copied.value = e to setOf(com.xlab.core.edit.Share.MASKS)
+        open()
+        rule.onNodeWithContentDescription("More").performClick()
+        rule.onNodeWithText("Paste settings").performClick()
+        waitFor("Too many brush strokes to save. Undo the last ones.")
+        rule.onNodeWithContentDescription("Undo").performClick()
+        rule.waitUntil(20_000) { rule.onAllNodesWithText("Too many brush strokes to save. Undo the last ones.").fetchSemanticsNodes().isEmpty() }
+        app.copied.value = null
     }
 
     /** Someone who paints a lot must find all of it again. */

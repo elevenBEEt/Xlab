@@ -176,8 +176,8 @@ data class Settings private constructor(private val changed: Map<String, String>
     fun withFavourite(id: String, on: Boolean): Settings =
         with(Keys.FAVOURITES, (if (!on) favourites() - id else if (id in favourites()) favourites() else favourites() + id).joinToString(","))
 
-    /** What is different from a fresh install, on one line. */
-    fun changes(): String = specs.filter { it.key in changed }.joinToString(" ") { "${it.key}=${text(it.key)}" }
+    /** What is different from a fresh install, on one line. The last edit says nothing about how a photo is taken. */
+    fun changes(): String = specs.filter { it.key in changed && it.key != Keys.LAST_EDIT }.joinToString(" ") { "${it.key}=${text(it.key)}" }
 
     fun toText(): String = specs.joinToString("") { "${it.key}=${text(it.key).replace("\\", "\\\\").replace("\n", " ")}\n" }
 }
