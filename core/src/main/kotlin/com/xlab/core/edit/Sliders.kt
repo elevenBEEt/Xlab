@@ -73,7 +73,26 @@ val noiseSliders = linkedMapOf(
     "colorNoiseSmooth" to Slider("Smoothness", part, { it.colorNoiseSmooth }, 0.5f, calmColor) { a, v -> a.copy(colorNoiseSmooth = v) },
 )
 
-internal val sliders = lightSliders + colorSliders + effectSliders + vignetteSliders + grainSliders + sharpSliders + noiseSliders
+val regionSliders = linkedMapOf(
+    "region.highlights" to Slider("Highlights", each, { it.regions.highlights }) { a, v -> a.copy(regions = a.regions.copy(highlights = v)) },
+    "region.lights" to Slider("Lights", each, { it.regions.lights }) { a, v -> a.copy(regions = a.regions.copy(lights = v)) },
+    "region.darks" to Slider("Darks", each, { it.regions.darks }) { a, v -> a.copy(regions = a.regions.copy(darks = v)) },
+    "region.shadows" to Slider("Shadows", each, { it.regions.shadows }) { a, v -> a.copy(regions = a.regions.copy(shadows = v)) },
+)
+
+private val splits = linkedMapOf(
+    "region.low" to Slider("Low split", 0.05f..0.95f, { it.regions.low }, 0.25f) { a, v -> a.copy(regions = a.regions.copy(low = v)) },
+    "region.middle" to Slider("Middle split", 0.05f..0.95f, { it.regions.middle }, 0.5f) { a, v -> a.copy(regions = a.regions.copy(middle = v)) },
+    "region.high" to Slider("High split", 0.05f..0.95f, { it.regions.high }, 0.75f) { a, v -> a.copy(regions = a.regions.copy(high = v)) },
+)
+
+private val graded = { a: Adjust -> !a.grading.nothing }
+val gradingSliders = linkedMapOf(
+    "blending" to Slider("Blending", part, { it.grading.blending }, 0.5f, graded) { a, v -> a.copy(grading = a.grading.copy(blending = v)) },
+    "balance" to Slider("Balance", each, { it.grading.balance }, 0f, graded) { a, v -> a.copy(grading = a.grading.copy(balance = v)) },
+)
+
+internal val sliders = lightSliders + colorSliders + effectSliders + vignetteSliders + grainSliders + sharpSliders + noiseSliders + regionSliders + splits + gradingSliders
 
 /** The shapes a photo can be cut to. */
 val shapes = listOf("full" to "Original", "1:1" to "1:1", "4:3" to "4:3", "3:2" to "3:2", "16:9" to "16:9", "5:4" to "5:4", "7:5" to "7:5")

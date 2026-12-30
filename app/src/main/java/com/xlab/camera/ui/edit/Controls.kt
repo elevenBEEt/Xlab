@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,6 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -57,7 +60,7 @@ import kotlin.math.abs
 
 /** With the largest letters a name, its slider and its number no longer fit side by side. */
 @Composable
-private fun lettersAreLarge() = LocalDensity.current.fontScale > 1.5f
+internal fun lettersAreLarge() = LocalDensity.current.fontScale > 1.5f
 
 /**
  * A slider with its name and number in one line. It only moves by dragging, wherever the finger starts, so scrolling past it or a
@@ -66,6 +69,10 @@ private fun lettersAreLarge() = LocalDensity.current.fontScale > 1.5f
 @Composable
 fun AdjustRow(
     name: String, value: Float, range: ClosedFloatingPointRange<Float>, shown: String, usual: Float = 0f, onDone: () -> Unit = {},
+    /** Colors of the line from its left to its right end, where the slider changes a color. */
+    track: List<Color>? = null,
+    /** The name above the line, where there is little room beside it. */
+    above: Boolean = false,
     /** Called while a finger rests on it. */
     onHold: ((Boolean) -> Unit)? = null,
     onChange: (Float) -> Unit,
@@ -105,11 +112,14 @@ fun AdjustRow(
             val inset = 9.dp.toPx()
             val y = size.height / 2
             fun x(v: Float) = inset + (v - range.start) / span * (size.width - 2 * inset)
-            drawLine(Track, Offset(inset, y), Offset(size.width - inset, y), 3.dp.toPx(), StrokeCap.Round)
+            if (track != null) drawLine(Brush.horizontalGradient(track, inset, size.width - inset), Offset(inset, y), Offset(size.width - inset, y), 4.dp.toPx(), StrokeCap.Round)
+            else drawLine(Track, Offset(inset, y), Offset(size.width - inset, y), 3.dp.toPx(), StrokeCap.Round)
             // the line starts where the slider changes nothing
             val from = if (range.start < 0f) 0f else usual
-            if (value != from) drawLine(Accent, Offset(x(from), y), Offset(x(value), y), 3.dp.toPx(), StrokeCap.Round)
+            if (value != from && track == null) drawLine(Accent, Offset(x(from), y), Offset(x(value), y), 3.dp.toPx(), StrokeCap.Round)
             if (from > range.start) drawLine(Quiet, Offset(x(from), y - 5.dp.toPx()), Offset(x(from), y + 5.dp.toPx()), 1.5.dp.toPx(), StrokeCap.Round)
+            // a dark edge keeps it clear on a bright color
+            if (track != null) drawCircle(Color.Black.copy(alpha = 0.5f), inset + 1.dp.toPx(), Offset(x(value), y))
             drawCircle(Bright, inset, Offset(x(value), y))
         }
     }
@@ -121,8 +131,8 @@ fun AdjustRow(
             setProgress { change(it.coerceIn(range.start, range.endInclusive)); done(); true }
             customActions = listOf(CustomAccessibilityAction("Set back") { reset(); true })
         }
-    if (lettersAreLarge()) Column(whole.padding(top = 6.dp)) {
-        Row(Modifier.fillMaxWidth()) {
+    if (above || lettersAreLarge()) Column(whole.padding(top = if (above) 2.dp else 6.dp)) {
+        Row(Modifier.fillMaxWidth().then(if (above) Modifier.offset(y = 5.dp) else Modifier)) {
             label(Modifier.weight(1f))
             number(Modifier)
         }
@@ -152,7 +162,7 @@ private fun <T> Dial<T>.shown(v: Float): String = when {
 fun <T> Dials(dials: Map<String, Dial<T>>, now: T, change: (T, String) -> Unit, done: () -> Unit, hold: Pair<String, (Boolean) -> Unit>? = null) {
     for ((key, d) in dials) if (d.needed(now)) key(key) {
         val v = d.get(now)
-        AdjustRow(d.label, v, d.range, d.shown(v), d.usual, done, hold?.takeIf { it.first == key }?.second) { change(d.set(now, it), key) }
+        AdjustRow(d.label, v, d.range, d.shown(v), d.usual, done, onHold = hold?.takeIf { it.first == key }?.second) { change(d.set(now, it), key) }
     }
 }
 

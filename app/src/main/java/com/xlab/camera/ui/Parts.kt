@@ -152,7 +152,7 @@ fun PatchStrip(look: Look, modifier: Modifier = Modifier) = Row(modifier) {
 }
 
 /** The few icons of the app, drawn as lines so they stay crisp at any size. */
-enum class Glyph { FLASH_ON, FLASH_OFF, TIMER, SETTINGS, BACK, SEARCH, CHECK, STAR, LOCK, FILM, LIGHT, COLOR, CURVE, MIXER, CROP, EXTRAS, SHARE, EDIT, DELETE, GRID, TURN, UNDO, REDO, EFFECTS, DETAIL }
+enum class Glyph { FLASH_ON, FLASH_OFF, TIMER, SETTINGS, BACK, SEARCH, CHECK, STAR, LOCK, FILM, LIGHT, COLOR, CURVE, MIXER, CROP, EXTRAS, SHARE, EDIT, DELETE, GRID, TURN, UNDO, REDO, GRADING, EFFECTS, DETAIL }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, modifier: Modifier = Modifier, color: Color = Bright) = Canvas(modifier.size(18.dp)) {
@@ -265,6 +265,13 @@ fun GlyphIcon(glyph: Glyph, modifier: Modifier = Modifier, color: Color = Bright
                 cubicTo(21f * unit, 9f * unit, 21f * unit, 20f * unit, 13f * unit, 20f * unit)
                 lineTo(8f * unit, 20f * unit)
             }, color, style = line)
+        }
+        Glyph.GRADING -> {
+            drawCircle(color, 9f * unit, at(12f, 12f), style = line)
+            drawCircle(color, 2.2f * unit, at(15f, 9f))
+            drawPath(path(12f, 3f, 12f, 6f), color, style = line)
+            drawPath(path(4.2f, 16.5f, 6.8f, 15f), color, style = line)
+            drawPath(path(19.8f, 16.5f, 17.2f, 15f), color, style = line)
         }
         Glyph.EFFECTS -> {
             drawPath(path(3f, 18f, 8f, 9f, 12f, 15f, 15.5f, 11f, 21f, 18f, close = true), color, style = line)

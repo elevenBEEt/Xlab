@@ -1,6 +1,7 @@
 package com.xlab.camera.ui.edit
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
@@ -23,15 +24,29 @@ class EditTools {
     var crop by mutableStateOf(CropTouch.FRAME)
     var guides by mutableStateOf(emptyList<Guide>())
 
+    /** The next tap says what is grey. */
+    var pickGrey by mutableStateOf(false)
+    var dragMix by mutableStateOf(false)
+    /** Which of [mixParts] a drag on the photo changes. */
+    var mixPart by mutableIntStateOf(1)
+    var wheel by mutableIntStateOf(0)
+
+    /** What a finger holds on to. */
+    var grab: Grab? = null
+
     /** Where the finger that draws has been, on the screen's photo from 0 to 1. */
     var path by mutableStateOf(emptyList<Offset>())
 
     /** Another tool was opened. */
     fun leave() {
         path = emptyList()
+        grab = null
+        pickGrey = false
         crop = CropTouch.FRAME
     }
 }
+
+class Grab(val what: String, val at: Offset, val v: List<Float> = emptyList(), val number: Int = 0)
 
 /**
  * What one finger on the photo does while a tool is open. Places are parts of the shown photo from 0 to 1. Two fingers still look closer.
@@ -66,7 +81,7 @@ internal fun DrawScope.knob(at: Offset, color: Color = Bright, size: Float = 8f)
 }
 
 /** Everything a tool on the photo needs to know. What each of them does with it stands beside its panel. */
-class Touching(val edit: PhotoEdit, val act: EditActions, val t: EditTools, source: PackedImage) {
+class Touching(val edit: PhotoEdit, val act: EditActions, val t: EditTools, val source: PackedImage) {
     val w = source.width
     val h = source.height
     private val placing = Placing(edit.cut, w, h, edit.extras.border)
@@ -75,7 +90,12 @@ class Touching(val edit: PhotoEdit, val act: EditActions, val t: EditTools, sour
     /** Width to height of what is shown, without a border. */
     val shape: Float = turnedSize(w, h, edit.cut).let { (a, b) -> edit.cut.frame(a, b).let { it.width / it.height.toFloat() } }
 
-    fun forTab(tab: String): PhotoTool? = if (tab == "Crop") cropTouch() else null
+    fun forTab(tab: String): PhotoTool? = when (tab) {
+        "Color" -> colorTouch()
+        "Mixer" -> mixerTouch()
+        "Crop" -> cropTouch()
+        else -> null
+    }
 
     /** A straight line someone draws, on top of what is there [before] it. */
     fun line(before: DrawScope.(Seen) -> Unit = {}, finish: (Offset, Offset) -> Unit) = PhotoTool(

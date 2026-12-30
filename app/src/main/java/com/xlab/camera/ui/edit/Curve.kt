@@ -8,6 +8,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.systemGestureExclusion
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
@@ -49,13 +52,18 @@ import com.xlab.camera.ui.Ink
 import com.xlab.camera.ui.PanelSurface
 import com.xlab.camera.ui.Raised
 import com.xlab.camera.ui.TextAction
+import com.xlab.core.edit.Adjust
 import com.xlab.core.edit.Curves
 import com.xlab.core.edit.Points
+import com.xlab.core.edit.Regions
 import com.xlab.core.edit.moved
+import com.xlab.core.edit.regionCurve
+import com.xlab.core.edit.regionSliders
 import com.xlab.core.edit.shown
 import com.xlab.core.edit.withPoint
 import com.xlab.core.edit.without
 import com.xlab.core.look.curveThrough
+import kotlin.math.abs
 import kotlin.math.hypot
 
 private class Channel(val name: String, val color: Color, val get: (Curves) -> Points, val set: (Curves, Points) -> Curves)
@@ -67,44 +75,59 @@ private val channels = listOf(
     Channel("Blue", Color(0xFF4D8DFF), { it.blue }) { c, p -> c.copy(blue = p) },
 )
 
-/** Which curve is bent, in one row that leaves the photo as much room as it can get. */
+/** Which curve is bent, in one row that leaves the photo as much room as it can get. "Regions" bends it by its four parts. */
 @Composable
-fun CurvePanel(curves: Curves, chosen: String, choose: (String) -> Unit, change: (Curves, String) -> Unit, done: () -> Unit) =
+fun CurvePanel(adjust: Adjust, chosen: String, choose: (String) -> Unit, change: (Adjust, String) -> Unit, done: () -> Unit) = Column(Modifier.fillMaxWidth()) {
+    val curves = adjust.curves
     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
-            for (c in channels) {
-                val on = c.name == chosen
+            @Composable
+            fun Choice(name: String, color: Color?, changed: Boolean) {
+                val on = name == chosen
                 Box {
                     Row(
-                        Modifier.clip(CircleShape).background(if (on) Bright else Raised).selectable(on, role = Role.RadioButton) { choose(c.name) }
+                        Modifier.clip(CircleShape).background(if (on) Bright else Raised).selectable(on, role = Role.RadioButton) { choose(name) }
                             .heightIn(min = 40.dp).padding(horizontal = 11.dp),
                         Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
                     ) {
-                        if (c.name != "All") Box(Modifier.size(9.dp).clip(CircleShape).background(c.color))
-                        Text(c.name, style = MaterialTheme.typography.labelLarge, color = if (on) Ink else Bright, maxLines = 1)
+                        if (color != null) Box(Modifier.size(9.dp).clip(CircleShape).background(color))
+                        Text(name, style = MaterialTheme.typography.labelLarge, color = if (on) Ink else Bright, maxLines = 1)
                     }
                     // so a bent color is not forgotten behind another one
-                    if (c.get(curves).isNotEmpty()) Box(Modifier.align(Alignment.TopEnd).semantics { contentDescription = "${c.name} is changed" }.size(9.dp).clip(CircleShape).background(PanelSurface).padding(1.5.dp).clip(CircleShape).background(Accent))
+                    if (changed) ChangedDot("$name is changed", Modifier.align(Alignment.TopEnd))
                 }
             }
+            for (c in channels) Choice(c.name, c.color.takeIf { c.name != "All" }, c.get(curves).isNotEmpty())
+            Choice(REGIONS, null, adjust.regions != Regions())
         }
-        val channel = channels.first { it.name == chosen }
-        TextAction("Reset", enabled = channel.get(curves).isNotEmpty(), tone = Color.Transparent) {
-            change(channel.set(curves, emptyList()), "curve.reset")
+        val channel = channels.find { it.name == chosen }
+        TextAction("Reset", enabled = if (channel == null) adjust.regions != Regions() else channel.get(curves).isNotEmpty(), tone = Color.Transparent) {
+            change(if (channel == null) adjust.copy(regions = Regions()) else adjust.copy(curves = channel.set(curves, emptyList())), "curve.reset")
             done()
         }
     }
+    if (chosen == REGIONS) Column(Modifier.heightIn(max = 176.dp).verticalScroll(rememberScrollState())) { Dials(regionSliders, adjust, change, done) }
+}
+
+internal const val REGIONS = "Regions"
+
+/** A small blue mark: something here is not as it came. */
+@Composable
+internal fun ChangedDot(description: String, modifier: Modifier = Modifier) =
+    Box(modifier.semantics { contentDescription = description }.size(9.dp).clip(CircleShape).background(PanelSurface).padding(1.5.dp).clip(CircleShape).background(Accent))
 
 /** The curve on top of the photo, as large as there is room for, and a button that takes it away to compare. */
 @Composable
 fun CurveOverPhoto(
-    curves: Curves, chosen: String, histogram: List<Float>, comparing: Boolean, compare: (Boolean) -> Unit, change: (Curves, String) -> Unit, done: () -> Unit,
+    adjust: Adjust, chosen: String, histogram: List<Float>, comparing: Boolean, compare: (Boolean) -> Unit, change: (Adjust, String) -> Unit, done: () -> Unit,
 ) = BoxWithConstraints(Modifier.fillMaxSize()) {
-    val channel = channels.first { it.name == chosen }
+    val channel = channels.find { it.name == chosen }
+    val curves = adjust.curves
     val button = 48.dp
     val side = minOf(maxWidth - 24.dp, maxHeight - button)
     if (!comparing) Box(Modifier.align(Alignment.TopCenter).offset(y = minOf((maxHeight - side) / 2, maxHeight - button - side)).size(side)) {
-        CurveField(channel, channel.get(curves), histogram, { change(channel.set(curves, it), "curve." + channel.name) }, done)
+        if (channel == null) RegionField(adjust.regions, histogram, { change(adjust.copy(regions = it), "region.split") }, done)
+        else CurveField(channel, channel.get(curves), histogram, { change(adjust.copy(curves = channel.set(curves, it)), "curve." + channel.name) }, done)
     }
     CompareButton(comparing, compare, Modifier.align(Alignment.BottomEnd))
 }
@@ -152,32 +175,82 @@ private fun CurveField(channel: Channel, points: Points, histogram: List<Float>,
         val edge = inset.toPx()
         val side = size.width - 2 * edge
         fun place(x: Float, y: Float) = Offset(edge + x * side, edge + (1f - y) * side)
-        // one shape, as see-through bars side by side show their seams
-        if (histogram.isNotEmpty()) drawPath(Path().apply {
-            place(0f, 0f).let { moveTo(it.x, it.y) }
-            histogram.forEachIndexed { i, v ->
-                for (x in listOf(i, i + 1)) place(x / histogram.size.toFloat(), v * 0.9f).let { lineTo(it.x, it.y) }
-            }
-            place(1f, 0f).let { lineTo(it.x, it.y) }
-            close()
-        }, Color.White.copy(alpha = 0.18f))
-        val thin = Color.White.copy(alpha = 0.28f)
-        for (k in 0..4) {
-            drawLine(thin, place(k / 4f, 0f), place(k / 4f, 1f), 1.dp.toPx())
-            drawLine(thin, place(0f, k / 4f), place(1f, k / 4f), 1.dp.toPx())
-        }
-        drawLine(Color.White.copy(alpha = 0.5f), place(0f, 0f), place(1f, 1f), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 5.dp.toPx())))
+        curveGround(edge, histogram)
         val curve = curveThrough(points.shown())
-        val line = Path().apply { for (i in 0..100) place(i / 100f, curve(i / 100f)).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }
-        // a dark edge keeps the line clear on a bright sky
-        drawPath(line, Color.Black.copy(alpha = 0.4f), style = Stroke(5.5.dp.toPx(), cap = StrokeCap.Round))
-        drawPath(line, channel.color, style = Stroke(2.6.dp.toPx(), cap = StrokeCap.Round))
+        curveLine(edge, channel.color, curve)
         for ((x, y) in points.shown()) {
             drawCircle(Color.Black.copy(alpha = 0.4f), 11.dp.toPx(), place(x, y))
             drawCircle(Bright, 9.5.dp.toPx(), place(x, y))
             drawCircle(Accent, 7.5.dp.toPx(), place(x, y))
         }
     }
+}
+
+/** The four parts of a curve. The lines between them can be dragged. */
+@Composable
+private fun RegionField(regions: Regions, histogram: List<Float>, change: (Regions) -> Unit, done: () -> Unit) {
+    val now by rememberUpdatedState(regions)
+    val set by rememberUpdatedState(change)
+    val finished by rememberUpdatedState(done)
+    val inset = 14.dp
+    Canvas(
+        Modifier.fillMaxSize().endsFreeOfBackSwipes().semantics { contentDescription = "Curve by its regions" }.pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                down.consume()
+                val edge = inset.toPx()
+                val side = size.width - 2 * edge
+                val at = (down.position.x - edge) / side
+                val k = listOf(now.low, now.middle, now.high).let { s -> s.indices.minBy { abs(s[it] - at) }.takeIf { abs(s[it] - at) * side < 36.dp.toPx() } }
+                while (true) {
+                    val touch = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    if (!touch.pressed) break
+                    if (k != null) set(now.split(k, (touch.position.x - edge) / side))
+                    touch.consume()
+                }
+                finished()
+            }
+        },
+    ) {
+        val edge = inset.toPx()
+        val side = size.width - 2 * edge
+        curveGround(edge, histogram)
+        for (s in listOf(regions.low, regions.middle, regions.high)) {
+            val x = edge + s * side
+            drawLine(Bright.copy(alpha = 0.7f), Offset(x, edge), Offset(x, edge + side), 1.5.dp.toPx())
+            drawCircle(Color.Black.copy(alpha = 0.4f), 10.dp.toPx(), Offset(x, edge + side))
+            drawCircle(Bright, 8.5.dp.toPx(), Offset(x, edge + side))
+        }
+        curveLine(edge, Bright, regionCurve(regions))
+    }
+}
+
+private fun DrawScope.curveGround(edge: Float, histogram: List<Float>) {
+    val side = size.width - 2 * edge
+    fun place(x: Float, y: Float) = Offset(edge + x * side, edge + (1f - y) * side)
+    // one shape, as see-through bars side by side show their seams
+    if (histogram.isNotEmpty()) drawPath(Path().apply {
+        place(0f, 0f).let { moveTo(it.x, it.y) }
+        histogram.forEachIndexed { i, v ->
+            for (x in listOf(i, i + 1)) place(x / histogram.size.toFloat(), v * 0.9f).let { lineTo(it.x, it.y) }
+        }
+        place(1f, 0f).let { lineTo(it.x, it.y) }
+        close()
+    }, Color.White.copy(alpha = 0.18f))
+    val thin = Color.White.copy(alpha = 0.28f)
+    for (k in 0..4) {
+        drawLine(thin, place(k / 4f, 0f), place(k / 4f, 1f), 1.dp.toPx())
+        drawLine(thin, place(0f, k / 4f), place(1f, k / 4f), 1.dp.toPx())
+    }
+    drawLine(Color.White.copy(alpha = 0.5f), place(0f, 0f), place(1f, 1f), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 5.dp.toPx())))
+}
+
+private fun DrawScope.curveLine(edge: Float, color: Color, curve: (Float) -> Float) {
+    val side = size.width - 2 * edge
+    val line = Path().apply { for (i in 0..100) Offset(edge + i / 100f * side, edge + (1f - curve(i / 100f)) * side).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }
+    // a dark edge keeps the line clear on a bright sky
+    drawPath(line, Color.Black.copy(alpha = 0.4f), style = Stroke(5.5.dp.toPx(), cap = StrokeCap.Round))
+    drawPath(line, color, style = Stroke(2.6.dp.toPx(), cap = StrokeCap.Round))
 }
 
 /** Black starts at the left edge of the screen and white ends at the right one, where a swipe would otherwise leave the editor. */
