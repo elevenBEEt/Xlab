@@ -16,13 +16,6 @@ const val DARK_ISO = 800
 fun photoFrames(iso: Int): Int = PHOTO_FRAMES + if (iso >= DARK_ISO) DARK_FRAMES else 0
 
 /**
- * Whether the next still would fire the flash. [mode] is the setting (`off`, `auto`, `on`). [flashRequired] is true
- * when the camera's last auto-exposure state asked for flash.
- */
-fun wantsFlash(mode: String, flashRequired: Boolean): Boolean =
-    mode == "on" || mode == "auto" && flashRequired
-
-/**
  * Whether [mode] saves the camera chip's own picture with no film on it: a normal photo (`photo`) and `raw`. HDR, Night
  * and Manual are developed by Xlab from sensor frames.
  */

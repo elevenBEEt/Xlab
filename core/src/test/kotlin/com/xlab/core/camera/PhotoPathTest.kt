@@ -28,17 +28,6 @@ class PhotoPathTest {
         assertEquals(5, photoFrames(6400))
     }
 
-    @Test fun flashFiresWhenOnOrWhenAutoAsksForIt() {
-        assertTrue(wantsFlash("on", flashRequired = false))
-        assertTrue(wantsFlash("on", flashRequired = true))
-        assertTrue(wantsFlash("auto", flashRequired = true))
-        assertFalse(wantsFlash("auto", flashRequired = false))
-        assertFalse(wantsFlash("off", flashRequired = true))
-        assertFalse(wantsFlash("off", flashRequired = false))
-        assertFalse(wantsFlash("", flashRequired = true))
-        assertFalse(wantsFlash("torch", flashRequired = true))
-    }
-
     @Test fun isoBoundariesDoNotMove() {
         for (iso in 1..799) assertEquals("ISO $iso", 3, photoFrames(iso))
         for (iso in 800..6400) assertEquals("ISO $iso", 5, photoFrames(iso))

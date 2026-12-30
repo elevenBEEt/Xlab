@@ -47,7 +47,7 @@ What it aims for:
   extras to get a new photo.
 - **Film extras.** Red glow around lamps, light leaks, a border and a printed date. You can turn each of them off.
 - **Lock.** Hold a finger on the picture to lock focus and exposure.
-- **Faces lit well.** Faces are kept from turning out black or white. Skin beside a lamp keeps its color even when a face was not found.
+- **Faces lit well.** In HDR, Night and Manual, faces are kept from turning out black or white. Skin beside a lamp keeps its color even when a face was not found.
 - **Warm light stays warm.** Some of the golden color of lamps is left in the photo, but the skin of a face the app found gets only a
   little of it. This can be turned off. In HDR a lamp's beam still
   goes over into white. At night a lamp can keep its shape: Night then takes every frame a stop darker.
@@ -110,7 +110,7 @@ pass. A kept original is a second JPEG of the same picture, cut to 4:3, written 
 
 <br>
 
-- **Zoom** is cut out of the sensor frames before they are merged (`zoomCrop`). The photo holds real pixels only, 3 MP at 2x, and is
+- **Zoom** in Normal is the camera's own. In HDR, Night and Manual it is cut out of the sensor frames before they are merged (`zoomCrop`). The photo holds real pixels only, 3 MP at 2x, and is
   finished sooner.
 - **Lock** holds focus and exposure where your finger was (`Aim.kt`).
 - **Manual:** a chosen shutter time or ISO also decides how bright the photo is, and Xlab adds nothing of its own (`Manual.kt`).

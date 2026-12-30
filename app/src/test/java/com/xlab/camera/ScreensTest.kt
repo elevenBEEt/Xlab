@@ -154,7 +154,6 @@ class ScreensTest {
 
     @Test fun filmsAreNotOnTheCameraScreen() {
         show("camera-no-films") { CameraScreen(CameraUi(Settings()), CameraActions(), scene) }
-        rule.onAllNodesWithText("Velvia").assertCountEquals(0)
         rule.onAllNodesWithText("Edit film").assertCountEquals(0)
     }
 

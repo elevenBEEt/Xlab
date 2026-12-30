@@ -166,9 +166,11 @@ class Shooter(private val app: App, private val camera: CameraController) {
         waited(recipe, camera.focusWait, facts)
         val meta = describe(shot.results.first(), natural, "Photo")
         enqueue(shot) {
-            val rawCopy = shot.raw.firstOrNull()?.copiedRaw()
-            val rawProblem = if (!withRaw) null else if (rawCopy == null) IllegalStateException("The camera gave no sensor frame")
-                else saveRaw(rawCopy, rawMeta(camera.characteristics, shot.results.first()), meta)
+            // copying and describing the sensor frame can fail too, and must not cost the photo beside it
+            val rawProblem = if (!withRaw) null else runCatching {
+                val frame = checkNotNull(shot.raw.firstOrNull()) { "The camera gave no sensor frame" }.copiedRaw()
+                app.saveDng(meta.copy(note = "RAW").name, frame, rawMeta(camera.characteristics, shot.results.first()), meta)
+            }.exceptionOrNull()
             val yuv = shot.yuv.first().copiedYuv()
             shot.close()
             val start = System.nanoTime()
@@ -387,7 +389,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val start = System.nanoTime()
         val frame = frameFor(picture.width, picture.height, s.text(Keys.ASPECT))
         // glow, leak, border and date are added when a photo is edited, never by the camera
-        val extras = Extras()
+        val extras = Extras(glow = 0f)
         val file = jpegOf(picture, recipe.lut, recipe.look, frame, s.number(Keys.SHARPEN), seed, s.number(Keys.QUALITY).toInt(), extras, meta.timeMillis, meta.rotation)
         (recipe.look.glow * extras.glow).let { if (it > 0f) facts["film glow"] = it }
         facts["look and JPEG"] = "${since(start)} ms"

@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -118,6 +119,9 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
         }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** The colors for a photo of this [mode]. Right after a switch the table is still being made, so this waits for it. */
+    suspend fun bakedFor(mode: String): Baked = baked.filterNotNull().first { (it.look.id == "normal") == keepsThePhonesPicture(mode) }
 
     init {
         camera.setFlash(flash.value)
@@ -201,7 +205,8 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
             countdown.value = 0
             return
         }
-        if (busy.value) return
+        // the last press may still be waiting for its colors
+        if (busy.value || waiting?.isActive == true) return
         fun cue(it: Cue) {
             if (settings.value.on(Keys.SOUND)) sound.play(it.sound)
             feel(it)
@@ -213,9 +218,9 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
                 delay(1_000)
             }
             countdown.value = 0
-            val b = baked.value ?: return@launch
-            val recipe = Recipe(b.look, b.lut, settings.value, degrees(), zoom.value, manual.value)
             val kind = mode.value
+            val b = bakedFor(kind)
+            val recipe = Recipe(b.look, b.lut, settings.value, degrees(), zoom.value, manual.value)
             run(when (kind) { "hdr" -> "The HDR photo"; "night" -> "The night photo"; "manual" -> "The manual photo"; "raw" -> "The RAW photo"; else -> "The photo" }) {
                 try {
                     signalled(::cue) {
