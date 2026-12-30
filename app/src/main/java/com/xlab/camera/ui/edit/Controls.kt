@@ -202,15 +202,17 @@ fun AdjustRow(
             number(Modifier.width((44 * scale).dp))
         }
     }
-    val rounded = String.format(Locale.US, if (unit == 100f) "%.0f" else "%.2f", value * unit)
-    if (typing) TypeDialog(name, rounded, KeyboardType.Text, "Set", { typing = false }) { text ->
-        typing = false
+    if (typing) NumberDialog(name, value, range, unit, { typing = false }) { done(); change(it); done() }
+}
+
+/** Asks for a number, as it is shown for this [value]. */
+@Composable
+internal fun NumberDialog(name: String, value: Float, range: ClosedFloatingPointRange<Float>, unit: Float, close: () -> Unit, set: (Float) -> Unit) {
+    val rounded = String.format(Locale.US, if (unit >= 100f) "%.0f" else "%.2f", value * unit)
+    TypeDialog(name, rounded, KeyboardType.Text, "Set", close) { text ->
+        close()
         // what is no number changes nothing, and neither does the one that was there, as it is rounded
-        if (text != rounded) text.trim().replace(',', '.').toFloatOrNull()?.takeIf { it.isFinite() }?.let {
-            done()
-            change((it / unit).coerceIn(range.start, range.endInclusive))
-            done()
-        }
+        if (text != rounded) text.trim().replace(',', '.').toFloatOrNull()?.takeIf { it.isFinite() }?.let { set((it / unit).coerceIn(range.start, range.endInclusive)) }
     }
 }
 

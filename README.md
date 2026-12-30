@@ -62,7 +62,9 @@ What it aims for:
 - **A quick start.** Auto for everything, only for light or only for color, or pick something grey in the photo to set the color of the light.
 - **Quick hands.** Swipe over the photo to move a slider, tap beside its knob for a small step, or tap its number to type one. Resting on
   Exposure, Whites or Blacks marks where light is lost.
-- **Room for the photo.** Presets, crop and edit lie at the bottom, and a second tap folds what is open away. A crop is kept with a check mark or
+- **Only a part of the photo.** A mask is painted with a brush, or is a gradient, a circle, everything of one brightness or everything of one
+  color. Several of them can be added, taken away or crossed, and light, color, effects and detail then change only there. Red shows what is covered.
+- **Room for the photo.** Presets, crop, edit and masks lie at the bottom, and a second tap folds what is open away. Crop and masks are kept with a check mark or
   left as if you had tried nothing. A dot shows what you changed.
 - **From photo to photo.** Copy what you did to one photo and paste it on another, or take over all colors of the last one. A
   histogram can lie on the photo, and one tap brings back how it opened. Undo says what it took back.
@@ -91,7 +93,7 @@ control and a deep editor. This part is a plan, not what the app does today:
 
 - **One frame for each photo.** Manual can already do that, when Frames is set to One. Later every photo is made that way, and you choose who
   makes the picture: the camera chip, or Xlab from the RAW frame.
-- **The rest of the editor,** which comes in one part after the other: masks, healing and removing, and blur like a lens.
+- **The rest of the editor,** which comes in one part after the other: healing and removing, and blur like a lens.
 - **More control** in the screens there are now: exact color temperature, separate locks, helpers for focus and highlights, bursts and brackets.
 - **Edit any photo on the phone,** also from other apps, and DNG files after that. Today the editor opens Xlab's own photos.
 - **No second file.** The photo itself is what the editor starts from, without a clean original beside it. Originals that are there stay.

@@ -95,14 +95,21 @@ fun lostLight(shown: Bitmap, edit: PhotoEdit): Bitmap {
 private const val MOST_MARKS = 2_500_000f
 
 /** The edges that are sharpened, as they lie in the edited photo: white where they are, and clear elsewhere. */
-fun edgesOf(from: Worked, edit: PhotoEdit): Bitmap {
-    val whole = turned(from.edges(edit), edit.cut)
+fun edgesOf(from: Worked, edit: PhotoEdit): Bitmap = laidOver(from.edges(edit), edit, 0xffffff, 1f)
+
+/** Something about a photo that is drawn over it, as where a mask is. [cover] has a number from 0 to 255 for each pixel of the original. */
+fun coverOf(cover: ByteArray, width: Int, height: Int, edit: PhotoEdit, color: Int, most: Float): Bitmap =
+    laidOver(PackedImage(width, height, IntArray(cover.size) { (cover[it].toInt() and 255) shl 2 }), edit, color, most)
+
+/** The last of the three colors says how much of [color] is there, turned and cut as the photo. */
+private fun laidOver(plain: PackedImage, edit: PhotoEdit, color: Int, most: Float): Bitmap {
+    val whole = turned(plain, edit.cut)
     val frame = edit.cut.frame(whole.width, whole.height)
     val border = borderFor(edit.extras.border, frame).width
     val out = Bitmap.createBitmap(frame.width + 2 * border, frame.height + 2 * border, Bitmap.Config.ARGB_8888)
     val row = IntArray(frame.width)
     for (y in 0 until frame.height) {
-        for (x in row.indices) row[x] = ((whole[(y + frame.y) * whole.width + x + frame.x] and 1023) shr 2 shl 24) or 0xffffff
+        for (x in row.indices) row[x] = (((whole[(y + frame.y) * whole.width + x + frame.x] and 1023) shr 2) * most).toInt() shl 24 or color
         out.setPixels(row, 0, frame.width, border, y + border, frame.width, 1)
     }
     return out

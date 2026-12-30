@@ -61,7 +61,7 @@ internal fun Touching.colorTouch(): PhotoTool? = if (!t.pickGrey) null else Phot
 }, { t.path = emptyList() })
 
 /** The color at a place of the original, averaged over a few pixels. */
-private fun PackedImage.sampleAt(p: Spot): FloatArray {
+internal fun PackedImage.sampleAt(p: Spot): FloatArray {
     val sum = FloatArray(3)
     val cx = (p.x * width).toInt()
     val cy = (p.y * height).toInt()

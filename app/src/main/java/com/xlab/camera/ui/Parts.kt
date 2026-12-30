@@ -152,7 +152,8 @@ fun PatchStrip(look: Look, modifier: Modifier = Modifier) = Row(modifier) {
 }
 
 /** The few icons of the app, drawn as lines so they stay crisp at any size. */
-enum class Glyph { FLASH_ON, FLASH_OFF, TIMER, SETTINGS, BACK, SEARCH, CHECK, STAR, LOCK, FILM, LIGHT, COLOR, CURVE, MIXER, CROP, EXTRAS, SHARE, EDIT, DELETE, GRID, TURN, UNDO, REDO, GRADING, MORE, CLOSE, AUTO, EFFECTS, DETAIL }
+enum class Glyph { FLASH_ON, FLASH_OFF, TIMER, SETTINGS, BACK, SEARCH, CHECK, STAR, LOCK, FILM, LIGHT, COLOR, CURVE, MIXER, CROP, EXTRAS, SHARE, EDIT, DELETE, GRID, TURN, UNDO, REDO, GRADING, MORE, CLOSE, AUTO, EFFECTS, DETAIL,
+    MASKING, PLUS, PLUS_MINUS, BRUSH, LINEAR, RADIAL, ERASER, INVERT }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, modifier: Modifier = Modifier, color: Color = Bright) = Canvas(modifier.size(18.dp)) {
@@ -291,6 +292,42 @@ fun GlyphIcon(glyph: Glyph, modifier: Modifier = Modifier, color: Color = Bright
             drawCircle(color, 9.5f * unit, at(12f, 12f), style = line)
             drawPath(path(8.4f, 16.2f, 12f, 7.4f, 15.6f, 16.2f), color, style = line)
             drawPath(path(9.8f, 13.2f, 14.2f, 13.2f), color, style = line)
+        }
+        // a round place in a frame
+        Glyph.MASKING -> {
+            drawPath(path(3f, 4f, 21f, 4f, 21f, 20f, 3f, 20f, close = true), color, style = line)
+            drawCircle(color, 4.6f * unit, at(12f, 12f))
+        }
+        Glyph.PLUS -> {
+            drawPath(path(12f, 5f, 12f, 19f), color, style = line)
+            drawPath(path(5f, 12f, 19f, 12f), color, style = line)
+        }
+        Glyph.PLUS_MINUS -> {
+            drawPath(path(8f, 3.5f, 8f, 12.5f), color, style = line)
+            drawPath(path(3.5f, 8f, 12.5f, 8f), color, style = line)
+            drawPath(path(12.5f, 17.5f, 20.5f, 17.5f), color, style = line)
+        }
+        Glyph.BRUSH -> {
+            drawPath(path(20f, 3.5f, 11f, 13.5f), color, style = Stroke(3f * unit, cap = StrokeCap.Round))
+            drawPath(path(10f, 13f, 6.2f, 14.6f, 5.4f, 18f, 3.5f, 20f, 8.5f, 20f, 11.6f, 17.6f, 11.5f, 14.5f, close = true), color, style = line)
+        }
+        Glyph.LINEAR -> {
+            drawPath(path(3f, 6f, 21f, 6f), color, style = Stroke(3.4f * unit, cap = StrokeCap.Round))
+            drawPath(path(3f, 12f, 21f, 12f), color, style = Stroke(2f * unit, cap = StrokeCap.Round))
+            drawPath(path(3f, 18f, 21f, 18f), color, style = Stroke(0.9f * unit, cap = StrokeCap.Round))
+        }
+        Glyph.RADIAL -> {
+            drawCircle(color, 9f * unit, at(12f, 12f), style = line)
+            drawCircle(color, 4f * unit, at(12f, 12f))
+        }
+        Glyph.ERASER -> {
+            drawPath(path(14.5f, 4f, 20.5f, 10f, 11.5f, 19f, 8f, 19f, 3.5f, 14.5f, close = true), color, style = line)
+            drawPath(path(9f, 9.5f, 15f, 15.5f), color, style = line)
+            drawPath(path(8f, 20.5f, 20f, 20.5f), color, style = line)
+        }
+        Glyph.INVERT -> {
+            drawCircle(color, 9f * unit, at(12f, 12f), style = line)
+            drawArc(color, 90f, 180f, true, at(3f, 3f), Size(18f * unit, 18f * unit))
         }
         Glyph.CHECK -> drawPath(path(5f, 12.5f, 10f, 17.5f, 19f, 7f), color, style = Stroke(2.6f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }

@@ -167,7 +167,7 @@ class EditActions(
 }
 
 /** What there is to do with a photo, in the row at the very bottom. */
-internal val tools = listOf("Presets" to Glyph.FILM, "Crop" to Glyph.CROP, "Edit" to Glyph.EDIT)
+internal val tools = listOf("Presets" to Glyph.FILM, "Crop" to Glyph.CROP, "Edit" to Glyph.EDIT, "Masks" to Glyph.MASKING)
 
 /** The parts of Edit, in the row above it. */
 internal val sections = listOf("Light" to Glyph.LIGHT, "Color" to Glyph.COLOR, "Effects" to Glyph.EFFECTS, "Detail" to Glyph.DETAIL, "Extras" to Glyph.EXTRAS)
@@ -232,13 +232,18 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
     val tab = if (main != "Edit") main else if (folded) "" else section
     val pages = pagesOf(tab)
     val page = pages.getOrNull(t.pages[tab] ?: 0) ?: pages.firstOrNull()
-    val sliders = page?.second.orEmpty()
-    val cover = coverFor(ui, t)
+    val masking = main == "Masks"
+    t.follow(edit.masks)
+    val mask = t.maskOf(edit).takeIf { masking }
+    // it can be gone after a step back, and its sliders with it
+    if (masking && mask == null) t.maskSection = SHAPE
+    val sliders = if (masking) maskSlidersOf(t.maskSection) else page?.second.orEmpty()
+    val cover = coverFor(ui, t) ?: if (masking) maskCover(ui, t) else null
     // Not a function handed on as ::adjust: Compose counts two of those as the same one, even when each holds another edit. The first
     // would stay in use, and take back whatever else was changed since.
     val adjust = { to: Adjust, key: String ->
         if (key in sliders) t.active[tab] = key
-        act.change(edit.copy(adjust = to), key)
+        if (mask == null) act.change(edit.copy(adjust = to), key) else act.change(edit.withMask(t.mask, mask.copy(adjust = to)), "mask.${t.mask}.$key")
     }
     /** What a finger still does in one tool ends before the next one opens. */
     fun go(does: () -> Unit) {
@@ -267,28 +272,33 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
         TextAction(if (ui.working) "Saving" else if (LocalDensity.current.fontScale > 1.5f) "Save" else "Save copy", enabled = ready, tone = Color.Transparent, onClick = act.save)
     }
     val source = ui.source?.picture
-    val tool = if (ui.working || ui.picture == null || source == null) null else remember(edit, act, source) { Touching(edit, act, t, source) }.forTab(tab)
+    val touch = if (ui.working || ui.picture == null || source == null) null else remember(edit, act, source) { Touching(edit, act, t, source) }
+    val tool = touch?.forTab(tab)
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp), Alignment.Center) {
-        if (ui.picture != null) Shown(ui, tab, act, t, cover, tool, if (ui.working) emptyMap() else sliders, said?.first, adjust) else Text(ui.problem ?: "Opening the photo", color = Quiet)
+        if (ui.picture != null) Shown(ui, tab, act, t, cover, tool, if (ui.working) emptyMap() else sliders, mask?.adjust ?: edit.adjust, said?.first, adjust) else Text(ui.problem ?: "Opening the photo", color = Quiet)
         if (ui.picture != null && tab == "Curve") CurveOverPhoto(edit.adjust, channel, ui.histogram, ui.comparing, act.compare, adjust, act.done)
-        else if (tool != null) CompareButton(ui.comparing, act.compare, Modifier.align(Alignment.BottomEnd))
-        if (ui.picture != null && ui.showsHistogram && tab != "Curve" && !ui.comparing) Histogram(ui.histogram, ui.channels, Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 6.dp))
+        // nothing lies over the photo but the mask itself. Its sliders have holding the photo to compare
+        else if (tool != null && !masking) CompareButton(ui.comparing, act.compare, Modifier.align(Alignment.BottomEnd))
+        if (ui.picture != null && ui.showsHistogram && tab != "Curve" && !ui.comparing && !(masking && t.maskSection == SHAPE)) Histogram(ui.histogram, ui.channels, Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 6.dp))
         if (ui.busy && ui.picture != null) CircularProgressIndicator(Modifier.align(Alignment.TopEnd).padding(12.dp).size(24.dp).semantics { contentDescription = "Working on the photo" }, color = Bright, strokeWidth = 2.5.dp)
     }
     if (ui.problem != null && ui.picture != null) Text(ui.problem, Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center)
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)).background(PanelSurface)) {
         // what was opened from a part of Edit has its own way back, and takes the room of the row. So the photo stays where it is
-        val withRow = main == "Edit" && tab !in inside
+        val withRow = masking || main == "Edit" && tab !in inside
         val row = 46.dp + with(LocalDensity.current) { 17.sp.toDp() }
         // the curve needs no more than a row, as it lies on the photo
-        val height = if (tab == "Curve") Modifier.padding(top = 6.dp, bottom = 6.dp) else Modifier.height(PANEL + if (withRow) 0.dp else row + 1.dp).padding(top = 10.dp)
+        val height = if (tab == "Curve") Modifier.padding(top = 6.dp, bottom = 6.dp) else Modifier.height(if (masking) MASK_PANEL else PANEL + if (withRow) 0.dp else row + 1.dp).padding(top = 10.dp)
         val back = inside[tab]?.let { from -> WayBack(from) { go { section = from } } }
         // the arrow scrolls away with a long panel, so the back button and the button of Edit lead there too
         BackHandler(enabled = back != null && !ui.working) { back?.go?.invoke() }
+        val choice = MaskChoice(edit, t, act, touch)
+        if (masking) MaskRow(edit, t, act, choice, source)
         if (tab.isNotEmpty()) CompositionLocalProvider(LocalWayBack provides back) {
             Box(Modifier.fillMaxWidth().then(height)) {
                 when (tab) {
                     "Presets" -> PresetPanel(ui, t, act)
+                    "Masks" -> if (t.maskSection == SHAPE) ShapePanel(edit, t, act, choice) else MaskPanel(edit, t, act, adjust)
                     "Crop" -> CropPanel(edit, ui.taken.cut.shape, t, source, act)
                     "Light" -> LightPanel({ go { section = it } }, edit, t, source, act, adjust)
                     "Color" -> ColorPanel({ go { section = it } }, edit, t, source, act, adjust)
@@ -306,7 +316,16 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
             }
         }
         val used = remember(edit, ui.taken) { ui.changed.mapTo(HashSet(), ::sectionOf) }
-        if (withRow) {
+        if (masking) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
+            ButtonRow(maskSections.size) { each ->
+                val changed = mask?.used().orEmpty()
+                for ((name, glyph) in maskSections) {
+                    val on = t.maskSection == name
+                    ToolButton(name, glyph, each.height(row), on, name in changed, (mask != null || name == SHAPE) && !ui.working) { go { t.maskSection = name } }
+                }
+            }
+        } else if (withRow) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
             ButtonRow(sections.size + 1) { each ->
                 ToolButton("Auto", Glyph.AUTO, each.height(row), false, false, ready && source != null, Role.Button) {
@@ -324,10 +343,12 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
-        if (main == "Crop") Cutting(edit, ui.working, act) { go { main = "" } } else ButtonRow(tools.size) { each ->
+        if (main == "Crop") Task("Crop", edit.cut, { edit.copy(cut = it) }, ui.working, act) { go { main = "" } }
+        else if (masking) Task("Masks", edit.masks, { edit.copy(masks = it) }, ui.working, act) { go { main = "" } }
+        else ButtonRow(tools.size) { each ->
             for ((name, glyph) in tools) {
                 val on = main == name
-                val changed = if (name == "Edit") used.any { k -> sections.any { it.first == k } } else name in used
+                val changed = if (name == "Edit") used.any { k -> sections.any { it.first == k } } else if (name == "Masks") edit.masks.isNotEmpty() else name in used
                 // with a tool open the words make room for it
                 ToolButton(name, glyph, each.folding(on) { go { if (it) main = "" } }, on, changed, !ui.working, words = main.isEmpty()) { if (on && back != null) back.go() else go { main = if (on) "" else name; folded = false } }
             }
@@ -337,6 +358,9 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
 
 /** How high the sliders of Edit are. */
 private val PANEL = 206.dp
+
+/** Lower, as the row of masks is above it. */
+private val MASK_PANEL = 178.dp
 
 /** What TalkBack offers for a tool that is open. */
 private fun Modifier.folding(open: Boolean, fold: (Boolean) -> Unit) = semantics { if (open) collapse { fold(true); true } }
@@ -365,14 +389,14 @@ private fun ToolButton(name: String, glyph: Glyph, modifier: Modifier, on: Boole
     }
 }
 
-/** Cutting is a task of its own: it is kept, or left as if nothing had been tried. */
+/** Cutting and masking are tasks of their own: what was done is kept, or left as if nothing had been tried. */
 @Composable
-private fun Cutting(edit: PhotoEdit, working: Boolean, act: EditActions, close: () -> Unit) {
-    val before = remember { edit.cut }
+private fun <T> Task(name: String, now: T, with: (T) -> PhotoEdit, working: Boolean, act: EditActions, close: () -> Unit) {
+    val before = remember { now }
     BackHandler(enabled = !working, onBack = close)
     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 1.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        GlyphAction(Glyph.CLOSE, "Leave it as it was", enabled = !working) { if (edit.cut != before) act.once(edit.copy(cut = before)); close() }
-        Text("Crop", style = MaterialTheme.typography.titleMedium, maxLines = 1)
+        GlyphAction(Glyph.CLOSE, "Leave it as it was", enabled = !working) { if (now != before) act.once(with(before)); close() }
+        Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
         GlyphAction(Glyph.CHECK, "Done", enabled = !working, onClick = close)
     }
 }

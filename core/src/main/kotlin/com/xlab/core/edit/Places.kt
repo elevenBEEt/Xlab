@@ -23,7 +23,7 @@ data class Stroke(
     val auto: Boolean = false,
 )
 
-enum class PieceKind(val label: String) { BRUSH("Brush"), LINEAR("Linear"), RADIAL("Radial"), LIGHT("Brightness"), COLOR("Color") }
+enum class PieceKind(val label: String) { BRUSH("Brush"), LINEAR("Gradient"), RADIAL("Circle"), LIGHT("Brightness"), COLOR("Color") }
 enum class Join(val label: String) { ADD("Add"), SUBTRACT("Subtract"), INTERSECT("Intersect") }
 
 /**
@@ -41,6 +41,17 @@ data class Mask(
 ) {
     /** Whether the photo looks any different with it. */
     val works get() = shown && amount > 0f && pieces.isNotEmpty() && adjust != Adjust()
+}
+
+/**
+ * Where the one at [at] is in [new], when somebody else changed the list, as a step back does. Null when it is no longer there. One that
+ * was only changed itself is still the same one, as long as the others are.
+ */
+fun <T> List<T>.follow(at: Int, new: List<T>): Int? {
+    val one = getOrNull(at) ?: return null
+    if (new.getOrNull(at) == one) return at
+    new.indexOf(one).let { if (it >= 0) return it }
+    return at.takeIf { new.size == size && indices.all { i -> i == at || this[i] == new[i] } }
 }
 
 /** What a mask can change, in the order it is offered. */

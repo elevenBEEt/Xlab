@@ -1,6 +1,7 @@
 package com.xlab.camera.ui.edit
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -13,8 +14,10 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.dp
 import com.xlab.camera.save.Preset
 import com.xlab.camera.ui.Bright
+import com.xlab.core.edit.Mask
 import com.xlab.core.edit.PhotoEdit
 import com.xlab.core.edit.Spot
+import com.xlab.core.edit.follow
 import com.xlab.core.raw.PackedImage
 import com.xlab.core.render.Guide
 import com.xlab.core.render.Placing
@@ -39,6 +42,42 @@ class EditTools {
     /** The slider a finger rests on. */
     var held by mutableStateOf<String?>(null)
 
+    /** The mask that is chosen, and which of its parts. */
+    var mask by mutableStateOf<Int?>(null)
+    var piece by mutableIntStateOf(0)
+    /** The masks that [mask] was chosen from. */
+    private var masks = emptyList<Mask>()
+
+    /** Undo, paste and the cross change the masks too. The choice stays with the mask it was made for, and ends when that is gone. */
+    fun follow(now: List<Mask>) {
+        if (now == masks) return
+        val old = mask?.let(masks::getOrNull)
+        val at = mask?.let { masks.follow(it, now) }
+        piece = at?.let { old!!.pieces.follow(piece, now[it].pieces) } ?: 0
+        mask = at
+        masks = now
+    }
+
+    /** Chooses the mask [at] of [now], which are about to be the masks of the photo. */
+    fun choose(at: Int?, part: Int, now: List<Mask>) { masks = now; mask = at; piece = part }
+
+    /** What is open for it, one of [maskSections]. */
+    var maskSection by mutableStateOf(SHAPE)
+    /** The red stays, and does not only come while a finger shapes a mask. */
+    var cover by mutableStateOf(false)
+    /** A finger shapes a mask. */
+    var finger by mutableStateOf(false)
+    /** The size of the brush is being changed, and shown on the photo. */
+    var sizing by mutableStateOf(false)
+    /** No more strokes fit into the notes of the photo. */
+    var full by mutableStateOf(false)
+    var size by mutableFloatStateOf(0.06f)
+    var feather by mutableFloatStateOf(0.5f)
+    var flow by mutableFloatStateOf(1f)
+    var density by mutableFloatStateOf(1f)
+    var erase by mutableStateOf(false)
+    var auto by mutableStateOf(false)
+
     /** The next tap says what is grey. */
     var pickGrey by mutableStateOf(false)
     var dragMix by mutableStateOf(false)
@@ -58,11 +97,14 @@ class EditTools {
         grab = null
         pickGrey = false
         held = null
+        finger = false
+        sizing = false
+        full = false
         crop = CropTouch.FRAME
     }
 }
 
-class Grab(val what: String, val at: Offset, val v: List<Float> = emptyList(), val number: Int = 0)
+class Grab(val what: String, val at: Offset, val v: List<Float> = emptyList(), val number: Int = 0, /** How far a finger may shake before it moves something. */ val rest: Float = 0f)
 
 /**
  * What one finger on the photo does while a tool is open. Places are parts of the shown photo from 0 to 1. Two fingers still look closer.
@@ -73,6 +115,8 @@ class PhotoTool(
     val down: (at: Offset, zoom: Float, near: Float) -> Boolean, val move: (Offset) -> Unit = {}, val up: () -> Unit = {},
     /** A second finger came: it was no touch of this tool. */
     val cancel: () -> Unit = {},
+    /** The same for whoever cannot see the photo. */
+    val steps: List<Pair<String, () -> Unit>> = emptyList(),
     /** On top of the photo. [Seen] turns places of the photo into places on the screen. */
     val draw: DrawScope.(Seen) -> Unit = {},
 )
@@ -100,7 +144,7 @@ internal fun DrawScope.knob(at: Offset, color: Color = Bright, size: Float = 8f)
 class Touching(val edit: PhotoEdit, val act: EditActions, val t: EditTools, val source: PackedImage) {
     val w = source.width
     val h = source.height
-    private val placing = Placing(edit.cut, w, h, edit.extras.border)
+    val placing = Placing(edit.cut, w, h, edit.extras.border)
     fun view(p: Spot) = placing.fromOriginal(p).let { Offset(it.x, it.y) }
     fun original(p: Offset) = placing.toOriginal(p.x, p.y)
     /** Width to height of what is shown, without a border. */
@@ -110,6 +154,7 @@ class Touching(val edit: PhotoEdit, val act: EditActions, val t: EditTools, val 
         "Color" -> colorTouch()
         "Mixer" -> mixerTouch()
         "Crop" -> cropTouch()
+        "Masks" -> maskTouch()
         else -> null
     }
 
