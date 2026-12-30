@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>A camera app made for one phone.</b><br>
-  It merges several sensor frames into one photo and finishes it with a film look, all on the phone.
+  It takes the phone's own picture, a RAW file, or merges several sensor frames, and adds film looks when you edit.
 </p>
 
 <p align="center">
@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/screens.png" width="100%" alt="Four screens of Xlab: the camera with its films, Manual mode, tuning a film, and the settings">
+  <img src="docs/images/screens.png" width="100%" alt="Four screens of Xlab from an older version: the camera with its films, Manual mode, tuning a film, and the settings">
 </p>
 
 <p align="center">
@@ -37,12 +37,14 @@ What it aims for:
 
 | Mode | Best for | Sensor frames |
 |---|---|---|
-| **Photo** | Everyday | 3, or 5 in the dark |
+| **Normal** | Everyday: the camera chip's own 8 MP picture | 1 |
+| **RAW** | Editing elsewhere: a 12 MP DNG, with a normal photo beside it | 1 |
 | **HDR** | Bright sky and dark shadows in one picture | 3 to 8, you choose |
 | **Night** | Dark places, when you can hold still for a moment | 4 to 15, you choose |
 | **Manual** | Your own shutter time, ISO, light and focus | Several, or one when the shutter time is long |
 
-- **Edit later.** Xlab keeps a clean original, so you can change the film, light, cut or angle and get a new photo.
+- **Films come later.** The camera saves a natural picture. Xlab keeps a clean original, and Edit adds a film, light, cut, angle and
+  extras to get a new photo.
 - **Film extras.** Red glow around lamps, light leaks, a border and a printed date. You can turn each of them off.
 - **Lock.** Hold a finger on the picture to lock focus and exposure.
 - **Faces lit well.** Faces are kept from turning out black or white. Skin beside a lamp keeps its color even when a face was not found.
@@ -65,39 +67,35 @@ under which licenses, is in [LOOKS_LICENSES.md](LOOKS_LICENSES.md).
 
 ```mermaid
 flowchart TD
-    A[Press the shutter] --> B[Take a burst of RAW frames]
-    B --> C[Line them up and merge them<br>less noise, safer highlights]
-    B --> D[Look for a face]
-    C --> E[Develop<br>color, light, noise]
-    D --> E
-    E --> F[Add film glow and look]
-    F --> G[Sharpen, add border and date]
+    A[Press the shutter] --> B{Which kind?}
+    B -->|Normal or RAW| P[The camera chip's picture]
+    B -->|RAW too| R([Sensor file, DNG])
+    B -->|HDR, Night, Manual| C[Line up and merge a burst<br>less noise, safer highlights]
+    C --> E[Develop<br>color, light, noise, faces]
+    P --> G[Sharpen and save]
+    E --> G
     G --> H([Finished photo])
-    E --> I([Clean original])
-    I -. Edit .-> F
+    G --> I([Clean original])
+    I -. Edit .-> F[Film and extras]
 ```
 
-This is the usual way. "Fast 8 MP" skips the burst and uses the camera chip's own picture. Photo mode switches to it by itself when
-memory is low or the flash fires.
-
 The camera keeps the photo and RAW outputs open, so the shutter does not wait for a restart. Each burst takes every frame the reader
-already has, then copies those frames and gives the camera buffers back before the merge. The look and the JPEG are written from the
-developed picture in one pass. A kept original is a second JPEG of that same picture, without the look, written while the finished
-file is saved.
+already has, then copies those frames and gives the camera buffers back before the merge. The JPEG is written from that picture in one
+pass. A kept original is a second JPEG of the same picture, cut to 4:3, written while the finished file is saved.
 
 <details>
 <summary><b>Which frames are taken</b></summary>
 
 <br>
 
-- **Photo, HDR and Manual** use one short frame, which keeps the highlights, and two or more long ones, which keep the shadows clean
+- **HDR and Manual** use one short frame, which keeps the highlights, and two or more long ones, which keep the shadows clean
   (`BracketPlan.kt`, `Merge.kt`). Manual takes a single frame when the shutter time is long.
 - **HDR** also takes one frame that is two stops darker than the short one. It takes the short one's place only when that is too bright
   for the sensor in more than half a percent of the picture and the darker one saves a good part of it, or a third of a percent of the
   picture (`needsDarker` in `BracketPlan.kt`). Otherwise it is dropped before any work is done.
 - **Night** merges up to 15 frames that are all exposed alike (`BurstPlan.kt`). With a lamp in view, and "Keep lamps at night" on, every frame is taken a stop darker so the lamp keeps its shape. Develop brightens the picture back. Deep shade gets a little more grain. The setting can turn this off.
   In nearly no light, with no face in view and the lens close by, two test frames first tell whether the place is far away (`FarFocus.kt`).
-- **People** get a shutter of 1/50 s in Photo and HDR where there is light enough, as by day in a room, and 1/30 s where it is a bit
+- **People** get a shutter of 1/50 s in HDR where there is light enough, as by day in a room, and 1/30 s where it is a bit
   darker (`shutterForPeople` in `BracketPlan.kt`). By lamplight, where the picture needs the light more, nothing changes.
 - **In dim places** Xlab looks right after the button is pressed whether the phone and the scene hold still (`Stillness.kt`,
   `Steadiness.kt`). If so it takes frames of 1/10 s, in Night 1/5 s when the phone is propped up. Otherwise they stay short.
@@ -124,10 +122,10 @@ file is saved.
 
 <br>
 
-- Bright spots glow red as on real film. How much depends on the look.
+- In Edit, bright spots glow red as on real film. How much depends on the look.
 - The glow and the light leak are one small map that is added to the picture before the look (`Light.kt`, `xlab.cpp`). Date and border come with it
   (`Extras.kt`).
-- The kept original has none of them, so Edit can make a new photo from it with another film, brightness, cut or angle (`Turn.kt`,
+- The camera adds none of them. Edit makes a new photo from the kept original with a film, brightness, cut or angle (`Turn.kt`,
   `EditScreen.kt`).
 
 </details>

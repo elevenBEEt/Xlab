@@ -11,7 +11,7 @@ class SettingsTest {
     @Test fun defaultsSurviveSaveAndLoad() = assertEquals(Settings(), parseSettings(Settings().toText()))
 
     @Test fun changedValuesSurviveSaveAndLoad() {
-        val s = Settings().with(Keys.GRID, "true").with(Keys.QUALITY, "90").with(Keys.LAST_LOOK, "leica")
+        val s = Settings().with(Keys.GRID, "true").with(Keys.QUALITY, "90").with(Keys.DEFAULT_LOOK, "leica")
         assertEquals(s, parseSettings(s.toText()))
         assertTrue(s.on(Keys.GRID)); assertEquals(90f, s.number(Keys.QUALITY))
     }
@@ -51,7 +51,6 @@ class SettingsTest {
     @Test fun theOldHdrFrameCountIsForgotten() {
         // version 0.7 wrote every value to its file, and six frames meant something else then
         assertEquals(4f, parseSettings("hdrFrames=6\nphotoDetail=fast").number(Keys.HDR_FRAMES))
-        assertEquals("fast", parseSettings("photoDetail=fast").text(Keys.DETAIL))
     }
 
     @Test fun favouriteLooksComeFirstInTheOrderTheyWereMarked() {
@@ -63,5 +62,17 @@ class SettingsTest {
         assertEquals(listOf("d", "b"), parseSettings(s.toText()).favourites())
         assertEquals(listOf("b"), s.withFavourite("d", false).favourites())
         assertEquals(emptyList<String>(), Settings().favourites())
+    }
+
+    @Test fun theCameraOffersNormalRawHdrNightAndManual() {
+        val offered = (specs.first { it.key == Keys.MODE }.kind as Kind.Choice).options
+        assertEquals(listOf("photo" to "Normal", "raw" to "RAW", "hdr" to "HDR", "night" to "Night", "manual" to "Manual"), offered)
+        assertEquals("raw", parseSettings("mode=raw").text(Keys.MODE))
+    }
+
+    /** RAW and the size of a normal photo are chosen on the camera screen now. */
+    @Test fun nothingInTheSettingsDecidesWhatANormalPhotoIs() {
+        assertEquals(emptyList<String>(), specs.filter { it.key == "photoDetail" || it.key == "saveRaw" || it.key == "rememberLook" }.map { it.key })
+        assertEquals(Settings(), parseSettings("photoDetail=full\nsaveRaw=true\nrememberLook=false"))
     }
 }

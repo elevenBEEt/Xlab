@@ -24,9 +24,6 @@ class LaunchTest {
         rule.onNodeWithText("Contrast").assertIsDisplayed()
         rule.onNodeWithText("Back").performClick()
         rule.onNodeWithText("Back").performClick()
-        rule.onNodeWithText("Edit film").performClick()
-        rule.onNodeWithText("Strength").assertIsDisplayed()
-        rule.onNodeWithText("Done").performClick()
         rule.onNodeWithContentDescription("Your photos").performClick()
         rule.waitUntil(5_000) { runCatching { rule.onNodeWithText("No photos yet").assertIsDisplayed() }.isSuccess }
         rule.onNodeWithText("Back").performClick()

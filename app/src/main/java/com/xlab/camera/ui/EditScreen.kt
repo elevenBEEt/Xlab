@@ -74,7 +74,7 @@ fun EditPhoto(
     // one height for all, so the picture stays where it is
     Box(Modifier.fillMaxWidth().height(200.dp).padding(top = 8.dp), Alignment.Center) {
         when (tab) {
-            "Film" -> LookStrip(looks, lookId, samples, onChoose = act.look)
+            "Film" -> LookStrip(looks, lookId, samples, act.look)
             "Light" -> Amount("Brightness", edit.brightness, -0.4f..0.4f, Math.round(edit.brightness * 100).let { if (it > 0) "+$it" else "$it" }) { act.edit(edit.copy(brightness = it)) }
             "Crop" -> CropPanel(edit, act.edit)
             else -> ExtrasPanel(extras, (look?.glow ?: 0f) > 0f, act.extras)

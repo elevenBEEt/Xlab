@@ -16,11 +16,10 @@ import com.xlab.core.NativeImage
 import com.xlab.core.camera.Crop
 import com.xlab.core.camera.FocusWait
 import com.xlab.core.camera.Manual
-import com.xlab.core.camera.fastPhotoWhy
+import com.xlab.core.camera.keepsThePhonesPicture
 import com.xlab.core.camera.meteringFor
 import com.xlab.core.camera.handedOver
 import com.xlab.core.camera.photoFrames
-import com.xlab.core.camera.photoRawSlots
 import com.xlab.core.camera.planManual
 import com.xlab.core.camera.readingFor
 import com.xlab.core.camera.skinOf
@@ -59,7 +58,7 @@ import com.xlab.core.raw.warmthKept
 import com.xlab.core.raw.part
 import com.xlab.core.raw.smallCopy
 import com.xlab.core.render.Frame
-import com.xlab.core.render.extrasOf
+import com.xlab.core.render.Extras
 import com.xlab.core.render.frameFor
 import com.xlab.core.render.smallSquare
 import com.xlab.core.render.yuvToPacked
@@ -76,6 +75,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private val ORIGINAL_LOOK = Look("original", "Original")
 private val ORIGINAL_LUT = CubeLut.identity(2)
+/** No film at all: the picture as it is. */
+private val NATURAL_LOOK = Look("normal", "Normal")
 
 /** How long to look whether everything is still, at most. A photo is for the moment, Night for what can wait. */
 private const val PHOTO_WAIT_MS = 250L
@@ -105,23 +106,14 @@ class Shooter(private val app: App, private val camera: CameraController) {
 
     private val phone = app.phone
 
-    /** A normal photo at the sensor's full size, or the camera chip's own smaller one when that is wiser. */
-    suspend fun photo(recipe: Recipe) {
-        val s = recipe.settings
-        val condition = phone.read()
-        // heat is no reason, here or in any other mode: it only slows the work down, see Heat.kt
-        val fast = fastPhotoWhy(
-            detail = s.text(Keys.DETAIL),
-            lowMemory = condition.lowMemory,
-            hasRaw = camera.hasRaw.value,
-            hasRoom = camera.hasRoomFor(photoRawSlots()),
-            wantsFlash = camera.wantsFlash(),
-            measured = camera.lastResult?.get(CaptureResult.SENSOR_EXPOSURE_TIME) != null,
-        )
-        val facts = linkedMapOf<String, Any?>("phone" to condition.facts)
-        if (recipe.zoom > 1f && fast != null) facts["zoom"] = "${recipe.zoom}, by the camera"
-        if (fast != null) return fastPhoto(recipe, facts.apply { put("fast photo", fast) })
-        ordinary(recipe, "Photo", facts)
+    /** The camera chip's own picture. */
+    suspend fun photo(recipe: Recipe) = phonePhoto(recipe, "photo")
+
+    /** The sensor's own 12 MP file, with the camera chip's picture beside it so there is something to see. */
+    suspend fun raw(recipe: Recipe) {
+        check(camera.hasRaw.value) { "This camera gives no sensor files" }
+        check(camera.hasRoomFor(1)) { "Still saving earlier photos" }
+        phonePhoto(recipe, "raw")
     }
 
     /** What the camera measured, and where. They belong together: a tap ends by itself, maybe before the frames are taken. */
@@ -162,21 +154,28 @@ class Shooter(private val app: App, private val camera: CameraController) {
         burst(recipe, r, plan, 1.0, PHOTO_TONE, "Manual", facts, chosen = plan.maxBy { it.light })
     }
 
-    private suspend fun fastPhoto(recipe: Recipe, facts: MutableMap<String, Any?>) {
+    private suspend fun phonePhoto(recipe: Recipe, mode: String) {
+        check(keepsThePhonesPicture(mode))
         val s = recipe.settings
-        val shot = camera.capturePhoto(s.on(Keys.SAVE_RAW), s.text(Keys.PHONE_SHARPEN), s.text(Keys.PHONE_NOISE))
+        val withRaw = mode == "raw"
+        // heat is no reason to change anything, here or in any other mode: it only slows the work down, see Heat.kt
+        val facts = linkedMapOf<String, Any?>("phone" to phone.read().facts, "asked for" to if (withRaw) "RAW and normal" else "normal")
+        if (recipe.zoom > 1f) facts["zoom"] = "${recipe.zoom}, by the camera"
+        val natural = recipe.copy(look = NATURAL_LOOK, lut = ORIGINAL_LUT)
+        val shot = camera.capturePhoto(withRaw, s.text(Keys.PHONE_SHARPEN), s.text(Keys.PHONE_NOISE))
         waited(recipe, camera.focusWait, facts)
-        val meta = describe(shot.results.first(), recipe, "Photo")
+        val meta = describe(shot.results.first(), natural, "Photo")
         enqueue(shot) {
             val rawCopy = shot.raw.firstOrNull()?.copiedRaw()
-            val rawProblem = rawCopy?.let { saveRaw(it, rawMeta(camera.characteristics, shot.results.first()), meta) }
+            val rawProblem = if (!withRaw) null else if (rawCopy == null) IllegalStateException("The camera gave no sensor frame")
+                else saveRaw(rawCopy, rawMeta(camera.characteristics, shot.results.first()), meta)
             val yuv = shot.yuv.first().copiedYuv()
             shot.close()
             val start = System.nanoTime()
             val packed = yuvToPacked(yuv.width, yuv.height, yuv.y, yuv.yStride, yuv.u, yuv.v, yuv.uvStride, yuv.uvStep)
             facts["work"] = "${packed.width}x${packed.height}, colors ${since(start)} ms"
-            Diagnostics.log("Photo: ${facts["work"]}, fast because: ${facts["fast photo"]}")
-            finish(packed, meta, recipe, facts) { withDetails(recipe, shot, null, facts) }
+            Diagnostics.log("Photo: ${facts["work"]}, asked for ${facts["asked for"]}")
+            finish(packed, meta, natural, facts) { withDetails(natural, shot, null, facts) }
             tell(rawProblem)
         }
     }
@@ -313,7 +312,6 @@ class Shooter(private val app: App, private val camera: CameraController) {
             }
             val between = System.nanoTime()
             val merging = steps()
-            val rawProblem = if (kind == "Photo" && s.on(Keys.SAVE_RAW)) saveRaw(frames[main], metas[main], meta) else null
             shot.close()
             val (light, spot) = meteringFor(now, before, tapped, face?.first)
             val auto = autoFor(light.exposureNs, light.iso, slider)
@@ -329,7 +327,6 @@ class Shooter(private val app: App, private val camera: CameraController) {
             if (face != null) facts["face"] = (face.first?.let { "%.2f %.2f to %.2f %.2f".format(java.util.Locale.ROOT, it.left, it.top, it.right, it.bottom) } ?: "none") + ", ${face.second} ms"
             Diagnostics.log("$kind: ${facts["work"]}, face ${facts["face"]}")
             finish(picture, meta, recipe, facts) { withDetails(recipe, shot, raw, facts) }
-            tell(rawProblem)
             // a problem with the test file must never look like a problem with the photo
             if (test != null) runCatching { app.saveDng(meta.copy(note = "TEST").name, test.first, test.second, meta, test = true) }
                 .onFailure { Diagnostics.log("The test file was not saved", it) }
@@ -389,8 +386,10 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val seed = meta.timeMillis.toInt()
         val start = System.nanoTime()
         val frame = frameFor(picture.width, picture.height, s.text(Keys.ASPECT))
-        val file = jpegOf(picture, recipe.lut, recipe.look, frame, s.number(Keys.SHARPEN), seed, s.number(Keys.QUALITY).toInt(), extrasOf(s), meta.timeMillis, meta.rotation)
-        (recipe.look.glow * extrasOf(s).glow).let { if (it > 0f) facts["film glow"] = it }
+        // glow, leak, border and date are added when a photo is edited, never by the camera
+        val extras = Extras()
+        val file = jpegOf(picture, recipe.lut, recipe.look, frame, s.number(Keys.SHARPEN), seed, s.number(Keys.QUALITY).toInt(), extras, meta.timeMillis, meta.rotation)
+        (recipe.look.glow * extras.glow).let { if (it > 0f) facts["film glow"] = it }
         facts["look and JPEG"] = "${since(start)} ms"
         // the original is another JPEG of the same developed picture, so it can be written while the finished file is saved
         val original = if (!s.on(Keys.KEEP_ORIGINAL)) null else FutureTask {

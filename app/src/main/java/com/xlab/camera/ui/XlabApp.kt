@@ -76,9 +76,7 @@ fun XlabApp(model: CameraModel, input: PhoneInput) {
 
     if (page != "camera" && page != "photos") BackHandler { page = if (page == "look") backTo else if (page == "phone") "settings" else "camera" }
     CompositionLocalProvider(LocalTables provides model.app.looks::table) { when (page) {
-        "camera" -> CameraPage(model, input, settings, visibleLooks(looks, settings, model.lookId.collectAsStateWithLifecycle().value), { page = it }) {
-            openLook(it, "camera")
-        }
+        "camera" -> CameraPage(model, input, settings) { page = it }
         "settings" -> SettingsPage(model, settings, looks, input, { page = it }) { openLook(it, "settings") }
         "phone" -> {
             val report = remember { runCatching { buildDeviceReport(model.camera.characteristics) }.getOrElse { "The camera could not be read: ${it.message}" } }
@@ -93,16 +91,13 @@ internal fun visibleLooks(looks: List<Look>, settings: Settings, chosen: String)
     arranged(looks.filter { it.id !in settings.hiddenLooks() || it.id == chosen }, settings.favourites())
 
 @Composable
-private fun CameraPage(
-    model: CameraModel, input: PhoneInput, settings: Settings, looks: List<Look>, go: (String) -> Unit, editLook: (String) -> Unit,
-) {
+private fun CameraPage(model: CameraModel, input: PhoneInput, settings: Settings, go: (String) -> Unit) {
     val context = LocalContext.current
     val view = LocalView.current
     val window = LocalActivity.current?.window
     val state by model.camera.state.collectAsStateWithLifecycle()
     val hasRaw by model.camera.hasRaw.collectAsStateWithLifecycle()
     val baked by model.baked.collectAsStateWithLifecycle()
-    val lookId by model.lookId.collectAsStateWithLifecycle()
     val mode by model.mode.collectAsStateWithLifecycle()
     val flash by model.flash.collectAsStateWithLifecycle()
     val timer by model.timer.collectAsStateWithLifecycle()
@@ -118,10 +113,6 @@ private fun CameraPage(
     var granted by remember { mutableStateOf(context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     // Asking on every resume would loop: the permission dialog itself pauses and resumes the screen
     var asked by rememberSaveable { mutableStateOf(false) }
-    val samples by model.samples.collectAsStateWithLifecycle()
-    var tuning by rememberSaveable { mutableStateOf(false) }
-    val store = model.app.looks
-    if (tuning) BackHandler { tuning = false }
     val aim by model.aim.collectAsStateWithLifecycle()
     val holding by model.camera.isHolding.collectAsStateWithLifecycle()
     val zoom by model.zoom.collectAsStateWithLifecycle()
@@ -222,29 +213,23 @@ private fun CameraPage(
 
     CameraScreen(
         CameraUi(
-            settings, looks, lookId, mode, flash, timer, exposure, ready, hasRaw || !ready, busy, countdown, saving, message ?: saveError,
+            settings, mode, flash, timer, exposure, ready, hasRaw || !ready, busy, countdown, saving, message ?: saveError,
             problem = when (val s = state) {
                 CameraState.Denied -> "Xlab needs the camera. Allow it here, or in your phone's settings for Xlab."
                 is CameraState.Error -> s.message
                 else -> null
             },
             heat = heatSign(condition.heat, condition.batteryC), thumbnail = last?.thumbnail, focusPoint = aim?.let { it.x to it.y }, locked = holding && aim?.locked == true, tilt = input.lean, turned = input.degrees,
-            samples = samples, tuning = tuning, lookChanged = store.isChanged(lookId),
             zoom = zoom, maxZoom = if (ready) model.camera.maxZoom else 1f, manual = manual,
             reach = if (ready) ManualReach(model.camera.limits, model.camera.whiteBalances, model.camera.nearest, model.camera.knowsDistance, model.camera::reading) else ManualReach(),
             testing = testing,
         ),
         CameraActions(
-            shutter = ::shoot, look = model::chooseLook, tune = { tuning = !tuning }, changeLook = store::show,
-            keepLook = { store.looks.value.find { it.id == lookId }?.let(store::save) }, resetLook = { store.reset(lookId) }, moreLook = { editLook(lookId) }, mode = model::chooseMode, flash = model::nextFlash,
+            shutter = ::shoot, mode = model::chooseMode, flash = model::nextFlash,
             timer = model::nextTimer, aspect = model::nextAspect, exposure = model::setExposure,
             focus = { x, y -> model.aim(AimEvent.Tap(x, y)) },
             lock = { x, y -> view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); model.aim(AimEvent.Hold(x, y)) },
             zoom = model::setZoom, pinch = { model.setZoom(model.zoom.value * it) }, manual = { model.manual.value = it },
-            favourite = { id ->
-                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                model.favourite(id, id !in settings.favourites())
-            },
             photos = { go("photos") }, settings = { go("settings") },
             retry = { if (granted) surface?.let(model.camera::open) else ask.launch(Manifest.permission.CAMERA) },
         ),
