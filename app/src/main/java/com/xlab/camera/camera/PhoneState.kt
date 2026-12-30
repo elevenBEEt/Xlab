@@ -14,7 +14,7 @@ import com.xlab.core.camera.heatFor
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** How the phone is doing right now. */
-data class Condition(val heat: Heat, val batteryC: Float, val lowMemory: Boolean, val facts: String)
+data class Condition(val heat: Heat, val batteryC: Float, val facts: String)
 
 /** Watches heat and memory. A phone that is really hot works on its photos more slowly, but never makes them smaller or worse. */
 class PhoneState(private val context: Context) {
@@ -24,7 +24,7 @@ class PhoneState(private val context: Context) {
     private var asked = -HEADROOM_EVERY_MS
 
     /** The latest reading. */
-    val condition = MutableStateFlow(Condition(Heat.FINE, Float.NaN, false, "not read yet"))
+    val condition = MutableStateFlow(Condition(Heat.FINE, Float.NaN, "not read yet"))
 
     /** Reads everything anew and sets the pace of the work that is running and of all that follows. */
     @Synchronized
@@ -41,7 +41,7 @@ class PhoneState(private val context: Context) {
         val memory = ActivityManager.MemoryInfo().also { activities.getMemoryInfo(it) }
         val heat = heatFor(status, headroom, battery, condition.value.heat)
         if (NativeImage.available) NativeImage.pace(heat.threads, heat.gentle)
-        return Condition(heat, battery, memory.lowMemory, "$heat, heat status $status, heat used $headroom, battery $battery C, free memory ${memory.availMem shr 20} MB${if (memory.lowMemory) " (low)" else ""}").also { condition.value = it }
+        return Condition(heat, battery, "$heat, heat status $status, heat used $headroom, battery $battery C, free memory ${memory.availMem shr 20} MB${if (memory.lowMemory) " (low)" else ""}").also { condition.value = it }
     }
 
     companion object {

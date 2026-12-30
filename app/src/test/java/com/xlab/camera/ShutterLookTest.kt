@@ -36,4 +36,14 @@ class ShutterLookTest {
             assertEquals(kind, "neutral", model.lookFor(kind))
         }
     }
+
+    @Test fun aPressStillGetsItsColorsWhenTheChoiceChangesMeanwhile() {
+        val model = CameraModel(ApplicationProvider.getApplicationContext<App>())
+        for ((pressed, touched) in listOf("hdr" to "photo", "night" to "raw", "photo" to "hdr")) {
+            model.chooseMode(touched)
+            // the shared colors now follow the other choice and stay there
+            model.lookFor(touched)
+            assertEquals(pressed, if (pressed == "photo") "normal" else "neutral", model.lookFor(pressed))
+        }
+    }
 }

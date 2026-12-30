@@ -21,6 +21,9 @@ data class Extras(
     val leakStrength get() = when (leak) { "soft" -> 0.3f; "strong" -> 0.8f; else -> 0f }
 }
 
+/** What the camera adds to a photo: nothing. Glow, leak, border and date come when it is edited. */
+val cameraExtras = Extras(glow = 0f)
+
 fun extrasOf(s: Settings) = Extras(s.number(Keys.GLOW), s.text(Keys.BORDER), s.on(Keys.DATE), s.text(Keys.LEAK))
 
 /** Pixels of one brightness, 0 to 255, around the whole picture. */
