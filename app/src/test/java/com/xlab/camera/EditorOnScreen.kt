@@ -1,5 +1,6 @@
 package com.xlab.camera
 
+import com.xlab.core.edit.histograms
 import com.xlab.core.edit.stepTo
 import com.xlab.core.edit.Share
 import com.xlab.core.look.Look
@@ -84,6 +85,9 @@ abstract class EditorOnScreen {
     var histogram by mutableStateOf(false)
     var copied by mutableStateOf<Set<Share>?>(null)
     var pasted = 0
+    /** As the camera left it. */
+    var taken = PhotoEdit()
+    var working by mutableStateOf(false)
     var comparing by mutableStateOf(false)
 
     /** The part of the photo that is looked at closely, or null for all of it. */
@@ -106,8 +110,9 @@ abstract class EditorOnScreen {
                         val edit = history.now
                         val picture = remember(if (closeOnly) Unit else edit) { showEdited(worked.of(edit), null, bakeEdit(edit, Films(null, null), 17), edit, 1L) }
                         val close = if (!closeOnly) null else part?.let { remember(edit, it) { showCloseUp(worked.of(edit), null, bakeEdit(edit, Films(null, null), 17), edit, 1L, 0f, it) } }
+                        val bars = remember(picture, histogram) { if (histogram) histograms(IntArray(picture.width * picture.height).also { picture.getPixels(it, 0, picture.width, 0, 0, picture.width, picture.height) }) else emptyList() }
                         EditPhoto(
-                            EditUi(picture, edit, films, undoes = history.previous?.stepTo(edit), redoes = history.next?.let(edit::stepTo), canRedo = history.canRedo, opened = opened, taken = opened, showsHistogram = histogram, histogram = List(64) { 0.5f }, canPaste = copied != null, mine = mine, comparing = comparing, close = close, canUndo = history.canUndo, family = family, source = small),
+                            EditUi(picture, edit, films, undoes = history.previous?.stepTo(edit), redoes = history.next?.let(edit::stepTo), canRedo = history.canRedo, opened = opened, taken = taken, working = working, showsHistogram = histogram, histogram = bars.firstOrNull().orEmpty(), channels = bars.drop(1), canPaste = copied != null, mine = mine, comparing = comparing, close = close, canUndo = history.canUndo, family = family, source = small),
                             EditActions(
                                 change = { e, key -> history = history.put(e, key) }, done = { history = history.settled() }, undo = { history = history.undo() }, redo = { history = history.redo() }, move = { dx, _, _ -> framed += dx }, closer = { part = it },
                                 family = { family = it }, compare = { comparing = it }, copy = { copied = it }, histogram = { histogram = it }, paste = { pasted++ },

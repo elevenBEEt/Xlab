@@ -269,6 +269,10 @@ class EditPageTest {
         rule.waitUntil(20_000) { rule.onAllNodesWithText("+50").fetchSemanticsNodes().isNotEmpty() }
         menu("Back to how it was taken")
         rule.onNodeWithText("+50").assertDoesNotExist()
+        // the crop was of the copy, not of the photo
+        rule.openTool("Crop")
+        rule.onNodeWithText("0.0°").assertIsDisplayed()
+        rule.openTool("Light")
         // what the photo has of its own stays
         rule.openTool("Color")
         slide("Vibrance", 0.3f)

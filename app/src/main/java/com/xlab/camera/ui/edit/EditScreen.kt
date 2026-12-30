@@ -112,7 +112,7 @@ data class EditUi(
     val favourites: Set<String> = emptySet(),
     /** The same for red, green and blue. */
     val channels: List<List<Float>> = emptyList(),
-    /** The photo as it was when it was taken, and as it was when it was opened here. */
+    /** The photo as it came from the camera, and as it was when it was opened here. */
     val taken: PhotoEdit = PhotoEdit(),
     val opened: PhotoEdit = PhotoEdit(),
     /** Something was copied from a photo, and another photo was edited before this one. */
@@ -124,7 +124,10 @@ data class EditUi(
     val redoes: String? = null,
     /** It takes longer than usual to draw what was changed. */
     val busy: Boolean = false,
-)
+) {
+    /** What someone did to the photo. The camera already gave it a shape, a border or a date, and those are no change. */
+    val changed: Set<Share> get() = edit.changed(PhotoEdit(neutral = edit.neutral, cut = taken.cut, extras = taken.extras))
+}
 
 class EditActions(
     val cancel: () -> Unit = {},
@@ -284,7 +287,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().then(height)) {
                 when (tab) {
                     "Presets" -> PresetPanel(ui, t, act)
-                    "Crop" -> CropPanel(edit, t, source, act)
+                    "Crop" -> CropPanel(edit, ui.taken.cut.shape, t, source, act)
                     "Light" -> LightPanel({ go { section = it } }, edit, t, source, act, ::adjust)
                     "Color" -> ColorPanel({ go { section = it } }, edit, t, source, act, ::adjust)
                     "Curve" -> CurvePanel(edit.adjust, channel, { channel = it }, ::adjust, act.done)
@@ -300,7 +303,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
                 }
             }
         }
-        val used = remember(edit) { edit.changed().mapTo(HashSet(), ::sectionOf) }
+        val used = remember(edit, ui.taken) { ui.changed.mapTo(HashSet(), ::sectionOf) }
         if (withRow) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
             ButtonRow(sections.size + 1) { each ->

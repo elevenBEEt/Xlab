@@ -43,7 +43,7 @@ internal fun EditMenu(ui: EditUi, act: EditActions, ready: Boolean) {
         if (edit != ui.opened) add("Back to how it opened" to { act.once(ui.opened) })
         if (edit != ui.taken && ui.taken != ui.opened) add("Back to how it was taken" to { act.once(ui.taken) })
     })
-    if (copying) CopyDialog(edit.changed(ui.taken), { copying = false }) { copying = false; act.copy(it) }
+    if (copying) CopyDialog(ui.changed, { copying = false }) { copying = false; act.copy(it) }
 }
 
 @Composable
