@@ -202,7 +202,7 @@ fun PhotoGrid(
     } else ScreenTitle("Photos", back) {
         // the largest letters leave no room for both
         if (photos.isNotEmpty() && !lettersAreLarge()) Text("${photos.size}", Modifier.padding(end = 12.dp), color = Quiet, style = MaterialTheme.typography.bodyLarge)
-        if (photos.isNotEmpty()) TextAction("Open a photo", onClick = pick)
+        if (photos.isNotEmpty()) TextAction(if (lettersAreLarge()) "Open" else "Open a photo", onClick = pick)
     }
     if (saving > 0) Text(savingNote(saving), Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = Quiet, style = MaterialTheme.typography.bodyMedium)
     if (photos.isEmpty()) {

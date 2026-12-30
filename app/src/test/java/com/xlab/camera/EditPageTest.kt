@@ -582,6 +582,9 @@ class EditPageTest {
                 XlabTheme { val looks by model.looks.collectAsState(); val settings by model.settings.collectAsState(); PhotosPage(model, settings, looks) {} }
             }
         }
+        rule.waitUntil(20_000) { listOf("Open a photo", "Edit").any { rule.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } }
+        // with photos there, all of them are seen first
+        if (app.photos().isNotEmpty()) rule.onNodeWithContentDescription("All photos").performClick()
         waitFor("Open a photo")
         rule.onNodeWithText("Open a photo").performClick()
         rule.waitForIdle()
@@ -616,6 +619,17 @@ class EditPageTest {
         file.delete()
         rule.onNodeWithText("Edit").performClick()
         waitFor("The photo this copy was made from is gone")
+    }
+
+    @Test fun aNewCopyIsShownAlsoWhenTheGridWasOpen() {
+        shoot("Photo")
+        val file = java.io.File(app.filesDir, "other.png").apply { outputStream().use { Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        choosing(Uri.fromFile(file))
+        waitFor("Save copy")
+        rule.waitUntil(20_000) { runCatching { rule.onNodeWithContentDescription("The photo as it will be saved").assertIsDisplayed() }.isSuccess }
+        save(2)
+        // it has a name once it is loaded
+        rule.waitUntil(20_000) { runCatching { rule.onNodeWithContentDescription("Photo 1 of 2").assertIsDisplayed() }.isSuccess }
     }
 
     @Test fun choosingNoPhotoChangesNothing() {

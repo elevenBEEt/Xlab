@@ -1193,7 +1193,8 @@ class ScreensTest {
         var photos by mutableStateOf(album)
         show("photos-open-$size") { PhotoGrid(photos, 0, source, {}, {}, pick = { asked++ }) }
         rule.onNodeWithText("Photos").assertIsDisplayed()
-        rule.onNodeWithText("Open a photo").assertIsDisplayed().performClick()
+        rule.onNodeWithText(if (size == "largest") "Open" else "Open a photo").assertIsDisplayed().performClick()
+        picture("photos-open-$size")
         photos = emptyList()
         rule.waitForIdle()
         rule.onNodeWithText("Open a photo").assertIsDisplayed().performClick()
