@@ -20,6 +20,7 @@ import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -752,6 +753,50 @@ class ScreensTest {
         rule.onNodeWithText("All").performClick()
         field("all").performTouchInput { down(Offset(width * (0.04f + 0.92f * bent.first), height * (0.96f - 0.92f * bent.second))); moveTo(Offset(width * 0.4f, -height * 0.3f)); up() }
         assertEquals(PhotoEdit(), e.edit)
+    }
+
+    @Test fun aPointOfTheCurveIsWhereTheFingerIsAlsoAfterTheFieldChangedItsSize() {
+        val e = Editing(PhotoEdit(), looks, tone(3))
+        var high by mutableStateOf(700.dp)
+        show("edit-curve-size") { Box(Modifier.height(high)) { e.Show() } }
+        rule.onNodeWithText("Curve").performClick()
+        val field = rule.onNode(hasContentDescription("Curve of all", substring = true))
+        val inset = with(rule.density) { 14.dp.toPx() }
+        for (h in listOf(700.dp, 480.dp, 640.dp)) {
+            high = h
+            rule.waitForIdle()
+            field.performTouchInput {
+                fun at(x: Float, y: Float) = Offset(inset + x * (width - 2 * inset), inset + (1f - y) * (height - 2 * inset))
+                down(at(0.75f, 0.75f))
+                moveTo(at(0.7f, 0.8f))
+                moveTo(at(0.6f, 0.9f))
+                up()
+            }
+            rule.waitForIdle()
+            val point = e.edit.adjust.curves.all.single { it.first > 0f && it.first < 1f }
+            assertEquals("$h", 0.6f, point.first, 0.01f)
+            assertEquals("$h", 0.9f, point.second, 0.01f)
+            rule.onNodeWithText("Reset").performClick()
+        }
+    }
+
+    @Test fun resetIsForTheChosenColorAndTheOthersKeepTheirMark() {
+        val e = Editing(PhotoEdit(), looks, tone(3))
+        show("edit-curve-reset") { e.Show() }
+        rule.onNodeWithText("Curve").performClick()
+        for (color in listOf("Red", "Blue")) {
+            rule.onNodeWithText(color).performClick()
+            rule.onNode(hasContentDescription("Curve of ${color.lowercase()}", substring = true)).performTouchInput { down(center); moveBy(Offset(0f, -height * 0.2f)); up() }
+        }
+        val red = e.edit.adjust.curves.red
+        assertEquals(3, red.size)
+        rule.onNodeWithContentDescription("Red is changed").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Blue is changed").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Green is changed").assertDoesNotExist()
+        rule.onNodeWithText("Reset").performClick()
+        assertEquals(com.xlab.core.edit.Curves(red = red), e.edit.adjust.curves)
+        rule.onNodeWithContentDescription("Blue is changed").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Red is changed").assertIsDisplayed()
     }
 
     private fun theCurveIsLarge(share: Float) {

@@ -205,7 +205,7 @@ fun CurvePanel(curves: Curves, chosen: String, choose: (String) -> Unit, change:
                         Text(c.name, style = MaterialTheme.typography.labelLarge, color = if (on) Ink else Bright, maxLines = 1)
                     }
                     // so a bent color is not forgotten behind another one
-                    if (c.get(curves).isNotEmpty()) Box(Modifier.align(Alignment.TopEnd).size(9.dp).clip(CircleShape).background(PanelSurface).padding(1.5.dp).clip(CircleShape).background(Accent))
+                    if (c.get(curves).isNotEmpty()) Box(Modifier.align(Alignment.TopEnd).semantics { contentDescription = "${c.name} is changed" }.size(9.dp).clip(CircleShape).background(PanelSurface).padding(1.5.dp).clip(CircleShape).background(Accent))
                 }
             }
         }
@@ -257,13 +257,14 @@ private fun CurveField(channel: Channel, points: Points, histogram: List<Float>,
     val inset = 14.dp
     Canvas(
         Modifier.fillMaxSize().endsFreeOfBackSwipes().semantics { contentDescription = "Curve of ${channel.name.lowercase()}, ${points.shown().size} points" }.pointerInput(channel.name) {
-            val edge = inset.toPx()
-            val side = size.width - 2 * edge
-            fun x(at: Offset) = (at.x - edge) / side
-            fun y(at: Offset) = 1f - (at.y - edge) / side
             awaitEachGesture {
                 val down = awaitFirstDown()
                 down.consume()
+                // only now, as the field can have changed its size while it waited
+                val edge = inset.toPx()
+                val side = size.width - 2 * edge
+                fun x(at: Offset) = (at.x - edge) / side
+                fun y(at: Offset) = 1f - (at.y - edge) / side
                 val before = now.shown()
                 val near = before.indices.minBy { hypot(before[it].first - x(down.position), before[it].second - y(down.position)) }
                 val close = hypot(before[near].first - x(down.position), before[near].second - y(down.position)) * side < 28.dp.toPx()
