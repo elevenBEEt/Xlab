@@ -247,15 +247,16 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
                 family = it
                 touched = null
             },
-            pick = { at ->
-                rough?.let { from ->
-                    scope.launch {
-                        val e = history.now
-                        withContext(Dispatchers.Default) { EditColor(e, films(e)).familyOf(colorAt(from.picture, e.cut, at.x, at.y)) }?.let {
-                            family = it
-                            touched = at
-                        }
+            pick = { at, picked ->
+                val from = rough
+                if (from == null) picked(null) else scope.launch {
+                    val e = history.now
+                    val k = withContext(Dispatchers.Default) { EditColor(e, films(e)).familyOf(colorAt(from.picture, e.cut, at.x, at.y)) }
+                    if (k != null) {
+                        family = k
+                        touched = at
                     }
+                    picked(k)
                 }
             },
             move = { dx, dy, factor ->

@@ -68,6 +68,9 @@ abstract class EditorOnScreen {
     var history by mutableStateOf(History(PhotoEdit()))
     val edit get() = history.now
     val steps get() = generateSequence(history) { if (it.canUndo) it.undo() else null }.count() - 1
+    /** The app needs a moment to find a color. Then it waits here until [answer] is called. */
+    var slowly = false
+    var answer: (() -> Unit)? = null
     var family by mutableIntStateOf(0)
     /** How far the photo was moved in its frame. */
     var framed = 0f
@@ -91,7 +94,10 @@ abstract class EditorOnScreen {
                             EditActions(
                                 change = { e, key -> history = history.put(e, key) }, done = { history = history.settled() }, undo = { history = history.undo() }, move = { dx, _, _ -> framed += dx }, closer = { part = it },
                                 family = { family = it },
-                                pick = { at -> EditColor(history.now, Films(null, null)).familyOf(colorAt(source, history.now.cut, at.x, at.y))?.let { family = it } },
+                                pick = { at, picked ->
+                                    val tell = { EditColor(history.now, Films(null, null)).familyOf(colorAt(source, history.now.cut, at.x, at.y)).let { if (it != null) family = it; picked(it) } }
+                                    if (slowly) answer = tell else tell()
+                                },
                             ),
                         )
                     }

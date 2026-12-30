@@ -55,6 +55,24 @@ class GradingTest {
         assertTrue(gradingShares(0.4f, Grading(balance = 0.8f))[2] > gradingShares(0.4f, Grading())[2])
     }
 
+    @Test fun wheelsNeverTurnLightUpsideDown() {
+        val r = Random(3)
+        fun v() = r.nextInt(-10, 11) / 10f
+        val ends = listOf(-1f, 0f, 1f).let { e -> e.flatMap { a -> e.flatMap { b -> e.flatMap { c -> listOf(0f, 0.5f, 1f).map { Grading(Shade(light = a), Shade(light = b), Shade(light = c), blending = it) } } } } }
+        for (g in ends + List(300) { Grading(Shade(light = v()), Shade(light = v()), Shade(light = v()), Shade(light = v()), r.nextFloat(), v()) }) {
+            val grey = (0..255).map { paint(Adjust(grading = g), it / 255f, it / 255f, it / 255f)[1] }
+            assertEquals(0f, grey[0], 0f)
+            assertTrue("$g is lost to white", gradingLight(g)(1f) <= 1f)
+            assertTrue("$g", grey.zipWithNext().all { (a, b) -> b >= a - 1e-5f } && grey.last() <= 1f)
+            assertTrue("$g keeps a difference", g.all.light < 0f || grey[255] - grey[215] > 0.012f)
+        }
+        // and each still does its own work
+        fun one(g: Grading, at: Float) = paint(Adjust(grading = g), at, at, at)[1]
+        assertTrue("${one(Grading(highlights = Shade(light = -1f)), 0.9f)}", one(Grading(highlights = Shade(light = -1f)), 0.9f) < 0.65f)
+        assertEquals(0.2f, one(Grading(highlights = Shade(light = -1f)), 0.2f), 0.005f)
+        assertTrue(one(Grading(shadows = Shade(light = 1f)), 0.2f) > 0.3f)
+    }
+
     @Test fun blackAndWhiteHasNoColorAndItsMixDecidesHowBright() {
         val grey = Adjust(grey = true)
         val p = paint(grey, 0.8f, 0.3f, 0.2f)

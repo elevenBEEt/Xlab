@@ -46,14 +46,14 @@ internal fun ColorPanel(edit: PhotoEdit, t: EditTools, source: PackedImage?, act
     Dials(colorSliders, a, change, act.done)
 }
 
-/** The place someone taps becomes grey. */
-internal fun Touching.colorTouch(): PhotoTool? = if (!t.pickGrey) null else PhotoTool({ at, _, _ ->
-    val c = source.sampleAt(original(at))
+/** The place someone taps becomes grey. Only when the finger is lifted, as the first of two that look closer means no color. */
+internal fun Touching.colorTouch(): PhotoTool? = if (!t.pickGrey) null else PhotoTool({ at, _, _ -> t.path = listOf(at); true }, { t.path = listOf(it) }, {
+    val c = source.sampleAt(original(t.path.last()))
+    t.path = emptyList()
     val (warmth, tint) = balanceFor(c[0], c[1], c[2])
     t.pickGrey = false
     act.once(edit.copy(adjust = edit.adjust.copy(temperature = warmth, tint = tint)))
-    true
-})
+}, { t.path = emptyList() })
 
 /** The color at a place of the original, averaged over a few pixels. */
 private fun PackedImage.sampleAt(p: Spot): FloatArray {
