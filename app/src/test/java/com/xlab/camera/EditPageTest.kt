@@ -319,6 +319,23 @@ class EditPageTest {
         rule.waitUntil(30_000) { Thread.sleep(50); plain = contrast(); plain > 15 }
         model.set(com.xlab.core.settings.Keys.SHARPEN, "1.0")
         rule.waitUntil(30_000) { Thread.sleep(50); contrast() > plain * 1.15 }
+        // a photo that is being finished gets the memory, and the smaller copy stands in
+        val sharp = contrast()
+        app.pending.value = 1
+        rule.waitUntil(30_000) { Thread.sleep(50); contrast() < sharp * 0.85 }
+        app.pending.value = 0
+        rule.waitUntil(30_000) { Thread.sleep(50); contrast() > sharp * 0.95 }
+    }
+
+    @Test fun savingWaitsForAPhotoThatIsBeingFinished() {
+        shoot("Photo")
+        open()
+        app.pending.value = 1
+        rule.onNodeWithText("Save copy").performClick()
+        repeat(20) { Thread.sleep(50); rule.waitForIdle() }
+        assertEquals(1, app.photos().size)
+        app.pending.value = 0
+        rule.waitUntil(20_000) { app.photos().size == 2 }
     }
 
     /** A border makes the photo another shape, and comparing takes it away while the finger is still down. */

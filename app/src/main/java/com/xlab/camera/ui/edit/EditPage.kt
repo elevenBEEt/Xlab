@@ -62,6 +62,7 @@ import com.xlab.core.settings.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -86,6 +87,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     var rough by remember { mutableStateOf<LitCopy?>(null) }
     // every pixel, but only once someone looks closely
     var full by remember { mutableStateOf<LitCopy?>(null) }
+    val saving = model.app.pending.collectAsStateWithLifecycle().value > 0
     var part by remember { mutableStateOf<Part?>(null) }
     var close by remember { mutableStateOf<CloseUp?>(null) }
     var shown by remember { mutableStateOf<Bitmap?>(null) }
@@ -180,8 +182,10 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
             if (part != null) bars = withContext(Dispatchers.Default) { brightnessOf(made) }
         }
     }
-    LaunchedEffect(original, part != null) {
-        if (part == null || full != null) return@LaunchedEffect
+    LaunchedEffect(original, part != null, saving) {
+        // a photo that is being finished needs the memory more, and would be lost without it
+        if (saving) full = null
+        if (part == null || full != null || saving) return@LaunchedEffect
         withContext(Dispatchers.IO) { runCatching { LitCopy(context.loadOriginal(original)) } }
             .onSuccess { full = it }.onFailure { Diagnostics.log("Could not open all pixels of an original", it) }
     }
@@ -258,6 +262,8 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
                 full = null
                 part = null
                 scope.launch {
+                    // both at once could be too much, and then the photo that is being finished would be lost
+                    model.app.pending.first { it == 0 }
                     val e = history.now
                     runCatching { withContext(Dispatchers.Default) { context.saveAgain(original, filmOf(e), bakeEdit(e, films(e)), settings, e) } }
                         .onSuccess(saved)
