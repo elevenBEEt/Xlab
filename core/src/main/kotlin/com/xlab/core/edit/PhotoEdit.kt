@@ -55,6 +55,8 @@ data class Adjust(
     /** Black and white, with how bright each color gets, in the order of [families]. */
     val grey: Boolean = false,
     val greys: List<Float> = List(8) { 0f },
+    /** Turns every hue, -1 and 1 by half the wheel. Only masks offer it. */
+    val hue: Float = 0f,
 ) {
     val detail get() = DetailParams(noise, noiseDetail, noiseContrast, colorNoise, colorNoiseDetail, colorNoiseSmooth, sharpness, sharpRadius, sharpDetail, sharpMasking, texture, clarity, haze)
 }
@@ -99,8 +101,10 @@ data class PhotoEdit(
     val extras: Extras = Extras(),
     /** Xlab developed this photo, so Neutral lies under everything. Not so for the camera chip's own picture. */
     val neutral: Boolean = false,
+    /** Each works on what the ones before it left. */
+    val masks: List<Mask> = emptyList(),
 ) {
-    /** The colors of a preset. Cut and extras belong to the photo and stay. */
+    /** The colors of a preset. Cut, extras and masks belong to the photo and stay. */
     fun withColorsOf(preset: PhotoEdit) = copy(film = preset.film, strength = preset.strength, adjust = preset.adjust)
 
     fun sameColorsAs(other: PhotoEdit) = withColorsOf(other) == this
@@ -118,15 +122,7 @@ data class PhotoEdit(
         put("start", if (neutral) "neutral" else "", "")
         put("film", film, "")
         put("strength", strength, 1f)
-        for ((name, slider) in sliders) put(name, slider.get(adjust), slider.usual)
-        for ((name, points) in listOf("all" to adjust.curves.all, "red" to adjust.curves.red, "green" to adjust.curves.green, "blue" to adjust.curves.blue)) {
-            put("curve.$name", points.joinToString(",") { "${it.first}:${it.second}" }, "")
-        }
-        adjust.mixer.forEachIndexed { i, m -> put("mixer.$i", "${m.hue},${m.saturation},${m.lightness}", "0.0,0.0,0.0") }
-        fun text(s: Shade) = "${s.hue},${s.saturation},${s.light}"
-        for ((name, get) in wheels) put("wheel.$name", text(get(adjust.grading)), text(Shade()))
-        put("grey", adjust.grey, false)
-        put("greys", adjust.greys.joinToString(","), List(8) { 0f }.joinToString(","))
+        addAll(adjust.toParts(""))
         val usual = Edit()
         put("quarter", cut.quarter, usual.quarter)
         put("angle", cut.angle, usual.angle)
@@ -141,10 +137,53 @@ data class PhotoEdit(
         put("border", extras.border, plain.border)
         put("date", extras.date, plain.date)
         put("leak", extras.leak, plain.leak)
+        addAll(masksToParts(masks))
     }.joinToString(";")
 }
 
+/** Colors, light and detail as parts of a line. [head] tells those of a mask from those of the photo. */
+internal fun Adjust.toParts(head: String): List<String> = buildList {
+    fun put(key: String, value: Any, usual: Any) { if (value != usual) add("$head$key=$value") }
+    for ((name, slider) in sliders) put(name, slider.get(this@toParts), slider.usual)
+    for ((name, points) in listOf("all" to curves.all, "red" to curves.red, "green" to curves.green, "blue" to curves.blue)) {
+        put("curve.$name", points.joinToString(",") { "${it.first}:${it.second}" }, "")
+    }
+    mixer.forEachIndexed { i, m -> put("mixer.$i", "${m.hue},${m.saturation},${m.lightness}", "0.0,0.0,0.0") }
+    fun text(s: Shade) = "${s.hue},${s.saturation},${s.light}"
+    for ((name, get) in wheels) put("wheel.$name", text(get(grading)), text(Shade()))
+    put("grey", grey, false)
+    put("greys", greys.joinToString(","), List(8) { 0f }.joinToString(","))
+}
+
 private val wheels = listOf<Pair<String, (Grading) -> Shade>>("shadows" to { it.shadows }, "middle" to { it.middle }, "highlights" to { it.highlights }, "all" to { it.all })
+
+/** The values of a line, and what they mean. What makes no sense is as if it was not there. */
+internal class Parts(val values: Map<String, String>) {
+    fun number(key: String, usual: Float, range: ClosedFloatingPointRange<Float>) = values[key]?.toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(range) ?: usual
+    fun numbers(key: String): List<Float>? = values[key]?.split(",")?.map { it.toFloatOrNull()?.takeIf { v -> v.isFinite() } ?: return null }
+
+    private fun points(key: String): Points {
+        val all = values[key]?.split(",").orEmpty().map { p -> p.split(":").mapNotNull { it.toFloatOrNull()?.takeIf { v -> v in 0f..1f } } }
+        val good = all.size >= 2 && all.all { it.size == 2 } && all.zipWithNext().all { (a, b) -> b[0] > a[0] }
+        return if (good) all.map { it[0] to it[1] } else emptyList()
+    }
+
+    fun adjust(head: String): Adjust {
+        fun shade(name: String) = numbers("${head}wheel.$name")?.takeIf { it.size == 3 && it[0] in 0f..360f && it[1] in 0f..1f && it[2] in each }?.let { Shade(it[0], it[1], it[2]) } ?: Shade()
+        val a = sliders.entries.fold(Adjust()) { a, (name, s) -> s.set(a, number(head + name, s.usual, s.range)) }
+        return a.copy(
+            curves = Curves(points("${head}curve.all"), points("${head}curve.red"), points("${head}curve.green"), points("${head}curve.blue")),
+            mixer = List(8) { i ->
+                val m = numbers("${head}mixer.$i")?.filter { it in each }.orEmpty()
+                if (m.size == 3) Mix(m[0], m[1], m[2]) else Mix()
+            },
+            regions = a.regions.takeIf { it.low < it.middle && it.middle < it.high } ?: a.regions.copy(low = 0.25f, middle = 0.5f, high = 0.75f),
+            grading = a.grading.copy(shadows = shade("shadows"), middle = shade("middle"), highlights = shade("highlights"), all = shade("all")),
+            grey = values["${head}grey"] == "true",
+            greys = numbers("${head}greys")?.takeIf { g -> g.size == 8 && g.all { it in each } } ?: List(8) { 0f },
+        )
+    }
+}
 
 private const val HEAD = "Xlab edit 1"
 
@@ -154,37 +193,19 @@ private fun choices(key: String) = (specs.first { it.key == key }.kind as Kind.C
 fun parsePhotoEdit(text: String): PhotoEdit? {
     val parts = text.trim().split(";")
     if (parts.first() != HEAD) return null
-    val values = parts.drop(1).associate { it.substringBefore("=") to it.substringAfter("=", "") }
-    fun number(key: String, usual: Float, range: ClosedFloatingPointRange<Float>) = values[key]?.toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(range) ?: usual
-    fun numbers(key: String): List<Float>? = values[key]?.split(",")?.map { it.toFloatOrNull()?.takeIf { v -> v.isFinite() } ?: return null }
-    fun shade(name: String) = numbers("wheel.$name")?.takeIf { it.size == 3 && it[0] in 0f..360f && it[1] in 0f..1f && it[2] in each }?.let { Shade(it[0], it[1], it[2]) } ?: Shade()
+    val read = Parts(parts.drop(1).associate { it.substringBefore("=") to it.substringAfter("=", "") })
+    val values = read.values
     fun choice(key: String, setting: String, usual: String) = values[key]?.takeIf { it in choices(setting) } ?: usual
-    fun points(name: String): Points {
-        val all = values["curve.$name"]?.split(",").orEmpty().map { p -> p.split(":").mapNotNull { it.toFloatOrNull()?.takeIf { v -> v in 0f..1f } } }
-        val good = all.size >= 2 && all.all { it.size == 2 } && all.zipWithNext().all { (a, b) -> b[0] > a[0] }
-        return if (good) all.map { it[0] to it[1] } else emptyList()
-    }
     val usual = Edit()
     val plain = Extras()
-    val read = sliders.entries.fold(Adjust()) { a, (name, s) -> s.set(a, number(name, s.usual, s.range)) }
+    val cut = Edit(
+        read.number("quarter", 0f, 0f..3f).toInt(), read.number("angle", usual.angle, -15f..15f), values["shape"]?.takeIf { s -> shapes.any { it.first == s } } ?: usual.shape,
+        read.number("zoom", usual.zoom, 1f..Edit.MOST_ZOOM), read.number("x", usual.x, 0f..1f), read.number("y", usual.y, 0f..1f), fill = values["fill"] != "false",
+    )
     return PhotoEdit(
-        values["film"].orEmpty(), number("strength", 1f, 0f..2f),
-        read.copy(
-            curves = Curves(points("all"), points("red"), points("green"), points("blue")),
-            mixer = List(8) { i ->
-                val m = values["mixer.$i"]?.split(",")?.mapNotNull { it.toFloatOrNull()?.takeIf { v -> v in each } }.orEmpty()
-                if (m.size == 3) Mix(m[0], m[1], m[2]) else Mix()
-            },
-            regions = read.regions.takeIf { it.low < it.middle && it.middle < it.high } ?: read.regions.copy(low = 0.25f, middle = 0.5f, high = 0.75f),
-            grading = read.grading.copy(shadows = shade("shadows"), middle = shade("middle"), highlights = shade("highlights"), all = shade("all")),
-            grey = values["grey"] == "true",
-            greys = numbers("greys")?.takeIf { g -> g.size == 8 && g.all { it in each } } ?: List(8) { 0f },
-        ),
-        geometrySliders.entries.fold(Edit(
-            number("quarter", 0f, 0f..3f).toInt(), number("angle", usual.angle, -15f..15f), values["shape"]?.takeIf { s -> shapes.any { it.first == s } } ?: usual.shape,
-            number("zoom", usual.zoom, 1f..Edit.MOST_ZOOM), number("x", usual.x, 0f..1f), number("y", usual.y, 0f..1f), fill = values["fill"] != "false",
-        )) { c, (name, s) -> s.set(c, number(name, s.usual, s.range)) },
-        Extras(number("glow", plain.glow, 0f..2f), choice("border", Keys.BORDER, plain.border), values["date"] == "true", choice("leak", Keys.LEAK, plain.leak)),
-        values["start"] == "neutral",
+        values["film"].orEmpty(), read.number("strength", 1f, 0f..2f), read.adjust(""),
+        geometrySliders.entries.fold(cut) { c, (name, s) -> s.set(c, read.number(name, s.usual, s.range)) },
+        Extras(read.number("glow", plain.glow, 0f..2f), choice("border", Keys.BORDER, plain.border), values["date"] == "true", choice("leak", Keys.LEAK, plain.leak)),
+        values["start"] == "neutral", read.masks(),
     )
 }

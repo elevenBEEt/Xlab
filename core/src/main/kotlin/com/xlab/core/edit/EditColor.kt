@@ -222,6 +222,7 @@ class EditColor(edit: PhotoEdit, private val films: Films) {
         if (a.vibrance != 0f) vibrate(p)
         if (a.saturation != 0f) saturate(p, 1f + a.saturation)
         if (mixFirst) mix(p)
+        if (a.hue != 0f) turnAll(p)
         if (film == null || strength != 1f) {
             p.copyInto(plain)
             developed?.invoke(plain)
@@ -249,6 +250,17 @@ class EditColor(edit: PhotoEdit, private val films: Films) {
         // skin is pale too, but nobody wants more color in it
         val skin = (1f - abs(hueOf(p, high, chroma) - 28f) / 30f).coerceIn(0f, 1f)
         saturate(p, 1f + 0.9f * a.vibrance * pale * (1f - 0.65f * skin))
+    }
+
+    private fun turnAll(p: FloatArray) {
+        val high = maxOf(p[0], p[1], p[2])
+        val low = minOf(p[0], p[1], p[2])
+        if (high - low < 1e-5f) return
+        val before = luma(p)
+        turned(p, hueOf(p, high, high - low) + 180f * a.hue, low, high - low)
+        val gone = before - luma(p)
+        for (c in 0..2) p[c] += gone
+        fit(p)
     }
 
     private fun toGrey(p: FloatArray) {
