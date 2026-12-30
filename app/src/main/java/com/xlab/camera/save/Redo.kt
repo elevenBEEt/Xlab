@@ -7,7 +7,9 @@ import android.net.Uri
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 import com.xlab.camera.Diagnostics
+import com.xlab.core.edit.LitCopy
 import com.xlab.core.edit.PhotoEdit
+import com.xlab.core.edit.locallyLit
 import com.xlab.core.edit.parsePhotoEdit
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
@@ -38,7 +40,7 @@ fun Context.loadOriginal(uri: Uri, longSide: Int = Int.MAX_VALUE): PackedImage {
 fun showWith(picture: PackedImage, look: Look, lut: CubeLut, glow: Float = 1f): Bitmap =
     bitmapOf(picture, lut, look, Frame(0, 0, picture.width, picture.height), 0f, 1, Extras(glow))
 
-/** What [saveAgain] will save, from a smaller [picture]. */
+/** What [saveAgain] will save, from a smaller [picture] that already has the light of [LitCopy]. */
 fun showEdited(picture: PackedImage, film: Look?, lut: CubeLut, edit: PhotoEdit, taken: Long): Bitmap {
     val whole = turned(picture, edit.cut.quarter, edit.cut.angle)
     return bitmapOf(whole, lut, edit.finish(film), edit.cut.frame(whole.width, whole.height), 0f, taken.toInt(), edit.extras, taken)
@@ -57,7 +59,10 @@ fun Context.editOf(photo: Uri): PhotoEdit? = runCatching {
 /** Saves a new photo from a kept original. [lut] has all the colors of the [edit], which is kept inside the photo so it can be changed again. */
 fun Context.saveAgain(uri: Uri, film: Look?, lut: CubeLut, settings: Settings, edit: PhotoEdit): Uri {
     val loaded = loadOriginal(uri)
+    val before = System.nanoTime()
+    locallyLit(loaded, edit.adjust, into = loaded)
     val start = System.nanoTime()
+    Diagnostics.log("Editing: highlights and shadows in ${(start - before) / 1_000_000} ms")
     val picture = turned(loaded, edit.cut.quarter, edit.cut.angle)
     Diagnostics.log("Editing: turned by ${edit.cut.quarter} quarters and ${edit.cut.angle} degrees in ${(System.nanoTime() - start) / 1_000_000} ms")
     val name = contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }

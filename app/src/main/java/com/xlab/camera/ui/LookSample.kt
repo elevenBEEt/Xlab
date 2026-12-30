@@ -1,9 +1,12 @@
 package com.xlab.camera.ui
 
 import android.graphics.Bitmap
+import com.xlab.core.edit.Adjust
+import com.xlab.core.edit.locallyLit
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.render.GRAIN
+import com.xlab.core.render.argbToPacked
 import com.xlab.core.render.grainCell
 import kotlin.math.floor
 import kotlin.math.sqrt
@@ -55,6 +58,17 @@ fun lookSample(picture: Bitmap, table: CubeLut, look: Look, seed: Int = 1): Bitm
     picture.getPixels(pixels, 0, picture.width, 0, 0, picture.width, picture.height)
     val out = lookPreviewPixels(pixels, picture.width, picture.height, table, look, seed)
     return Bitmap.createBitmap(out, picture.width, picture.height, Bitmap.Config.ARGB_8888)
+}
+
+/** [picture] with the light that no table can give, or as it is when [adjust] asks for none. */
+fun litSample(picture: Bitmap, adjust: Adjust): Bitmap {
+    val pixels = IntArray(picture.width * picture.height)
+    picture.getPixels(pixels, 0, picture.width, 0, 0, picture.width, picture.height)
+    val plain = argbToPacked(picture.width, picture.height, pixels)
+    val lit = locallyLit(plain, adjust)
+    if (lit === plain) return picture
+    for (i in pixels.indices) lit.data[i].let { pixels[i] = (0xff shl 24) or ((it ushr 22) shl 16) or ((it shr 12 and 255) shl 8) or (it shr 2 and 255) }
+    return Bitmap.createBitmap(pixels, picture.width, picture.height, Bitmap.Config.ARGB_8888)
 }
 
 private fun hash(x: Int, y: Int, seed: Int): Float {

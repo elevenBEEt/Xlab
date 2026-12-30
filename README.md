@@ -131,7 +131,8 @@ pass. A kept original is a second JPEG of the same picture, cut to 4:3, written 
   film, and decides how bright each color gets.
 - **Nothing is final.** What was changed is written into the copy as one line of numbers (`PhotoEdit.kt`), so it can be opened again. It
   says nothing about the picture.
-- **Highlights and Shadows** treat a brightness the same everywhere in the photo. They do not look at what is around it yet.
+- **Highlights and Shadows** come first, before the table. They look at how bright it is around each place, so a dark corner gets lighter as a
+  whole and the folds in it stay (`LocalLight.kt`, `xlab.cpp`).
 
 - In Edit, bright spots glow red as on real film. How much depends on the look.
 - The glow and the light leak are one small map that is added to the picture before the look (`Light.kt`, `xlab.cpp`). Date and border come with it
