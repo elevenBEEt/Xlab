@@ -68,6 +68,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -385,6 +386,8 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
                 full = null
                 part = null
                 scope.launch {
+                    // both at once could be too much, and then the photo that is being finished would be lost
+                    model.app.pending.first { it == 0 }
                     val e = history.now
                     runCatching { withContext(Dispatchers.Default) { context.saveAgain(original, filmOf(e), bakeEdit(e, films(e)), settings, e, fillings) } }
                         .onSuccess {

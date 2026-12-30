@@ -341,6 +341,17 @@ class EditPageTest {
         rule.waitUntil(30_000) { Thread.sleep(50); contrast() > sharp * 0.95 }
     }
 
+    @Test fun savingWaitsForAPhotoThatIsBeingFinished() {
+        shoot("Photo")
+        open()
+        app.pending.value = 1
+        rule.onNodeWithText("Save copy").performClick()
+        repeat(20) { Thread.sleep(50); rule.waitForIdle() }
+        assertEquals(1, app.photos().size)
+        app.pending.value = 0
+        rule.waitUntil(20_000) { app.photos().size == 2 }
+    }
+
     /** A border makes the photo another shape, and comparing takes it away while the finger is still down. */
     @Test fun comparingEndsWithTheFingerAlsoWithABorder() {
         shoot("Photo")
