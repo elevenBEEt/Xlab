@@ -44,7 +44,7 @@ What it aims for:
 | **Manual** | Your own shutter time, ISO, light and focus | Several, or one when the shutter time is long |
 
 - **A deep editor.** The camera saves a natural picture and keeps a clean original. Edit starts from exactly that: light, color, curves,
-  eight colors one by one, films, warm, cool and black and white presets, cut and extras. Every step can be undone, holding the photo
+  eight colors one by one, sharpness, noise, texture and haze, films, warm, cool and black and white presets, cut and extras. Every step can be undone, holding the photo
   shows it as it was, and two fingers bring you closer to it. Each result is a new photo, which can be opened again later with all its sliders where they were.
 - **Film extras.** Red glow around lamps, light leaks, a border and a printed date. You can turn each of them off.
 - **Lock.** Hold a finger on the picture to lock focus and exposure.
@@ -78,7 +78,7 @@ flowchart TD
     E --> G
     G --> H([Finished photo])
     G --> I([Clean original])
-    I -. Edit .-> F[Light, color, curves, mixer,<br>film, cut and extras]
+    I -. Edit .-> F[Light, color, curves, mixer,<br>detail, effects,<br>film, cut and extras]
     F -.-> N([New photo])
 ```
 
@@ -125,6 +125,8 @@ pass. A kept original is a second JPEG of the same picture, cut to 4:3, written 
 
 <br>
 
+- **What looks around each place comes before the table,** in this order: Highlights and Shadows, noise, haze, clarity, texture and sharpness. Then the
+  photo is turned, straightened and gets its vignette (`Worked.kt`). Each step is kept, so moving a slider only works out what comes after it.
 - **One table for all colors.** Light, color, film, mixer and curves become one table of 65 steps for each color (`EditColor.kt`). The preview and the
   saved photo use the same one, so what you see is what is saved.
 - **In this order:** warmth and tint, light, contrast, vibrance and saturation, film, mixer, curves. In black and white the mixer comes before the
