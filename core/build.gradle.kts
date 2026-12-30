@@ -7,7 +7,8 @@ dependencies { testImplementation("junit:junit:4.13.2") }
 val nativeLibrary = layout.buildDirectory.file("native/libxlab.so")
 val nativeForTests = tasks.register<Exec>("nativeForTests") {
     val jdk = System.getProperty("java.home")
-    inputs.file("src/main/cpp/xlab.cpp")
+    // the others are parts of xlab.cpp
+    inputs.dir("src/main/cpp")
     outputs.file(nativeLibrary)
     commandLine(
         "g++", "-std=c++17", "-O3", "-ffast-math", "-Wall", "-Wno-unknown-pragmas", "-shared", "-fPIC", "-pthread", "-I$jdk/include", "-I$jdk/include/linux",

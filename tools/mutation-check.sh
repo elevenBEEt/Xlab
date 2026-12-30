@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 kotlin=core/src/main/kotlin/com/xlab/core/raw/Tone.kt
-cpp=core/src/main/cpp/xlab.cpp
+cpp=core/src/main/cpp/tone.h
 kotlin_orig='private const val KNEE = 0.6f'
 kotlin_mut='private const val KNEE = 0.2f'
 cpp_orig='static const float KNEE = 0.6f;'
@@ -21,12 +21,12 @@ fi
 
 work=$(mktemp -d)
 cp "$kotlin" "$work/Tone.kt"
-cp "$cpp" "$work/xlab.cpp"
+cp "$cpp" "$work/tone.h"
 gradle_pid=
 
 restore() {
     cp "$work/Tone.kt" "$kotlin"
-    cp "$work/xlab.cpp" "$cpp"
+    cp "$work/tone.h" "$cpp"
 }
 
 stop_gradle() {
