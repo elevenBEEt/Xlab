@@ -41,6 +41,7 @@ import com.xlab.core.edit.PhotoEdit
 import com.xlab.core.edit.Worked
 import com.xlab.core.edit.bakeEdit
 import com.xlab.core.raw.PackedImage
+import com.xlab.core.render.Part
 import com.xlab.core.render.colorAt
 import java.io.File
 import kotlin.math.hypot
@@ -71,6 +72,9 @@ abstract class EditorOnScreen {
     /** How far the photo was moved in its frame. */
     var framed = 0f
 
+    /** The part of the photo that is looked at closely, or null for all of it. */
+    var part: Part? = null
+
     fun show(start: PhotoEdit = PhotoEdit()) {
         history = History(start)
         val worked = Worked(source)
@@ -85,7 +89,7 @@ abstract class EditorOnScreen {
                         EditPhoto(
                             EditUi(picture, edit, emptyList(), canUndo = history.canUndo, family = family, source = small),
                             EditActions(
-                                change = { e, key -> history = history.put(e, key) }, done = { history = history.settled() }, undo = { history = history.undo() }, move = { dx, _, _ -> framed += dx },
+                                change = { e, key -> history = history.put(e, key) }, done = { history = history.settled() }, undo = { history = history.undo() }, move = { dx, _, _ -> framed += dx }, closer = { part = it },
                                 family = { family = it },
                                 pick = { at -> EditColor(history.now, Films(null, null)).familyOf(colorAt(source, history.now.cut, at.x, at.y))?.let { family = it } },
                             ),

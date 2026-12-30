@@ -103,8 +103,8 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, edges: Bitmap?, to
         delay(3_000)
         hint = false
     }
-    // whoever cuts has to see all of it
-    LaunchedEffect(tab == "Crop") { if (tab == "Crop") closer = Closer() }
+    // whoever cuts has to see all of it, also after a line was drawn close up
+    LaunchedEffect(cutting) { if (cutting) closer = Closer() }
     LaunchedEffect(closer, area, shape, ui.working) {
         val photo = area.fitted(shape)
         // the area can have become larger or smaller with another tool
