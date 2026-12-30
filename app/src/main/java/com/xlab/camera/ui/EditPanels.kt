@@ -291,10 +291,15 @@ private fun CurveField(channel: Channel, points: Points, histogram: List<Float>,
         val edge = inset.toPx()
         val side = size.width - 2 * edge
         fun place(x: Float, y: Float) = Offset(edge + x * side, edge + (1f - y) * side)
-        histogram.forEachIndexed { i, v ->
-            val high = v * side * 0.9f
-            drawRect(Color.White.copy(alpha = 0.18f), Offset(edge + i * side / histogram.size, edge + side - high), Size(side / histogram.size, high))
-        }
+        // one shape, as see-through bars side by side show their seams
+        if (histogram.isNotEmpty()) drawPath(Path().apply {
+            place(0f, 0f).let { moveTo(it.x, it.y) }
+            histogram.forEachIndexed { i, v ->
+                for (x in listOf(i, i + 1)) place(x / histogram.size.toFloat(), v * 0.9f).let { lineTo(it.x, it.y) }
+            }
+            place(1f, 0f).let { lineTo(it.x, it.y) }
+            close()
+        }, Color.White.copy(alpha = 0.18f))
         val thin = Color.White.copy(alpha = 0.28f)
         for (k in 0..4) {
             drawLine(thin, place(k / 4f, 0f), place(k / 4f, 1f), 1.dp.toPx())
