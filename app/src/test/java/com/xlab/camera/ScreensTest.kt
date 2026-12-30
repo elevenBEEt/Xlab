@@ -35,6 +35,9 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -340,12 +343,13 @@ class ScreensTest {
     @Test fun settingsSearchFindsAndChanges() {
         var s by mutableStateOf(Settings())
         show("settings") { SettingsScreen(s, looks, SettingsActions(set = { k, v -> s = s.with(k, v) })) }
-        rule.onNodeWithText("Looks").assertIsSelected()
-        rule.onNodeWithText("Processing").performClick()
+        fun jump(name: String) = rule.onNode(hasText(name) and isSelectable())
+        jump("Photo").assertIsSelected()
+        jump("Processing").performClick()
         rule.waitForIdle()
-        rule.onNodeWithText("Processing").assertIsSelected()
-        rule.onNodeWithText("Looks").assertIsNotSelected()
-        rule.onNodeWithText("PROCESSING").assertIsDisplayed()
+        jump("Processing").assertIsSelected()
+        jump("Photo").assertIsNotSelected()
+        rule.onNode(hasText("Processing") and isHeading()).assertIsDisplayed()
         picture("settings-processing")
         rule.onNodeWithContentDescription("Search settings").performTextInput("thirds")
         rule.onNodeWithText("Grid").performClick()
@@ -401,7 +405,7 @@ class ScreensTest {
         show("settings-top") { SettingsScreen(Settings(), looks, SettingsActions()) }
         repeat(20) { rule.onAllNodes(hasScrollToIndexAction())[1].performTouchInput { swipeUp() } }
         rule.waitForIdle()
-        rule.onNodeWithText("App").assertIsSelected()
+        rule.onNode(hasText("App") and isSelectable()).assertIsSelected()
         rule.onNodeWithText("Reset everything").assertIsDisplayed()
         picture("settings-end")
     }
@@ -580,7 +584,8 @@ class ScreensTest {
         rule.onNodeWithText("Edit").assertIsEnabled()
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Photo 1 of 8").fetchSemanticsNodes().isNotEmpty() }
         picture("photo")
-        rule.onNodeWithText("HDR · Fuji Velvia").assertIsDisplayed()
+        rule.onNodeWithText("25 Dec 2026, 07:00").assertIsDisplayed()
+        rule.onNodeWithText("HDR, Fuji Velvia").assertIsDisplayed()
         rule.onNodeWithContentDescription("Photo 1 of 8").performTouchInput { swipeLeft() }
         rule.waitForIdle()
         rule.onNodeWithText("Edit").assertIsNotEnabled()
@@ -639,6 +644,18 @@ class ScreensTest {
         rule.onNodeWithText("Strong").performClick()
         rule.runOnIdle { assertEquals(Extras(border = "white", date = true, leak = "strong"), extras) }
         picture("edit-extras")
+    }
+
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 1.3f) fun everyToolOfTheEditorFitsASmallScreenWithLargeText() {
+        show("edit-small") { EditPhoto(tone(3), looks, "gold", emptyMap(), Edit(), Extras(), null, false, EditActions()) }
+        rule.onNodeWithText("Save copy").assertIsDisplayed()
+        for ((tool, part) in listOf("Light" to "Brightness", "Crop" to "Straighten", "Extras" to "Glow", "Film" to "Gold")) {
+            rule.onNodeWithText(tool).assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+            rule.onNodeWithText(tool).assertIsSelected()
+            rule.onNodeWithText(part, useUnmergedTree = true).assertIsDisplayed()
+            picture("edit-small-$tool")
+        }
+        rule.onNodeWithContentDescription("The photo as it will be saved").assertIsDisplayed()
     }
 
     @Test fun testingOverlayIsMissingWhenTestModeIsOff() {

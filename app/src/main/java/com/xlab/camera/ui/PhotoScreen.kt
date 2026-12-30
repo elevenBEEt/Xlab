@@ -1,5 +1,10 @@
 package com.xlab.camera.ui
 
+import androidx.compose.ui.text.style.TextOverflow
+import com.xlab.camera.save.timeOf
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -182,16 +187,17 @@ fun PhotoGrid(
     }
     BackHandler(enabled = selecting) { leave() }
 
-    if (selecting) Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (selecting) Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         val all = chosen.size == photos.size
-        TextAction("Cancel", onClick = ::leave)
+        TextAction("Cancel", tone = Color.Transparent, onClick = ::leave)
         Text("${chosen.size} selected", Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-        TextAction(if (all) "None" else "All") { selection = if (all) emptySet() else photos.map { it.uri }.toSet() }
-    } else ScreenTitle("Photos", back)
+        TextAction(if (all) "None" else "All", tone = Color.Transparent) { selection = if (all) emptySet() else photos.map { it.uri }.toSet() }
+    } else ScreenTitle("Photos", back) { if (photos.isNotEmpty()) Text("${photos.size}", color = Quiet, style = MaterialTheme.typography.bodyLarge) }
     if (saving > 0) Text(savingNote(saving), Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = Quiet, style = MaterialTheme.typography.bodyMedium)
     if (photos.isEmpty()) {
         Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-            Text("No photos yet", style = MaterialTheme.typography.titleMedium)
+            GlyphIcon(Glyph.GRID, Modifier.padding(bottom = 14.dp).size(40.dp), Track)
+            Text("No photos yet", style = MaterialTheme.typography.titleLarge)
             Text("Photos you take with Xlab appear here.", Modifier.padding(top = 6.dp), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
         }
         return@Column
@@ -199,7 +205,7 @@ fun PhotoGrid(
     Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyVerticalGrid(
             GridCells.Fixed(3),
-            Modifier.fillMaxSize().padding(horizontal = 4.dp).pointerInput(photos) {
+            Modifier.fillMaxSize().pointerInput(photos) {
                 fun finish() {
                     sweep = null
                     speed = 0f
@@ -227,7 +233,7 @@ fun PhotoGrid(
             grid,
             // the bar lies over the last row instead of pushing the photos away under the finger
             contentPadding = PaddingValues(bottom = if (selecting) BAR + 8.dp else 0.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
             userScrollEnabled = sweep == null,
         ) {
             itemsIndexed(photos, key = { _, p -> p.uri.toString() }) { i, p ->
@@ -239,9 +245,8 @@ fun PhotoGrid(
         }
         if (selecting) Row(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(BAR).background(CardSurface).padding(start = 20.dp, end = 12.dp),
-            Arrangement.SpaceBetween, Alignment.CenterVertically,
+            Arrangement.End, Alignment.CenterVertically,
         ) {
-            Text("${chosen.size} selected", style = MaterialTheme.typography.bodyLarge, color = Quiet)
             FilledAction("Delete (${chosen.size})", enabled = chosen.isNotEmpty()) { asking = true }
         }
     }
@@ -263,9 +268,8 @@ fun PhotoGrid(
 @Composable
 private fun PhotoTile(photo: Photo, index: Int, source: PictureSource, selecting: Boolean, chosen: Boolean, choose: () -> Unit, tap: () -> Unit) {
     val picture = load(photo.uri) { source.small(photo.uri) }
-    val shape = RoundedCornerShape(8.dp)
     Box(
-        Modifier.aspectRatio(1f).clip(shape).background(Raised).clickable(role = if (selecting) Role.Checkbox else Role.Button, onClick = tap).semantics {
+        Modifier.aspectRatio(1f).background(Raised).clickable(role = if (selecting) Role.Checkbox else Role.Button, onClick = tap).semantics {
             contentDescription = "Photo ${index + 1}"
             if (selecting) selected = chosen
             // for screen readers, which cannot hold and drag
@@ -273,14 +277,15 @@ private fun PhotoTile(photo: Photo, index: Int, source: PictureSource, selecting
         },
     ) {
         if (picture != null) Image(picture.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        labelOf(photo.name)?.let { (kind) -> PhotoLabel(kind, Modifier.align(Alignment.BottomStart).padding(6.dp)) }
+        // most are normal photos, so only the others say what they are
+        labelOf(photo.name)?.takeIf { it.first != "Photo" }?.let { (kind) -> PhotoLabel(kind, Modifier.align(Alignment.BottomStart).padding(6.dp)) }
         if (selecting) {
-            if (chosen) Box(Modifier.fillMaxSize().background(Ink.copy(alpha = 0.45f)).border(2.dp, Bright, shape))
+            if (chosen) Box(Modifier.fillMaxSize().background(Ink.copy(alpha = 0.45f)).border(3.dp, Accent))
             Box(
                 Modifier.align(Alignment.TopEnd).padding(7.dp).size(24.dp).clip(CircleShape)
-                    .background(if (chosen) Bright else Ink.copy(alpha = 0.35f)).border(1.5.dp, Bright, CircleShape),
+                    .background(if (chosen) Accent else Ink.copy(alpha = 0.35f)).border(1.5.dp, if (chosen) Accent else Bright, CircleShape),
                 Alignment.Center,
-            ) { if (chosen) GlyphIcon(Glyph.CHECK, Modifier.size(16.dp), Ink) }
+            ) { if (chosen) GlyphIcon(Glyph.CHECK, Modifier.size(16.dp), Bright) }
         }
     }
 }
@@ -294,6 +299,12 @@ class ViewerActions(
     val delete: (Photo) -> Unit = {},
 )
 
+/** Such as 25 Dec 2026, 07:00. */
+private fun takenAt(fileName: String): String? = timeOf(fileName)?.let { SimpleDateFormat("d MMM yyyy, HH:mm", Locale.US).format(Date(it)) }
+
+/** How a photo was made, such as HDR, Fuji Velvia. A normal photo only names its film. */
+private fun madeAs(fileName: String): String? = labelOf(fileName)?.let { (kind, look) -> if (kind == "Photo") look else "$kind, $look" }
+
 /** One photo at a time. Swipe for older and newer, pinch or double tap to look closer. */
 @Composable
 fun PhotoViewer(photos: List<Photo>, at: Int, saving: Int, source: PictureSource, act: ViewerActions) = Column(Modifier.fillMaxSize()) {
@@ -301,19 +312,24 @@ fun PhotoViewer(photos: List<Photo>, at: Int, saving: Int, source: PictureSource
     var asking by remember { mutableStateOf(false) }
     LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect(act.moved) }
     val photo = photos[pager.currentPage.coerceIn(0, photos.size - 1)]
-    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextAction("Back", glyph = Glyph.BACK, tone = Color.Transparent, onClick = act.back)
-        Spacer(Modifier.weight(1f))
-        TextAction("All photos", onClick = act.all)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        GlyphAction(Glyph.BACK, "Back", onClick = act.back)
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            takenAt(photo.name)?.let { Text(it, style = MaterialTheme.typography.titleMedium, maxLines = 1) }
+            madeAs(photo.name)?.let { Text(it, color = Quiet, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+        GlyphAction(Glyph.GRID, "All photos", onClick = act.all)
     }
     if (saving > 0) Text(savingNote(saving), Modifier.fillMaxWidth(), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
     HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), key = { photos[it].uri.toString() }, pageSpacing = 16.dp) { page ->
         ZoomPicture(photos[page], "Photo ${page + 1} of ${photos.size}", source)
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        TextAction("Share") { act.share(photo) }
-        FilledAction("Edit", enabled = photo.original != null) { act.edit(photo) }
-        TextAction("Delete") { asking = true }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+        @Composable fun action(glyph: Glyph, name: String, enabled: Boolean = true, onClick: () -> Unit) =
+            Tool(glyph, name, Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick), if (enabled) Bright else Track)
+        action(Glyph.SHARE, "Share") { act.share(photo) }
+        action(Glyph.EDIT, "Edit", photo.original != null) { act.edit(photo) }
+        action(Glyph.DELETE, "Delete") { asking = true }
     }
     if (asking) AlertDialog(
         onDismissRequest = { asking = false }, containerColor = Raised,
@@ -362,8 +378,6 @@ private fun ZoomPicture(photo: Photo, name: String, source: PictureSource) {
         (full ?: fit)?.let {
             Box(Modifier.aspectRatio(it.width.toFloat() / it.height)) {
                 Image(it.asImageBitmap(), name, Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y })
-                // out of the way while looking closely
-                if (scale == 1f) labelOf(photo.name)?.let { (kind, look) -> PhotoLabel("$kind · $look", Modifier.align(Alignment.BottomStart).padding(12.dp)) }
             }
         }
     }

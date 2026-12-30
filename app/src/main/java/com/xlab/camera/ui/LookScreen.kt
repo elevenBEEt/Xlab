@@ -91,7 +91,7 @@ fun LookScreen(look: Look, sample: Bitmap?, builtIn: Boolean, changed: Boolean, 
             CardGroup {
                 controls.forEachIndexed { i, c ->
                     if (i > 0) RowLine()
-                    SliderRow(c.name, c.help, c.get(look), c.range) { act.save(c.set(look, it)) }
+                    SliderRow(c.name, c.help, c.get(look), c.range, shown = { v -> Math.round(v * 100).let { if (c.range.start < 0f && it > 0) "+$it" else "$it" } }) { act.save(c.set(look, it)) }
                 }
             }
             CardGroup {

@@ -82,7 +82,7 @@ fun ManualPanel(m: Manual, reach: ManualReach, onChange: (Manual) -> Unit) {
                 balances.filter { it.first in reach.whiteBalances }.forEach { (mode, name) -> ChoicePill(name, m.whiteBalance == mode) { onChange(m.copy(whiteBalance = mode)) } }
             }
             "Focus" -> Row(soft.fillMaxWidth().padding(start = 18.dp, end = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                ThinSlider("Focus distance", m.focus ?: 0f, 0f..reach.nearest, Modifier.weight(1f)) { onChange(m.copy(focus = it)) }
+                ThinSlider("Focus distance", m.focus ?: 0f, 0f..reach.nearest, Modifier.weight(1f), color = Signal) { onChange(m.copy(focus = it)) }
                 ChoicePill("Auto", m.focus == null) { onChange(m.copy(focus = null)) }
             }
         }
@@ -105,6 +105,6 @@ fun ManualPanel(m: Manual, reach: ManualReach, onChange: (Manual) -> Unit) {
 @Composable
 private fun Steps(name: String, modifier: Modifier, at: Int, count: Int, automatic: Boolean, onAuto: () -> Unit, onChange: (Int) -> Unit) =
     Row(modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) { ThinSlider(name, at.toFloat(), 0f..count - 1f) { onChange(Math.round(it)) } }
+        Box(Modifier.weight(1f)) { ThinSlider(name, at.toFloat(), 0f..count - 1f, color = Signal) { onChange(Math.round(it)) } }
         ChoicePill("Auto", automatic, onClick = onAuto)
     }

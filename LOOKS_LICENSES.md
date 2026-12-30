@@ -21,6 +21,9 @@ comes from, [r0k.us](https://r0k.us/graphics/kodak/), understands the suite to b
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), unchanged, and the two skin patches of the
 [ColorChecker](https://en.wikipedia.org/wiki/ColorChecker) chart. They only test the looks and are not part of the app.
 
+**Lettering** (`res/font/barlow_*.ttf`): [Barlow](https://github.com/jpt/barlow) by Jeremy Tribby, unchanged, under the SIL Open Font License 1.1.
+Its license is in `assets/fonts/Barlow-OFL.txt`.
+
 **Finding faces** (`core/src/main/resources/com/xlab/core/face/frontal.table`): the numbers of `haarcascade_frontalface_alt2.xml` by
 Rainer Lienhart from [OpenCV](https://opencv.org), Copyright (C) 2000, Intel Corporation, in a shorter form made by
 `tools/make_face_table.py`. Its license is in `LICENSE.txt` beside it.
