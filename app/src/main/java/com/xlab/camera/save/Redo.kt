@@ -1,5 +1,6 @@
 package com.xlab.camera.save
 
+import com.xlab.core.edit.EDIT_TABLE
 import kotlin.math.sqrt
 import android.content.Context
 import android.graphics.Bitmap
@@ -123,7 +124,7 @@ fun Context.saveAgain(uri: Uri, film: Look?, lut: CubeLut, settings: Settings, e
     val notes = checkNotNull(edit.textWithin(MOST_NOTES)) { "There are too many brush strokes in this photo" }
     val loaded = loadOriginal(uri)
     val start = System.nanoTime()
-    val worked = workedOnce(loaded, edit)
+    val worked = workedOnce(loaded, edit, EDIT_TABLE)
     val middle = System.nanoTime()
     val (picture, frame) = cutOut(worked, edit, keep = false)
     Diagnostics.log("Editing: light, detail and masks in ${(middle - start) / 1_000_000} ms, turned and cut in ${(System.nanoTime() - middle) / 1_000_000} ms")

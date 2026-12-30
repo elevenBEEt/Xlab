@@ -51,6 +51,38 @@ class MasksTest {
         assertTrue(auto(0.45f, 0.4f) > 0.9f)
     }
 
+    /** The color under the brush is that of the place it is at, not of where the stroke began. */
+    @Test fun autoFollowsTheColorAlongTheStroke() {
+        val across = Stroke(listOf(Spot(0.2f, 0.3f), Spot(0.35f, 0.3f), Spot(0.65f, 0.3f), Spot(0.8f, 0.3f)), 0.05f, 0.1f, auto = true)
+        val at = cover(of(Piece(PieceKind.BRUSH, strokes = listOf(across))))
+        assertTrue("${at(0.25f, 0.3f)} ${at(0.75f, 0.3f)}", at(0.25f, 0.3f) > 0.9f && at(0.75f, 0.3f) > 0.9f)
+    }
+
+    /** The density says how much is painted at most. An eraser takes all of it away, whatever that is set to. */
+    @Test fun anEraserIgnoresTheDensity() {
+        val gone = cover(of(Piece(PieceKind.BRUSH, strokes = listOf(line, line.copy(erase = true, density = 0.2f)))))
+        assertEquals(0f, gone(0.5f, 0.5f), 0.01f)
+    }
+
+    /** What is seen right after painting is what the saved copy shows. */
+    @Test fun aStrokeThatLeavesThePhotoKeepsItsWay() {
+        val far = Stroke(listOf(Spot(0.5f, 0.5f), Spot(1.5f, 0.8f), Spot(1.5f, 1.4f), Spot(0.5f, 0.6f)), 0.03f)
+        val kept = far.onPhoto()
+        assertTrue("${kept.points}", kept.points.all { it.x in 0f..1f && it.y in 0f..1f })
+        assertEquals(Spot(1f, 0.65f), kept.points[1].let { Spot(it.x, Math.round(it.y * 1000) / 1000f) })
+        // in again at the lower edge, as the last way crosses that one first
+        assertEquals(1f, kept.points[kept.points.size - 2].let { maxOf(it.x, it.y) }, 1e-5f)
+        assertSame(line, line.onPhoto())
+        fun edit(s: Stroke) = PhotoEdit(masks = listOf(of(Piece(PieceKind.BRUSH, strokes = listOf(s))).copy(adjust = Adjust(exposure = 1f))))
+        val back = parsePhotoEdit(edit(kept).toText())!!.masks[0].pieces[0].strokes[0]
+        for ((a, b) in kept.points.zip(back.points)) assertEquals(0f, maxOf(abs(a.x - b.x), abs(a.y - b.y)), 1f / 4095f)
+        // however it was made, the line that is written is the same
+        assertEquals(edit(kept).toText(), edit(far).toText())
+        // never on the photo, and only passing a corner outside
+        for (s in listOf(listOf(Spot(1.2f, 0.2f), Spot(1.4f, 0.9f)), listOf(Spot(0.9f, -0.3f), Spot(1.4f, 0.2f)), listOf(Spot(-1f, 0.5f), Spot(2f, 0.5f))).map { Stroke(it) })
+            assertTrue(s.onPhoto().points.all { it.x in 0f..1f && it.y in 0f..1f })
+    }
+
     @Test fun shapesCoverWhatTheyShould() {
         val linear = cover(of(Piece(PieceKind.LINEAR, listOf(0.5f, 0.2f, 0.5f, 0.8f))))
         assertEquals(1f, linear(0.1f, 0.1f), 0.01f)
@@ -63,6 +95,10 @@ class MasksTest {
         val turned = cover(of(Piece(PieceKind.RADIAL, radial.toMutableList().also { it[4] = 90f })))
         assertEquals(1f, turned(0.7f, 0.5f), 0.01f)
         assertEquals(0f, turned(0.5f, 0.75f), 0.01f)
+        // clockwise: its long side goes from the upper right to the lower left
+        val slanted = cover(of(Piece(PieceKind.RADIAL, radial.toMutableList().also { it[4] = 45f })), PackedImage(300, 300, IntArray(90_000)))
+        assertEquals(1f, slanted(0.35f, 0.65f), 0.01f)
+        assertEquals(0f, slanted(0.65f, 0.65f), 0.01f)
         val inverted = cover(of(Piece(PieceKind.RADIAL, radial, inverted = true)))
         assertEquals(0f, inverted(0.5f, 0.5f), 0.01f)
         assertEquals(1f, inverted(0.9f, 0.5f), 0.01f)
@@ -147,6 +183,44 @@ class MasksTest {
         }
     }
 
+    /** Strokes are kept while a slider moves and added to, and what the earlier masks make is too. None of that may be seen. */
+    @Test fun whatIsKeptIsNeverOld() {
+        val photo = two()
+        val random = Random(4)
+        val kept = Worked(photo)
+        val lean = Worked(photo, lean = true)
+        fun stroke() = Stroke(List(3) { Spot(random.nextFloat(), random.nextFloat()) }, 0.08f, auto = random.nextBoolean(), erase = random.nextInt(4) == 0)
+        var e = PhotoEdit(masks = List(3) { Mask("$it", listOf(Piece(PieceKind.BRUSH, strokes = listOf(stroke()))), Adjust(exposure = 0.5f)) })
+        repeat(60) { n ->
+            val i = random.nextInt(maxOf(1, e.masks.size))
+            fun with(m: (Mask) -> Mask) = e.copy(masks = e.masks.mapIndexed { k, old -> if (k == i) m(old) else old })
+            fun strokes(s: (List<Stroke>) -> List<Stroke>) = with { m -> m.copy(pieces = m.pieces.map { p -> p.copy(strokes = s(p.strokes)) }) }
+            e = when (random.nextInt(8)) {
+                0, 1 -> with { it.copy(adjust = it.adjust.copy(exposure = random.nextFloat())) }
+                2, 3 -> strokes { it + stroke() }
+                4 -> strokes { it.dropLast(1) }
+                5 -> strokes { it.drop(1) + stroke() }
+                6 -> e.copy(adjust = e.adjust.copy(shadows = random.nextFloat(), clarity = random.nextInt(2) * 0.5f))
+                else -> e.copy(masks = e.masks.shuffled(random).take(2) + Mask("new", listOf(Piece(PieceKind.BRUSH, strokes = listOf(stroke()))), Adjust(temperature = 0.4f)))
+            }
+            val fresh = workedOnce(PackedImage(photo.width, photo.height, photo.data.copyOf()), e).data
+            assertArrayEquals("$n", fresh, kept.of(e).data)
+            assertArrayEquals("$n", fresh, lean.of(e).data)
+        }
+        assertArrayEquals(two().data, photo.data)
+    }
+
+    /** The saved photo is as large as it gets, so it can have finer colors than the preview. */
+    @Test fun savingCanTakeAFinerTable() {
+        val e = PhotoEdit(masks = listOf(of(Piece(PieceKind.LINEAR, listOf(0.5f, 2f, 0.5f, 3f))).copy(adjust = Adjust(exposure = 3f, contrast = 1f))))
+        fun at(size: Int) = workedOnce(two(), e, size).data
+        // without any table
+        val exact = EditColor(PhotoEdit(adjust = e.masks[0].adjust), Films(null, null)).let { color -> two().data.map { v -> FloatArray(3) { (v shr 20 - 10 * it and 1023) / 1023f }.also(color::paint)[1] * 1023f } }
+        fun off(size: Int) = at(size).let { a -> a.indices.sumOf { i -> abs((a[i] shr 10 and 1023) - exact[i]).toDouble() } }
+        assertTrue("${off(EDIT_TABLE)} ${off(33)}", off(EDIT_TABLE) < off(33) * 0.7)
+        assertArrayEquals(at(33), workedOnce(two(), e).data)
+    }
+
     @Test fun aSmallerCopyShowsTheSame() {
         val large = two(2000, 1500)
         val e = all.copy(adjust = Adjust(highlights = -0.5f, shadows = 0.5f))
@@ -205,6 +279,9 @@ class MasksTest {
         fun paint(a: Adjust, vararg p: Float) = p.also { EditColor(PhotoEdit(adjust = a), Films(null, null)).paint(it) }
         val p = paint(Adjust(hue = 2 / 3f), 0.6f, 0.3f, 0.3f)
         assertTrue("${p.toList()}", p[1] > p[0] + 0.1f && p[1] > p[2] + 0.1f)
+        // a color that turns stays as bright as it was
+        fun light(c: FloatArray) = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]
+        for (hue in listOf(-0.7f, 0.3f, 2 / 3f, 1f)) assertEquals("$hue", light(paint(Adjust(), 0.6f, 0.4f, 0.35f)), light(paint(Adjust(hue = hue), 0.6f, 0.4f, 0.35f)), 0.005f)
         paint(Adjust(hue = 1f), 0.5f, 0.5f, 0.5f).forEach { assertEquals(0.5f, it, 0.01f) }
     }
 

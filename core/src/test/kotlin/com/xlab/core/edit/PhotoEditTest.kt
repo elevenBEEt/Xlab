@@ -67,6 +67,11 @@ class PhotoEditTest {
         assertFalse(History(0).canUndo)
         assertEquals(0, History(0).undo().redo().now)
         // a change to the same value is none
+        // a long evening of brush strokes can be taken back, but not without end
+        var long = (1..500).fold(History(0)) { a, n -> a.put(n, "$n") }
+        var steps = 0
+        while (long.canUndo) { long = long.undo(); steps++ }
+        assertEquals(200, steps)
         assertFalse(History(0).put(0, "a").canUndo)
     }
 
