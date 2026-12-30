@@ -53,10 +53,8 @@ import com.xlab.camera.ui.Tool
 import com.xlab.core.edit.Adjust
 import com.xlab.core.edit.PhotoEdit
 import com.xlab.core.edit.Worked
-import com.xlab.core.edit.colorSliders
 import com.xlab.core.edit.effectSliders
 import com.xlab.core.edit.grainSliders
-import com.xlab.core.edit.lightSliders
 import com.xlab.core.edit.noiseSliders
 import com.xlab.core.edit.sharpSliders
 import com.xlab.core.edit.vignetteSliders
@@ -122,7 +120,7 @@ class EditActions(
 }
 
 internal val tools = listOf(
-    "Presets" to Glyph.FILM, "Light" to Glyph.LIGHT, "Color" to Glyph.COLOR, "Curve" to Glyph.CURVE, "Mixer" to Glyph.MIXER, "Effects" to Glyph.EFFECTS, "Detail" to Glyph.DETAIL,
+    "Presets" to Glyph.FILM, "Light" to Glyph.LIGHT, "Color" to Glyph.COLOR, "Curve" to Glyph.CURVE, "Mixer" to Glyph.MIXER, "Grading" to Glyph.GRADING, "Effects" to Glyph.EFFECTS, "Detail" to Glyph.DETAIL,
     "Crop" to Glyph.CROP, "Extras" to Glyph.EXTRAS,
 )
 
@@ -151,10 +149,10 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
         TextAction(if (ui.working) "Saving" else if (LocalDensity.current.fontScale > 1.5f) "Save" else "Save copy", enabled = ready, tone = Color.Transparent, onClick = act.save)
     }
     val source = ui.source?.picture
-    val tool = if (ui.working || ui.picture == null || source == null) null else remember(edit, act, source) { Touching(edit, act, t, source) }.forTab(tab)
+    val tool = if (ui.working || ui.picture == null || source == null) null else remember(edit, act, source, ui.family) { Touching(edit, act, t, source, ui.family) }.forTab(tab)
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp), Alignment.Center) {
         if (ui.picture != null) Shown(ui, tab, act, edges, tool) else Text(ui.problem ?: "Opening the photo", color = Quiet)
-        if (ui.picture != null && tab == "Curve") CurveOverPhoto(edit.adjust.curves, channel, ui.histogram, ui.comparing, act.compare, { c, key -> adjust(edit.adjust.copy(curves = c), key) }, act.done)
+        if (ui.picture != null && tab == "Curve") CurveOverPhoto(edit.adjust, channel, ui.histogram, ui.comparing, act.compare, ::adjust, act.done)
         else if (tool != null) CompareButton(ui.comparing, act.compare, Modifier.align(Alignment.BottomEnd))
         if (ui.busy && ui.picture != null) CircularProgressIndicator(Modifier.align(Alignment.TopEnd).padding(12.dp).size(24.dp).semantics { contentDescription = "Working on the photo" }, color = Bright, strokeWidth = 2.5.dp)
     }
@@ -164,10 +162,11 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().then(if (tab == "Curve") Modifier.padding(bottom = 6.dp) else Modifier.height(250.dp)).padding(top = if (tab == "Curve") 6.dp else 10.dp)) {
             when (tab) {
                 "Presets" -> PresetPanel(ui, act)
-                "Light" -> SlidersPanel(lightSliders, edit.adjust, ::adjust, act.done)
-                "Color" -> SlidersPanel(colorSliders, edit.adjust, ::adjust, act.done)
-                "Curve" -> CurvePanel(edit.adjust.curves, channel, { channel = it }, { c, key -> adjust(edit.adjust.copy(curves = c), key) }, act.done)
-                "Mixer" -> MixerPanel(edit.adjust.mixer, ui.family, act.family, { m, key -> adjust(edit.adjust.copy(mixer = m), key) }, act.done)
+                "Light" -> LightPanel(edit, source, act, ::adjust)
+                "Color" -> ColorPanel(edit, t, source, act, ::adjust)
+                "Curve" -> CurvePanel(edit.adjust, channel, { channel = it }, ::adjust, act.done)
+                "Mixer" -> MixerPanel(edit.adjust, ui.family, act.family, t.dragMix, { t.dragMix = it }, t.mixPart, { t.mixPart = it }, ::adjust, act.done)
+                "Grading" -> GradingPanel(edit.adjust, t.wheel, { t.wheel = it }, ::adjust, act.done)
                 "Effects" -> SlidersPanel(effectSliders + vignetteSliders + grainSliders, edit.adjust, ::adjust, act.done)
                 "Detail" -> SlidersPanel(sharpSliders + noiseSliders, edit.adjust, ::adjust, act.done, "sharpMasking" to { held = it }) {
                     if (edit.adjust.sharpness > 0f) Hint("Hold Masking to see in white what is sharpened.")
