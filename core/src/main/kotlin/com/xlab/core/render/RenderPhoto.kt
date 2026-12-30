@@ -115,7 +115,7 @@ fun smallSquare(src: PackedImage, side: Int): PackedImage {
     })
 }
 
-/** Applies the look to the whole picture. [sink] gets finished bands of ARGB rows, from several threads. */
+/** Applies the look to the picture, or to [rows] of it. [sink] gets finished bands of ARGB rows, from several threads, with their place in the frame. */
 fun renderPhoto(
     src: PackedImage,
     lut: CubeLut,
@@ -125,6 +125,7 @@ fun renderPhoto(
     seed: Int,
     native: Boolean = NativeImage.available,
     light: LightMap? = null,
+    rows: IntRange = 0 until frame.height,
     sink: (y: Int, rows: Int, pixels: IntArray) -> Unit,
 ) {
     val amount = 1.2f * (sharpen + look.sharpen)
@@ -134,7 +135,9 @@ fun renderPhoto(
     fun level(v: Int, shift: Int) = v shr shift and 1023
     fun light(v: Int) = 0.2126f * level(v, 20) + 0.7152f * level(v, 10) + 0.0722f * level(v, 0)
 
-    parallelChunks(frame.height, ROWS) { from, until ->
+    parallelChunks(rows.last + 1 - rows.first, ROWS) { start, end ->
+        val from = rows.first + start
+        val until = rows.first + end
         val pixels = IntArray(frame.width * (until - from))
         if (native) {
             val pixelsIn = src.direct

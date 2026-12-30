@@ -16,6 +16,7 @@ import com.xlab.core.look.Look
 import com.xlab.core.raw.PackedImage
 import com.xlab.core.render.Extras
 import com.xlab.core.render.Frame
+import com.xlab.core.render.Part
 import com.xlab.core.render.argbToPacked
 import com.xlab.core.render.turned
 import com.xlab.core.save.kindOf
@@ -44,6 +45,12 @@ fun showWith(picture: PackedImage, look: Look, lut: CubeLut, glow: Float = 1f): 
 fun showEdited(picture: PackedImage, film: Look?, lut: CubeLut, edit: PhotoEdit, taken: Long): Bitmap {
     val whole = turned(picture, edit.cut.quarter, edit.cut.angle)
     return bitmapOf(whole, lut, edit.finish(film), edit.cut.frame(whole.width, whole.height), 0f, taken.toInt(), edit.extras, taken)
+}
+
+/** The [part] of [showEdited] someone looks at closely. With the whole original as [picture] it is what [saveAgain] will save, pixel by pixel. */
+fun showCloseUp(picture: PackedImage, film: Look?, lut: CubeLut, edit: PhotoEdit, taken: Long, sharpen: Float, part: Part): CloseUp? {
+    val whole = turned(picture, edit.cut.quarter, edit.cut.angle)
+    return closeUpOf(whole, lut, edit.finish(film), edit.cut.frame(whole.width, whole.height), sharpen, taken.toInt(), edit.extras, taken, part)
 }
 
 /** When a photo was taken, from its name: Android knows no date for a file it does not see as a picture. */
