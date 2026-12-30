@@ -35,8 +35,8 @@ private const val KNEE = 0.6f
 
 private const val STEPS = 2048
 
-private fun linear(v: Float) = if (v <= 0.04045f) v / 12.92f else ((v + 0.055f) / 1.055f).pow(2.4f)
-private fun display(v: Float) = if (v <= 0.0031308f) v * 12.92f else 1.055f * v.pow(1f / 2.4f) - 0.055f
+internal fun linear(v: Float) = if (v <= 0.04045f) v / 12.92f else ((v + 0.055f) / 1.055f).pow(2.4f)
+internal fun display(v: Float) = if (v <= 0.0031308f) v * 12.92f else 1.055f * v.pow(1f / 2.4f) - 0.055f
 
 /** A curve worked out once, so each color only looks it up. */
 private class Line(curve: (Float) -> Float) : (Float) -> Float {
@@ -117,6 +117,38 @@ private fun saturate(p: FloatArray, by: Float) {
     fit(p)
 }
 
+/** A curve by its regions. Each is a soft bump over its own part and into the ones beside it. */
+fun regionCurve(r: Regions): (Float) -> Float {
+    fun bump(x: Float, from: Float, middle: Float, to: Float): Float {
+        val t = if (x < middle) (x - from) / (middle - from) else (to - x) / (to - middle)
+        return if (t <= 0f) 0f else 0.5f - 0.5f * cos(Math.PI.toFloat() * t)
+    }
+    fun raw(x: Float): Float {
+        val dark = maxOf(0f, 1f - x / r.middle)
+        val bright = maxOf(0f, 1f - (1f - x) / (1f - r.middle))
+        val a = (r.low + r.middle) / 2f
+        val b = (r.middle + r.high) / 2f
+        return x + r.shadows * (if (r.shadows > 0f) 1.9f else 0.95f) * x * dark * dark + r.highlights * (if (r.highlights < 0f) 1.9f else 0.95f) * (1f - x) * bright * bright +
+            r.darks * 0.45f * minOf(a, r.high - a) * bump(x, 0f, a, r.high) + r.lights * 0.45f * minOf(1f - b, b - r.low) * bump(x, r.low, b, 1f)
+    }
+    // two regions pulled against each other must never turn the picture inside out
+    val y = FloatArray(257)
+    for (i in 1..256) y[i] = maxOf(y[i - 1], raw(i / 256f))
+    val top = y[256]
+    return { v -> (v.coerceIn(0f, 1f) * 256f).let { at -> val i = minOf(at.toInt(), 255); (y[i] + (y[i + 1] - y[i]) * (at - i)) / top } }
+}
+
+/** How much a place as bright as [l] belongs to the shadows, the middle and the highlights. Together always one. */
+internal fun gradingShares(l: Float, g: Grading): FloatArray {
+    val x = l.coerceIn(0f, 1f).pow(2f.pow(-g.balance))
+    val reach = 0.1f + 0.3f * g.blending
+    fun rise(middle: Float) = ((x - middle + reach) / (2 * reach)).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+    val dark = 1f - rise(0.35f)
+    val bright = rise(0.65f)
+    val sum = maxOf(1f, dark + bright)
+    return floatArrayOf(dark / sum, maxOf(0f, 1f - dark - bright), bright / sum)
+}
+
 /** Does what an edit does to colors. It keeps notes while it works, so each thread needs one of its own. */
 class EditColor(edit: PhotoEdit, films: Films) {
     private val a = edit.adjust
@@ -141,12 +173,32 @@ class EditColor(edit: PhotoEdit, films: Films) {
     private val all = line(a.curves.all)
     private val single = listOf(line(a.curves.red), line(a.curves.green), line(a.curves.blue))
     private val plain = FloatArray(3)
+    private val regions = if (a.regions.straight) null else Line(regionCurve(a.regions))
+    private val grades = if (a.grading.nothing) null else a.grading.let { listOf(it.shadows, it.middle, it.highlights, it.all) }
+    /** The pure color of each wheel, without any light of its own. */
+    private val tints = grades?.map { g -> FloatArray(3).also { turned(it, g.hue, 0f, 1f); val l = luma(it); for (c in 0..2) it[c] -= l } }
 
     fun paint(p: FloatArray) {
         toMixer(p)
         if (!mixFirst) mix(p)
+        if (regions != null) bendAlike(p, regions)
         if (all != null) bendAlike(p, all)
         for (c in 0..2) single[c]?.let { p[c] = it(p[c]) }
+        if (grades != null) grade(p)
+    }
+
+    private fun grade(p: FloatArray) {
+        val l = luma(p)
+        val shares = gradingShares(l, a.grading)
+        // black stays black and white stays white
+        val much = minOf(1f, 6f * l, 6f * (1f - l))
+        for (k in 0..3) {
+            val g = grades!![k]
+            val w = if (k == 3) 1f else shares[k]
+            if (g.light != 0f && l > 0f) (w * g.light).let { by -> for (c in 0..2) p[c] *= if (by > 0f) (1f + 0.9f * by) / (1f + 0.9f * by * l) else 1f + 0.55f * by }
+            if (g.saturation > 0f) for (c in 0..2) p[c] += 0.32f * g.saturation * w * much * tints!![k][c]
+        }
+        fit(p)
     }
 
     /** All that comes before the mixer, and the film. */
@@ -180,7 +232,17 @@ class EditColor(edit: PhotoEdit, films: Films) {
         saturate(p, 1f + 0.9f * a.vibrance * pale * (1f - 0.65f * skin))
     }
 
+    private fun toGrey(p: FloatArray) {
+        val high = maxOf(p[0], p[1], p[2])
+        val chroma = high - minOf(p[0], p[1], p[2])
+        val much = colorful(high, chroma)
+        val l = luma(p)
+        val by = if (much <= 0f) 0f else hueOf(p, high, chroma).let { hue -> families.indices.sumOf { (share(it, hue) * a.greys[it]).toDouble() }.toFloat() * much }
+        p.fill((if (by > 0f) l * (1f + 1.6f * by) / (1f + 1.6f * by * l) else l * (1f + 0.75f * by)).coerceIn(0f, 1f))
+    }
+
     private fun mix(p: FloatArray) {
+        if (a.grey) return toGrey(p)
         if (!mixes) return
         val high = maxOf(p[0], p[1], p[2])
         val low = minOf(p[0], p[1], p[2])
