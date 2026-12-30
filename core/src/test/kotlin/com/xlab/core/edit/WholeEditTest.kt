@@ -129,6 +129,11 @@ class WholeEditTest {
         assertTrue("$a", a.exposure in 0.5f..1.5f && a.temperature == 0.3f)
         val good = photo { val v = it / 10_000f; floatArrayOf(v, v, v) }
         assertTrue("${autoLight(good, Adjust())}", abs(autoLight(good, Adjust()).exposure) < 0.25f)
+        // a white wall with someone small and dark in front of it stays white
+        val wall = photo { val v = if (it < 700) 0.1f + it / 7_000f else 0.86f + 0.04f * r.nextFloat(); floatArrayOf(v, v, v) }
+        val lit = autoLight(wall, Adjust())
+        val after = Worked(wall).of(PhotoEdit(adjust = lit))[9_000].let { floatArrayOf((it ushr 20) / 1023f, (it shr 10 and 1023) / 1023f, (it and 1023) / 1023f) }.also { EditColor(PhotoEdit(adjust = lit), Films(null, null)).paint(it) }
+        assertTrue("$lit makes ${after.toList()}", after[1] > 0.84f)
         val night = photo { val v = if (it < 9_000) 0.03f else 0.8f; floatArrayOf(v, v, v) }
         assertTrue(autoLight(night, Adjust()).exposure <= 1.5f)
     }

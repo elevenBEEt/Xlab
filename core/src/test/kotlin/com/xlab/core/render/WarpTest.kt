@@ -114,6 +114,17 @@ class WarpTest {
         }
     }
 
+    @Test fun movingFarToOneSideLeavesMoreThanAStamp() {
+        val still = turnedSize(4000, 3000, Edit(scale = 0.5f))
+        for (cut in listOf(Edit(scale = 0.5f, shiftX = 1f), Edit(scale = 0.5f, shiftX = -1f, shiftY = 1f), Edit(shiftX = 1f, angle = 5f), Edit(vertical = 0.8f, shiftY = -1f))) {
+            val (w, h) = turnedSize(4000, 3000, cut)
+            val full = turnedSize(4000, 3000, cut.copy(shiftX = 0f, shiftY = 0f))
+            assertTrue("$cut: $w x $h of $full", w >= full.first * 0.49f && h >= full.second * 0.49f)
+        }
+        // a little is moved as far as before, and more of it is cut
+        assertTrue(turnedSize(4000, 3000, Edit(scale = 0.5f, shiftX = 0.1f)).first < still.first)
+    }
+
     /** A stair rail or a road beside many level lines does not tilt the photo. */
     @Test fun oneLineOfSomethingElseDoesNotPullTheOthersAlong() {
         fun line(y: Float, degrees: Double) = Guide(Spot(0.2f, y), Spot(0.8f, y + (0.6 * 800 * kotlin.math.tan(Math.toRadians(degrees)) / 600).toFloat()), false)

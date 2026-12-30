@@ -4939,7 +4939,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_detail(
                     if (haze != 0) {
                         const float v = veil.at(x, high);
                         if (haze > 0) {
-                            const float q = 0.9f * haze * v;
+                            const float q = 0.45f * haze * v;
                             r = (r - q) / (1 - q), g = (g - q) / (1 - q), bl = (bl - q) / (1 - q);
                         } else {
                             const float q = -0.5f * haze * (0.6f + 0.4f * v);

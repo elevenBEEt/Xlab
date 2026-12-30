@@ -189,7 +189,7 @@ fun detailed(
             if (v != null) {
                 val haze = v.at(area.left + i, top + j, high)
                 if (p.haze > 0f) {
-                    val q = 0.9f * p.haze * haze
+                    val q = 0.45f * p.haze * haze
                     r = (r - q) / (1f - q)
                     g = (g - q) / (1f - q)
                     bl = (bl - q) / (1f - q)

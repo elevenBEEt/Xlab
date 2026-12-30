@@ -345,7 +345,8 @@ fun autoLight(src: PackedImage, a: Adjust): Adjust {
     val middle = below(0.5f).coerceAtLeast(0.02f)
     // a night stays a night: only part of the way to an even picture
     val aim = 0.5f * middle + 0.5f * 0.46f
-    val stops = log2(linear(aim) / linear(middle)).coerceIn(-1.5f, 1.5f)
+    // a bright photo is mostly a white wall, snow or sky, and has to stay white
+    val stops = log2(linear(aim) / linear(middle)).coerceIn(-0.15f, 1.5f)
     val bright = exposed(stops)
     val low = bright(below(0.005f))
     val high = bright(below(0.995f))
@@ -353,7 +354,7 @@ fun autoLight(src: PackedImage, a: Adjust): Adjust {
     return a.copy(
         exposure = step(stops, 1.5f), contrast = 0.08f,
         whites = step((0.97f - high) * 1.5f, 0.4f).coerceAtLeast(0f), blacks = step((0.02f - low) * 3f, 0.4f).coerceAtMost(0f),
-        highlights = step(-1.6f * (bright(below(0.95f)) - 0.75f), 0.5f).coerceAtMost(0f), shadows = step(1.2f * (0.22f - bright(below(0.15f))), 0.35f).coerceAtLeast(0f),
+        highlights = step(-4f * (bright(below(0.95f)) - 0.92f), 0.35f).coerceAtMost(0f), shadows = step(1.2f * (0.22f - bright(below(0.15f))), 0.35f).coerceAtLeast(0f),
     )
 }
 

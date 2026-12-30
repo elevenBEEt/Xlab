@@ -21,20 +21,22 @@ class Warp(cut: Edit, width: Int, height: Int) {
     /** From the straightened picture to the original, row by row. */
     val m: FloatArray
 
-    init {
+    private fun matrix(cut: Edit, moved: Float): FloatArray {
         val c = cos(Math.toRadians(cut.angle.toDouble())).toFloat()
         val s = sin(Math.toRadians(cut.angle.toDouble())).toFloat()
         val kx = 2f.pow(-0.35f * cut.aspect) / cut.scale
         val ky = 2f.pow(0.35f * cut.aspect) / cut.scale
         val px = 0.45f * cut.horizontal
         val py = 0.45f * cut.vertical
-        val ox = -0.5f * cut.shiftX * kx
-        val oy = -0.5f * cut.shiftY * ky
+        val ox = -0.5f * cut.shiftX * moved * kx
+        val oy = -0.5f * cut.shiftY * moved * ky
         // moved and scaled, then seen from another height or side, then turned
-        m = floatArrayOf(c * kx, s * ky, c * ox + s * oy, -s * kx, c * ky, c * oy - s * ox, px * kx, py * ky, 1f + px * ox + py * oy)
+        return floatArrayOf(c * kx, s * ky, c * ox + s * oy, -s * kx, c * ky, c * oy - s * ox, px * kx, py * ky, 1f + px * ox + py * oy)
     }
 
-    fun back(u: Float, v: Float, to: FloatArray) {
+    fun back(u: Float, v: Float, to: FloatArray) = back(m, u, v, to)
+
+    private fun back(m: FloatArray, u: Float, v: Float, to: FloatArray) {
         val q = 1f / maxOf(m[6] * u + m[7] * v + m[8], 0.05f)
         val a = (m[0] * u + m[1] * v + m[2]) * q
         val b = (m[3] * u + m[4] * v + m[5]) * q
@@ -61,22 +63,43 @@ class Warp(cut: Edit, width: Int, height: Int) {
     }
 
     /** How large the picture is. With [Edit.fill] it is the largest of the same shape that has no empty corner. */
-    val size: Pair<Int, Int> = if (!cut.fill) (w and 1.inv()) to (h and 1.inv()) else {
+    val size: Pair<Int, Int>
+
+    init {
+        val whole = matrix(cut, 1f)
+        if (!cut.fill) {
+            m = whole
+            size = (w and 1.inv()) to (h and 1.inv())
+        } else {
+            // it can be moved until half of it is left, and not down to a stamp
+            val least = if (cut.shiftX == 0f && cut.shiftY == 0f) 0f else 0.5f * largest(matrix(cut, 0f))
+            var low = 0f
+            var high = 1f
+            if (largest(whole) >= least) low = 1f else repeat(12) { val t = (low + high) / 2f; if (largest(matrix(cut, t)) >= least) low = t else high = t }
+            m = matrix(cut, low)
+            val t = largest(m)
+            size = maxOf(2, (w * t).toInt() and 1.inv()) to maxOf(2, (h * t).toInt() and 1.inv())
+        }
+    }
+
+    /** How large the picture can be without an empty corner, as a part of the original's size. */
+    private fun largest(m: FloatArray): Float {
         val at = FloatArray(2)
         fun fits(t: Float): Boolean {
             for (k in 0..32) for (side in 0..3) {
                 val along = (k / 16f - 1f) * t
                 val u = (if (side < 2) along else if (side == 2) -t else t) * w / 2f / half
                 val v = (if (side < 2) (if (side == 0) -t else t) else along) * h / 2f / half
-                back(u, v, at)
+                back(m, u, v, at)
                 if (abs(at[0]) * half > w / 2f + 0.01f || abs(at[1]) * half > h / 2f + 0.01f) return false
             }
             return true
         }
         var low = 0.05f
         var high = 1f
-        if (fits(1f)) low = 1f else repeat(16) { val t = (low + high) / 2f; if (fits(t)) low = t else high = t }
-        maxOf(2, (w * low).toInt() and 1.inv()) to maxOf(2, (h * low).toInt() and 1.inv())
+        if (fits(1f)) return 1f
+        repeat(16) { val t = (low + high) / 2f; if (fits(t)) low = t else high = t }
+        return low
     }
 }
 

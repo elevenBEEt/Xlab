@@ -118,7 +118,10 @@ class DetailWorkTest {
         val p = DetailParams(haze = 1f)
         fun range(q: PackedImage) = q.spread(400..800, 300..600)
         println("contrast behind haze from ${range(hazy)} to ${range(detailed(hazy, p))}, clear air from ${range(clear)} to ${range(detailed(clear, p))}")
-        assertTrue(range(detailed(hazy, p)) > 1.5f * range(hazy))
+        assertTrue(range(detailed(hazy, p)) > 1.2f * range(hazy))
+        // a pale wall is not haze: it stays pale, also with all of it
+        val wall = detailed(grey(1200, 900) { x, y -> if (x in 500..600 && y > 400) 0.15f else 0.85f }, p)
+        assertTrue("${wall.g(100, 100)}", wall.g(100, 100) > 0.72f)
         assertEquals(range(clear), range(detailed(clear, p)), 0.05f)
         assertTrue(range(detailed(clear, DetailParams(haze = -1f))) < 0.75f * range(clear))
     }
