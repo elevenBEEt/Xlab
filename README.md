@@ -44,8 +44,8 @@ What it aims for:
 | **Manual** | Your own shutter time, ISO, light and focus | Several, or one when the shutter time is long |
 
 - **A deep editor.** The camera saves a natural picture and keeps a clean original. Edit starts from exactly that: light, color, curves,
-  eight colors one by one, films, warm, cool and black and white presets, cut and extras. Every step can be undone, holding the photo
-  shows it as it was, and two fingers bring you closer to it. Each result is a new photo, which can be opened again later with all its sliders where they were.
+  eight colors one by one, color wheels, films and your own presets, sharpness, noise, texture and haze, masks by brush, shape, brightness or color, healing
+  and removing, blur like a lens, cut and perspective, and extras. Every step can be undone, holding the photo shows it as it was, and two fingers bring you closer to it. Each result is a new photo, which can be opened again later with all its sliders where they were.
 - **Film extras.** Red glow around lamps, light leaks, a border and a printed date. You can turn each of them off.
 - **Lock.** Hold a finger on the picture to lock focus and exposure.
 - **Faces lit well.** In HDR, Night and Manual, faces are kept from turning out black or white. Skin beside a lamp keeps its color
@@ -127,7 +127,10 @@ pass. A kept original is a second JPEG of the same picture, cut to 4:3, written 
 
 - **One table for all colors.** Light, color, film, mixer and curves become one table of 65 steps for each color (`EditColor.kt`). The preview and the
   saved photo use the same one, so what you see is what is saved.
-- **In this order:** warmth and tint, light, contrast, vibrance and saturation, film, mixer, curves. In black and white the mixer comes before the
+- **What looks around each place comes before the table,** in this order: healed and removed places, Highlights and Shadows, noise, haze, clarity, texture and
+  sharpness, masks, lens blur. Then the photo is turned, straightened and gets its vignette (`Worked.kt`). Each step is kept, so moving a slider only
+  works out what comes after it.
+- **The table goes in this order:** warmth and tint, light, contrast, vibrance and saturation, film, mixer, curves, color wheels. In black and white the mixer comes before the
   film, and decides how bright each color gets.
 - **Close up you see the pixels that will be saved.** Only the part on the screen is drawn from the whole original, with the same code and the same
   sharpening as the saved photo (`showCloseUp` in `Redo.kt`). While a slider moves, a smaller copy stands in for it.
@@ -141,6 +144,10 @@ pass. A kept original is a second JPEG of the same picture, cut to 4:3, written 
   (`Extras.kt`).
 - The camera adds none of them. Edit makes a new photo from the kept original (`Turn.kt`, `EditScreen.kt`,
   `EditPanels.kt`).
+- **Masks** are lists of parts that are added, taken away or crossed (`Masks.kt`). A small copy and the full photo get the same mask.
+- **Healing** takes the texture of another place and the light of this one. **Remove** fills a gap with what is around it (`Retouch.kt`). It is worked out
+  on a small copy once, so the saved photo gets what was on the screen.
+- **Lens blur** has no depth from the camera. What is sharp is drawn by hand (`LensBlur.kt`).
 
 </details>
 

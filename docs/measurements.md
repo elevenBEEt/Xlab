@@ -1115,3 +1115,21 @@ grey they lie on (`LocalLightTest.bothAtTheirEndsKeepTheFoldsInCloth`). How much
 In the table it was about 30 % at 0.5, worked out from its formula. An even wall gets the same light as before, as long as Exposure is at 0.
 Beside a hard edge from 0.15 to 0.85 the light is off by at most 4 levels of 255. A copy of half the size differs from the full photo by 0.11 levels on
 average. A photo of 12 MP takes 135 ms on the computer. Not measured on the phone.
+
+## The whole editor
+
+Times for a photo of 12 MP on the computer with 4 cores. Nothing here was measured on the phone, which takes longer.
+
+| Step | Time |
+|---|---|
+| Noise | 123 ms |
+| Color noise | 167 ms |
+| Sharpening | 92 ms |
+| Texture | 115 ms |
+| Clarity and haze | 151 ms |
+| Lens blur | 598 ms |
+| Filling a gap of 200 x 90 pixels | 858 ms, once |
+
+Memory: one copy of 12 MP is 49 MB. Saving holds at most three of them at once besides the finished picture: the photo, a second one to write into, and with a brightness, color
+or Auto Mask brush a third one from before its light was changed. Close up the editor keeps two (`lean` in `Worked`). If memory runs out there, it goes back to the
+copy of 1800 pixels.

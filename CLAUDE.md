@@ -94,9 +94,15 @@ merged frame weights and the shading map.
 - The editor: everything a person changes is one `PhotoEdit` (`core/edit/PhotoEdit.kt`), and all its colors go into one table (`bakeEdit` in
   `EditColor.kt`) for preview and photo alike. It has no C++ twin and needs none: the table is used by the code that already has one. A new
   slider that only changes colors belongs there. One that looks at neighboring pixels does not. Highlights and Shadows do: `locallyLit` in
-  `LocalLight.kt` lights each place by what is around it before the table, with a C++ twin, for preview, tiles and photo alike. Zoom in Edit (`Closer` in `EditScreen.kt`) changes only
+  `LocalLight.kt` lights each place by what is around it before the table, with a C++ twin, for preview, tiles and photo alike.
+  `Worked` in `Worked.kt` is the one place that knows the order before the table: patches (`Retouch.kt`), `locallyLit`, `detailed` (`DetailWork.kt`), masks
+  (`Masks.kt`), lens blur (`LensBlur.kt`). Then `turned` (`Turn.kt`, `Warp.kt`) and the vignette. It keeps every step for the preview. `workedOnce` does the same with
+  as little memory as it takes, for saving, and both must give the same pixels. `detailed`, `warp` and `blurred` have C++ twins. Sizes in them are parts
+  of the longer side or of a 4080 pixel photo, so a small copy looks like the full one. Finer sliders (Radius, Masking, Midpoint...) are only shown while
+  their main one is not at zero (`needed` in `Dial`). A touch on the photo that belongs to a tool is a `PhotoTool` (`EditTouch.kt`). The photo changes its
+  shape by a pixel while a finger is down, so its shape must never be a key of `pointerInput`. Zoom in Edit (`Closer` in `EditScreen.kt`) changes only
   the view. `showCloseUp` draws the visible rows from the full original with `renderPhoto(rows = ...)`, so anything new in the photo has to go through it too. `PhotoEdit.toText` is kept inside saved copies, so
-  old lines must stay readable. With nothing changed, a photo looks exactly as it was saved: the camera chip's picture untouched, all
+  old lines must stay readable. It has room for 60,000 letters: `textWithin` makes strokes coarser until they fit. With nothing changed, a photo looks exactly as it was saved: the camera chip's picture untouched, all
   others with Neutral. The file name tells them apart: only `Photo_Normal` is the chip's own (`wasDeveloped` in `PhotoNames.kt`). A photo
   saved with a film before opens with that film.
 - The interface: lettering is Barlow (`res/font`), set once in `XlabTheme`. `Signal` yellow is only for the live camera. `Accent` blue is
