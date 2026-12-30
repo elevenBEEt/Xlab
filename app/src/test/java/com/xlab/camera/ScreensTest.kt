@@ -771,6 +771,8 @@ class ScreensTest {
         // nothing covers the curve, and all beside it can be reached
         val compare = rule.onNodeWithText("Compare").assertIsDisplayed().getBoundsInRoot()
         assertTrue("$compare below $field", compare.top >= field.bottom)
+        val bar = rule.onNodeWithContentDescription("Undo").getBoundsInRoot()
+        assertTrue("$field below $bar", field.top >= bar.bottom)
         rule.onNodeWithText("Reset").assertIsDisplayed()
         for (name in listOf("Red", "Green", "Blue", "All")) rule.onNodeWithText(name).performScrollTo().performClick().assertIsSelected()
     }
@@ -778,6 +780,8 @@ class ScreensTest {
     @Test fun theCurveIsAlmostAsWideAsTheScreen() = theCurveIsLarge(0.85f)
     @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 1f) fun theCurveIsLargeOnASmallScreen() = theCurveIsLarge(0.85f)
     @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 2f) fun theCurveIsLargeWithTheLargestText() = theCurveIsLarge(0.8f)
+    // two apps on one screen: here the height is what limits it
+    @Test @Config(qualifiers = "w411dp-h560dp", fontScale = 1f) fun theCurveLeavesRoomForItsButtonInAShortWindow() = theCurveIsLarge(0.5f)
 
     @Test fun holdingCompareTakesTheCurveOffThePhoto() {
         val e = Editing(PhotoEdit(), looks, tone(3))
