@@ -1,5 +1,8 @@
 package com.xlab.camera
 
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.Image
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.net.Uri
@@ -656,6 +659,57 @@ class ScreensTest {
             picture("edit-small-$tool")
         }
         rule.onNodeWithContentDescription("The photo as it will be saved").assertIsDisplayed()
+    }
+
+    /** A drawn evening over hills, for the pictures in the README. */
+    private fun evening(warmth: Float = 0f): Bitmap {
+        val w = 900
+        val h = 1200
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(out)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        fun shift(color: Long) = AndroidColor.HSVToColor(FloatArray(3).also { AndroidColor.colorToHSV(color.toInt(), it); it[0] = (it[0] + warmth + 360f) % 360f })
+        paint.shader = android.graphics.LinearGradient(0f, 0f, 0f, h * 0.7f, intArrayOf(shift(0xFF2F4B7C), shift(0xFF8E7BA6), shift(0xFFF2A65A)), null, android.graphics.Shader.TileMode.CLAMP)
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+        paint.shader = null
+        paint.color = shift(0xFFFFE9B8)
+        canvas.drawCircle(w * 0.64f, h * 0.47f, 62f, paint)
+        for ((i, color) in listOf(0xFF8C6A86, 0xFF5B4A6B, 0xFF352F4C, 0xFF191A2C).withIndex()) {
+            paint.color = shift(color)
+            val hill = android.graphics.Path().apply {
+                moveTo(0f, h.toFloat())
+                for (x in 0..w step 6) lineTo(x.toFloat(), h * (0.55f + 0.105f * i) + 46f * kotlin.math.sin(x / (150f - 18f * i) + i * 2.1f) + 17f * kotlin.math.sin(x / 47f + i))
+                lineTo(w.toFloat(), h.toFloat())
+            }
+            canvas.drawPath(hill, paint)
+        }
+        return out
+    }
+
+    @Test fun picturesForTheReadme() {
+        val photo = evening()
+        val live: @Composable (Modifier) -> Unit = { Image(photo.asImageBitmap(), null, it, contentScale = ContentScale.Crop) }
+        val several = List(18) { evening(it * 19f % 90f - 45f) }
+        val pictures = PictureSource({ several[it.lastPathSegment!!.toInt() % several.size] }, { _, _ -> photo })
+        val roll = List(18) { Photo(Uri.parse("content://photos/$it"), "XLAB_20261225_18%02d00_000_%s.jpg".format(40 - it, listOf("Photo_Normal", "HDR_Neutral", "Photo_Normal", "Photo_Kodak-Gold", "Night_Neutral")[it % 5]), Uri.parse("content://originals/$it")) }
+        val films = looks.associate { it.id to lookSample(Bitmap.createScaledBitmap(photo, 144, 192, true), bakeLook(it, Correction(), app.looks.table(it), 17), it) }
+        val inGold = looks.first { it.id == "gold" }.let { lookSample(photo, bakeLook(it, Correction(), app.looks.table(it)), it) }
+        var page by mutableStateOf("camera")
+        show("readme-camera") {
+            when (page) {
+                "camera" -> CameraScreen(CameraUi(Settings(), thumbnail = several[3], tilt = { 0f }), CameraActions(), live)
+                "edit" -> EditPhoto(inGold, looks, "gold", films, Edit(), Extras(), null, false, EditActions())
+                "photos" -> PhotoGrid(roll, 0, pictures, {}, {})
+                else -> SettingsScreen(Settings(), looks, SettingsActions())
+            }
+        }
+        for (name in listOf("edit", "photos", "settings")) {
+            page = name
+            rule.waitForIdle()
+            if (name == "photos") rule.waitUntil(5_000) { rule.onNodeWithContentDescription("Photo 1").captureToImage().asAndroidBitmap().let { it.getPixel(it.width / 2, it.height / 4) } != 0xFF2A2A2A.toInt() }
+            picture("readme-$name")
+        }
+        rule.onNodeWithText("Settings").assertIsDisplayed()
     }
 
     @Test fun testingOverlayIsMissingWhenTestModeIsOff() {

@@ -297,7 +297,7 @@ private fun ShutterRow(ui: CameraUi, act: CameraActions) {
                 Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(Raised).border(1.dp, Hairline, RoundedCornerShape(14.dp))
                     .clickable(role = Role.Button, onClick = act.photos).semantics { contentDescription = "Your photos" }, Alignment.Center,
             ) {
-                ui.thumbnail?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize()) }
+                ui.thumbnail?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                 if (ui.saving > 0) {
                     Box(Modifier.fillMaxSize().background(Ink.copy(alpha = 0.5f)))
                     CircularProgressIndicator(Modifier.size(26.dp).semantics { contentDescription = "Saving" }, color = Bright, strokeWidth = 2.dp)
