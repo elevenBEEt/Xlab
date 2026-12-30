@@ -190,6 +190,35 @@ class HandsOnTest : EditorOnScreen() {
         assertEquals(0.1f, edit.cut.angle, 1e-5f)
     }
 
+    /** Everything else that was changed meanwhile stays, whichever way a slider is moved. */
+    @Test fun aSliderKeepsWhatWasChangedSinceItOpened() {
+        show()
+        tool("Light")
+        fun put(e: PhotoEdit) { rule.runOnUiThread { history = history.put(e, "test").settled() }; rule.waitForIdle() }
+        val cut = com.xlab.core.render.Edit(angle = 3f)
+        put(edit.copy(film = "gold", cut = cut))
+        on { swipe(); up() }
+        assertTrue(edit.adjust.exposure > 0f)
+        assertEquals("a swipe", "gold" to cut, edit.film to edit.cut)
+        put(edit.copy(film = "", cut = com.xlab.core.render.Edit(angle = 5f)))
+        slide("Contrast", 0.3f)
+        assertEquals("a slider", "" to 5f, edit.film to edit.cut.angle)
+        put(edit.copy(film = "gold"))
+        rule.onNodeWithContentDescription("Contrast").performTouchInput { down(center); repeat(5) { moveBy(Offset(width * 0.03f, 0f)) }; up() }
+        rule.waitForIdle()
+        assertEquals("a drag", "gold", edit.film)
+        tool("Curve")
+        put(edit.copy(film = ""))
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Curve of all", substring = true)).performTouchInput { click(Offset(width * 0.3f, height * 0.5f)) }
+        rule.waitForIdle()
+        assertTrue(edit.adjust.curves.all.isNotEmpty())
+        assertEquals("the curve", "", edit.film)
+        tool("Grading")
+        put(edit.copy(film = "gold"))
+        slide("Luminance", 0.2f)
+        assertEquals("grading", "gold", edit.film)
+    }
+
     private fun TouchInjectionScope.swipe() { down(center); repeat(10) { moveBy(Offset(width * 0.03f, 0f)) } }
 
     @Test fun eachSwipeIsAStepOfItsOwn() {
