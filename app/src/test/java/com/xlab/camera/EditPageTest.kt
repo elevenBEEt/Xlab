@@ -269,6 +269,17 @@ class EditPageTest {
         rule.waitUntil(20_000) { rule.onAllNodesWithText("+50").fetchSemanticsNodes().isNotEmpty() }
         menu("Back to how it was taken")
         rule.onNodeWithText("+50").assertDoesNotExist()
+        // what the photo has of its own stays
+        rule.openTool("Color")
+        slide("Vibrance", 0.3f)
+        rule.openTool("Light")
+        menu("Paste settings")
+        rule.onNodeWithText("+50").assertIsDisplayed()
+        rule.openTool("Color")
+        rule.onNodeWithText("+30").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Undo").performClick()
+        rule.waitForIdle()
+        rule.openTool("Light")
         for (from in listOf("Paste settings", "Same as last photo")) {
             menu(from)
             rule.onNodeWithText("+50").assertIsDisplayed()

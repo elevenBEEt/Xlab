@@ -64,8 +64,8 @@ What it aims for:
   Exposure, Whites or Blacks marks where light is lost.
 - **Room for the photo.** Presets, crop and edit lie at the bottom, and a second tap folds what is open away. A crop is kept with a check mark or
   left as if you had tried nothing. A dot shows what you changed.
-- **From photo to photo.** Copy what you did to one photo and paste it on another, or take over all colors of the last one. A histogram can
-  lie on the photo, and one tap brings back how it opened.
+- **From photo to photo.** Copy what you did to one photo and paste it on another, or take over all colors of the last one. A
+  histogram can lie on the photo, and one tap brings back how it opened. Undo says what it took back.
 - **Presets.** 18 films, 12 more presets, and your own. A preset of your own holds only the parts you choose, and an amount from
   0 to 200 says how strong it is. They can be renamed, grouped, moved, hidden and marked as favorites.
 - **Extras.** Red glow around lamps, light leaks, a border and a printed date. Each of them can be left off.

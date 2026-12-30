@@ -4,6 +4,9 @@ package com.xlab.core.edit
 data class History<T>(val now: T, private val before: List<T> = emptyList(), private val after: List<T> = emptyList(), private val key: String? = null) {
     val canUndo get() = before.isNotEmpty()
     val canRedo get() = after.isNotEmpty()
+    /** What one step back and one step forward lead to. */
+    val previous get() = before.lastOrNull()
+    val next get() = after.firstOrNull()
 
     fun put(value: T, key: String): History<T> = when {
         value == now -> this

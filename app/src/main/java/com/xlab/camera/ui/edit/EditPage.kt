@@ -50,6 +50,7 @@ import com.xlab.core.edit.bakeEdit
 import com.xlab.core.edit.changed
 import com.xlab.core.edit.histograms
 import com.xlab.core.edit.parsePhotoEdit
+import com.xlab.core.edit.stepTo
 import com.xlab.core.edit.taking
 import com.xlab.core.look.LUT_SIZE
 import com.xlab.core.look.Look
@@ -245,7 +246,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
         EditUi(
             before ?: shown, edit, visibleLooks(looks, settings, edit.film), samples, mine, history.canUndo, history.canRedo, bars.firstOrNull().orEmpty(), family, touched, before != null, problem, working,
             if (before != null) beforeClose else close, rough, settings.favourites().toSet(),
-            bars.drop(1), before(edit).copy(cut = start.cut, extras = start.extras), start, kept != null, last != null, settings.on(Keys.EDIT_HISTOGRAM), busy,
+            bars.drop(1), before(edit).copy(cut = start.cut, extras = start.extras), start, kept != null, last != null, settings.on(Keys.EDIT_HISTOGRAM), history.previous?.stepTo(edit), history.next?.let(edit::stepTo), busy,
         ),
         EditActions(
             ::leave,

@@ -136,6 +136,27 @@ class LayoutTest : EditorOnScreen() {
         rule.waitForIdle()
     }
 
+    @Test fun aStepBackSaysWhatItChanged() {
+        show()
+        tool("Light")
+        slide("Contrast", 0.5f)
+        tool("Crop")
+        slide("Straighten", 3f)
+        rule.onNodeWithContentDescription("Undo").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Straighten undone").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Undo").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Contrast undone").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Redo").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Contrast redone").assertIsDisplayed()
+        // and then it leaves the photo free
+        rule.mainClock.advanceTimeBy(2_000)
+        rule.waitForIdle()
+        rule.onNodeWithText("Contrast redone").assertDoesNotExist()
+    }
+
     @Test fun theMenuCopiesGoesBackAndShowsTheHistogram() {
         show()
         rule.onNodeWithContentDescription("More").performClick()

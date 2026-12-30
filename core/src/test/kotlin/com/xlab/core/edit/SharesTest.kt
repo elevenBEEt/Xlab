@@ -78,4 +78,29 @@ class SharesTest {
         for (r in 0..4) for (g in 0..4) for (b in 0..4) assertTrue(paint(2f, r / 4f, g / 4f, b / 4f).all { it in 0f..1f })
         assertEquals("gold" to 1.7f, parsePhotoEdit(PhotoEdit("gold", 1.7f).toText())!!.let { it.film to it.strength })
     }
+
+    @Test fun aStepIsCalledWhatAPersonWouldCallIt() {
+        val e = PhotoEdit()
+        fun name(to: PhotoEdit) = e.stepTo(to).also { assertEquals("back is called the same", it, to.stepTo(e)) }
+        fun of(a: Adjust) = name(e.copy(adjust = a))
+        assertEquals("Contrast", of(Adjust(contrast = 0.1f)))
+        assertEquals("Highlights", of(Adjust(highlights = 0.1f)))
+        assertEquals("Light", of(Adjust(contrast = 0.1f, blacks = 0.1f)))
+        assertEquals("Light and color", of(Adjust(exposure = 1f, tint = 0.1f)))
+        assertEquals("Warmth", of(Adjust(temperature = 0.1f)))
+        assertEquals("Radius", of(Adjust(sharpRadius = 2f)))
+        // there are two of these, and three called Highlights
+        assertEquals("Detail", of(Adjust(noiseDetail = 0.1f)))
+        assertEquals("Effects", of(Adjust(vignetteLights = 0.1f)))
+        assertEquals("Curve", of(Adjust(regions = Regions(highlights = 0.1f))))
+        assertEquals("Grading", of(Adjust(grading = Grading(balance = 0.1f))))
+        assertEquals("Mixer", of(Adjust(grey = true)))
+        assertEquals("Film", name(PhotoEdit("gold", 0.5f)))
+        assertEquals("Strength", PhotoEdit("gold").stepTo(PhotoEdit("gold", 0.5f)))
+        assertEquals("Straighten", name(PhotoEdit(cut = Edit(angle = 3f))))
+        assertEquals("Vertical", name(PhotoEdit(cut = Edit(vertical = 0.3f))))
+        assertEquals("Crop", name(PhotoEdit(cut = Edit(1))))
+        assertEquals("Extras", name(PhotoEdit(extras = Extras(date = true))))
+        assertEquals("Several changes", name(full))
+    }
 }

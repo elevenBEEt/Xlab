@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -80,6 +81,7 @@ import com.xlab.core.look.Look
 import com.xlab.core.render.Extras
 import com.xlab.core.render.Part
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** Everything the editor shows. */
@@ -117,6 +119,9 @@ data class EditUi(
     val canPaste: Boolean = false,
     val canRepeat: Boolean = false,
     val showsHistogram: Boolean = false,
+    /** What the next step back or forward is called. */
+    val undoes: String? = null,
+    val redoes: String? = null,
     /** It takes longer than usual to draw what was changed. */
     val busy: Boolean = false,
 )
@@ -237,11 +242,21 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
         does()
     }
     val ready = !ui.working && ui.picture != null
+    // what a step back or forward changed. The number tells two steps with the same name apart
+    var said by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    LaunchedEffect(said) {
+        delay(1_400)
+        said = null
+    }
+    fun step(name: String?, word: String, does: () -> Unit) {
+        does()
+        said = name?.let { "$it $word" to (said?.second ?: 0) + 1 }
+    }
     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         GlyphAction(Glyph.BACK, "Close the editor", enabled = !ui.working, onClick = act.cancel)
         Spacer(Modifier.weight(1f))
-        GlyphAction(Glyph.UNDO, "Undo", enabled = ready && ui.canUndo, onClick = act.undo)
-        GlyphAction(Glyph.REDO, "Redo", enabled = ready && ui.canRedo, onClick = act.redo)
+        GlyphAction(Glyph.UNDO, "Undo", enabled = ready && ui.canUndo, onClick = { step(ui.undoes, "undone", act.undo) })
+        GlyphAction(Glyph.REDO, "Redo", enabled = ready && ui.canRedo, onClick = { step(ui.redoes, "redone", act.redo) })
         EditMenu(ui, act, ready)
         // the photo it is made from stays as it is
         TextAction(if (ui.working) "Saving" else if (LocalDensity.current.fontScale > 1.5f) "Save" else "Save copy", enabled = ready, tone = Color.Transparent, onClick = act.save)
@@ -249,7 +264,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
     val source = ui.source?.picture
     val tool = if (ui.working || ui.picture == null || source == null) null else remember(edit, act, source) { Touching(edit, act, t, source) }.forTab(tab)
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp), Alignment.Center) {
-        if (ui.picture != null) Shown(ui, tab, act, t, cover, tool, if (ui.working) emptyMap() else sliders, ::adjust) else Text(ui.problem ?: "Opening the photo", color = Quiet)
+        if (ui.picture != null) Shown(ui, tab, act, t, cover, tool, if (ui.working) emptyMap() else sliders, said?.first, ::adjust) else Text(ui.problem ?: "Opening the photo", color = Quiet)
         if (ui.picture != null && tab == "Curve") CurveOverPhoto(edit.adjust, channel, ui.histogram, ui.comparing, act.compare, ::adjust, act.done)
         else if (tool != null) CompareButton(ui.comparing, act.compare, Modifier.align(Alignment.BottomEnd))
         if (ui.picture != null && ui.showsHistogram && tab != "Curve" && !ui.comparing) Histogram(ui.histogram, ui.channels, Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 6.dp))
