@@ -262,13 +262,14 @@ private fun Shown(ui: EditUi, tab: String, act: EditActions) {
                 }
             }
             .pointerInput(cutting, picking, shape) {
-                val photo = size.fitted(shape)
+                // asked for with each touch, as another tool can leave the photo more room or less
+                fun photo() = size.fitted(shape)
                 if (!cutting) {
                     detectTapGestures(
                         onLongPress = { hint = false; does.compare(true) },
                         onPress = { tryAwaitRelease(); does.compare(false) },
-                        onDoubleTap = { closer = if (closer.scale > 1f) Closer() else closer.moved(Offset.Zero, 3f, it - size.middle(), photo, size.toSize()) },
-                        onTap = { tap -> closer.place(tap - size.middle(), photo).let { if (picking && it.x in 0f..1f && it.y in 0f..1f) does.pick(it) } },
+                        onDoubleTap = { closer = if (closer.scale > 1f) Closer() else closer.moved(Offset.Zero, 3f, it - size.middle(), photo(), size.toSize()) },
+                        onTap = { tap -> closer.place(tap - size.middle(), photo()).let { if (picking && it.x in 0f..1f && it.y in 0f..1f) does.pick(it) } },
                     )
                     return@pointerInput
                 }
@@ -278,7 +279,7 @@ private fun Shown(ui: EditUi, tab: String, act: EditActions) {
                         val event = awaitPointerEvent()
                         val pan = event.calculatePan()
                         val spread = event.calculateZoom()
-                        if (pan != Offset.Zero || spread != 1f) does.move(pan.x / photo.width, pan.y / photo.height, spread)
+                        if (pan != Offset.Zero || spread != 1f) does.move(pan.x / photo().width, pan.y / photo().height, spread)
                         event.changes.forEach { if (it.positionChanged()) it.consume() }
                     } while (event.changes.any { it.pressed })
                     does.done()

@@ -20,6 +20,7 @@ import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -819,6 +820,32 @@ class ScreensTest {
         rule.onNodeWithText("Crop").performClick()
         rule.waitForIdle()
         assertEquals(null, e.part)
+    }
+
+    /** A message or a smaller window leaves the photo less room while a tool is open, and touches have to know. */
+    @Test fun touchesFindThePhotoAfterItChangedItsSize() {
+        val e = Editing(PhotoEdit(), looks, tone(3))
+        var high by mutableStateOf(700.dp)
+        show("edit-sizes") { Box(Modifier.height(high)) { e.Show() } }
+        for (tool in listOf("Crop", "Mixer")) {
+            rule.onNodeWithText(tool).performClick()
+            for (h in listOf(700.dp, 520.dp)) {
+                high = h
+                rule.waitForIdle()
+                if (tool == "Crop") {
+                    e.moved = 0f
+                    thePhoto.performTouchInput { down(centerLeft); moveBy(Offset(width * 0.25f, 0f)); moveBy(Offset(width * 0.25f, 0f)); up() }
+                    rule.waitForIdle()
+                    assertEquals("$h", 0.5f, e.moved, 0.02f)
+                } else {
+                    thePhoto.performTouchInput { click(Offset(width * 0.1f, height * 0.9f)) }
+                    rule.mainClock.advanceTimeBy(1_000)
+                    rule.waitForIdle()
+                    assertEquals("$h", 0.1f, e.touched!!.x, 0.02f)
+                    assertEquals("$h", 0.9f, e.touched!!.y, 0.02f)
+                }
+            }
+        }
     }
 
     private fun theCurveIsLarge(share: Float) {
