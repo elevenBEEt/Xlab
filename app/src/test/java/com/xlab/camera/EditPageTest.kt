@@ -67,9 +67,7 @@ class EditPageTest {
     }
 
     /** Blue above, brown below. */
-    private fun shoot(kind: String, note: String = "Normal", film: Look? = null) {
-        val w = 240
-        val h = 320
+    private fun shoot(kind: String, note: String = "Normal", film: Look? = null, w: Int = 240, h: Int = 320) {
         val picture = PackedImage(w, h, IntArray(w * h) { if (it / w < h / 2) PackedImage.pack(0.25f, 0.42f, 0.75f) else PackedImage.pack(0.42f, 0.3f, 0.2f) })
         val file = jpegOf(picture, CubeLut.identity(2), Look("x", "X"), Frame(0, 0, w, h), 0f, 1, 97)
         val meta = ShotMeta(1_700_000_000_000, 0, note = note, kind = kind)
@@ -273,5 +271,44 @@ class EditPageTest {
         rule.runOnUiThread { photo.fetchSemanticsNode().config[SemanticsActions.CustomActions].first().action() }
         rule.waitUntil(20_000) { rule.onAllNodesWithText("As it was").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(1f, shape(), 0.02f)
+    }
+
+    /** The small copy that follows a finger is a little wider or narrower than the clear one, which must not end the touch. */
+    @Test fun cuttingByHandGoesAsFarAsTheFingers() {
+        shoot("Photo", w = 1530, h = 2040)
+        open()
+        rule.onNodeWithText("Crop").performScrollTo().performClick()
+        val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
+        fun settle() { repeat(4) { Thread.sleep(60); rule.waitForIdle() } }
+        fun touch(what: androidx.compose.ui.test.TouchInjectionScope.() -> Unit) { photo.performTouchInput(what); settle() }
+        val size = photo.fetchSemanticsNode().size
+        touch { down(0, center - Offset(100f, 0f)); down(1, center + Offset(100f, 0f)) }
+        repeat(10) { touch { updatePointerBy(0, Offset(-10f, 0f)); updatePointerBy(1, Offset(10f, 0f)); move() } }
+        touch { up(0); up(1) }
+        touch { down(center) }
+        repeat(6) { touch { moveBy(Offset(0f, size.height * 0.05f)) } }
+        touch { up() }
+        save(2)
+        val cut = app.photos().firstNotNullOf { app.editOf(it.uri) }.cut
+        assertEquals("$cut", 2f, cut.zoom, 0.05f)
+        assertEquals("$cut", 0.35f, cut.y, 0.02f)
+    }
+
+    /** A border makes the photo another shape, and comparing takes it away while the finger is still down. */
+    @Test fun comparingEndsWithTheFingerAlsoWithABorder() {
+        shoot("Photo")
+        open()
+        val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
+        fun shape() = photo.fetchSemanticsNode().size.let { it.width / it.height.toFloat() }
+        val plain = shape()
+        rule.onNodeWithText("Extras").performScrollTo().performClick()
+        rule.onNodeWithText("White").performScrollTo().performClick()
+        rule.waitUntil(20_000) { kotlin.math.abs(shape() - plain) > 0.005f }
+        photo.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitUntil(20_000) { rule.onAllNodesWithText("As it was").fetchSemanticsNodes().isNotEmpty() }
+        repeat(4) { Thread.sleep(60); rule.waitForIdle() }
+        photo.performTouchInput { up() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("As it was").fetchSemanticsNodes().isEmpty() }
     }
 }

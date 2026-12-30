@@ -221,7 +221,8 @@ private fun Shown(ui: EditUi, tab: String, act: EditActions) {
     val does by rememberUpdatedState(act)
     val cutting = tab == "Crop" && !ui.working
     val picking = tab == "Mixer" && !ui.working
-    val shape = picture.width.toFloat() / picture.height
+    // it changes a little while a finger is down, and that must not end the touch
+    val shape by rememberUpdatedState(picture.width.toFloat() / picture.height)
     var hint by remember { mutableStateOf(true) }
     var closer by remember { mutableStateOf(Closer()) }
     var area by remember { mutableStateOf(IntSize.Zero) }
@@ -232,16 +233,17 @@ private fun Shown(ui: EditUi, tab: String, act: EditActions) {
     }
     // whoever cuts has to see all of it
     LaunchedEffect(tab == "Crop") { if (tab == "Crop") closer = Closer() }
-    LaunchedEffect(closer, area, shape) {
+    LaunchedEffect(closer, area, shape, ui.working) {
         val photo = area.fitted(shape)
         // the area can have become larger or smaller with another tool
         val fits = if (area == IntSize.Zero) closer else closer.moved(Offset.Zero, 1f, Offset.Zero, photo, area.toSize())
         closer = fits
-        does.closer(if (area == IntSize.Zero) null else fits.part(photo, area.toSize()))
+        // saving needs the memory for itself
+        does.closer(if (area == IntSize.Zero || ui.working) null else fits.part(photo, area.toSize()))
     }
     Box(
         Modifier.fillMaxSize().clipToBounds().onSizeChanged { area = it }
-            .pointerInput(cutting, shape) {
+            .pointerInput(cutting) {
                 if (cutting) return@pointerInput
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -261,7 +263,7 @@ private fun Shown(ui: EditUi, tab: String, act: EditActions) {
                     } while (event.changes.any { it.pressed })
                 }
             }
-            .pointerInput(cutting, picking, shape) {
+            .pointerInput(cutting, picking) {
                 // asked for with each touch, as another tool can leave the photo more room or less
                 fun photo() = size.fitted(shape)
                 if (!cutting) {
