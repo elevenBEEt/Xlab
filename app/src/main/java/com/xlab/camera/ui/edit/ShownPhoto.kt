@@ -102,13 +102,14 @@ private fun DrawScope.lay(bitmap: Bitmap, part: Part) = withTransform({
 }) { drawImage(bitmap.asImageBitmap(), filterQuality = FilterQuality.Medium, dstSize = IntSize(bitmap.width, bitmap.height)) }
 
 @Composable
-internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cover: Cover?, tool: PhotoTool?, sliders: Map<String, Slider>, said: String?, adjust: (Adjust, String) -> Unit) {
+internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cover: Cover?, tool: PhotoTool?, sliders: Map<String, Slider>, colors: Adjust, said: String?, adjust: (Adjust, String) -> Unit) {
     val picture = ui.picture ?: return
     val does by rememberUpdatedState(act)
     val cutting = tab == "Crop" && !ui.working && tool == null
     val touches = tool != null
     val now by rememberUpdatedState(tool)
-    val edit by rememberUpdatedState(ui.edit)
+    // of the whole photo, or of the chosen mask
+    val a by rememberUpdatedState(colors)
     val change by rememberUpdatedState(adjust)
     // a finger moves the chosen slider
     var swiping by remember { mutableStateOf(false) }
@@ -177,12 +178,12 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
                             // a finger that rests to compare is never quite still
                             if (several || way.getDistance() > viewConfiguration.touchSlop && closer.scale > 1f && !comparing) moving = true
                             if (!moving && !comparing && sliders.isNotEmpty() && (swipe != null || way.getDistance() > 1.5f * viewConfiguration.touchSlop)) {
-                                val there = sliders.filterValues { it.needed(edit.adjust) }.keys.toList()
+                                val there = sliders.filterValues { it.needed(a) }.keys.toList()
                                 val key = t.active[tab]?.takeIf { it in there } ?: there.first()
                                 if (swipe == null) {
                                     if (abs(way.x) >= abs(way.y)) {
                                         swipe = sliders.getValue(key)
-                                        at = swipe.get(edit.adjust)
+                                        at = swipe.get(a)
                                         swiping = true
                                         t.active[tab] = key
                                     } else if (abs(way.y) > 34.dp.toPx()) {
@@ -194,7 +195,7 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
                                 } else {
                                     val span = swipe.range.endInclusive - swipe.range.start
                                     at = (at + pan.x / size.width * span * 0.7f).coerceIn(swipe.range)
-                                    change(swipe.set(edit.adjust, if (abs(at - swipe.usual) < span * 0.01f) swipe.usual else at), key)
+                                    change(swipe.set(a, if (abs(at - swipe.usual) < span * 0.01f) swipe.usual else at), key)
                                 }
                                 event.changes.forEach { if (it.positionChanged()) it.consume() }
                             }
@@ -263,14 +264,15 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
                         if (cutting) emptyList() else listOf(CustomAccessibilityAction(if (closer.scale > 1f) "Show all of it" else "Look closer") {
                             closer = if (closer.scale > 1f) Closer() else closer.moved(Offset.Zero, 3f, Offset.Zero, area.fitted(shape), area.toSize())
                             true
-                        })
+                        }) + tool?.steps.orEmpty().map { (name, does) -> CustomAccessibilityAction(name) { does(); true } }
                 },
             )
         }
         if (tool != null && !ui.comparing) Canvas(Modifier.aspectRatio(shape)) { tool.draw(this, Seen(size.width, size.height, closer.scale, closer.offset)) }
         val swiped = if (swiping) sliders[t.active[tab]] else null
-        if (swiped != null) Text(
-            "${swiped.label}  ${swiped.shown(swiped.get(ui.edit.adjust))}",
+        val moving = swiped?.let { it.label to it.shown(it.get(colors)) } ?: t.telling
+        if (moving != null) Text(
+            "${moving.first}  ${moving.second}",
             Modifier.align(Alignment.TopCenter).padding(10.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 14.dp, vertical = 7.dp), style = MaterialTheme.typography.labelLarge.steady, maxLines = 1,
         )
         val word = if (ui.comparing) "As it was" else said ?: if (hint && !cutting && !touches && tab != "Curve" && closer.scale == 1f) "Hold to compare" else null

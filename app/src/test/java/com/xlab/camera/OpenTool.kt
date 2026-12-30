@@ -30,7 +30,8 @@ fun ComposeContentTestRule.openTool(name: String) {
     val section = inside[name] ?: name
     val main = if (section in sections) "Edit" else name
     if (there(hasContentDescription("Done"))) {
-        if (main == "Crop") return
+        // its name stands between the cross and the check mark
+        if (there(hasText(main) and SemanticsMatcher.keyNotDefined(SemanticsProperties.Role))) return
         onNode(hasContentDescription("Done")).performClick()
         waitForIdle()
     }
