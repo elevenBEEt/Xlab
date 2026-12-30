@@ -157,6 +157,39 @@ class HandsOnTest : EditorOnScreen() {
         assertTrue("${m.width}", m.width * m.height <= 2_500_000)
     }
 
+    /** Taps beside the knob, as quick as a finger is. */
+    @Test fun quickTapsAreAStepEachAndAsManyBackLeadToTheStart() {
+        show()
+        tool("Light")
+        fun taps(slider: String, n: Int, right: Boolean, apart: Long) = repeat(n) {
+            rule.onNodeWithContentDescription(slider).performTouchInput { click(Offset(width * if (right) 0.78f else 0.32f, height * if (height > 60.dp.toPx()) 0.75f else 0.5f)) }
+            rule.mainClock.advanceTimeBy(apart)
+            rule.waitForIdle()
+        }
+        slide("Contrast", 0.2f)
+        for (apart in listOf(60L, 100L, 200L, 260L, 400L)) {
+            val steps = steps
+            taps("Contrast", 3, true, apart)
+            assertEquals("$apart", 0.23f, edit.adjust.contrast, 1e-5f)
+            assertEquals("$apart", steps + 3, this.steps)
+            taps("Contrast", 3, false, apart)
+            assertEquals("$apart", 0.2f, edit.adjust.contrast, 1e-5f)
+        }
+        for (n in listOf(3, 6, 7)) {
+            taps("Exposure", n, true, 100)
+            assertEquals(n * 0.05f, edit.adjust.exposure, 1e-5f)
+            taps("Exposure", n, false, 100)
+            assertEquals("no dot is left", 0f, edit.adjust.exposure, 0f)
+        }
+        // where a finger left it between two steps, the next one is a whole number again
+        slide("Shadows", 0.234f)
+        taps("Shadows", 1, true, 500)
+        assertEquals(0.24f, edit.adjust.shadows, 1e-5f)
+        tool("Crop")
+        taps("Straighten", 1, true, 500)
+        assertEquals(0.1f, edit.cut.angle, 1e-5f)
+    }
+
     private fun TouchInjectionScope.swipe() { down(center); repeat(10) { moveBy(Offset(width * 0.03f, 0f)) } }
 
     @Test fun eachSwipeIsAStepOfItsOwn() {

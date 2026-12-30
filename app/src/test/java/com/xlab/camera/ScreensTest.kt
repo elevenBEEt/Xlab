@@ -749,7 +749,16 @@ class ScreensTest {
         rule.onNodeWithContentDescription("Undo").performClick()
         assertEquals(once, e.edit.adjust.shadows, 0f)
         rule.mainClock.advanceTimeBy(1_000)
-        shadows.performTouchInput { doubleClick() }
+        // on the knob, which moved with the finger, and on the name. Beside the knob it would be two small steps
+        val at = e.edit.adjust.shadows
+        shadows.performTouchInput { val from = (18 + 82).dp.toPx() + 9.dp.toPx(); val to = width - (18 + 44 + 9).dp.toPx(); doubleClick(Offset(from + (at + 1f) / 2f * (to - from), height / 2f)) }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        assertEquals(0f, e.edit.adjust.shadows, 0f)
+        rule.onNodeWithContentDescription("Undo").performClick()
+        assertEquals(at, e.edit.adjust.shadows, 0f)
+        shadows.performTouchInput { doubleClick(Offset(30.dp.toPx(), height / 2f)) }
+        rule.mainClock.advanceTimeBy(1_000)
         rule.waitForIdle()
         assertEquals(0f, e.edit.adjust.shadows, 0f)
         // back to where the finger left it, then to the start

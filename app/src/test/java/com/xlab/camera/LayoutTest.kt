@@ -145,6 +145,14 @@ class LayoutTest : EditorOnScreen() {
         rule.waitForIdle()
     }
 
+    @Test fun copyingOffersTheShapeAndTheExtrasOnceTheyWereChanged() {
+        taken = PhotoEdit(cut = Edit(shape = "4:3"))
+        show(PhotoEdit(cut = Edit(shape = "1:1"), extras = com.xlab.core.render.Extras(border = "white")))
+        menu("Copy settings")
+        for (name in listOf("Crop", "Extras")) rule.onNode(hasText(name) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox)).assertIsDisplayed()
+        rule.onNodeWithText("Light").assertDoesNotExist()
+    }
+
     @Test fun aStepBackSaysWhatItChanged() {
         show()
         tool("Light")
