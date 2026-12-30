@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,6 +81,9 @@ fun CropPanel(edit: PhotoEdit, t: EditTools, source: PackedImage?, act: EditActi
     val cut = edit.cut
     val scope = rememberCoroutineScope()
     var nothing by remember { mutableStateOf(false) }
+    // finding lines takes a moment, and what was changed meanwhile must stay
+    val latest by rememberUpdatedState(edit)
+    val does by rememberUpdatedState(act)
     PanelRow {
         TextAction("Turn", glyph = Glyph.TURN) { act.once(edit.copy(cut = cut.copy(quarter = (cut.quarter + 1) % 4)), "Turn") }
         for ((shape, label) in shapes) ChoicePill(label, cut.shape == shape) { act.once(edit.copy(cut = cut.copy(shape = shape)), "Shape") }
@@ -92,7 +96,10 @@ fun CropPanel(edit: PhotoEdit, t: EditTools, source: PackedImage?, act: EditActi
             scope.launch {
                 val lines = withContext(Dispatchers.Default) { guidesIn(source!!) }
                 nothing = lines.isEmpty()
-                if (!nothing) act.once(edit.copy(cut = withContext(Dispatchers.Default) { straightened(cut, lines, how, source!!.width, source.height) }), "Upright")
+                if (!nothing) {
+                    val made = withContext(Dispatchers.Default) { straightened(latest.cut, lines, how, source!!.width, source.height) }
+                    does.once(latest.copy(cut = made), "Upright")
+                }
             }
         }
         ChoicePill("Guided", t.crop == CropTouch.GUIDES) {

@@ -1,10 +1,5 @@
 package com.xlab.camera.save
 
-import com.xlab.core.render.half
-import com.xlab.core.render.borderFor
-import com.xlab.core.edit.workedOnce
-import com.xlab.core.edit.vignetted
-import com.xlab.core.edit.Fillings
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
@@ -12,8 +7,12 @@ import android.net.Uri
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 import com.xlab.camera.Diagnostics
+import com.xlab.core.edit.Fillings
 import com.xlab.core.edit.PhotoEdit
 import com.xlab.core.edit.parsePhotoEdit
+import com.xlab.core.edit.textWithin
+import com.xlab.core.edit.vignetted
+import com.xlab.core.edit.workedOnce
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.raw.PackedImage
@@ -21,6 +20,8 @@ import com.xlab.core.render.Extras
 import com.xlab.core.render.Frame
 import com.xlab.core.render.Part
 import com.xlab.core.render.argbToPacked
+import com.xlab.core.render.borderFor
+import com.xlab.core.render.half
 import com.xlab.core.render.turned
 import com.xlab.core.save.kindOf
 import com.xlab.core.save.shotOf
@@ -94,6 +95,9 @@ fun Context.editOf(photo: Uri): PhotoEdit? = runCatching {
  * @param fillings what was already found for removed things, so the photo gets what was seen
  */
 fun Context.saveAgain(uri: Uri, film: Look?, lut: CubeLut, settings: Settings, edit: PhotoEdit, fillings: Fillings? = null): Uri {
+    val notes = edit.textWithin(MOST_NOTES)
+    // better known now than when the copy opens without its changes
+    checkNotNull(notes) { "There are too many brush strokes in this photo" }
     val loaded = loadOriginal(uri)
     val start = System.nanoTime()
     val worked = workedOnce(loaded, edit, fillings ?: Fillings(if (edit.patches.isEmpty()) loaded else loadOriginal(uri, 1800).half()))
@@ -102,7 +106,7 @@ fun Context.saveAgain(uri: Uri, film: Look?, lut: CubeLut, settings: Settings, e
     Diagnostics.log("Editing: light, detail, masks and blur in ${(middle - start) / 1_000_000} ms, turned and cut in ${(System.nanoTime() - middle) / 1_000_000} ms")
     val name = contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
     val taken = name?.let(::timeOf) ?: System.currentTimeMillis()
-    val plain = ShotMeta(taken, 0, note = film?.fullName ?: "Edited", details = edit.toText())
+    val plain = ShotMeta(taken, 0, note = film?.fullName ?: "Edited", details = notes)
     // the same shot in the name links the copy to its original
     val meta = if (name == null) plain else plain.copy(kind = kindOf(name), shot = shotOf(name) ?: plain.shot)
     return saveJpeg(jpegOf(picture, lut, edit.finish(film), frame, settings.number(Keys.SHARPEN), taken.toInt(), settings.number(Keys.QUALITY).toInt(), edit.extras, taken), meta)

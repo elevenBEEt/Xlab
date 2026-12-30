@@ -71,13 +71,26 @@ data class Blur(
     }
 }
 
-/** Fewer points for the same line, so a long stroke is short to keep. */
-fun Stroke.thinned(): Stroke {
+/** Fewer points for the same line, so a long stroke is short to keep. [step] is a part of its size. */
+fun Stroke.thinned(step: Float = 0.2f): Stroke {
     if (points.size < 3) return this
     val kept = arrayListOf(points.first())
-    for (p in points.drop(1).dropLast(1)) if (hypot(p.x - kept.last().x, p.y - kept.last().y) > 0.2f * size) kept += p
+    for (p in points.drop(1).dropLast(1)) if (hypot(p.x - kept.last().x, p.y - kept.last().y) > step * size) kept += p
     return copy(points = kept + points.last())
 }
+
+private fun PhotoEdit.thinned(step: Float): PhotoEdit {
+    fun List<Stroke>.fewer() = map { it.thinned(step) }
+    return copy(
+        patches = patches.map { it.copy(stroke = it.stroke.thinned(step)) },
+        masks = masks.map { m -> m.copy(pieces = m.pieces.map { it.copy(strokes = it.strokes.fewer()) }) },
+        blur = blur.copy(sharp = blur.sharp.fewer(), more = blur.more.fewer()),
+    )
+}
+
+/** The text of this edit in no more than [most] letters. Its strokes get coarser for that, up to most of the brush, and null says that it is still too long. */
+fun PhotoEdit.textWithin(most: Int): String? =
+    sequenceOf(0f, 0.3f, 0.5f, 0.8f).map { (if (it == 0f) this else thinned(it)).toText() }.firstOrNull { it.length <= most }
 
 private const val LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 

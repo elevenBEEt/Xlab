@@ -629,11 +629,12 @@ class ScreensTest {
         var moved = 0f
         var part by mutableStateOf<com.xlab.core.render.Part?>(null)
         val edit get() = history.now
+        var working by mutableStateOf(false)
         val bars = List(64) { kotlin.math.exp(-(it - 22f) * (it - 22f) / 220f) }
 
         @Composable
         fun Show() = EditPhoto(
-            EditUi(picture, edit, looks, samples, mine, history.canUndo, history.canRedo, bars, family, touched, comparing),
+            EditUi(picture, edit, looks, samples, mine, history.canUndo, history.canRedo, bars, family, touched, comparing, working = working),
             EditActions(
                 change = { e, key -> history = history.put(e, key) }, done = { history = history.settled() }, undo = { history = history.undo() }, redo = { history = history.redo() },
                 compare = { comparing = it }, family = { family = it }, pick = { touched = it; family = 1 }, move = { dx, _, _ -> moved += dx }, closer = { part = it },
@@ -826,6 +827,23 @@ class ScreensTest {
     }
 
     /** A message or a smaller window leaves the photo less room while a tool is open, and touches have to know. */
+    /** Saving needs the memory of the close-up, and gives it back if it did not work. */
+    @Test fun aCloseUpWaitsWhileThePhotoIsSaved() {
+        val e = Editing(PhotoEdit(), looks, tone(3))
+        show("edit-saving") { e.Show() }
+        fun spread() { thePhoto.performTouchInput { pinch(center - Offset(60f, 0f), center - Offset(200f, 0f), center + Offset(60f, 0f), center + Offset(200f, 0f)) }; rule.waitForIdle() }
+        spread()
+        assertTrue(e.part != null)
+        e.working = true
+        rule.waitForIdle()
+        assertEquals(null, e.part)
+        spread()
+        assertEquals(null, e.part)
+        e.working = false
+        rule.waitForIdle()
+        assertTrue(e.part != null)
+    }
+
     @Test fun touchesFindThePhotoAfterItChangedItsSize() {
         val e = Editing(PhotoEdit(), looks, tone(3))
         var high by mutableStateOf(700.dp)

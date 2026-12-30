@@ -49,6 +49,16 @@ import com.xlab.core.render.turned
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollTo
+import com.xlab.camera.save.saveAgain
+import com.xlab.core.edit.Join
+import com.xlab.core.edit.Mask
+import com.xlab.core.edit.Patch
+import com.xlab.core.edit.PatchKind
+import com.xlab.core.edit.Piece
+import com.xlab.core.edit.PieceKind
+import com.xlab.core.edit.Spot
+import com.xlab.core.edit.Stroke
+import com.xlab.core.edit.thinned
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -67,9 +77,7 @@ class EditPageTest {
     }
 
     /** Blue above, brown below. */
-    private fun shoot(kind: String, note: String = "Normal", film: Look? = null) {
-        val w = 240
-        val h = 320
+    private fun shoot(kind: String, note: String = "Normal", film: Look? = null, w: Int = 240, h: Int = 320) {
         val picture = PackedImage(w, h, IntArray(w * h) { if (it / w < h / 2) PackedImage.pack(0.25f, 0.42f, 0.75f) else PackedImage.pack(0.42f, 0.3f, 0.2f) })
         val file = jpegOf(picture, CubeLut.identity(2), Look("x", "X"), Frame(0, 0, w, h), 0f, 1, 97)
         val meta = ShotMeta(1_700_000_000_000, 0, note = note, kind = kind)
@@ -276,5 +284,112 @@ class EditPageTest {
         rule.runOnUiThread { photo.fetchSemanticsNode().config[SemanticsActions.CustomActions].first().action() }
         rule.waitUntil(20_000) { rule.onAllNodesWithText("As it was").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(1f, shape(), 0.02f)
+    }
+
+    /** The small copy that follows a finger is a little wider or narrower than the clear one, which must not end the touch. */
+    @Test fun cuttingByHandGoesAsFarAsTheFingers() {
+        shoot("Photo", w = 1530, h = 2040)
+        open()
+        rule.onNodeWithText("Crop").performScrollTo().performClick()
+        val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
+        fun settle() { repeat(4) { Thread.sleep(60); rule.waitForIdle() } }
+        fun touch(what: androidx.compose.ui.test.TouchInjectionScope.() -> Unit) { photo.performTouchInput(what); settle() }
+        val size = photo.fetchSemanticsNode().size
+        touch { down(0, center - Offset(100f, 0f)); down(1, center + Offset(100f, 0f)) }
+        repeat(10) { touch { updatePointerBy(0, Offset(-10f, 0f)); updatePointerBy(1, Offset(10f, 0f)); move() } }
+        touch { up(0); up(1) }
+        touch { down(center) }
+        repeat(6) { touch { moveBy(Offset(0f, size.height * 0.05f)) } }
+        touch { up() }
+        save(2)
+        val cut = app.photos().firstNotNullOf { app.editOf(it.uri) }.cut
+        assertEquals("$cut", 2f, cut.zoom, 0.05f)
+        assertEquals("$cut", 0.35f, cut.y, 0.02f)
+    }
+
+    /** A border makes the photo another shape, and comparing takes it away while the finger is still down. */
+    @Test fun comparingEndsWithTheFingerAlsoWithABorder() {
+        shoot("Photo")
+        open()
+        val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
+        fun shape() = photo.fetchSemanticsNode().size.let { it.width / it.height.toFloat() }
+        val plain = shape()
+        rule.onNodeWithText("Extras").performScrollTo().performClick()
+        rule.onNodeWithText("White").performScrollTo().performClick()
+        rule.waitUntil(20_000) { kotlin.math.abs(shape() - plain) > 0.005f }
+        photo.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitUntil(20_000) { rule.onAllNodesWithText("As it was").fetchSemanticsNodes().isNotEmpty() }
+        repeat(4) { Thread.sleep(60); rule.waitForIdle() }
+        photo.performTouchInput { up() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("As it was").fetchSemanticsNodes().isEmpty() }
+    }
+
+    private fun line(vararg at: Pair<Float, Float>, size: Float = 0.08f, erase: Boolean = false) = Stroke(at.map { Spot(it.first, it.second) }, size, erase = erase)
+
+    /** One of everything, so nothing can be on the screen and missing in the file. */
+    private val everything = PhotoEdit(
+        "", 1f,
+        com.xlab.core.edit.Adjust(
+            exposure = 0.3f, highlights = -0.4f, shadows = 0.5f, texture = 0.4f, clarity = 0.3f, haze = 0.2f, vignette = -0.5f, sharpness = 0.6f, noise = 0.3f, colorNoise = 0.4f,
+            regions = com.xlab.core.edit.Regions(darks = -0.3f), grading = com.xlab.core.edit.Grading(shadows = com.xlab.core.edit.Shade(220f, 0.4f)),
+        ),
+        Edit(angle = 2f, vertical = 0.2f, zoom = 1.1f),
+        patches = listOf(Patch(PatchKind.HEAL, line(0.3f to 0.7f), 0.2f, 0.05f), Patch(PatchKind.REMOVE, line(0.7f to 0.3f, size = 0.03f))),
+        masks = listOf(
+            Mask("Below", listOf(Piece(PieceKind.LINEAR, listOf(0.5f, 1f, 0.5f, 0.5f)), Piece(PieceKind.BRUSH, strokes = listOf(line(0.2f to 0.8f, 0.4f to 0.8f)), join = Join.SUBTRACT)), com.xlab.core.edit.Adjust(exposure = 0.8f, saturation = -0.5f)),
+            Mask("Sky", listOf(Piece(PieceKind.COLOR, listOf(0.2f, 0.25f, 0.42f, 0.75f))), com.xlab.core.edit.Adjust(temperature = 0.4f, clarity = 0.4f)),
+        ),
+        blur = com.xlab.core.edit.Blur(0.4f, sharp = listOf(line(0.5f to 0.5f))),
+    )
+
+    @Test fun whatIsSavedIsWhatTheScreenShowedWithEveryTool() {
+        val w = 640
+        val h = 480
+        fun original() = PackedImage(w, h, IntArray(w * h) { i -> val x = i % w; val y = i / w; (0.25f + 0.3f * ((x / 9 + y / 13) % 2) + 0.1f * x / w).let { if (y < h / 2) PackedImage.pack(0.25f, 0.42f + 0.1f * it, 0.75f) else PackedImage.pack(it, it * 0.8f, 0.4f) } })
+        val table = com.xlab.core.edit.bakeEdit(everything, com.xlab.core.edit.Films(null, null))
+        val source = original()
+        val fillings = com.xlab.core.edit.Fillings(original())
+        val once = com.xlab.core.edit.workedOnce(original(), everything, fillings)
+        for (lean in listOf(false, true)) {
+            val seen = com.xlab.core.edit.Worked(source, fillings, lean).of(everything)
+            assertTrue("lean $lean", seen.data.contentEquals(once.data))
+        }
+        // the photo itself was only read
+        assertTrue(source.data.contentEquals(original().data))
+        val whole = com.xlab.camera.save.showEdited(once, null, table, everything, 77L)
+        val close = showCloseUp(once, null, table, everything, 77L, 0f, Part(0.2f, 0.3f, 0.8f, 0.9f))!!
+        val left = Math.round(close.part.left * whole.width)
+        val top = Math.round(close.part.top * whole.height)
+        for (y in 0 until close.bitmap.height step 3) for (x in 0 until close.bitmap.width step 3) assertEquals("$x $y", whole.getPixel(left + x, top + y), close.bitmap.getPixel(x, y))
+    }
+
+    @Test fun everyChangeIsStillThereWhenTheCopyOpens() {
+        shoot("Photo")
+        val first = app.photos().single { !it.name.contains("Edited") }
+        // a name in other letters, with those that separate the notes
+        val e = everything.copy(masks = everything.masks + Mask("\u0633\u0645\u0627\u0621 | a;b=c,d:e", everything.masks[0].pieces))
+        val settings = com.xlab.core.settings.Settings()
+        val copy = app.saveAgain(first.uri, null, com.xlab.core.edit.bakeEdit(e, com.xlab.core.edit.Films(null, null)), settings, e)
+        val back = app.editOf(copy)!!
+        assertEquals(e.toText(), back.toText())
+        assertEquals(e.masks.map { it.name }, back.masks.map { it.name })
+    }
+
+    /** Someone who paints a lot must find all of it again. */
+    @Test fun aPhotoWithVeryManyStrokesKeepsThemAll() {
+        shoot("Photo")
+        val first = app.photos().single()
+        val strokes = List(220) { k -> Stroke(List(120) { Spot(0.1f + it * 0.006f, 0.1f + k * 0.003f + 0.02f * kotlin.math.sin(it * 0.3f)) }, 0.03f).thinned() }
+        val e = PhotoEdit(masks = listOf(Mask("m", listOf(Piece(PieceKind.BRUSH, strokes = strokes)), com.xlab.core.edit.Adjust(exposure = 1f))), adjust = com.xlab.core.edit.Adjust(contrast = 0.2f))
+        assertTrue("${e.toText().length}", e.toText().length > com.xlab.camera.save.MOST_NOTES)
+        val copy = app.saveAgain(first.uri, null, com.xlab.core.edit.bakeEdit(e, com.xlab.core.edit.Films(null, null)), com.xlab.core.settings.Settings(), e)
+        val back = app.editOf(copy)!!
+        assertEquals(0.2f, back.adjust.contrast, 0f)
+        assertEquals(220, back.masks.single().pieces.single().strokes.size)
+        for ((a, b) in strokes.zip(back.masks[0].pieces[0].strokes)) {
+            assertEquals(a.points.first().x, b.points.first().x, 0.001f)
+            assertEquals(a.points.last().x, b.points.last().x, 0.001f)
+        }
     }
 }

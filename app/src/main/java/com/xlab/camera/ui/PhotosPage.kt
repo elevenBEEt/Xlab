@@ -244,21 +244,28 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
             oneAtATime.withLock { showCloseUp(from.of(e), filmOf(e), bakeEdit(e, films(e), size), e, taken, settings.number(Keys.SHARPEN), of.wider(0.15f)) }
         }
     }
+    // what the clear pictures on the screen were made from: a small copy that was finished late must not replace them
+    var clear by remember { mutableStateOf<PhotoEdit?>(null) }
+    var clearClose by remember { mutableStateOf<Pair<Part, PhotoEdit>?>(null) }
     // a small copy follows the finger, and the clear one comes once it rests
     val quick by rememberUpdatedState<suspend () -> Unit> {
         val near = part
         val from = picture
         if (near != null && from != null) {
             val e = history.now
-            close = withContext(Dispatchers.Default) { oneAtATime.withLock { showCloseUp(from.of(e), filmOf(e), bakeEdit(e, films(e), LUT_SIZE), e, taken, 0f, near.wider(0.15f)) } }
+            val made = withContext(Dispatchers.Default) { oneAtATime.withLock { showCloseUp(from.of(e), filmOf(e), bakeEdit(e, films(e), LUT_SIZE), e, taken, 0f, near.wider(0.15f)) } }
+            if (clearClose != near to e) close = made
         } else rough?.let { from ->
-            val made = draw(from, history.now, LUT_SIZE)
+            val e = history.now
+            val made = draw(from, e, LUT_SIZE)
+            if (clear == e) return@let
             shown = made
             bars = withContext(Dispatchers.Default) { brightnessOf(made) }
         }
     }
     LaunchedEffect(Unit) { snapshotFlow { rough to history.now }.conflate().collect { quick() } }
     LaunchedEffect(picture, edit, looks, settings) {
+        clear = null
         delay(250)
         picture?.let { from ->
             // most changes are there at once, and then nothing has to turn
@@ -267,6 +274,7 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
                 try { draw(from, edit, EDIT_TABLE) } finally { turning.cancel(); busy = false }
             }
             shown = made
+            clear = edit
             if (part != null) bars = withContext(Dispatchers.Default) { brightnessOf(made) }
         }
     }
@@ -277,6 +285,7 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
     }
     LaunchedEffect(part, full, picture, edit, looks, settings) {
         val near = part
+        clearClose = null
         if (near == null) close = null else {
             delay(250)
             close = try { drawClose(near, edit, EDIT_TABLE) } catch (e: OutOfMemoryError) {
@@ -285,6 +294,7 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
                 full = null
                 null
             }
+            if (close != null) clearClose = near to edit
         }
     }
     LaunchedEffect(comparing) {
