@@ -103,8 +103,6 @@ data class PhotoEdit(
     /** The colors of a preset. Cut and extras belong to the photo and stay. */
     fun withColorsOf(preset: PhotoEdit) = copy(film = preset.film, strength = preset.strength, adjust = preset.adjust)
 
-    fun sameColorsAs(other: PhotoEdit) = withColorsOf(other) == this
-
     /** What is drawn besides color: grain, glow and dark corners, as strong as the [look] is used. */
     fun finish(look: Look?): Look =
         (look?.copy(grain = look.grain * strength, glow = look.glow * strength, vignette = look.vignette * strength, sharpen = look.sharpen * strength) ?: Look("", "Edited")).let {

@@ -1,9 +1,6 @@
 package com.xlab.camera.ui
 
 import android.app.Application
-import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.media.MediaActionSound
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -56,9 +53,6 @@ data class Baked(val look: Look, val lut: CubeLut)
 fun Settings.correction() = Correction(
     number(Keys.TUNE_RED), number(Keys.TUNE_GREEN), number(Keys.TUNE_BLUE), number(Keys.TUNE_BRIGHTNESS), number(Keys.TUNE_SATURATION),
 )
-
-/** The picture that shows what each look does. It is always the same one, so looks are easy to compare. */
-fun Context.samplePicture(): Bitmap = assets.open("sample.jpg").use { checkNotNull(BitmapFactory.decodeStream(it)) }
 
 class CameraModel(application: Application) : AndroidViewModel(application) {
     val app = application as App
