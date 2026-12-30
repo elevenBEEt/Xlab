@@ -84,8 +84,6 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
     val looks = app.looks.looks
 
     private val start = settings.value
-    /** The film Edit starts with. The camera itself takes no film. */
-    val lookId = MutableStateFlow(start.text(Keys.DEFAULT_LOOK))
     val mode = MutableStateFlow(remembered(Keys.MODE, "photo"))
     val flash = MutableStateFlow(remembered(Keys.FLASH, "off"))
     val timer = MutableStateFlow(remembered(Keys.TIMER, "0"))
@@ -172,10 +170,6 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
     fun set(key: String, value: String) = app.settings.set(key, value)
 
     fun favourite(id: String, on: Boolean) = app.settings.replace(settings.value.withFavourite(id, on))
-
-    fun chooseLook(id: String) {
-        lookId.value = id
-    }
 
     fun chooseMode(value: String) {
         if (value != mode.value && aim.value != null) aim(AimEvent.ModeChange)

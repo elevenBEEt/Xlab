@@ -1,5 +1,13 @@
 package com.xlab.camera
 
+import androidx.compose.ui.test.hasSetTextAction
+import com.xlab.core.edit.colorSliders
+import com.xlab.core.edit.lightSliders
+import com.xlab.core.edit.Mix
+import com.xlab.core.edit.History
+import com.xlab.core.edit.PhotoEdit
+import com.xlab.camera.ui.EditUi
+import com.xlab.camera.save.Preset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.Image
@@ -608,58 +616,202 @@ class ScreensTest {
         rule.onNodeWithText("Edit").assertIsEnabled()
     }
 
-    @Test fun editing() {
-        var look by mutableStateOf("gold")
-        var edit by mutableStateOf(Edit())
-        var extras by mutableStateOf(Extras())
+    /** The editor with everything behind it but the picture itself. */
+    private class Editing(start: PhotoEdit, val looks: List<Look>, val picture: Bitmap, val samples: Map<String, Bitmap> = emptyMap()) {
+        var history by mutableStateOf(History(start))
+        var family by mutableStateOf(0)
+        var touched by mutableStateOf<Offset?>(null)
+        var comparing by mutableStateOf(false)
+        var mine by mutableStateOf(emptyList<Preset>())
         var moved = 0f
-        val samples = samples()
-        show("edit-film") {
-            EditPhoto(
-                tone(3), looks, look, samples, edit, extras, null, false,
-                EditActions(look = { look = it }, edit = { edit = it }, extras = { extras = it }, move = { dx, _, _ -> moved += dx }),
-            )
-        }
-        rule.onNodeWithText("Kodak Gold").assertIsDisplayed()
+        val edit get() = history.now
+        val bars = List(64) { kotlin.math.exp(-(it - 22f) * (it - 22f) / 220f) }
+
+        @Composable
+        fun Show() = EditPhoto(
+            EditUi(picture, edit, looks, samples, mine, history.canUndo, history.canRedo, bars, family, touched, comparing),
+            EditActions(
+                change = { e, key -> history = history.put(e, key) }, done = { history = history.settled() }, undo = { history = history.undo() }, redo = { history = history.redo() },
+                compare = { comparing = it }, family = { family = it }, pick = { touched = it; family = 1 }, move = { dx, _, _ -> moved += dx },
+                keepPreset = { mine = mine + Preset("p${mine.size}", it, PhotoEdit().withColorsOf(edit)) }, deletePreset = { mine = mine - it },
+            ),
+        )
+    }
+
+    private fun slide(name: String, to: Float) = rule.onNodeWithContentDescription(name).performSemanticsAction(SemanticsActions.SetProgress) { it(to) }
+    private val thePhoto get() = rule.onNodeWithContentDescription("The photo as it will be saved")
+
+    @Test fun editing() {
+        val e = Editing(PhotoEdit("gold"), looks, tone(3), samples())
+        show("edit-presets") { e.Show() }
         rule.onNodeWithText("Portra").performClick()
-        rule.onNodeWithText("Kodak Portra").assertIsDisplayed()
+        assertEquals("portra", e.edit.film)
+        slide("Strength", 0.6f)
+        assertEquals(0.6f, e.edit.strength, 0.01f)
         // the picture only moves while it is being cut
-        rule.onNodeWithContentDescription("The photo as it will be saved").performTouchInput { swipeRight() }
-        assertEquals(0f, moved, 0f)
+        thePhoto.performTouchInput { swipeRight() }
+        assertEquals(0f, e.moved, 0f)
 
         rule.onNodeWithText("Light").performClick()
-        rule.onNodeWithContentDescription("Brightness").performSemanticsAction(SemanticsActions.SetProgress) { it(0.2f) }
-        rule.runOnIdle { assertEquals(0.2f, edit.brightness, 0.01f) }
+        for ((name, slider) in lightSliders) {
+            slide(slider.label, 0.5f)
+            assertEquals(name, 0.5f, slider.get(e.edit.adjust), 0.001f)
+        }
         picture("edit-light")
+        rule.onNodeWithText("Color").performClick()
+        for ((name, slider) in colorSliders) {
+            slide(slider.label, -0.25f)
+            assertEquals(name, -0.25f, slider.get(e.edit.adjust), 0.001f)
+        }
+        picture("edit-color")
 
         rule.onNodeWithText("Crop").performClick()
         rule.onNodeWithText("1:1").performClick()
         rule.onNodeWithText("Turn").performClick()
-        rule.onNodeWithContentDescription("Straighten").performSemanticsAction(SemanticsActions.SetProgress) { it(-3f) }
-        rule.runOnIdle { assertEquals("1:1" to 1, edit.shape to edit.quarter); assertEquals(-3f, edit.angle, 0.1f) }
-        rule.onNodeWithContentDescription("The photo as it will be saved").performTouchInput { swipeRight() }
-        assertTrue("$moved", moved > 0.2f)
+        slide("Straighten", -3f)
+        assertEquals("1:1" to 1, e.edit.cut.shape to e.edit.cut.quarter)
+        assertEquals(-3f, e.edit.cut.angle, 0.1f)
+        thePhoto.performTouchInput { swipeRight() }
+        assertTrue("${e.moved}", e.moved > 0.2f)
         picture("edit-crop")
 
-        rule.onNodeWithText("Extras").performClick()
+        rule.onNodeWithText("Extras").performScrollTo().performClick()
         rule.onNodeWithText("White").performClick()
-        rule.onNodeWithText("Date").performClick()
+        rule.onNodeWithText("On").performClick()
         rule.onNodeWithText("Strong").performClick()
-        rule.runOnIdle { assertEquals(Extras(border = "white", date = true, leak = "strong"), extras) }
+        assertEquals(Extras(border = "white", date = true, leak = "strong"), e.edit.extras)
         picture("edit-extras")
     }
 
-    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 1.3f) fun everyToolOfTheEditorFitsASmallScreenWithLargeText() {
-        show("edit-small") { EditPhoto(tone(3), looks, "gold", emptyMap(), Edit(), Extras(), null, false, EditActions()) }
-        rule.onNodeWithText("Save copy").assertIsDisplayed()
-        for ((tool, part) in listOf("Light" to "Brightness", "Crop" to "Straighten", "Extras" to "Glow", "Film" to "Gold")) {
-            rule.onNodeWithText(tool).assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+    @Test fun aSliderFollowsTheFingerAndTwoTapsSetItBack() {
+        val e = Editing(PhotoEdit(), looks, tone(3))
+        show("edit-slider") { e.Show() }
+        rule.onNodeWithText("Light").performClick()
+        val shadows = rule.onNodeWithContentDescription("Shadows")
+        // a tap is no change: it is how people stop a list that moves
+        shadows.performTouchInput { click(centerRight.copy(x = width * 0.7f)) }
+        rule.mainClock.advanceTimeBy(1_000)
+        assertEquals(0f, e.edit.adjust.shadows, 0f)
+        shadows.performTouchInput { down(center); repeat(10) { moveBy(Offset(width * 0.02f, 0f)) }; up() }
+        assertTrue("${e.edit.adjust.shadows}", e.edit.adjust.shadows in 0.2f..0.9f)
+        rule.onNodeWithContentDescription("Undo").assertIsEnabled()
+        // each time the finger is lifted ends a step
+        val once = e.edit.adjust.shadows
+        shadows.performTouchInput { down(center); repeat(10) { moveBy(Offset(width * 0.02f, 0f)) }; up() }
+        assertTrue(e.edit.adjust.shadows > once)
+        rule.onNodeWithContentDescription("Undo").performClick()
+        assertEquals(once, e.edit.adjust.shadows, 0f)
+        rule.mainClock.advanceTimeBy(1_000)
+        shadows.performTouchInput { doubleClick() }
+        rule.waitForIdle()
+        assertEquals(0f, e.edit.adjust.shadows, 0f)
+        // back to where the finger left it, then to the start
+        rule.onNodeWithContentDescription("Undo").performClick()
+        assertTrue(e.edit.adjust.shadows > 0.2f)
+        rule.onNodeWithContentDescription("Undo").performClick().assertIsNotEnabled()
+        assertEquals(PhotoEdit(), e.edit)
+        rule.onNodeWithContentDescription("Redo").performClick()
+        assertTrue(e.edit.adjust.shadows > 0.2f)
+    }
+
+    @Test fun holdingThePhotoShowsItAsItWas() {
+        val e = Editing(PhotoEdit(), looks, tone(3))
+        show("edit-hold") { e.Show() }
+        thePhoto.performTouchInput { down(center); advanceEventTime(800) }
+        rule.mainClock.advanceTimeBy(800)
+        rule.waitForIdle()
+        assertTrue(e.comparing)
+        rule.onNodeWithText("As it was").assertIsDisplayed()
+        thePhoto.performTouchInput { up() }
+        rule.waitForIdle()
+        assertTrue(!e.comparing)
+    }
+
+    @Test fun aCurveIsBentByHand() {
+        val e = Editing(PhotoEdit(), looks, tone(3))
+        show("edit-curve") { e.Show() }
+        rule.onNodeWithText("Curve").performClick()
+        fun field(of: String) = rule.onNode(hasContentDescription("Curve of $of", substring = true))
+        // a tap puts a point on the line, and the picture stays as it is
+        field("all").performTouchInput { click(Offset(width * 0.3f, height * 0.6f)) }
+        val point = e.edit.adjust.curves.all[1]
+        assertEquals(point.first, point.second, 0.01f)
+        field("all").performTouchInput { down(Offset(width * 0.3f, height * 0.7f)); moveBy(Offset(0f, -height * 0.05f)); moveBy(Offset(0f, -height * 0.05f)); up() }
+        assertEquals(3, e.edit.adjust.curves.all.size)
+        assertTrue("${e.edit.adjust.curves.all}", e.edit.adjust.curves.all[1].second > point.second + 0.08f)
+        picture("edit-curve")
+        val bent = e.edit.adjust.curves.all[1]
+        rule.onNodeWithText("Blue").performClick()
+        field("blue").performTouchInput { down(Offset(width * 0.95f, height * 0.05f)); moveBy(Offset(0f, height * 0.2f)); up() }
+        assertTrue("${e.edit.adjust.curves.blue}", e.edit.adjust.curves.blue.last().second < 0.9f)
+        rule.onNodeWithText("Reset").performClick()
+        assertEquals(emptyList<Any>(), e.edit.adjust.curves.blue)
+        // off the field takes the point away
+        rule.onNodeWithText("All").performClick()
+        field("all").performTouchInput { down(Offset(width * (0.04f + 0.92f * bent.first), height * (0.96f - 0.92f * bent.second))); moveTo(Offset(width * 0.4f, -height * 0.3f)); up() }
+        assertEquals(PhotoEdit(), e.edit)
+    }
+
+    @Test fun theMixerTakesAColorFromThePhoto() {
+        val e = Editing(PhotoEdit(), looks, tone(3))
+        show("edit-mixer") { e.Show() }
+        rule.onNodeWithText("Mixer").performClick()
+        thePhoto.performTouchInput { click(Offset(width * 0.25f, height * 0.5f)) }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        assertEquals(0.25f, e.touched!!.x, 0.02f)
+        rule.onNodeWithContentDescription("Orange").assertIsSelected()
+        slide("Hue", -0.1f)
+        slide("Saturation", 0.35f)
+        slide("Lightness", 0.14f)
+        assertEquals(Mix(-0.1f, 0.35f, 0.14f), e.edit.adjust.mixer[1])
+        assertEquals(7, e.edit.adjust.mixer.count { it == Mix() })
+        picture("edit-mixer")
+        rule.onNodeWithContentDescription("Blue").performClick()
+        slide("Hue", 0.5f)
+        assertEquals(0.5f, e.edit.adjust.mixer[5].hue, 0f)
+    }
+
+    @Test fun presetsOfMyOwn() {
+        val e = Editing(PhotoEdit(cut = Edit(shape = "1:1")), looks, tone(3), samples())
+        show("edit-own") { e.Show() }
+        rule.onNodeWithText("+ Save").performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithText("Warm").performScrollTo().performClick()
+        rule.onNodeWithText("Honey").performClick()
+        assertEquals("warm-honey", e.edit.film)
+        picture("edit-warm")
+        rule.onNodeWithText("+ Save").performScrollTo().performClick()
+        rule.onNode(hasSetTextAction()).performTextInput("Beach")
+        rule.onNodeWithText("Save").performClick()
+        rule.onNodeWithText("Beach").assertIsDisplayed()
+        picture("edit-mine")
+        rule.onNodeWithText("Reset").performScrollTo().performClick()
+        assertEquals(PhotoEdit(cut = Edit(shape = "1:1")), e.edit)
+        rule.onNodeWithText("Beach").performClick()
+        assertEquals("warm-honey" to "1:1", e.edit.film to e.edit.cut.shape)
+        rule.onNodeWithText("Delete Beach").performClick()
+        assertEquals(0, e.mine.size)
+        rule.onNodeWithText("Change a photo until", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("B&W").performScrollTo().performClick()
+        rule.onNodeWithText("Soft").assertIsDisplayed()
+    }
+
+    private fun everyTool(name: String) {
+        val e = Editing(PhotoEdit("gold"), looks, tone(3))
+        show(name) { e.Show() }
+        rule.onNodeWithText(if (name == "edit-largest") "Save" else "Save copy").assertIsDisplayed()
+        val parts = listOf("Light" to "Exposure", "Color" to "Warmth", "Curve" to "Green", "Mixer" to "Hue", "Crop" to "Straighten", "Extras" to "Border", "Presets" to "Gold")
+        for ((tool, part) in parts) {
+            rule.onNodeWithText(tool).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
             rule.onNodeWithText(tool).assertIsSelected()
             rule.onNodeWithText(part, useUnmergedTree = true).assertIsDisplayed()
-            picture("edit-small-$tool")
+            picture("$name-$tool")
         }
-        rule.onNodeWithContentDescription("The photo as it will be saved").assertIsDisplayed()
+        thePhoto.assertIsDisplayed()
     }
+
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 1.3f) fun everyToolOfTheEditorFitsASmallScreenWithLargeText() = everyTool("edit-small")
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 2f) fun everyToolOfTheEditorCanBeUsedWithTheLargestText() = everyTool("edit-largest")
 
     /** A drawn evening over hills, for the pictures in the README. */
     private fun evening(warmth: Float = 0f): Bitmap {
@@ -698,7 +850,7 @@ class ScreensTest {
         show("readme-camera") {
             when (page) {
                 "camera" -> CameraScreen(CameraUi(Settings(), thumbnail = several[3], tilt = { 0f }), CameraActions(), live)
-                "edit" -> EditPhoto(inGold, looks, "gold", films, Edit(), Extras(), null, false, EditActions())
+                "edit" -> EditPhoto(EditUi(inGold, PhotoEdit("gold", 0.8f), looks, films, canUndo = true), EditActions())
                 "photos" -> PhotoGrid(roll, 0, pictures, {}, {})
                 else -> SettingsScreen(Settings(), looks, SettingsActions())
             }

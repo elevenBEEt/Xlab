@@ -168,7 +168,7 @@ fun SettingsScreen(settings: Settings, looks: List<Look>, act: SettingsActions) 
     if (asking) AlertDialog(
         onDismissRequest = { asking = false }, containerColor = Raised,
         title = { Text("Reset everything?") },
-        text = { Text("Your settings go back to the start, and looks you changed or made are deleted. Photos stay.", color = Quiet) },
+        text = { Text("Your settings go back to the start, and looks and presets you changed or made are deleted. Photos stay.", color = Quiet) },
         confirmButton = { TextAction("Reset everything") { asking = false; act.resetAll() } },
         dismissButton = { TextAction("Keep") { asking = false } },
     )

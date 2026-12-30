@@ -280,7 +280,7 @@ private fun SettingsPage(model: CameraModel, settings: Settings, looks: List<Loo
                 app.settings.replace(Settings())
                 app.looks.resetAll()
                 app.pattern.clear()
-                model.lookId.value = "neutral"
+                app.presets.deleteAll()
             },
         ),
     )
@@ -310,12 +310,10 @@ private fun LookPage(model: CameraModel, settings: Settings, looks: List<Look>, 
             duplicate = {
                 val copy = look.copy(id = "mine-" + System.currentTimeMillis(), name = "My ${look.name}".take(30), brand = "Mine", order = look.order + 0.01f)
                 store.save(copy)
-                model.chooseLook(copy.id)
                 edit(copy.id)
             },
             reset = {
                 store.reset(id)
-                if (!store.isBuiltIn(id) && model.lookId.value == id) model.chooseLook("neutral")
             },
             hide = { hide -> model.set(Keys.HIDDEN_LOOKS, (if (hide) settings.hiddenLooks() + id else settings.hiddenLooks() - id).joinToString(",")) },
             start = { model.set(Keys.DEFAULT_LOOK, id) }, favourite = { model.favourite(id, it) },
