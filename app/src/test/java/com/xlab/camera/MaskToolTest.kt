@@ -166,6 +166,29 @@ class MaskToolTest : EditorOnScreen() {
         assertEquals(3, strokes().size)
     }
 
+    /** It is as large under the finger as before, so it paints finer in the photo. */
+    @Test fun lookingCloserMakesTheBrushFiner() {
+        show()
+        tool("Masks")
+        add("Brush")
+        on { down(0, at(0.45f, 0.5f)); down(1, at(0.55f, 0.5f)); for (k in 1..10) { moveBy(0, Offset(-width * 0.02f, 0f)); moveBy(1, Offset(width * 0.02f, 0f)) }; up(0); up(1) }
+        on { go(at(0.45f, 0.5f), at(0.55f, 0.5f)) }
+        val s = mask.pieces[0].strokes.single()
+        assertTrue("${s.size}", s.size < 0.03f)
+        // the way is shorter in the photo by as much as the brush is smaller
+        assertEquals(0.1f * s.size / 0.06f, s.points.last().x - s.points.first().x, 0.01f)
+    }
+
+    @Test fun aNewMaskTakesTheFirstFreeName() {
+        show()
+        tool("Masks")
+        repeat(3) { add("Radial") }
+        press("Mask 2")
+        more("Delete the mask")
+        add("Linear")
+        assertEquals(listOf("Mask 1", "Mask 3", "Mask 2"), edit.masks.map { it.name })
+    }
+
     /** The notes of a photo hold only so much. A stroke that would never be saved is not taken, and it says why. */
     @Test fun aPhotoFullOfStrokesTakesNoMore() {
         val points = List(1_500) { com.xlab.core.edit.Spot((it % 50) / 50f, (it / 50) / 30f) }
