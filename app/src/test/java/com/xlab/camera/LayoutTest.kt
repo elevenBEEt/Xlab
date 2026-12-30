@@ -1,5 +1,7 @@
 package com.xlab.camera
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -110,6 +112,21 @@ class LayoutTest : EditorOnScreen() {
             rule.waitForIdle()
             assertTrue(there("Warmth") && !there("Hue"))
         }
+    }
+
+    /** A finger still holds a slider while another one opens a tool. */
+    @Test fun aSliderThatIsCutOffIsAStepOfItsOwn() {
+        show()
+        tool("Light")
+        rule.onNodeWithContentDescription("Exposure").performTouchInput { down(center); repeat(8) { moveBy(Offset(width * 0.03f, 0f)) } }
+        rule.waitForIdle()
+        assertEquals(1, steps)
+        tab("Color").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+        photo.performTouchInput { up() }
+        tool("Light")
+        slide("Exposure", -1f)
+        assertEquals(2, steps)
     }
 
     @Test fun oneAutoForLightAndColorIsOneStep() {
