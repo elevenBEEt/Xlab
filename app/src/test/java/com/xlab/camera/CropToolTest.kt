@@ -5,6 +5,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -240,6 +241,59 @@ class CropToolTest : EditorOnScreen() {
         drag(0.2f to 0.4f, 0.4f to 0.45f, 0.7f to 0.5f)
         assertTrue("${edit.cut}", edit.cut.angle != 0f)
         org.junit.Assert.assertNull(part)
+    }
+
+    /** Lines are drawn on all of the photo, so how it was cut before changes nothing about what they mean. */
+    @Test fun guidedLinesMeanTheSameOnAPhotoThatIsAlreadyCut() {
+        show(PhotoEdit(cut = Edit(shape = "full")))
+        fun drawn(): Edit {
+            tool("Perspective")
+            tap("Guided")
+            drag(0.2f to 0.9f, 0.22f to 0.5f, 0.25f to 0.1f)
+            drag(0.8f to 0.9f, 0.78f to 0.5f, 0.75f to 0.1f)
+            tap("Guided")
+            return edit.cut
+        }
+        val whole = drawn()
+        assertTrue("$whole", abs(whole.vertical) > 0.1f)
+        rule.runOnUiThread { history = com.xlab.core.edit.History(PhotoEdit(cut = Edit(shape = "free", x = 0.7f, y = 0.35f, wide = 0.4f, high = 0.5f))) }
+        rule.waitForIdle()
+        val cut = drawn()
+        for (get in listOf(Edit::vertical, Edit::horizontal, Edit::angle)) assertEquals("$get", get(whole), get(cut), 0.02f)
+    }
+
+    @Test fun cropShowsAllOfAPhotoThatWasLookedAtClosely() {
+        show()
+        on { doubleClick(center) }
+        org.junit.Assert.assertNotNull(part)
+        tool("Crop")
+        org.junit.Assert.assertNull(part)
+    }
+
+    /** Until all of the photo is there, a finger would pull somewhere else than it seems. */
+    @Test fun nothingIsPulledBeforeAllOfThePhotoIsThere() {
+        wholeLater = true
+        show(PhotoEdit(cut = Edit(shape = "1:1")))
+        tool("Crop")
+        val was = edit
+        corner(0.5f to 0.5f, 0.55f to 0.5f)
+        assertEquals(was, edit)
+        rule.runOnUiThread { whole = true }
+        rule.waitForIdle()
+        corner(0.5f to 0.5f, 0.55f to 0.5f)
+        assertEquals(0.55f, edit.cut.x, 0.01f)
+    }
+
+    @Test fun aSmallFrameStillHasAMiddleToMoveItBy() {
+        val small = Edit(shape = "free", wide = 42f / 330, high = 42f / 250)
+        show(PhotoEdit(cut = small))
+        tool("Crop")
+        corner(0.5f to 0.5f, 0.6f to 0.6f)
+        assertEquals(small.wide to small.high, edit.cut.wide to edit.cut.high)
+        assertEquals(0.6f, edit.cut.x, 0.01f)
+        // and corners to pull it by
+        corner(0.6f - small.wide / 2 to 0.6f - small.high / 2, 0.3f to 0.3f)
+        assertEquals(0.3f, edit.cut.box(600, 450).left, 0.01f)
     }
 
     @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 1f) fun everythingFitsASmallScreen() = everything("small")

@@ -474,6 +474,31 @@ class EditPageTest {
         assertEquals(1f, shape(), 0.02f)
     }
 
+    /** All of the photo is there while it is cut, also as it was, and without the dark corners a film gives the finished frame. */
+    @Test fun cropShowsAllOfItWithoutDarkCorners() {
+        val film = app.looks.looks.value.first { it.id == "leica" }.copy(vignette = 0.9f, grain = 0f)
+        app.looks.save(film)
+        shoot("Photo", film.fullName, film)
+        open()
+        val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
+        fun shape() = photo.fetchSemanticsNode().size.let { it.width / it.height.toFloat() }
+        /** How light the corner is beside the middle of that side. */
+        fun corner() = photo.captureToImage().asAndroidBitmap().let { b -> (b.getPixel(b.width / 50, b.height / 50) shr 8 and 255) / (b.getPixel(b.width / 2, b.height / 3) shr 8 and 255).toFloat() }
+        fun settle() { repeat(12) { Thread.sleep(60); rule.waitForIdle() } }
+        settle()
+        assertTrue("${corner()}", corner() < 0.9f)
+        rule.openTool("Crop")
+        rule.onNodeWithText("1:1").performClick()
+        settle()
+        assertEquals(0.75f, shape(), 0.02f)
+        // the frame lies in the dark around it, so without it
+        rule.runOnUiThread { photo.fetchSemanticsNode().config[SemanticsActions.CustomActions].first().action() }
+        rule.waitUntil(20_000) { rule.onAllNodesWithText("As it was").fetchSemanticsNodes().isNotEmpty() }
+        settle()
+        assertEquals("as it was", 0.75f, shape(), 0.02f)
+        assertTrue("${corner()}", corner() > 0.95f)
+    }
+
     /** The small copy that follows a finger is a little wider or narrower than the clear one, which must not end the touch. */
     @Test fun cuttingByHandGoesAsFarAsTheFinger() = cuttingByHand(turned = false)
     /** Here a side of the photo is no longer the side of the original. */
