@@ -4633,6 +4633,58 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_slant(
     }
 }
 
+/** Highlights and Shadows of the editor, as locallyLit() in LocalLight.kt. source and target may be the same array. */
+extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_localLight(
+    JNIEnv* env, jclass, jintArray source, jint width, jint height, jfloatArray slope, jfloatArray level, jint mapW, jint mapH, jint cell, jfloatArray gains, jintArray target) {
+    try {
+        PoolUser user;
+        FloatArg sl(env, slope), le(env, level), k(env, gains);
+        const int steps = env->GetArrayLength(gains) - 2;
+        IntArg in(env, source), out(env, target, true);
+        // where each column lies between the points of the map
+        std::vector<int> left(width);
+        Floats part(width);
+        for (int x = 0; x < width; x++) {
+            const float fx = clamp((x + 0.5f) / cell - 0.5f, 0, mapW - 1);
+            left[x] = (int)fx;
+            part[x] = fx - left[x];
+        }
+        parallel(height, 32, [&](int from, int until) {
+            // the two maps between their rows, with one more point so that the last one has a neighbour
+            Floats a(mapW + 1), b(mapW + 1);
+            for (int y = from; y < until; y++) {
+                const float fy = clamp((y + 0.5f) / cell - 0.5f, 0, mapH - 1);
+                const int y0 = (int)fy, y1 = min(y0 + 1, mapH - 1);
+                for (int i = 0; i <= mapW; i++) {
+                    const int c = min(i, mapW - 1);
+                    const float a0 = sl.p[y0 * mapW + c], b0 = le.p[y0 * mapW + c];
+                    a[i] = a0 + (sl.p[y1 * mapW + c] - a0) * (fy - y0);
+                    b[i] = b0 + (le.p[y1 * mapW + c] - b0) * (fy - y0);
+                }
+                const jint* line = in.p + (size_t)y * width;
+                jint* to = out.p + (size_t)y * width;
+                for (int x = 0; x < width; x++) {
+                    const int32_t v = line[x];
+                    const float R = (v >> 20 & 1023) / 1023.f, G = (v >> 10 & 1023) / 1023.f, B = (v & 1023) / 1023.f;
+                    const float high = max(R, max(G, B)), low = min(R, min(G, B));
+                    const int i = left[x];
+                    const float t = part[x];
+                    const float at = clamp((a[i] + (a[i + 1] - a[i]) * t) * high + b[i] + (b[i + 1] - b[i]) * t, 0, 1) * steps;
+                    const int s = (int)at;
+                    const float more = k.p[s] + (k.p[s + 1] - k.p[s]) * (at - s) - 1;
+                    const float share = (1 + more) / (1 + high * more), dark = low * (1 + more) / (1 + low * more);
+                    const float bend = high - low < 1e-5f ? share : (high * share - dark) / (high - low);
+                    const float times = (bend + share) / 2, plus = (dark - bend * low) / 2;
+                    auto put = [&](float c) { return (int32_t)(clamp(c * times + plus, 0, 1) * 1023 + 0.5f); };
+                    to[x] = put(R) << 20 | put(G) << 10 | put(B);
+                }
+            }
+        });
+    } catch (...) {
+        raise(env);
+    }
+}
+
 /** How many threads the heavy work may use (0 for all) and whether it stays on the economical cores. */
 extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_pace(JNIEnv*, jclass, jint threads, jboolean gentle) {
     crew.pace(threads, gentle);

@@ -49,24 +49,30 @@ private class Line(curve: (Float) -> Float) : (Float) -> Float {
     }
 }
 
-private fun lightLine(a: Adjust): Line? {
-    if (a.exposure == 0f && a.highlights == 0f && a.shadows == 0f && a.whites == 0f && a.blacks == 0f) return null
-    val gain = 2f.pow(a.exposure)
+/** Exposure in [stops]. Brighter ends exactly at white, so steps in the sky do not all end there. */
+internal fun exposed(stops: Float): (Float) -> Float {
+    if (stops == 0f) return { it }
+    val gain = 2f.pow(stops)
     val top = (display(gain) - KNEE) / (1f - KNEE)
-    return Line { v ->
+    return { v ->
         var x = display(linear(v) * gain)
         if (gain > 1f && x > KNEE) {
             val t = (x - KNEE) / (1f - KNEE)
             // starts as steep as it was and ends exactly at white
             x = KNEE + (1f - KNEE) * t * (1f + t / (top * top)) / (1f + t)
         }
-        x = x.coerceIn(0f, 1f)
+        x.coerceIn(0f, 1f)
+    }
+}
+
+/** Highlights and Shadows look at what is around a pixel, which no table can. [locallyLit] does them before. */
+private fun lightLine(a: Adjust): Line? {
+    if (a.exposure == 0f && a.whites == 0f && a.blacks == 0f) return null
+    val bright = exposed(a.exposure)
+    return Line { v ->
+        val x = bright(v)
         val rest = 1f - x
-        x +
-            a.shadows * (if (a.shadows > 0f) 1.4f else 0.9f) * x * rest * rest * rest +
-            a.highlights * (if (a.highlights < 0f) 1.4f else 0.9f) * rest * x * x * x +
-            a.blacks * 1.2f * x * rest.pow(6) +
-            a.whites * 1.2f * rest * x.pow(6)
+        x + a.blacks * 1.2f * x * rest.pow(6) + a.whites * 1.2f * rest * x.pow(6)
     }
 }
 

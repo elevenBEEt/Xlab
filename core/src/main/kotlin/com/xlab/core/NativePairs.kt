@@ -130,6 +130,21 @@ object NativePairs {
             ),
         ),
         Pair(
+            name = "localLight",
+            kotlin = "locallyLit",
+            kotlinFiles = listOf("edit/LocalLight.kt"),
+            native = listOf("localLight"),
+            jni = listOf("Java_com_xlab_core_NativeImage_localLight"),
+            cpp = "Java_com_xlab_core_NativeImage_localLight",
+            tolerance = "LocalLightTest.nativeMatches: each 10-bit channel within 1 of 1023, which is tighter than 1 of 255.",
+            critical = listOf(
+                "map place (x + 0.5) / cell - 0.5, clamped to the map; brightness around = slope * max(r, g, b) + level, clamped to 0..1",
+                "gain between two of 257 steps; light v becomes k * v / (1 + v * (k - 1))",
+                "half way between bending the brightest and darkest color and one share for all three; an even grey (below 1e-5) has only the share",
+                "the map (surroundingsOf) and the gains are made in Kotlin only",
+            ),
+        ),
+        Pair(
             name = "yuv",
             kotlin = "yuvToPacked",
             kotlinFiles = listOf("render/RenderPhoto.kt"),

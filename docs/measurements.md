@@ -1097,3 +1097,21 @@ The most is reached only by almost pure colors, where one of the three just arri
 
 How far the kept original can be brightened, on a drawn dark wall with the noise of a merged photo: the blotches a JPEG of quality 97 leaves
 are 0.33 levels as it is, 0.60 after 2 stops, 0.80 after 3 and 1.42 after 5.
+
+## Highlights and Shadows by what is around
+
+Until 0.58 both were part of the table, so one brightness was treated the same everywhere. With Highlights at -100 and Shadows at 100 the middle
+lost most of its contrast. Now each place gets its light by how bright it is around there. Drawn stripes of 3 pixels, 0.04 lighter and darker than the
+grey they lie on (`LocalLightTest.bothAtTheirEndsKeepTheFoldsInCloth`). How much of their contrast stays:
+
+| Grey | Now |
+|---|---|
+| 0.25 | 122 % |
+| 0.4 | 98 % |
+| 0.5 | 92 % |
+| 0.6 | 98 % |
+| 0.75 | 122 % |
+
+In the table it was about 30 % at 0.5, worked out from its formula. An even wall gets the same light as before, as long as Exposure is at 0.
+Beside a hard edge from 0.15 to 0.85 the light is off by at most 4 levels of 255. A copy of half the size differs from the full photo by 0.11 levels on
+average. A photo of 12 MP takes 135 ms on the computer. Not measured on the phone.
