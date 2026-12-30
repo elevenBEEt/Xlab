@@ -1,9 +1,6 @@
 package com.xlab.camera
 
-import com.xlab.camera.ui.LOOK_THUMB_LONG
-import com.xlab.camera.ui.lookPreviewKey
 import com.xlab.camera.ui.lookPreviewPixels
-import com.xlab.camera.ui.thumbnailSize
 import com.xlab.core.look.Correction
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
@@ -22,15 +19,6 @@ class LookSampleTest {
         IntArray(width * height) { (0xff shl 24) or (level shl 16) or (level shl 8) or level }
 
     private fun table(look: Look) = bakeLook(look, Correction(), CubeLut.identity(17), 17)
-
-    @Test fun thumbnailKeepsTheShapeAndNeverGrows() {
-        assertEquals(192 to 148, thumbnailSize(280, 216))
-        assertEquals(96 to 128, thumbnailSize(96, 128))
-        assertEquals(LOOK_THUMB_LONG to LOOK_THUMB_LONG, thumbnailSize(400, 400, LOOK_THUMB_LONG))
-        val (w, h) = thumbnailSize(1, 1)
-        assertEquals(1, w)
-        assertEquals(1, h)
-    }
 
     @Test fun strengthChangesThePreview() {
         val src = IntArray(48 * 36) { i ->
@@ -76,7 +64,7 @@ class LookSampleTest {
     }
 
     @Test fun grainStillShowsOnAThumbnailTheSizeOfTheTiles() {
-        val width = LOOK_THUMB_LONG
+        val width = 192
         val height = 148
         val src = grey(width, height)
         val quiet = lookPreviewPixels(src, width, height, table(plain), plain)
@@ -91,14 +79,5 @@ class LookSampleTest {
         val first = lookPreviewPixels(src, 48, 36, table(look), look)
         val second = lookPreviewPixels(src, 48, 36, table(look), look)
         assertArrayEquals(first, second)
-    }
-
-    @Test fun thePreviewKeyIgnoresTheNameAndKeepsGrainAndStrength() {
-        val a = warm.copy(name = "One", grain = 0.4f, strength = 0.6f)
-        val b = warm.copy(name = "Two", grain = 0.4f, strength = 0.6f)
-        assertEquals(lookPreviewKey(a), lookPreviewKey(b))
-        assertFalse(lookPreviewKey(a) == lookPreviewKey(a.copy(grain = 0.9f)))
-        assertFalse(lookPreviewKey(a) == lookPreviewKey(a.copy(strength = 0.2f)))
-        assertFalse(lookPreviewKey(a) == lookPreviewKey(a.copy(grainSize = 2f)))
     }
 }

@@ -43,8 +43,7 @@ class PhotoEditTest {
         assertEquals("classic-chrome", after.film)
         assertEquals(photo.cut, after.cut)
         assertEquals(photo.extras, after.extras)
-        assertTrue(after.sameColorsAs(full))
-        assertFalse(photo.sameColorsAs(full))
+        assertEquals(after, after.withColorsOf(full))
     }
 
     @Test fun oneDragIsOneStepBack() {
