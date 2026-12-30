@@ -87,6 +87,7 @@ import com.xlab.core.edit.effectSliders
 import com.xlab.core.edit.hueSlider
 import com.xlab.core.edit.lightSliders
 import com.xlab.core.edit.maskPicture
+import com.xlab.core.edit.onPhoto
 import com.xlab.core.edit.maskSliders
 import com.xlab.core.edit.textWithin
 import com.xlab.core.edit.thinned
@@ -174,7 +175,7 @@ internal fun MaskPanel(edit: PhotoEdit, t: EditTools, act: EditActions, adjust: 
 internal fun MaskStrip(edit: PhotoEdit, t: EditTools, touch: Touching, act: EditActions, modifier: Modifier = Modifier) = Column(
     modifier.padding(end = 8.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(alpha = 0.6f)).verticalScroll(rememberScrollState()).padding(4.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally,
 ) {
-    fun choose(i: Int?, piece: Int = 0) {
+    val choose = { i: Int?, piece: Int ->
         t.leave()
         act.done()
         t.mask = i
@@ -184,7 +185,7 @@ internal fun MaskStrip(edit: PhotoEdit, t: EditTools, touch: Touching, act: Edit
     KindMenu(Glyph.PLUS, "New mask", listOf(null)) { _, kind ->
         // the next number that is free
         val n = generateSequence(1) { it + 1 }.first { k -> edit.masks.none { it.name == "Mask $k" } }
-        choose(edit.masks.size)
+        choose(edit.masks.size, 0)
         t.maskSection = ""
         act.once(edit.copy(masks = edit.masks + Mask("Mask $n", listOf(touch.newPiece(kind, Join.ADD)))))
     }
@@ -192,7 +193,7 @@ internal fun MaskStrip(edit: PhotoEdit, t: EditTools, touch: Touching, act: Edit
         val on = i == t.mask
         Box(
             Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(Raised).border(2.dp, if (on) Accent else Color.Transparent, RoundedCornerShape(12.dp))
-                .selectable(on, role = Role.RadioButton) { if (on) t.parts = !t.parts else choose(i) }
+                .selectable(on, role = Role.RadioButton) { if (on) t.parts = !t.parts else choose(i, 0) }
                 .semantics { contentDescription = m.name; stateDescription = if (!m.shown) "Hidden" else if (on && t.parts) "Its parts are shown" else "" }, Alignment.Center,
         ) {
             MaskPreview(m, edit, touch.source, Modifier.size(42.dp).clip(RoundedCornerShape(9.dp)).alpha(if (m.shown) 1f else 0.35f))
@@ -215,7 +216,7 @@ internal fun MaskStrip(edit: PhotoEdit, t: EditTools, touch: Touching, act: Edit
                 t.maskSection = ""
                 act.once(edit.withMask(i, m.copy(pieces = m.pieces + touch.newPiece(kind, join!!))))
             }
-            MaskMenu(i, m, edit, t, act, ::choose)
+            MaskMenu(i, m, edit, t, act) { choose(it, 0) }
         }
     }
 }
@@ -230,13 +231,15 @@ private fun KindMenu(glyph: Glyph, description: String, joins: List<Join?>, choo
     Box {
         GlyphAction(glyph, description) { join = null; open = true }
         DropdownMenu(open, { open = false }, containerColor = Raised) {
-            @Composable fun row(name: String, icon: Glyph?, does: () -> Unit) =
-                DropdownMenuItem({ Text(name, style = MaterialTheme.typography.bodyLarge) }, does, leadingIcon = icon?.let { { GlyphIcon(it, Modifier.size(20.dp)) } })
-            if (join == null && joins.size > 1) for (j in joins.filterNotNull()) row(j.words, null) { join = j }
-            else for (kind in PieceKind.entries) row(kind.label, kind.glyph) { open = false; choose(join, kind) }
+            if (join == null && joins.size > 1) for (j in joins.filterNotNull()) KindRow(j.words, null) { join = j }
+            else for (kind in PieceKind.entries) KindRow(kind.label, kind.glyph) { open = false; choose(join, kind) }
         }
     }
 }
+
+@Composable
+private fun KindRow(name: String, glyph: Glyph?, does: () -> Unit) =
+    DropdownMenuItem({ Text(name, style = MaterialTheme.typography.bodyLarge) }, does, leadingIcon = glyph?.let { { GlyphIcon(it, Modifier.size(20.dp)) } })
 
 /** Everything else that can be done with a mask. */
 @Composable
@@ -428,7 +431,7 @@ internal fun Touching.maskTouch(): PhotoTool? {
     fun with(to: Piece) = edit.withMask(t.mask, m.withPiece(k, to))
     return when (p.kind) {
         PieceKind.BRUSH -> brush { points, size ->
-            val e = with(p.copy(strokes = p.strokes + Stroke(points, size, t.feather, t.flow, t.density, t.erase, t.auto).thinned()))
+            val e = with(p.copy(strokes = p.strokes + Stroke(points, size, t.feather, t.flow, t.density, t.erase, t.auto).onPhoto().thinned()))
             t.full = e.textWithin(MOST_NOTES) == null
             if (!t.full) act.once(e)
         }
@@ -459,7 +462,7 @@ private fun Touching.brush(finish: (points: List<Spot>, size: Float) -> Unit): P
         { at -> if (t.grab?.what == "brush") t.path += at },
         {
             val real = t.grab?.v?.firstOrNull()
-            val points = t.path.map { original(it).let { s -> Spot(s.x.coerceIn(0f, 1f), s.y.coerceIn(0f, 1f)) } }
+            val points = t.path.map(::original)
             over()
             if (real != null && points.isNotEmpty()) finish(points, real)
         },

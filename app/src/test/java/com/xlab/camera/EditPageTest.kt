@@ -342,6 +342,27 @@ class EditPageTest {
         assertEquals(1, app.photos().size)
     }
 
+    /** Swiping back asks as well, whatever was changed since the page opened, and asks nothing once it was all taken back. */
+    @Test fun theBackGestureKnowsWhatWasChanged() {
+        shoot("Photo")
+        open()
+        fun back() { rule.runOnUiThread { (rule as androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, *>).activity.let { it as androidx.activity.ComponentActivity }.onBackPressedDispatcher.onBackPressed() }; rule.waitForIdle() }
+        rule.openTool("Light")
+        slide("Exposure", 1f)
+        rule.waitForIdle()
+        repeat(2) {
+            back()
+            rule.onNodeWithText("Leave without saving?").assertIsDisplayed()
+            rule.onNodeWithText("Keep editing").performClick()
+            rule.waitForIdle()
+        }
+        rule.onNodeWithContentDescription("Undo").performClick()
+        rule.waitForIdle()
+        back()
+        rule.onNodeWithText("Leave without saving?").assertDoesNotExist()
+        rule.waitUntil(20_000) { rule.onAllNodesWithContentDescription("Close the editor").fetchSemanticsNodes().isEmpty() }
+    }
+
     @Test fun aTouchFindsTheColorAtThatPlaceOfThePhoto() {
         shoot("HDR")
         open()

@@ -36,10 +36,11 @@ class Drawn(val width: Int, val height: Int) {
 
 private const val GRID = 1400
 
-/** The [strokes] one after the other. [src] gives the shape, and the colors a stroke that stays on one needs. */
-fun drawn(strokes: List<Stroke>, src: PackedImage): Drawn {
+/** The [strokes] one after the other, over what is already [there]. [src] gives the shape, and the colors a stroke that stays on one needs. */
+fun drawn(strokes: List<Stroke>, src: PackedImage, there: Drawn? = null): Drawn {
     val less = minOf(1f, GRID / maxOf(src.width, src.height).toFloat())
     val out = Drawn(maxOf(1, (src.width * less).toInt()), maxOf(1, (src.height * less).toInt()))
+    there?.v?.copyInto(out.v)
     val w = out.width
     val h = out.height
     val long = maxOf(w, h)
@@ -109,9 +110,26 @@ fun drawn(strokes: List<Stroke>, src: PackedImage): Drawn {
     return out
 }
 
+/** Keeps what strokes cover, as they stay the same while a slider moves. A new one is only added to those before it. For one photo. */
+internal class Covers {
+    private var kept = emptyList<Pair<List<Stroke>, Drawn>>()
+    private val used = ArrayList<Pair<List<Stroke>, Drawn>>()
+
+    fun of(strokes: List<Stroke>, src: PackedImage): Drawn {
+        (kept + used).firstOrNull { it.first == strokes }?.let { if (it !in used) used += it; return it.second }
+        val fewer = kept.filter { (s, _) -> s.size < strokes.size && strokes.subList(0, s.size) == s }.maxByOrNull { it.first.size }
+        return drawn(strokes.drop(fewer?.first?.size ?: 0), src, fewer?.second).also { used += strokes to it }
+    }
+
+    /** Lets go of what was not asked for since the last time. */
+    fun tidy() { kept = used.toList(); used.clear() }
+}
+
 /** How much each pixel of [src] belongs to a mask, a row at a time. */
-class MaskWeights(private val mask: Mask, private val src: PackedImage) {
-    private val brushes = mask.pieces.map { if (it.kind == PieceKind.BRUSH) drawn(it.strokes, src) else null }
+class MaskWeights internal constructor(private val mask: Mask, private val src: PackedImage, covers: Covers) {
+    constructor(mask: Mask, src: PackedImage) : this(mask, src, Covers())
+
+    private val brushes = mask.pieces.map { if (it.kind == PieceKind.BRUSH) covers.of(it.strokes, src) else null }
     private val long = maxOf(src.width, src.height).toFloat()
 
     fun row(y: Int, out: FloatArray, tmp: FloatArray) {
@@ -209,15 +227,17 @@ fun maskPicture(mask: Mask, src: PackedImage): ByteArray {
  * Changes [picture] where the masks say so, one after the other.
  *
  * @param from the photo before anything changed its light, where the masks look for brightness and color
+ * @param size steps of the color table of each mask
+ * @param covers what the strokes cover, from the last time
  * @param spare as large as [picture], for the work between
  */
-fun applyMasks(picture: PackedImage, from: PackedImage, masks: List<Mask>, spare: () -> PackedImage) {
+internal fun applyMasks(picture: PackedImage, from: PackedImage, masks: List<Mask>, size: Int = LUT_SIZE, covers: Covers = Covers(), spare: () -> PackedImage) {
     for (m in masks) {
         if (!m.works) continue
         val p = m.adjust.detail
         val changed = if (p.nothing) locallyLit(picture, m.adjust, into = spare()) else detailed(picture, p, out = spare()).let { locallyLit(it, m.adjust, into = it) }
-        val table: CubeLut = bakeEdit(PhotoEdit(adjust = m.adjust), Films(null, null), LUT_SIZE)
-        val weights = MaskWeights(m, from)
+        val table: CubeLut = bakeEdit(PhotoEdit(adjust = m.adjust), Films(null, null), size)
+        val weights = MaskWeights(m, from, covers)
         parallelChunks(picture.height, 16) { top, end ->
             val w = FloatArray(picture.width)
             val tmp = FloatArray(picture.width)

@@ -1,5 +1,6 @@
 package com.xlab.core.edit
 
+import com.xlab.core.look.LUT_SIZE
 import com.xlab.core.parallelChunks
 import com.xlab.core.raw.PackedImage
 import com.xlab.core.render.Frame
@@ -17,7 +18,10 @@ import kotlin.math.sqrt
 class Worked(val picture: PackedImage, private val lean: Boolean = false) {
     private class Step { var asked: Any? = null; var made: PackedImage? = null }
 
-    private val steps = List(3) { Step() }
+    private val steps = List(4) { Step() }
+    private val covers = Covers()
+    /** The masks of the last time, and what the photo was like before them. */
+    private var last: Pair<Any, List<Mask>>? = null
     private val around by lazy { surroundingsOf(picture) }
 
     /** What step [k] makes, or what it made before. [asked] has to hold everything it depends on, also of the steps before it. */
@@ -44,16 +48,27 @@ class Worked(val picture: PackedImage, private val lean: Boolean = false) {
                     // first let go of the old one
                     s.made = null
                     s.asked = null
-                    s.made = finished(PackedImage(picture.width, picture.height, picture.data.copyOf()), a, masks, picture)
+                    s.made = finished(PackedImage(picture.width, picture.height, picture.data.copyOf()), a, masks, picture, covers = covers)
+                    covers.tidy()
                     s.asked = asked
                 }
                 s.made!!
             }
+            steps[2].let { s -> if (s.asked == asked) return s.made!! }
+            val base = listOf(light, a.detail)
             val before = of(e.copy(masks = emptyList()))
-            return step(2, asked) { out ->
+            val spare by lazy { PackedImage(picture.width, picture.height) }
+            // a slider moves in one mask, and what those before it make stays the same
+            val same = last?.takeIf { it.first == base }?.second.orEmpty().zip(masks).takeWhile { (old, new) -> old == new }.size
+            last = base to masks
+            val start = if (same == 0) before else step(3, listOf(base, masks.take(same))) { out ->
                 before.data.copyInto(out.data)
-                val spare by lazy { PackedImage(picture.width, picture.height) }
-                applyMasks(out, picture, masks) { spare }
+                applyMasks(out, picture, masks.take(same), covers = covers) { spare }
+            }
+            return step(2, asked) { out ->
+                start.data.copyInto(out.data)
+                applyMasks(out, picture, masks.drop(same), covers = covers) { spare }
+                covers.tidy()
             }
         }
         if (a.detail.nothing) return lit()
@@ -66,22 +81,22 @@ class Worked(val picture: PackedImage, private val lean: Boolean = false) {
     fun edges(e: PhotoEdit) = detailed(picture, e.adjust.detail.copy(showMasking = true))
 }
 
-/** The same once and for all, with as little memory as it takes. [picture] is used up. */
-fun workedOnce(picture: PackedImage, e: PhotoEdit): PackedImage {
+/** The same once and for all, with as little memory as it takes. [picture] is used up. The table of each mask has [size] steps. */
+fun workedOnce(picture: PackedImage, e: PhotoEdit, size: Int = EDIT_TABLE): PackedImage {
     val a = e.adjust
     val masks = e.masks.filter { it.works }
     // some masks look for colors and brightness in the photo as it was
     val looks = masks.any { m -> m.pieces.any { p -> p.kind == PieceKind.LIGHT || p.kind == PieceKind.COLOR || p.strokes.any { it.auto } } }
     val changed = a.highlights != 0f || a.shadows != 0f || !a.detail.nothing || masks.size > 1
-    return finished(picture, a, masks, if (looks && changed) PackedImage(picture.width, picture.height, picture.data.copyOf()) else picture)
+    return finished(picture, a, masks, if (looks && changed) PackedImage(picture.width, picture.height, picture.data.copyOf()) else picture, size)
 }
 
 /** All steps in [picture] itself where that is possible. [clean] is the photo before them. */
-private fun finished(picture: PackedImage, a: Adjust, masks: List<Mask>, clean: PackedImage): PackedImage {
+private fun finished(picture: PackedImage, a: Adjust, masks: List<Mask>, clean: PackedImage, size: Int = LUT_SIZE, covers: Covers = Covers()): PackedImage {
     val lit = locallyLit(picture, a, into = picture)
     var spare: PackedImage? = null
     val now = if (a.detail.nothing) lit else detailed(lit, a.detail).also { spare = lit }
-    applyMasks(now, clean, masks) { spare ?: PackedImage(now.width, now.height).also { spare = it } }
+    applyMasks(now, clean, masks, size, covers) { spare ?: PackedImage(now.width, now.height).also { spare = it } }
     return now
 }
 

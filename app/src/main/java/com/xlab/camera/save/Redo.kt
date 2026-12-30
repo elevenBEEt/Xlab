@@ -1,5 +1,6 @@
 package com.xlab.camera.save
 
+import com.xlab.core.edit.EDIT_TABLE
 import kotlin.math.sqrt
 import android.content.Context
 import android.graphics.Bitmap

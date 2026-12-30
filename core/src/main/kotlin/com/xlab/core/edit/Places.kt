@@ -46,6 +46,35 @@ data class Mask(
 /** What a mask can change, in the order it is offered. */
 val maskSliders: Map<String, Slider> = lightSliders + colorSliders + hueSlider + effectSliders + listOf("sharpness", "noise").associateWith { (sharpSliders + noiseSliders).getValue(it) }
 
+/**
+ * The stroke as it is kept: it ends where it leaves the photo, and follows the edge until it comes back, as places beyond it cannot
+ * be written down. So a new one looks the same right away as in the saved copy.
+ */
+fun Stroke.onPhoto(): Stroke {
+    fun inside(p: Spot) = p.x in 0f..1f && p.y in 0f..1f
+    if (points.all(::inside)) return this
+    val kept = ArrayList<Spot>()
+    points.forEachIndexed { i, p ->
+        if (i > 0) {
+            // the part of the way from the last place that lies on the photo
+            val a = points[i - 1]
+            var from = 0f
+            var to = 1f
+            for ((at, way) in listOf(a.x to p.x - a.x, a.y to p.y - a.y)) {
+                if (way == 0f) { if (at !in 0f..1f) to = -1f } else {
+                    val ends = listOf(-at / way, (1f - at) / way)
+                    from = maxOf(from, ends.min())
+                    to = minOf(to, ends.max())
+                }
+            }
+            fun place(t: Float) = Spot((a.x + (p.x - a.x) * t).coerceIn(0f, 1f), (a.y + (p.y - a.y) * t).coerceIn(0f, 1f))
+            if (from <= to) { if (from > 0f) kept += place(from); if (to < 1f) kept += place(to) }
+        }
+        kept += Spot(p.x.coerceIn(0f, 1f), p.y.coerceIn(0f, 1f))
+    }
+    return copy(points = kept)
+}
+
 /** Fewer points for the same line, so a long stroke is short to keep. [step] is a part of its size. */
 fun Stroke.thinned(step: Float = 0.2f): Stroke {
     if (points.size < 3) return this
@@ -65,7 +94,7 @@ private const val LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxy
 
 /** Two letters for each number: finer than a pixel of the preview, and 4 letters for each point. */
 private fun Stroke.toText() = "$size,$feather,$flow,$density,${if (erase) 1 else 0},${if (auto) 1 else 0}:" +
-    points.joinToString("") { p -> listOf(p.x, p.y).joinToString("") { v -> ((v.coerceIn(0f, 1f) * 4095f).roundToInt()).let { "${LETTERS[it shr 6]}${LETTERS[it and 63]}" } } }
+    onPhoto().points.joinToString("") { p -> listOf(p.x, p.y).joinToString("") { v -> ((v * 4095f).roundToInt()).let { "${LETTERS[it shr 6]}${LETTERS[it and 63]}" } } }
 
 private fun strokeOf(text: String): Stroke? {
     val n = text.substringBefore(":").split(",").mapNotNull { it.toFloatOrNull()?.takeIf { v -> v in 0f..1f } }
