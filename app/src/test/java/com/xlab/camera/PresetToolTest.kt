@@ -77,6 +77,7 @@ class PresetToolTest : EditorOnScreen() {
     @Test fun theAmountCanBeChangedAgainAndPresetsAddUp() {
         mine = listOf(evening, fog)
         show(PhotoEdit(adjust = Adjust(tint = 0.1f)))
+        tool("Presets")
         tap("Mine")
         tap("Evening")
         for (v in listOf(0f, 0.7f, 2f, 1f)) {
@@ -91,12 +92,62 @@ class PresetToolTest : EditorOnScreen() {
         assertEquals(PhotoEdit(adjust = Adjust(tint = 0.1f)), edit)
     }
 
+    @Test fun theAmountStaysKnownAfterOtherChangesAndUndo() {
+        mine = listOf(evening)
+        show()
+        tool("Presets")
+        fun amount(v: Int) = reach(rule.onNodeWithContentDescription("Amount")).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "$v"))
+        tap("Mine")
+        tap("Evening")
+        slide("Amount", 0.5f)
+        // the preset and its amount can be taken back one by one
+        assertEquals(2, steps)
+        slide("Amount", 1.5f)
+        tool("Light")
+        slide("Contrast", 0.3f)
+        tool("Presets")
+        tap("Mine")
+        amount(150)
+        rule.onNodeWithText("Update Evening").assertDoesNotExist()
+        repeat(2) { rule.onNodeWithContentDescription("Undo").performClick() }
+        rule.waitForIdle()
+        amount(50)
+        slide("Amount", 0f)
+        amount(0)
+        slide("Amount", 1.2f)
+        // without any of it nothing is chosen
+        tap("Reset")
+        rule.onNodeWithContentDescription("Amount").assertDoesNotExist()
+    }
+
+    @Test fun everyGroupCanBeChosen() {
+        mine = listOf("X", "Y", "A long name for a group", "Z").mapIndexed { i, g -> evening.copy(id = "$i", group = g) }
+        show(PhotoEdit(adjust = Adjust(contrast = 0.2f)))
+        tool("Presets")
+        tap("+ Save")
+        rule.onNode(hasSetTextAction()).performTextReplacement("New")
+        rule.onNode(hasText("Z") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+        rule.onNodeWithText("Save").performClick()
+        rule.waitForIdle()
+        assertEquals("New" to "Z", mine.last().name to mine.last().group)
+    }
+
     @Test fun presetsAreRenamedGroupedMovedHiddenAndDeleted() {
         mine = listOf(evening, fog)
         show()
+        tool("Presets")
         tap("Mine")
         tap("Evening")
-        more("Evening", "Move right")
+        // it is the first, and one of another group or a hidden one is not beside it
+        mine = listOf(evening, fog.copy(id = "3", group = "Travel"), fog.copy(id = "4", hidden = true), fog)
+        rule.waitForIdle()
+        reach(rule.onNodeWithContentDescription("More about Evening")).performClick()
+        rule.onNodeWithText("Move left").assertDoesNotExist()
+        rule.onNodeWithText("Move right").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("2", "3", "4", "1"), mine.map { it.id })
+        mine = listOf(fog, evening)
+        rule.waitForIdle()
         assertEquals(listOf("Fog", "Evening"), mine.map { it.name })
         more("Evening", "Rename")
         rule.onNode(hasSetTextAction()).performTextReplacement("Late")
@@ -119,6 +170,7 @@ class PresetToolTest : EditorOnScreen() {
     @Test fun aPresetIsBroughtUpToDate() {
         mine = listOf(evening)
         show()
+        tool("Presets")
         tap("Mine")
         tap("Evening")
         // it is kept already
@@ -138,6 +190,7 @@ class PresetToolTest : EditorOnScreen() {
     private fun everything(size: String) {
         mine = listOf(evening, fog.copy(group = "Travel"))
         show()
+        tool("Presets")
         tap("Mine")
         tap("Evening")
         picture("presets-$size")

@@ -1,5 +1,13 @@
 package com.xlab.camera
 
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.TouchInjectionScope
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.assertIsFocused
 import android.graphics.Bitmap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -114,6 +122,100 @@ class HandsOnTest : EditorOnScreen() {
         rule.waitUntil(5_000) { Thread.sleep(30); rule.waitForIdle(); red() == 0 }
     }
 
+    /** Zoomed in, the marks are made from what is seen there, at once and in the right place. */
+    @Test fun lostLightFollowsTheFingerCloseUp() {
+        source = com.xlab.core.raw.PackedImage(600, 450, IntArray(270_000) { (if (it % 600 < 270) 1f else 0f).let { v -> com.xlab.core.raw.PackedImage.pack(v, v, v) } })
+        closeOnly = true
+        show()
+        tool("Light")
+        fun marks() = photo.captureToImage().asAndroidBitmap().let { b -> List(900) { i -> b.getPixel(b.width * (i % 30) / 30, b.height * (i / 30) / 30) } }
+        fun red() = marks().count { (it shr 16 and 255) > 200 && (it shr 8 and 255) < 90 }
+        fun blue() = marks().count { (it and 255) > 200 && (it shr 16 and 255) < 90 }
+        rule.runOnIdle { photo.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.CustomActions].first { it.label == "Look closer" }.action() }
+        rule.waitForIdle()
+        assertNotNull(part)
+        val exposure = rule.onNodeWithContentDescription("Exposure")
+        exposure.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(500)
+        // white on the left and black on the right. The middle third is seen, so a third of that is white
+        rule.waitUntil(5_000) { Thread.sleep(30); rule.waitForIdle(); red() in 270..360 && blue() in 540..630 }
+        picture("clipping-close")
+        exposure.performTouchInput { repeat(12) { moveBy(Offset(-width * 0.03f, 0f)) } }
+        assertTrue("${edit.adjust}", edit.adjust.exposure < -2f)
+        rule.waitUntil(5_000) { Thread.sleep(30); rule.waitForIdle(); red() == 0 && blue() in 540..630 }
+        exposure.performTouchInput { up() }
+    }
+
+    @Test fun oneLostPixelOfALargePictureIsMarked() {
+        val grey = android.graphics.Bitmap.createBitmap(3000, 2000, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(0xff808080.toInt()); setPixel(2001, 1001, -1); setPixel(5, 7, 0xff000000.toInt()) }
+        val m = com.xlab.camera.save.lostLight(grey, PhotoEdit())
+        val there = (0 until m.height).flatMap { y -> (0 until m.width).filter { x -> m.getPixel(x, y) != 0 }.map { x -> Triple(x * 3000 / m.width, y * 2000 / m.height, m.getPixel(x, y)) } }
+        assertEquals(2, there.size)
+        assertEquals(0xff3f8cff.toInt(), there[0].third)
+        assertEquals(0xffff3b30.toInt(), there[1].third)
+        assertTrue("$there", kotlin.math.abs(there[1].first - 2001) < 4 && kotlin.math.abs(there[1].second - 1001) < 4)
+        assertTrue("${m.width}", m.width * m.height <= 2_500_000)
+    }
+
+    private fun TouchInjectionScope.swipe() { down(center); repeat(10) { moveBy(Offset(width * 0.03f, 0f)) } }
+
+    @Test fun eachSwipeIsAStepOfItsOwn() {
+        show()
+        tool("Light")
+        repeat(2) { on { swipe(); up() } }
+        assertEquals(2, steps)
+        // another finger opens another tool meanwhile
+        on { swipe() }
+        rule.onNode(hasText("Color") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+        on { up() }
+        tool("Light")
+        assertEquals(0, rule.onAllNodesWithText("Exposure  ", substring = true).fetchSemanticsNodes().size)
+        slide("Exposure", 1f)
+        assertEquals(4, steps)
+    }
+
+    @Test fun aFingerThatComparesMovesNoSlider() {
+        show()
+        tool("Light")
+        on { down(center); advanceEventTime(900) }
+        rule.mainClock.advanceTimeBy(900)
+        rule.waitForIdle()
+        assertTrue(comparing)
+        on { repeat(10) { moveBy(Offset(width * 0.03f, 0f)) }; up() }
+        assertEquals(PhotoEdit(), edit)
+        assertTrue(!comparing)
+    }
+
+    @Test fun aSwipeReachesOnlySlidersThatAreThere() {
+        show()
+        tool("Detail")
+        // its finer sliders are not on the screen yet, so there is nothing below Sharpening
+        on { down(center); repeat(8) { moveBy(Offset(0f, 6.dp.toPx())) }; repeat(6) { moveBy(Offset(width * 0.05f, 0f)) }; up() }
+        assertEquals(com.xlab.core.edit.Adjust().sharpRadius, edit.adjust.sharpRadius, 0f)
+        assertTrue("${edit.adjust}", edit.adjust.sharpness > 0.05f)
+    }
+
+    @Test fun theDialogIsReadyToTypeAndKeepsWhatWasThere() {
+        show(PhotoEdit(adjust = com.xlab.core.edit.Adjust(exposure = 0.374f)))
+        tool("Light")
+        rule.onNodeWithContentDescription("Exposure").performTouchInput { click(centerRight.copy(x = width - 60f)) }
+        rule.waitForIdle()
+        rule.onNode(hasSetTextAction()).assertIsFocused()
+        rule.onNodeWithText("Set").performClick()
+        rule.waitForIdle()
+        assertEquals(0.374f, edit.adjust.exposure, 0f)
+        assertEquals(0, steps)
+    }
+
+    @Test fun aShortNumberIsEasyToHit() {
+        show()
+        tool("Grading")
+        rule.onNodeWithContentDescription("Luminance").performScrollTo().performTouchInput { click(Offset(width - 45.dp.toPx(), 14.dp.toPx())) }
+        rule.waitForIdle()
+        rule.onNode(hasSetTextAction()).assertExists()
+    }
+
     /** A frame is white because someone wants it so. Only the photo inside can lose light. */
     @Test fun aBorderIsNoLostLight() {
         val white = android.graphics.Bitmap.createBitmap(540, 440, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(-1) }
@@ -124,7 +226,8 @@ class HandsOnTest : EditorOnScreen() {
     }
 
     @Test fun numbersHaveTheUnitTheyShow() {
-        show()
+        films = listOf(com.xlab.core.look.Look("glowing", "Glowing", glow = 0.5f))
+        show(PhotoEdit("glowing"))
         fun type(slider: String, text: String) {
             rule.onNodeWithContentDescription(slider).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.CustomActions].first { it.label == "Type a number" }.let { a -> rule.runOnUiThread { a.action() } }
             rule.waitForIdle()
@@ -132,8 +235,12 @@ class HandsOnTest : EditorOnScreen() {
             rule.onNodeWithText("Set").performClick()
             rule.waitForIdle()
         }
+        tool("Extras")
+        type("Film glow", "50")
+        assertEquals(0.5f, edit.extras.glow, 1e-4f)
         tool("Crop")
         type("Straighten", "4.5")
+        tool("Perspective")
         type("Scale", "120")
         assertEquals(4.5f to 1.2f, edit.cut.angle to edit.cut.scale)
         tool("Grading")

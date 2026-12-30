@@ -122,18 +122,34 @@ class StoresTest {
         store.deleteAll()
     }
 
+    @Test fun anyGroupCanBeNamed() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<App>()
+        val store = com.xlab.camera.save.PresetStore(app)
+        val group = "Sun; sea=100% & hidden=true"
+        store.add("One", com.xlab.core.edit.PhotoEdit("gold"), setOf(com.xlab.core.edit.Share.FILM), group)
+        val p = com.xlab.camera.save.PresetStore(app).presets.value.single()
+        assertEquals(group to false, p.group to p.hidden)
+        assertEquals(setOf(com.xlab.core.edit.Share.FILM), p.shares)
+        store.deleteAll()
+    }
+
     @Test fun presetsStayInTheOrderTheyWereMovedTo() {
         val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<App>()
         val store = com.xlab.camera.save.PresetStore(app)
         for (n in listOf("One", "Two", "Three")) store.add(n, com.xlab.core.edit.PhotoEdit("gold"))
         fun names() = com.xlab.camera.save.PresetStore(app).presets.value.map { it.name }
         assertEquals(listOf("One", "Two", "Three"), names())
-        store.move(store.presets.value[2].id, -1)
+        val (one, two, three) = store.presets.value
+        store.swap(three.id, two.id)
         assertEquals(listOf("One", "Three", "Two"), names())
-        // no further than the ends
-        store.move(store.presets.value[0].id, -1)
-        store.move(store.presets.value[2].id, 1)
+        store.swap(one.id, "gone")
         assertEquals(listOf("One", "Three", "Two"), names())
+        // hidden ones stay hidden, and the one between stays between
+        store.change(three.copy(hidden = true, order = store.presets.value[1].order))
+        store.swap(one.id, two.id)
+        assertEquals(listOf("Two", "Three", "One"), names())
+        assertEquals(listOf(false, true, false), com.xlab.camera.save.PresetStore(app).presets.value.map { it.hidden })
+        store.swap(one.id, two.id)
         store.add("Four", com.xlab.core.edit.PhotoEdit("gold"))
         assertEquals(listOf("One", "Three", "Two", "Four"), names())
         store.deleteAll()

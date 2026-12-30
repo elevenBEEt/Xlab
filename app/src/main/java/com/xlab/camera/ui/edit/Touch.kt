@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.dp
+import com.xlab.camera.save.Preset
 import com.xlab.camera.ui.Bright
 import com.xlab.core.edit.PhotoEdit
 import com.xlab.core.edit.Spot
@@ -24,11 +25,17 @@ import kotlin.math.hypot
 class EditTools {
     var crop by mutableStateOf(CropTouch.FRAME)
     var guides by mutableStateOf(emptyList<Guide>())
+    /** Shape or perspective. */
+    var cropPage by mutableIntStateOf(0)
 
     /** The preset that was put on last. */
-    var laid by mutableStateOf<Laid?>(null)
+    var laid by mutableStateOf<Preset?>(null)
+    /** How strong a preset is that left these parts in a photo, so the amount is found again after other changes and after undo. */
+    val amounts = HashMap<Pair<Preset, PhotoEdit>, Float>()
     /** The slider of each tool that a swipe over the photo moves. */
     val active = mutableStateMapOf<String, String>()
+    /** The page that is open in each part of Edit. */
+    val pages = mutableStateMapOf<String, Int>()
     /** The slider a finger rests on. */
     var held by mutableStateOf<String?>(null)
 

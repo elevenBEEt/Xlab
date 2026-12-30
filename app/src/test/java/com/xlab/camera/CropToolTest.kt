@@ -46,6 +46,7 @@ class CropToolTest : EditorOnScreen() {
         on { down(center); moveBy(Offset(width * 0.1f, 0f)); moveBy(Offset(width * 0.1f, 0f)); up() }
         assertTrue(framed > 0.1f)
         tap("Reset")
+        tool("Perspective")
         rule.onNodeWithContentDescription("Vertical").performScrollTo()
         slide("Vertical", 0.4f)
         slide("Scale", 1.2f)
@@ -67,7 +68,7 @@ class CropToolTest : EditorOnScreen() {
 
     @Test fun theHouseStandsUprightByItself() {
         show(PhotoEdit(cut = Edit(shape = "full")))
-        tool("Crop")
+        tool("Perspective")
         tap("Full")
         repeat(20) { Thread.sleep(50); rule.waitForIdle() }
         rule.onNodeWithText("no straight line", substring = true).assertDoesNotExist()
@@ -80,7 +81,7 @@ class CropToolTest : EditorOnScreen() {
         // turned by hand to the right by 6 degrees, so finding its lines has something to do
         source = com.xlab.core.render.turned(source, Edit(angle = 6f, shape = "full"))
         show(PhotoEdit(cut = Edit(shape = "full")))
-        tool("Crop")
+        tool("Perspective")
         tap("Level")
         rule.waitUntil(20_000) { edit.cut.angle != 0f }
         assertEquals(-6f, edit.cut.angle, 0.7f)
@@ -113,7 +114,7 @@ class CropToolTest : EditorOnScreen() {
         for (quarter in listOf(0, 1)) {
             if (quarter == 0) show() else rule.runOnUiThread { history = com.xlab.core.edit.History(PhotoEdit(cut = Edit(quarter = 1))) }
             rule.waitForIdle()
-            tool("Crop")
+            tool("Perspective")
             tap("Guided")
             // two walls that lean towards each other at the top
             drag(0.3f to 0.1f, 0.26f to 0.5f, 0.22f to 0.9f)
@@ -128,7 +129,7 @@ class CropToolTest : EditorOnScreen() {
     @Test fun aPlainWallHasNoLinesAndSaysSo() {
         source = PackedImage(600, 450, IntArray(270_000) { PackedImage.pack(0.5f, 0.5f, 0.5f) })
         show()
-        tool("Crop")
+        tool("Perspective")
         tap("Auto")
         rule.waitUntil(20_000) { rule.onAllNodesWithText("no straight line", substring = true).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(PhotoEdit(), edit)
@@ -175,10 +176,14 @@ class CropToolTest : EditorOnScreen() {
         show()
         tool("Crop")
         picture("crop-$size")
-        for (name in listOf("Turn", "7:5", "Draw a line", "Guided", "Cut empty corners")) tap(name)
+        for (name in listOf("Turn", "7:5", "Draw a line")) tap(name)
+        rule.onNodeWithContentDescription("Straighten").performScrollTo().assertIsDisplayed()
+        tool("Perspective")
+        picture("perspective-$size")
+        for (name in listOf("Guided", "Cut empty corners")) tap(name)
         assertEquals(1, edit.cut.quarter)
         assertEquals("7:5", edit.cut.shape)
-        for (name in listOf("Straighten", "Vertical", "Horizontal", "Distortion", "Aspect", "Scale", "Move X", "Move Y")) rule.onNodeWithContentDescription(name).performScrollTo().assertIsDisplayed()
+        for (name in listOf("Vertical", "Horizontal", "Distortion", "Aspect", "Scale", "Move X", "Move Y")) rule.onNodeWithContentDescription(name).performScrollTo().assertIsDisplayed()
         photo.assertIsDisplayed()
     }
 }

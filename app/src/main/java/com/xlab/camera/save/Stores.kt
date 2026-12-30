@@ -151,13 +151,13 @@ class PresetStore(context: Context) {
         state.value = load()
     }
 
-    /** One place to the left with -1, or to the right with 1. */
-    fun move(id: String, by: Int) {
+    /** These two change places. Those between them stay where they are. */
+    fun swap(id: String, other: String) {
         val all = state.value.toMutableList()
-        val from = all.indexOfFirst { it.id == id }
-        val to = from + by
-        if (from < 0 || to !in all.indices) return
-        all.add(to, all.removeAt(from))
+        val a = all.indexOfFirst { it.id == id }
+        val b = all.indexOfFirst { it.id == other }
+        if (a < 0 || b < 0) return
+        all[a] = all[b].also { all[b] = all[a] }
         all.forEachIndexed { i, p -> if (p.order != i) write(p.copy(order = i)) }
         state.value = load()
     }

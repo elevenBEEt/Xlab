@@ -272,7 +272,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
             keepPreset = { name, shares, group -> model.app.presets.add(name, history.now, shares, group) },
             deletePreset = { model.app.presets.delete(it.id) },
             changePreset = { model.app.presets.change(it) },
-            movePreset = { preset, by -> model.app.presets.move(preset.id, by) },
+            swapPresets = { a, b -> model.app.presets.swap(a.id, b.id) },
             favouriteFilm = { id, on -> model.favourite(id, on) },
             hideFilm = { id -> model.set(Keys.HIDDEN_LOOKS, (settings.hiddenLooks() + id).joinToString(",")) },
             save = {

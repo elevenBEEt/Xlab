@@ -1,13 +1,16 @@
 package com.xlab.camera.ui.edit
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,6 +23,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -38,10 +42,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.xlab.camera.save.CloseUp
 import com.xlab.camera.save.Preset
 import com.xlab.camera.save.edgesOf
@@ -50,16 +54,20 @@ import com.xlab.camera.ui.Accent
 import com.xlab.camera.ui.Bright
 import com.xlab.camera.ui.Glyph
 import com.xlab.camera.ui.GlyphAction
+import com.xlab.camera.ui.GlyphIcon
 import com.xlab.camera.ui.Hairline
 import com.xlab.camera.ui.PanelSurface
 import com.xlab.camera.ui.Quiet
 import com.xlab.camera.ui.TextAction
 import com.xlab.camera.ui.Tool
+import com.xlab.camera.ui.Track
 import com.xlab.core.edit.Adjust
 import com.xlab.core.edit.PhotoEdit
 import com.xlab.core.edit.Share
 import com.xlab.core.edit.Slider
 import com.xlab.core.edit.Worked
+import com.xlab.core.edit.autoBalance
+import com.xlab.core.edit.autoLight
 import com.xlab.core.edit.changed
 import com.xlab.core.edit.colorSliders
 import com.xlab.core.edit.effectSliders
@@ -122,8 +130,8 @@ class EditActions(
     val keepPreset: (name: String, shares: Set<Share>, group: String) -> Unit = { _, _, _ -> },
     val deletePreset: (Preset) -> Unit = {},
     val changePreset: (Preset) -> Unit = {},
-    /** To the left with -1, to the right with 1. */
-    val movePreset: (Preset, Int) -> Unit = { _, _ -> },
+    /** They change places. */
+    val swapPresets: (Preset, Preset) -> Unit = { _, _ -> },
     val favouriteFilm: (String, Boolean) -> Unit = { _, _ -> },
     val hideFilm: (String) -> Unit = {},
     val save: () -> Unit = {},
@@ -136,45 +144,54 @@ class EditActions(
     }
 }
 
-/** The row at the bottom. */
-internal val tools = listOf(
-    "Presets" to Glyph.FILM, "Light" to Glyph.LIGHT, "Color" to Glyph.COLOR, "Effects" to Glyph.EFFECTS, "Detail" to Glyph.DETAIL, "Crop" to Glyph.CROP, "More" to Glyph.MORE,
-)
+/** What there is to do with a photo, in the row at the very bottom. */
+internal val tools = listOf("Presets" to Glyph.FILM, "Crop" to Glyph.CROP, "Edit" to Glyph.EDIT)
 
-/** Tools that are opened from another one. */
-private val inside = mapOf("Curve" to "Light", "Mixer" to "Color", "Grading" to "Color", "Extras" to "More")
+/** The parts of Edit, in the row above it. */
+internal val sections = listOf("Light" to Glyph.LIGHT, "Color" to Glyph.COLOR, "Effects" to Glyph.EFFECTS, "Detail" to Glyph.DETAIL, "Extras" to Glyph.EXTRAS)
 
-/** The tool of the row that a part of an edit belongs to. */
-private fun toolOf(share: Share) = when (share) {
+/** What is opened from a part of Edit. */
+private val inside = mapOf("Curve" to "Light", "Mixer" to "Color", "Grading" to "Color")
+
+/** Which button leads to something that was changed. */
+private fun sectionOf(share: Share) = when (share) {
     Share.FILM -> "Presets"
+    Share.CUT -> "Crop"
     Share.LIGHT, Share.CURVE -> "Light"
     Share.COLOR, Share.MIXER, Share.GRADING -> "Color"
     Share.EFFECTS -> "Effects"
     Share.DETAIL -> "Detail"
-    Share.CUT -> "Crop"
-    Share.EXTRAS -> "More"
+    Share.EXTRAS -> "Extras"
 }
 
-/** The sliders a swipe over the photo can move. */
-private fun slidersOf(tool: String): Map<String, Slider> = when (tool) {
-    "Light" -> lightSliders
-    "Color" -> colorSliders
-    "Effects" -> effectSliders + vignetteSliders + grainSliders
-    "Detail" -> sharpSliders + noiseSliders
-    else -> emptyMap()
+/** The sliders of a part of Edit, on the pages it has. */
+private fun pagesOf(section: String): List<Pair<String, Map<String, Slider>>> = when (section) {
+    "Light" -> listOf("Light" to lightSliders)
+    "Color" -> listOf("Color" to colorSliders)
+    "Effects" -> listOf("Look" to effectSliders, "Vignette" to vignetteSliders, "Grain" to grainSliders)
+    "Detail" -> listOf("Sharpness" to sharpSliders, "Noise" to noiseSliders)
+    else -> emptyList()
 }
 
 /** What a finger that rests on a slider asks to see. */
 @Composable
-private fun coverFor(ui: EditUi, tab: String, t: EditTools): Cover? {
+private fun coverFor(ui: EditUi, t: EditTools): Cover? {
     val held = t.held.takeIf { !ui.comparing }
     val edit = ui.edit
     // the edges come from the original, lost light from the picture as it is shown
     val edges = held == "sharpMasking"
-    val made by produceState<Pair<String, Cover>?>(null, held, if (edges) listOf(edit.adjust.detail, edit.cut, edit.extras.border, ui.source) else ui.picture) {
+    val made by produceState<Pair<String, Cover>?>(null, held, if (edges) listOf(edit.adjust.detail, edit.cut, edit.extras.border, ui.source) else ui.close ?: ui.picture) {
         val from = ui.source
         val shown = ui.picture
-        value = if (held == null || from == null || shown == null) null else withContext(Dispatchers.Default) { held to if (edges) Cover(edgesOf(from, edit), true) else Cover(lostLight(shown, edit)) }
+        val close = ui.close
+        value = if (held == null || from == null || shown == null) null else withContext(Dispatchers.Default) {
+            held to when {
+                edges -> Cover(edgesOf(from, edit), true)
+                // only this one follows the finger close up. It never has a border in it
+                close != null -> Cover(lostLight(close.bitmap, PhotoEdit()), part = close.part)
+                else -> Cover(lostLight(shown, edit))
+            }
+        }
     }
     return made?.takeIf { it.first == held }?.second
 }
@@ -182,79 +199,144 @@ private fun coverFor(ui: EditUi, tab: String, t: EditTools): Cover? {
 /** Makes a new photo from the original of another one. */
 @Composable
 fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
-    var tab by rememberSaveable { mutableStateOf("Presets") }
-    var open by rememberSaveable { mutableStateOf(true) }
+    // which of the tools is open, or none, so the photo has all the room
+    var main by rememberSaveable { mutableStateOf("") }
+    var section by rememberSaveable { mutableStateOf("Light") }
+    // the sliders of Edit are folded away, and its row stays
+    var folded by rememberSaveable { mutableStateOf(false) }
     var channel by rememberSaveable { mutableStateOf("All") }
     val t = remember { EditTools() }
     val edit = ui.edit
-    val cover = coverFor(ui, tab, t)
+    val tab = if (main != "Edit") main else if (folded) "" else section
+    val pages = pagesOf(tab)
+    val page = pages.getOrNull(t.pages[tab] ?: 0) ?: pages.firstOrNull()
+    val sliders = page?.second.orEmpty()
+    val cover = coverFor(ui, t)
     fun adjust(to: Adjust, key: String) {
-        if (key in slidersOf(tab)) t.active[tab] = key
+        if (key in sliders) t.active[tab] = key
         act.change(edit.copy(adjust = to), key)
     }
+    /** What a finger still does in one tool ends before the next one opens. */
+    fun go(does: () -> Unit) {
+        t.leave()
+        act.done()
+        does()
+    }
     val ready = !ui.working && ui.picture != null
-    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        TextAction("Cancel", enabled = !ui.working, tone = Color.Transparent, onClick = act.cancel)
-        Row {
-            GlyphAction(Glyph.UNDO, "Undo", enabled = ready && ui.canUndo, onClick = act.undo)
-            GlyphAction(Glyph.REDO, "Redo", enabled = ready && ui.canRedo, onClick = act.redo)
-        }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        GlyphAction(Glyph.BACK, "Close the editor", enabled = !ui.working, onClick = act.cancel)
+        Spacer(Modifier.weight(1f))
+        GlyphAction(Glyph.UNDO, "Undo", enabled = ready && ui.canUndo, onClick = act.undo)
+        GlyphAction(Glyph.REDO, "Redo", enabled = ready && ui.canRedo, onClick = act.redo)
         // the photo it is made from stays as it is
         TextAction(if (ui.working) "Saving" else if (LocalDensity.current.fontScale > 1.5f) "Save" else "Save copy", enabled = ready, tone = Color.Transparent, onClick = act.save)
     }
     val source = ui.source?.picture
     val tool = if (ui.working || ui.picture == null || source == null) null else remember(edit, act, source) { Touching(edit, act, t, source) }.forTab(tab)
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp), Alignment.Center) {
-        if (ui.picture != null) Shown(ui, tab, act, t, cover, tool, if (ui.working) emptyMap() else slidersOf(tab), ::adjust) else Text(ui.problem ?: "Opening the photo", color = Quiet)
+        if (ui.picture != null) Shown(ui, tab, act, t, cover, tool, if (ui.working) emptyMap() else sliders, ::adjust) else Text(ui.problem ?: "Opening the photo", color = Quiet)
         if (ui.picture != null && tab == "Curve") CurveOverPhoto(edit.adjust, channel, ui.histogram, ui.comparing, act.compare, ::adjust, act.done)
         else if (tool != null) CompareButton(ui.comparing, act.compare, Modifier.align(Alignment.BottomEnd))
         if (ui.busy && ui.picture != null) CircularProgressIndicator(Modifier.align(Alignment.TopEnd).padding(12.dp).size(24.dp).semantics { contentDescription = "Working on the photo" }, color = Bright, strokeWidth = 2.5.dp)
     }
     if (ui.problem != null && ui.picture != null) Text(ui.problem, Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center)
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)).background(PanelSurface)) {
-        // one height for all, so the picture stays where it is. Only the curve needs no more than a row, as it lies on the photo.
-        val back = inside[tab]?.let { from -> WayBack(from) { t.leave(); tab = from } }
-        fun into(name: String) { t.leave(); tab = name }
-        if (open) CompositionLocalProvider(LocalWayBack provides back) { Box(Modifier.fillMaxWidth().then(if (tab == "Curve") Modifier.padding(bottom = 6.dp) else Modifier.height(222.dp)).padding(top = if (tab == "Curve") 6.dp else 10.dp)) {
-            when (tab) {
-                "Presets" -> PresetPanel(ui, t, act)
-                "Light" -> LightPanel(::into, edit, t, source, act, ::adjust)
-                "Color" -> ColorPanel(::into, edit, t, source, act, ::adjust)
-                "Curve" -> CurvePanel(edit.adjust, channel, { channel = it }, ::adjust, act.done)
-                "Mixer" -> MixerPanel(edit.adjust, ui.family, act.family, t.dragMix, { t.dragMix = it }, t.mixPart, { t.mixPart = it }, ::adjust, act.done)
-                "Grading" -> GradingPanel(edit.adjust, t.wheel, { t.wheel = it }, ::adjust, act.done)
-                "Effects" -> SlidersPanel(slidersOf(tab), edit.adjust, ::adjust, act.done)
-                "Detail" -> SlidersPanel(slidersOf(tab), edit.adjust, ::adjust, act.done, setOf("sharpMasking"), { t.held = it }) {
-                    if (edit.adjust.sharpness > 0f) Hint("Hold Masking to see in white what is sharpened.")
-                }
-                "Crop" -> CropPanel(edit, t, source, act)
-                "More" -> Panel { PanelRow { TextAction("Extras", glyph = Glyph.EXTRAS) { into("Extras") } } }
-                else -> ExtrasPanel(edit.extras, (ui.looks.find { it.id == edit.film }?.glow ?: 0f) > 0f, { act.once(edit.copy(extras = it)) }, { act.change(edit.copy(extras = it), "glow") }, act.done)
-            }
-        } }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
-        val used = remember(edit) { edit.changed().mapTo(HashSet(), ::toolOf) }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            // all of them side by side, and only letters too large for that make the row longer than the screen
-            val each = (maxWidth - 8.dp) / tools.size
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
-                for ((name, glyph) in tools) {
-                    val on = name == (inside[tab] ?: tab)
-                    Box(
-                        Modifier.widthIn(min = each).clip(RoundedCornerShape(14.dp)).selectable(on, enabled = !ui.working, role = Role.Tab) {
-                            t.leave()
-                            if (on && tab == name) open = !open else { tab = name; open = true }
-                        }.semantics { if (on) if (open) collapse { open = false; true } else expand { open = true; true } },
-                        Alignment.TopCenter,
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Tool(glyph, name, Modifier.padding(horizontal = 3.dp), if (on && open) Bright else Quiet)
-                            Box(Modifier.size(26.dp, 2.dp).clip(CircleShape).background(if (on && open) Accent else Color.Transparent))
+        // what was opened from a part of Edit has its own way back, and takes the room of the row. So the photo stays where it is
+        val withRow = main == "Edit" && tab !in inside
+        val row = 46.dp + with(LocalDensity.current) { 17.sp.toDp() }
+        // the curve needs no more than a row, as it lies on the photo
+        val height = if (tab == "Curve") Modifier.padding(top = 6.dp, bottom = 6.dp) else Modifier.height(PANEL + if (withRow) 0.dp else row + 1.dp).padding(top = 10.dp)
+        val back = inside[tab]?.let { from -> WayBack(from) { go { section = from } } }
+        // the arrow scrolls away with a long panel, so the back button and the button of Edit lead there too
+        BackHandler(enabled = back != null && !ui.working) { back?.go?.invoke() }
+        if (tab.isNotEmpty()) CompositionLocalProvider(LocalWayBack provides back) {
+            Box(Modifier.fillMaxWidth().then(height)) {
+                when (tab) {
+                    "Presets" -> PresetPanel(ui, t, act)
+                    "Crop" -> CropPanel(edit, t, source, act)
+                    "Light" -> LightPanel({ go { section = it } }, edit, t, source, act, ::adjust)
+                    "Color" -> ColorPanel({ go { section = it } }, edit, t, source, act, ::adjust)
+                    "Curve" -> CurvePanel(edit.adjust, channel, { channel = it }, ::adjust, act.done)
+                    "Mixer" -> MixerPanel(edit.adjust, ui.family, act.family, t.dragMix, { t.dragMix = it }, t.mixPart, { t.mixPart = it }, ::adjust, act.done)
+                    "Grading" -> GradingPanel(edit.adjust, t.wheel, { t.wheel = it }, ::adjust, act.done)
+                    "Extras" -> ExtrasPanel(edit.extras, (ui.looks.find { it.id == edit.film }?.glow ?: 0f) > 0f, { act.once(edit.copy(extras = it)) }, { act.change(edit.copy(extras = it), "glow") }, act.done)
+                    else -> Column {
+                        Pages(pages.map { it.first }, page!!.first, pages.filter { (_, s) -> edit.adjust != edit.adjust.without(s) }.map { it.first }) { t.held = null; act.done(); t.pages[tab] = it }
+                        SlidersPanel(sliders, edit.adjust, ::adjust, act.done, setOf("sharpMasking"), { t.held = it }) {
+                            if ("sharpMasking" in sliders && edit.adjust.sharpness > 0f) Hint("Hold Masking to see in white what is sharpened.")
                         }
-                        if (name in used) ChangedDot("$name is changed", Modifier.padding(start = 28.dp, top = 7.dp))
                     }
                 }
             }
         }
+        val used = remember(edit) { edit.changed().mapTo(HashSet(), ::sectionOf) }
+        if (withRow) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
+            ButtonRow(sections.size + 1) { each ->
+                ToolButton("Auto", Glyph.AUTO, each.height(row), false, false, ready && source != null, Role.Button) {
+                    go {
+                        val (warmth, tint) = autoBalance(source!!)
+                        act.once(edit.copy(adjust = autoLight(source, edit.adjust).copy(temperature = warmth, tint = tint)))
+                    }
+                }
+                for ((name, glyph) in sections) {
+                    val on = !folded && (inside[section] ?: section) == name
+                    ToolButton(name, glyph, each.height(row).folding(on) { go { folded = it } }, on, name in used, !ui.working) {
+                        go { if (on && section == name) folded = true else { section = name; folded = false } }
+                    }
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
+        if (main == "Crop") Cutting(edit, ui.working, act) { go { main = "" } } else ButtonRow(tools.size) { each ->
+            for ((name, glyph) in tools) {
+                val on = main == name
+                val changed = if (name == "Edit") used.any { k -> sections.any { it.first == k } } else name in used
+                // with a tool open the words make room for it
+                ToolButton(name, glyph, each.folding(on) { go { if (it) main = "" } }, on, changed, !ui.working, words = main.isEmpty()) { if (on && back != null) back.go() else go { main = if (on) "" else name; folded = false } }
+            }
+        }
+    }
+}
+
+/** How high the sliders of Edit are. */
+private val PANEL = 206.dp
+
+/** What TalkBack offers for a tool that is open. */
+private fun Modifier.folding(open: Boolean, fold: (Boolean) -> Unit) = semantics { if (open) collapse { fold(true); true } }
+
+/** Buttons side by side over the whole width. Only letters too large for that make the row longer than the screen. */
+@Composable
+private fun ButtonRow(count: Int, buttons: @Composable (Modifier) -> Unit) = BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val each = (maxWidth - 8.dp) / count
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp)) { buttons(Modifier.widthIn(min = each)) }
+}
+
+/** Opens a tool, and has a dot when something was changed with it. */
+@Composable
+private fun ToolButton(name: String, glyph: Glyph, modifier: Modifier, on: Boolean, changed: Boolean, enabled: Boolean, role: Role = Role.Tab, words: Boolean = true, click: () -> Unit) = Box(
+    modifier.clip(RoundedCornerShape(14.dp)).then(if (role == Role.Tab) Modifier.selectable(on, enabled = enabled, role = role, onClick = click) else Modifier.clickable(enabled = enabled, role = role, onClick = click))
+        .then(if (words) Modifier else Modifier.semantics { contentDescription = name }),
+    Alignment.Center,
+) {
+    Box(contentAlignment = Alignment.TopCenter) {
+        val color = if (!enabled) Track else if (on) Bright else Quiet
+        if (words) Tool(glyph, name, Modifier.padding(horizontal = 4.dp), color)
+        else Box(Modifier.padding(vertical = 5.dp).size(56.dp, 40.dp).clip(RoundedCornerShape(12.dp)).background(if (on) Accent else Color.Transparent), Alignment.Center) { GlyphIcon(glyph, Modifier.size(22.dp), color) }
+        // the open one shows itself what was changed, and blue on blue is not seen
+        if (changed && (words || !on)) ChangedDot("$name is changed", Modifier.padding(start = 28.dp, top = 6.dp))
+        if (words && on) Box(Modifier.matchParentSize(), Alignment.BottomCenter) { Box(Modifier.size(26.dp, 2.dp).clip(CircleShape).background(Accent)) }
+    }
+}
+
+/** Cutting is a task of its own: it is kept, or left as if nothing had been tried. */
+@Composable
+private fun Cutting(edit: PhotoEdit, working: Boolean, act: EditActions, close: () -> Unit) {
+    val before = remember { edit.cut }
+    BackHandler(enabled = !working, onBack = close)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 1.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        GlyphAction(Glyph.CLOSE, "Leave it as it was", enabled = !working) { if (edit.cut != before) act.once(edit.copy(cut = before)); close() }
+        Text("Crop", style = MaterialTheme.typography.titleMedium, maxLines = 1)
+        GlyphAction(Glyph.CHECK, "Done", enabled = !working, onClick = close)
     }
 }

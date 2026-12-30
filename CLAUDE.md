@@ -14,7 +14,8 @@ frames into one photo and gave that a film look. New work follows the new aim:
 - **HDR, Night and merging:** still in the app, but no new work on them. They go last, in their own pull request, and only when Roja says so after
   trying photos from one frame in the dark. Until then they must keep working. Fixing something that loses or breaks a photo is always fine.
 - **Developing stays:** it will make a photo from one RAW frame. Everything in `Develop.kt` and the files beside it is still needed.
-- **The interface stays** as it is, with small improvements. A new design was planned and dropped.
+- **The interface of the camera stays** as it is, with small improvements. The editor got a new layout: presets, crop and edit at the bottom, and
+  masks to come. Roja chose it. Its icons, words and values are its own, and nothing of another app goes in here.
 
 What is planned and not there yet is in the README under "Where it is going". Move it up from there once it is in the app.
 
@@ -126,6 +127,9 @@ merged frame weights and the shading map.
   old lines must stay readable. With nothing changed, a photo looks exactly as it was saved: the camera chip's picture untouched, all
   others with Neutral. The file name tells them apart: only `Photo_Normal` is the chip's own (`wasDeveloped` in `PhotoNames.kt`). A photo
   saved with a film before opens with that film.
+- The layout of the editor is in `EditScreen.kt`: `tools` is the row at the bottom, `sections` the row of Edit above it, `inside` what is opened
+  from a part of Edit and has its own way back, `pagesOf` the pages of a part. The photo must not move from tool to tool, only the curve gives it
+  more room (`LayoutTest`). Crop is kept or left as a whole (`Cutting`). Tests go to a tool with `openTool`, by the same buttons as a hand.
 - The interface: lettering is Barlow (`res/font`), set once in `XlabTheme`. `Signal` yellow is only for the live camera. `Accent` blue is
   only for what someone adjusted, chose or switched on. Surfaces have no tint. Shared parts are in `Parts.kt`: use those before making new
   ones. Tests must pass at 360 dp and with large text. After a change of the look, run `*picturesForTheReadme` and `tools/make_screens.py`.

@@ -1,5 +1,7 @@
 package com.xlab.camera
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasSetTextAction
 import com.xlab.core.edit.colorSliders
 import com.xlab.core.edit.lightSliders
@@ -674,6 +676,7 @@ class ScreensTest {
     @Test fun editing() {
         val e = Editing(PhotoEdit("gold"), looks, tone(3), samples())
         show("edit-presets") { e.Show() }
+        rule.openTool("Presets")
         rule.onNodeWithText("Portra").performClick()
         assertEquals("portra", e.edit.film)
         slide("Strength", 0.6f)
@@ -682,20 +685,20 @@ class ScreensTest {
         thePhoto.performTouchInput { swipeRight() }
         assertEquals(0f, e.moved, 0f)
 
-        rule.onNodeWithText("Light").performScrollTo().performClick()
+        rule.openTool("Light")
         for ((name, slider) in lightSliders) {
             slide(slider.label, 0.5f)
             assertEquals(name, 0.5f, slider.get(e.edit.adjust), 0.001f)
         }
         picture("edit-light")
-        rule.onNodeWithText("Color").performScrollTo().performClick()
+        rule.openTool("Color")
         for ((name, slider) in colorSliders) {
             slide(slider.label, -0.25f)
             assertEquals(name, -0.25f, slider.get(e.edit.adjust), 0.001f)
         }
         picture("edit-color")
 
-        rule.onNodeWithText("Crop").performScrollTo().performClick()
+        rule.openTool("Crop")
         rule.onNodeWithText("1:1").performClick()
         rule.onNodeWithText("Turn").performClick()
         slide("Straighten", -3f)
@@ -705,7 +708,7 @@ class ScreensTest {
         assertTrue("${e.moved}", e.moved > 0.2f)
         picture("edit-crop")
 
-        rule.onNodeWithText("Extras").performScrollTo().performClick()
+        rule.openTool("Extras")
         rule.onNodeWithText("White").performClick()
         rule.onNodeWithText("On").performClick()
         rule.onNodeWithText("Strong").performClick()
@@ -716,7 +719,7 @@ class ScreensTest {
     @Test fun aSliderFollowsTheFingerAndTwoTapsSetItBack() {
         val e = Editing(PhotoEdit(), looks, tone(3))
         show("edit-slider") { e.Show() }
-        rule.onNodeWithText("Light").performScrollTo().performClick()
+        rule.openTool("Light")
         val shadows = rule.onNodeWithContentDescription("Shadows")
         // a tap is no change: it is how people stop a list that moves
         shadows.performTouchInput { click(centerRight.copy(x = width * 0.7f)) }
@@ -760,7 +763,7 @@ class ScreensTest {
     @Test fun aCurveIsBentByHand() {
         val e = Editing(PhotoEdit(), looks, tone(3))
         show("edit-curve") { e.Show() }
-        rule.onNodeWithText("Curve").performScrollTo().performClick()
+        rule.openTool("Curve")
         fun field(of: String) = rule.onNode(hasContentDescription("Curve of $of", substring = true))
         // a tap puts a point on the line, and the picture stays as it is
         field("all").performTouchInput { click(Offset(width * 0.3f, height * 0.6f)) }
@@ -785,7 +788,7 @@ class ScreensTest {
     @Test fun twoFingersLookCloserAndTwoTapsShowAllOfItAgain() {
         val e = Editing(PhotoEdit(), looks, tone(3))
         show("edit-zoom") { e.Show() }
-        rule.onNodeWithText("Light").performScrollTo().performClick()
+        rule.openTool("Light")
         assertEquals(null, e.part)
         val whole = thePhoto.getBoundsInRoot()
         // what lies between the fingers stays there
@@ -812,7 +815,7 @@ class ScreensTest {
         assertEquals(PhotoEdit(), e.edit)
 
         // it stays that close in another tool
-        rule.onNodeWithText("Color").performScrollTo().performClick()
+        rule.openTool("Color")
         rule.waitForIdle()
         assertTrue(e.part != null)
         rule.mainClock.advanceTimeBy(1_000)
@@ -825,7 +828,7 @@ class ScreensTest {
     @Test fun holdingStillComparesCloseUpAndCropShowsAllOfIt() {
         val e = Editing(PhotoEdit(), looks, tone(3))
         show("edit-zoom-hold") { e.Show() }
-        rule.onNodeWithText("Mixer").performScrollTo().performClick()
+        rule.openTool("Mixer")
         val room = rule.onRoot()
         room.performTouchInput { doubleClick(center.copy(y = height * 0.3f)) }
         rule.waitForIdle()
@@ -853,7 +856,7 @@ class ScreensTest {
         rule.mainClock.advanceTimeBy(1_000)
         rule.waitForIdle()
         assertEquals("$part", part.left + 0.9f * (part.right - part.left), e.touched!!.x, 0.02f)
-        rule.onNodeWithText("Crop").performScrollTo().performClick()
+        rule.openTool("Crop")
         rule.waitForIdle()
         assertEquals(null, e.part)
     }
@@ -862,7 +865,7 @@ class ScreensTest {
     @Test fun touchesFindThePhotoAfterItChangedItsShape() {
         val e = Editing(PhotoEdit(), looks, tone(3))
         show("edit-shapes") { e.Show() }
-        rule.onNodeWithText("Mixer").performScrollTo().performClick()
+        rule.openTool("Mixer")
         for ((w, h) in listOf(400 to 300, 300 to 500, 400 to 200)) {
             e.picture = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             rule.waitForIdle()
@@ -896,7 +899,7 @@ class ScreensTest {
         var high by mutableStateOf(700.dp)
         show("edit-sizes") { Box(Modifier.height(high)) { e.Show() } }
         for (tool in listOf("Crop", "Mixer")) {
-            rule.onNodeWithText(tool).performScrollTo().performClick()
+            rule.openTool(tool)
             for (h in listOf(700.dp, 520.dp)) {
                 high = h
                 rule.waitForIdle()
@@ -920,7 +923,7 @@ class ScreensTest {
         val e = Editing(PhotoEdit(), looks, tone(3))
         var high by mutableStateOf(700.dp)
         show("edit-curve-size") { Box(Modifier.height(high)) { e.Show() } }
-        rule.onNodeWithText("Curve").performScrollTo().performClick()
+        rule.openTool("Curve")
         val field = rule.onNode(hasContentDescription("Curve of all", substring = true))
         val inset = with(rule.density) { 14.dp.toPx() }
         for (h in listOf(700.dp, 480.dp, 640.dp)) {
@@ -944,7 +947,7 @@ class ScreensTest {
     @Test fun resetIsForTheChosenColorAndTheOthersKeepTheirMark() {
         val e = Editing(PhotoEdit(), looks, tone(3))
         show("edit-curve-reset") { e.Show() }
-        rule.onNodeWithText("Curve").performScrollTo().performClick()
+        rule.openTool("Curve")
         for (color in listOf("Red", "Blue")) {
             rule.onNodeWithText(color).performClick()
             rule.onNode(hasContentDescription("Curve of ${color.lowercase()}", substring = true)).performTouchInput { down(center); moveBy(Offset(0f, -height * 0.2f)); up() }
@@ -963,9 +966,9 @@ class ScreensTest {
     private fun theCurveIsLarge(share: Float) {
         val e = Editing(PhotoEdit(), looks, tone(3))
         show("edit-curve-large") { e.Show() }
-        rule.onNodeWithText("Light").performScrollTo().performClick()
+        rule.openTool("Light")
         val before = thePhoto.getBoundsInRoot()
-        rule.onNodeWithText("Curve").performScrollTo().performClick()
+        rule.openTool("Curve")
         val field = rule.onNode(hasContentDescription("Curve of all", substring = true)).getBoundsInRoot()
         val whole = rule.onRoot().getBoundsInRoot()
         assertTrue("${field.width} of ${whole.width}", field.width > whole.width * share)
@@ -992,7 +995,7 @@ class ScreensTest {
     @Test fun holdingCompareTakesTheCurveOffThePhoto() {
         val e = Editing(PhotoEdit(), looks, tone(3))
         show("edit-curve-compare") { e.Show() }
-        rule.onNodeWithText("Curve").performScrollTo().performClick()
+        rule.openTool("Curve")
         val field = hasContentDescription("Curve of all", substring = true)
         rule.onNodeWithText("Compare").performTouchInput { down(center) }
         rule.waitForIdle()
@@ -1006,7 +1009,7 @@ class ScreensTest {
         // another finger picks another tool while this one still holds
         rule.onNodeWithText("Compare").performTouchInput { down(center) }
         rule.waitForIdle()
-        rule.onNodeWithText("Light").performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithContentDescription("Back to Light").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
         assertTrue(!e.comparing)
         rule.onNode(field).assertDoesNotExist()
@@ -1017,7 +1020,7 @@ class ScreensTest {
     @Test fun theMixerTakesAColorFromThePhoto() {
         val e = Editing(PhotoEdit(), looks, tone(3))
         show("edit-mixer") { e.Show() }
-        rule.onNodeWithText("Mixer").performScrollTo().performClick()
+        rule.openTool("Mixer")
         thePhoto.performTouchInput { click(Offset(width * 0.25f, height * 0.5f)) }
         rule.mainClock.advanceTimeBy(1_000)
         rule.waitForIdle()
@@ -1037,6 +1040,7 @@ class ScreensTest {
     @Test fun presetsOfMyOwn() {
         val e = Editing(PhotoEdit(cut = Edit(shape = "1:1")), looks, tone(3), samples())
         show("edit-own") { e.Show() }
+        rule.openTool("Presets")
         rule.onNodeWithText("+ Save").performScrollTo().assertIsNotEnabled()
         rule.onNodeWithText("Warm").performScrollTo().performClick()
         rule.onNodeWithText("Honey").performClick()
@@ -1065,8 +1069,10 @@ class ScreensTest {
         rule.onNodeWithText(if (name == "edit-largest") "Save" else "Save copy").assertIsDisplayed()
         val parts = listOf("Light" to "Exposure", "Color" to "Warmth", "Curve" to "Green", "Mixer" to "Hue", "Effects" to "Texture", "Detail" to "Sharpening", "Crop" to "Straighten", "Extras" to "Border", "Presets" to "Gold")
         for ((tool, part) in parts) {
-            rule.onNodeWithText(tool).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
-            rule.onNodeWithText(tool).assertIsSelected()
+            rule.openTool(tool)
+            // whatever leads to a tool is large enough for a thumb
+            val buttons = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+            for (k in rule.onAllNodes(buttons).fetchSemanticsNodes().indices) rule.onAllNodes(buttons)[k].assertHeightIsAtLeast(48.dp)
             rule.onNodeWithText(part, useUnmergedTree = true).assertIsDisplayed()
             picture("$name-$tool")
         }
@@ -1121,6 +1127,7 @@ class ScreensTest {
         for (name in listOf("edit", "photos", "settings")) {
             page = name
             rule.waitForIdle()
+            if (name == "edit") rule.openTool("Presets")
             if (name == "photos") rule.waitUntil(5_000) { rule.onNodeWithContentDescription("Photo 1").captureToImage().asAndroidBitmap().let { it.getPixel(it.width / 2, it.height / 4) } != 0xFF2A2A2A.toInt() }
             picture("readme-$name")
         }

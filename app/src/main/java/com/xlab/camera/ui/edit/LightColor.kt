@@ -21,14 +21,14 @@ import com.xlab.core.edit.without
 import com.xlab.core.raw.PackedImage
 
 /** Every slider of [these] back at its start. */
-private fun Adjust.without(these: Map<String, Slider>) = these.values.fold(this) { a, s -> s.set(a, s.usual) }
+internal fun Adjust.without(these: Map<String, Slider>) = these.values.fold(this) { a, s -> s.set(a, s.usual) }
 
 @Composable
 internal fun LightPanel(open: (String) -> Unit, edit: PhotoEdit, t: EditTools, source: PackedImage?, act: EditActions, change: (Adjust, String) -> Unit) = Panel {
     val a = edit.adjust
     PanelRow {
         TextAction("Curve", glyph = Glyph.CURVE) { open("Curve") }
-        TextAction("Auto", enabled = source != null) { act.once(edit.copy(adjust = autoLight(source!!, a))) }
+        TextAction("Auto light", enabled = source != null) { act.once(edit.copy(adjust = autoLight(source!!, a))) }
         TextAction("Reset", enabled = a != a.without(lightSliders)) { act.once(edit.copy(adjust = a.without(lightSliders))) }
     }
     Dials(lightSliders, a, change, act.done, setOf("exposure", "whites", "blacks")) { t.held = it }
@@ -43,7 +43,7 @@ internal fun ColorPanel(open: (String) -> Unit, edit: PhotoEdit, t: EditTools, s
         TextAction("Grading", glyph = Glyph.GRADING) { open("Grading") }
         ChoicePill("B&W", a.grey) { act.once(edit.copy(adjust = a.copy(grey = !a.grey))); if (!a.grey) open("Mixer") }
         ChoicePill("As shot", a.temperature == 0f && a.tint == 0f) { balance(0f, 0f) }
-        TextAction("Auto", enabled = source != null) { autoBalance(source!!).let { (warmth, tint) -> balance(warmth, tint) } }
+        TextAction("Auto color", enabled = source != null) { autoBalance(source!!).let { (warmth, tint) -> balance(warmth, tint) } }
         ChoicePill("Pick grey", t.pickGrey) { t.pickGrey = !t.pickGrey }
         TextAction("Reset", enabled = a != a.without(colorSliders)) { act.once(edit.copy(adjust = a.without(colorSliders))) }
     }

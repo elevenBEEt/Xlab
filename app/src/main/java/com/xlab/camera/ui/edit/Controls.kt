@@ -1,23 +1,29 @@
 package com.xlab.camera.ui.edit
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
@@ -40,6 +46,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -49,6 +58,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -155,7 +165,7 @@ fun AdjustRow(
     if (above || lettersAreLarge()) Column(whole.padding(top = 2.dp)) {
         Row(Modifier.fillMaxWidth().then(if (above) Modifier.offset(y = 5.dp) else Modifier), verticalAlignment = Alignment.CenterVertically) {
             label(Modifier.weight(1f))
-            number(Modifier)
+            number(Modifier.widthIn(min = 56.dp))
         }
         line(Modifier.fillMaxWidth())
     } else {
@@ -166,10 +176,11 @@ fun AdjustRow(
             number(Modifier.width((44 * scale).dp))
         }
     }
-    if (typing) TypeDialog(name, String.format(Locale.US, if (unit == 100f) "%.0f" else "%.2f", value * unit), KeyboardType.Text, "Set", { typing = false }) { text ->
+    val rounded = String.format(Locale.US, if (unit == 100f) "%.0f" else "%.2f", value * unit)
+    if (typing) TypeDialog(name, rounded, KeyboardType.Text, "Set", { typing = false }) { text ->
         typing = false
-        // what is no number changes nothing
-        text.trim().replace(',', '.').toFloatOrNull()?.takeIf { it.isFinite() }?.let {
+        // what is no number changes nothing, and neither does the one that was there, as it is rounded
+        if (text != rounded) text.trim().replace(',', '.').toFloatOrNull()?.takeIf { it.isFinite() }?.let {
             done()
             change((it / unit).coerceIn(range.start, range.endInclusive))
             done()
@@ -181,13 +192,17 @@ fun AdjustRow(
 @Composable
 internal fun TypeDialog(title: String, start: String, keys: KeyboardType, action: String, close: () -> Unit, use: (String) -> Unit) {
     val text = rememberTextFieldState(start)
-    LaunchedEffect(Unit) { text.edit { selection = TextRange(0, length) } }
+    val cursor = remember { FocusRequester() }
     AlertDialog(
         onDismissRequest = close, containerColor = Raised,
         title = { Text(title) },
         text = {
+            LaunchedEffect(Unit) {
+                text.edit { selection = TextRange(0, length) }
+                cursor.requestFocus()
+            }
             OutlinedTextField(
-                text, Modifier.fillMaxWidth(), inputTransformation = InputTransformation.maxLength(30), lineLimits = TextFieldLineLimits.SingleLine,
+                text, Modifier.fillMaxWidth().focusRequester(cursor), inputTransformation = InputTransformation.maxLength(30), lineLimits = TextFieldLineLimits.SingleLine,
                 keyboardOptions = KeyboardOptions(keyboardType = keys), shape = RoundedCornerShape(16.dp),
             )
         },
@@ -241,6 +256,19 @@ internal fun PanelRow(content: @Composable RowScope.() -> Unit) = Row(verticalAl
         Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = if (back != null) 2.dp else 14.dp, end = 14.dp, top = 3.dp, bottom = 3.dp),
         Arrangement.spacedBy(6.dp), Alignment.CenterVertically, content,
     )
+}
+
+/** Pages of a panel, side by side. The ones where something was changed have a dot. */
+@Composable
+internal fun Pages(names: List<String>, chosen: String, changed: List<String>, choose: (Int) -> Unit) = Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+    names.forEachIndexed { k, name ->
+        val on = name == chosen
+        Box(Modifier.clip(RoundedCornerShape(10.dp)).selectable(on, role = Role.RadioButton) { choose(k) }.heightIn(min = 44.dp).padding(horizontal = 12.dp), Alignment.Center) {
+            Text(name, style = MaterialTheme.typography.labelLarge, color = if (on) Bright else Quiet, maxLines = 1)
+            if (on) Box(Modifier.matchParentSize(), Alignment.BottomCenter) { Box(Modifier.size(26.dp, 2.dp).clip(CircleShape).background(Accent)) }
+            if (name in changed) Box(Modifier.matchParentSize(), Alignment.TopEnd) { ChangedDot("$name is changed", Modifier.offset(x = 9.dp, y = 7.dp)) }
+        }
+    }
 }
 
 /** Where a tool was opened from, as the curve from the light. */

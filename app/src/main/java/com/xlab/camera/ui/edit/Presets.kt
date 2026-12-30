@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -86,8 +87,8 @@ private class Tile(val id: String, val name: String, val brand: String, val look
 /** Whether [e] looks as this preset makes it. */
 private fun Preset.fits(e: PhotoEdit) = e.taking(edit, shares) == e
 
-/** The preset that was put on last, how strong, and what came of it, so the amount can still be changed. */
-class Laid(val preset: Preset, val result: PhotoEdit, val amount: Float)
+/** What of [e] this preset decides, under all that makes it look as it does. Its name and group do not. */
+private fun Preset.left(e: PhotoEdit) = Preset("", "", edit, shares) to PhotoEdit().taking(e, shares)
 
 @Composable
 internal fun PresetPanel(ui: EditUi, t: EditTools, act: EditActions) {
@@ -95,9 +96,11 @@ internal fun PresetPanel(ui: EditUi, t: EditTools, act: EditActions) {
     val film = ui.looks.find { it.id == edit.film }
     val shown = ui.mine.filter { !it.hidden }
     val untouched = edit.changed().none { it in Share.colors }
-    // with an amount of nothing it changes nothing, and is still the one that was chosen
-    val put = t.laid?.takeIf { it.result == edit }
-    val mine = put?.let { l -> ui.mine.find { it.id == l.preset.id } } ?: if (untouched) null else ui.mine.find { it.edit.changed().isNotEmpty() && it.fits(edit) }
+    // a preset that fits without having been put on here is there as strong as it was kept
+    fun amountOf(p: Preset) = t.amounts[p.left(edit)] ?: if (p.fits(edit) && p.edit.changed().isNotEmpty()) 1f else null
+    val last = t.laid?.let { p -> ui.mine.find { it.id == p.id } }
+    // at an amount of 0 it changes nothing, and is still the one that was chosen
+    val mine = last?.takeIf { amountOf(it) != null } ?: if (untouched) null else ui.mine.find { amountOf(it) != null }
     val kept = ui.mine.any { PhotoEdit().taking(it.edit, it.shares intersect Share.colors) == PhotoEdit().withColorsOf(edit) }
     var group by rememberSaveable { mutableStateOf(film?.let(::groupOf) ?: "Film") }
     var naming by rememberSaveable { mutableStateOf(false) }
@@ -110,14 +113,15 @@ internal fun PresetPanel(ui: EditUi, t: EditTools, act: EditActions) {
     fun lay(p: Preset, by: Float) {
         // it replaces its parts whole, so another amount needs nothing of what was there before
         val to = edit.withPreset(p.edit, p.shares, by)
-        t.laid = Laid(p, to, by)
+        t.laid = p
+        t.amounts[p.left(to)] = by
         act.change(to, "preset.${p.id}")
     }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
         PanelRow {
             for (g in groups) ChoicePill(g, g == group) { group = g }
             TextAction("+ Save", enabled = !untouched && !kept) { naming = true }
-            TextAction("Reset", enabled = !untouched) { act.once(edit.withColorsOf(PhotoEdit())) }
+            TextAction("Reset", enabled = !untouched) { t.laid = null; act.once(edit.withColorsOf(PhotoEdit())) }
         }
         fun tile(p: Preset) = Tile(p.id, p.name, "", null, p.id == mine?.id) { act.done(); lay(p, 1f); act.done() }
         fun tile(l: Look) = Tile(l.id, l.name, l.brand, l, l.id == edit.film) { act.once(edit.copy(film = l.id, strength = 1f)) }
@@ -138,16 +142,18 @@ internal fun PresetPanel(ui: EditUi, t: EditTools, act: EditActions) {
         if (mine != null && tiles.any { it.id == mine.id }) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
-                    // one that fits without having been put on here is there as strong as it was kept
-                    val by = put?.takeIf { it.preset.id == mine.id }?.amount ?: 1f
+                    val by = amountOf(mine) ?: 1f
                     AdjustRow("Amount", by, 0f..2f, "${Math.round(by * 100)}", 1f, act.done) { lay(mine, it) }
                 }
-                MoreMenu("More about ${mine.name}", listOf(
+                // it changes places with the one beside it on the screen
+                val beside = tiles.mapNotNull { tile -> ui.mine.find { it.id == tile.id } }
+                val at = beside.indexOfFirst { it.id == mine.id }
+                MoreMenu("More about ${mine.name}", listOfNotNull(
                     (if (mine.favourite) "Remove from favorites" else "Add to favorites") to { act.changePreset(mine.copy(favourite = !mine.favourite)) },
                     "Rename" to { renaming = mine },
                     "Change group" to { regrouping = mine },
-                    "Move left" to { act.movePreset(mine, -1) },
-                    "Move right" to { act.movePreset(mine, 1) },
+                    beside.getOrNull(at - 1)?.let { "Move left" to { act.swapPresets(mine, it) } },
+                    beside.getOrNull(at + 1)?.let { "Move right" to { act.swapPresets(mine, it) } },
                     "Hide" to { act.changePreset(mine.copy(hidden = true)) },
                     "Delete ${mine.name}" to { act.deletePreset(mine) },
                 ), Modifier.padding(end = 6.dp))
@@ -160,7 +166,6 @@ internal fun PresetPanel(ui: EditUi, t: EditTools, act: EditActions) {
             ), Modifier.padding(end = 6.dp))
         }
         // changed since it was put on: the preset can be brought up to date
-        val last = t.laid?.preset?.let { p -> ui.mine.find { it.id == p.id } }
         if (group != "Film" && mine == null && last != null && !untouched) PanelRow { TextAction("Update ${last.name}") { act.changePreset(last.copy(edit = edit)); t.laid = null } }
         val hidden = ui.mine.filter { it.hidden }
         if (group == MINE && hidden.isNotEmpty()) PanelRow { TextAction("Show ${hidden.size} hidden") { hidden.forEach { act.changePreset(it.copy(hidden = false)) } } }
@@ -194,7 +199,7 @@ private fun KeepDialog(edit: PhotoEdit, groups: List<String>, close: () -> Unit,
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(name, Modifier.fillMaxWidth(), label = { Text("Name") }, inputTransformation = InputTransformation.maxLength(30), lineLimits = TextFieldLineLimits.SingleLine, shape = RoundedCornerShape(16.dp))
-                if (groups.isNotEmpty()) Row(Modifier.padding(top = 10.dp), Arrangement.spacedBy(6.dp)) { for (g in listOf("") + groups.take(2)) ChoicePill(g.ifEmpty { MINE }, g == group) { group = g } }
+                if (groups.isNotEmpty()) Row(Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) { for (g in listOf("") + groups) ChoicePill(g.ifEmpty { MINE }, g == group) { group = g } }
                 if (there.size > 1) ShareList(there, shares) { shares = it }
             }
         },
