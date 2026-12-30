@@ -58,7 +58,7 @@ import com.xlab.core.raw.warmthKept
 import com.xlab.core.raw.part
 import com.xlab.core.raw.smallCopy
 import com.xlab.core.render.Frame
-import com.xlab.core.render.Extras
+import com.xlab.core.render.cameraExtras
 import com.xlab.core.render.frameFor
 import com.xlab.core.render.smallSquare
 import com.xlab.core.render.yuvToPacked
@@ -388,8 +388,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val seed = meta.timeMillis.toInt()
         val start = System.nanoTime()
         val frame = frameFor(picture.width, picture.height, s.text(Keys.ASPECT))
-        // glow, leak, border and date are added when a photo is edited, never by the camera
-        val extras = Extras(glow = 0f)
+        val extras = cameraExtras
         val file = jpegOf(picture, recipe.lut, recipe.look, frame, s.number(Keys.SHARPEN), seed, s.number(Keys.QUALITY).toInt(), extras, meta.timeMillis, meta.rotation)
         (recipe.look.glow * extras.glow).let { if (it > 0f) facts["film glow"] = it }
         facts["look and JPEG"] = "${since(start)} ms"

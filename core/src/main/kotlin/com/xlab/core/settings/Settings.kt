@@ -68,7 +68,6 @@ object Keys {
     const val KEEP_AWAKE = "keepAwake"
     const val PATTERN = "sensorPattern"
     const val TEST_MODE = "testMode"
-    const val LAST_LOOK = "lastLook"
     const val DEFAULT_LOOK = "defaultLook"
     const val HIDDEN_LOOKS = "hiddenLooks"
     const val FAVOURITES = "favourites"
@@ -142,7 +141,6 @@ val specs: List<Spec> = listOf(
         "Writes how each photo was taken into the photo itself. HDR and Night also save a small sensor file in Download/Xlab, ending in _TEST.dng.bin. It does not show up in your gallery. Used to tune the app.", true,
     ),
 
-    hidden(Keys.LAST_LOOK, "neutral"),
     hidden(Keys.DEFAULT_LOOK, "neutral"),
     hidden(Keys.HIDDEN_LOOKS, ""),
     hidden(Keys.FAVOURITES, ""),

@@ -1,5 +1,6 @@
 package com.xlab.core.camera
 
+import com.xlab.core.render.cameraExtras
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -34,5 +35,13 @@ class PhotoPathTest {
         // ISO 0 and below are not metered values, but the same rule still holds
         assertEquals(3, photoFrames(0))
         assertEquals(3, photoFrames(-1))
+    }
+
+    @Test fun theCameraAddsNothingToAPhoto() {
+        val none = cameraExtras
+        assertEquals(0f, none.glow, 0f)
+        assertEquals(0f, none.leakStrength, 0f)
+        assertEquals("none", none.border)
+        assertEquals(false, none.date)
     }
 }

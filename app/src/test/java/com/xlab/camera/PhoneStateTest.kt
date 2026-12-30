@@ -44,12 +44,11 @@ class PhoneStateTest {
         shadowOf(app.getSystemService(PowerManager::class.java)).setCurrentThermalStatus(PowerManager.THERMAL_STATUS_SEVERE)
         val hot = PhoneState(app).read()
         assertEquals(Heat.HOT, hot.heat)
-        // a lack of memory is the only reason left to take a smaller photo
-        assertFalse(hot.lowMemory)
+        assertFalse("(low)" in hot.facts)
     }
 
     @Test fun shortMemoryIsReportedOnItsOwn() {
         shadowOf(app.getSystemService(ActivityManager::class.java)).setMemoryInfo(ActivityManager.MemoryInfo().apply { lowMemory = true })
-        assertTrue(PhoneState(app).read().lowMemory)
+        assertTrue("(low)" in PhoneState(app).read().facts)
     }
 }
