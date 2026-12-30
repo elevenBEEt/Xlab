@@ -524,7 +524,6 @@ private fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, tool:
                         way += pan
                         // a finger that rests to compare is never quite still
                         if (several || way.getDistance() > viewConfiguration.touchSlop && closer.scale > 1f && !comparing) moving = true
-                        if (several) swipe = null
                         if (!moving && !comparing && sliders.isNotEmpty() && (swipe != null || way.getDistance() > 1.5f * viewConfiguration.touchSlop)) {
                             val there = sliders.filterValues { it.needed(edit.adjust) }.keys.toList()
                             val key = t.active[tab]?.takeIf { it in there } ?: there.first()

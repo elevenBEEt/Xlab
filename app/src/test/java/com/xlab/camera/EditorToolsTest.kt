@@ -97,6 +97,8 @@ class EditorToolsTest {
         }
     })
 
+    private val looks by lazy { app.looks.looks.value }
+
     private inner class Editor(start: PhotoEdit = PhotoEdit()) {
         var history by mutableStateOf(History(start))
         val edit get() = history.now
@@ -117,7 +119,7 @@ class EditorToolsTest {
             val picture = androidx.compose.runtime.remember(edit) { showEdited(worked.of(edit), null, bakeEdit(edit, Films(null, null), 17), edit, 1L) }
             EditPhoto(
                 EditUi(
-                    picture, edit, app.looks.looks.value, mine = mine, canUndo = history.canUndo, canRedo = history.canRedo, histogram = List(64) { it / 64f }, family = family, comparing = comparing, source = source,
+                    picture, edit, looks, mine = mine, canUndo = history.canUndo, canRedo = history.canRedo, histogram = List(64) { it / 64f }, family = family, comparing = comparing, source = source,
                     taken = opened, opened = opened, undoes = history.undoes, redoes = history.redoes, showsHistogram = histogram, channels = List(3) { k -> List(64) { i -> ((i + 20 * k) % 64) / 64f } }, canPaste = copied != null,
                 ),
                 EditActions(
@@ -250,6 +252,17 @@ class EditorToolsTest {
         // down goes to the one below
         on { down(center); repeat(8) { moveBy(Offset(0f, 8.dp.toPx())) }; repeat(6) { moveBy(Offset(-width * 0.05f, 0f)) }; up() }
         assertTrue("${e.edit.adjust}", minOf(e.edit.adjust.whites, e.edit.adjust.blacks) < -0.05f)
+        // a second finger looks closer, and the slider stays where it was
+        val before = e.edit
+        on {
+            down(0, p(0.4f, 0.5f)); repeat(6) { updatePointerBy(0, Offset(-width * 0.03f, 0f)); move() }
+        }
+        val moved = e.edit
+        assertTrue(moved != before)
+        on { down(1, p(0.6f, 0.5f)); repeat(4) { updatePointerBy(0, Offset(-width * 0.03f, 0f)); updatePointerBy(1, Offset(width * 0.03f, 0f)); move() }; up(1); up(0) }
+        assertEquals(moved, e.edit)
+        assertNotNull(e.part)
+        rule.onNodeWithContentDescription("Undo").performClick()
         // in a tool without sliders of its own nothing happens
         tool("Extras")
         val now = e.edit
@@ -334,6 +347,9 @@ class EditorToolsTest {
         picture("crop-line")
         on { up() }
         assertEquals(-5f, e.edit.cut.angle, 0.3f)
+        // asked for and not wanted after all
+        tap("Draw a line")
+        tap("Draw a line")
         // a drag frames the photo again
         on { down(center); moveBy(Offset(width * 0.1f, 0f)); moveBy(Offset(width * 0.1f, 0f)); up() }
         assertTrue(e.moved > 0.1f)

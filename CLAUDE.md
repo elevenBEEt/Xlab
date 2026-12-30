@@ -60,7 +60,7 @@ A lamp's beam in HDR has to go over into white, without a cream wall and a white
 off-white walls. Skin beside that lamp keeps its color even when face detection misses a profile at the edge, from very pale through
 golden, olive, tan, brown and deep. A cream wall is low both in red minus blue and in how far green sits toward blue. Pale skin is kept
 by that second count. Golden and olive skin are kept by red minus blue. `FaceProtect.kt` (`skinBesideLamp`) and `xlab.cpp` use both, and only when a small
-lamp was recognised. A beige, peach or tan wall can look like skin and keep more color. `main` is 0.58; several fixes can share one
+lamp was recognised. A beige, peach or tan wall can look like skin and keep more color. `main` is 0.59; several fixes can share one
 version bump.
 
 Develop is split by job, same package `com.xlab.core.raw`. `Develop.kt` keeps `DevelopParams`, `Spot`, `develop(...)`, and the stateful

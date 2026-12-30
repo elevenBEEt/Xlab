@@ -209,6 +209,7 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
         }
         withContext(Dispatchers.IO) { runCatching { context.loadOriginal(original, 1800) } }
             .onSuccess {
+                Diagnostics.log("Editor: a photo is open, ${memory()}")
                 val little = withContext(Dispatchers.Default) { it.half() }
                 val found = Fillings(little)
                 fillings = found
@@ -281,7 +282,10 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
     LaunchedEffect(original, part != null) {
         if (part == null || full != null) return@LaunchedEffect
         withContext(Dispatchers.IO) { runCatching { Worked(context.loadOriginal(original), fillings ?: return@runCatching null, lean = true) } }
-            .onSuccess { full = it }.onFailure { Diagnostics.log("Could not open all pixels of an original", it) }
+            .onSuccess {
+                full = it
+                Diagnostics.log("Editor: all pixels are open, ${memory()}")
+            }.onFailure { Diagnostics.log("Could not open all pixels of an original", it) }
     }
     LaunchedEffect(part, full, picture, edit, looks, settings) {
         val near = part
@@ -387,6 +391,9 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
         ),
     )
 }
+
+/** How much of the memory this phone gives the app is in use. */
+private fun memory() = Runtime.getRuntime().let { "${(it.totalMemory() - it.freeMemory()) shr 20} of ${it.maxMemory() shr 20} MB in use" }
 
 private fun brightnessOf(picture: Bitmap): List<List<Float>> {
     val pixels = IntArray(picture.width * picture.height)
