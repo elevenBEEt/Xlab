@@ -1,12 +1,16 @@
 package com.xlab.core.edit
 
-/** A slider that changes one value. */
-class Slider(
-    val label: String, val range: ClosedFloatingPointRange<Float>, val get: (Adjust) -> Float, val usual: Float = 0f,
+import com.xlab.core.render.Edit
+
+/** A slider that changes one value of [T]. */
+class Dial<T>(
+    val label: String, val range: ClosedFloatingPointRange<Float>, val get: (T) -> Float, val usual: Float = 0f,
     /** Whether it has anything to do. A slider without that is not shown. */
-    val needed: (Adjust) -> Boolean = { true },
-    val set: (Adjust, Float) -> Adjust,
+    val needed: (T) -> Boolean = { true },
+    val set: (T, Float) -> T,
 )
+
+typealias Slider = Dial<Adjust>
 
 internal val each = -1f..1f
 
@@ -70,3 +74,16 @@ val noiseSliders = linkedMapOf(
 )
 
 internal val sliders = lightSliders + colorSliders + effectSliders + vignetteSliders + grainSliders + sharpSliders + noiseSliders
+
+/** The shapes a photo can be cut to. */
+val shapes = listOf("full" to "Original", "1:1" to "1:1", "4:3" to "4:3", "3:2" to "3:2", "16:9" to "16:9", "5:4" to "5:4", "7:5" to "7:5")
+
+val geometrySliders = linkedMapOf(
+    "vertical" to Dial<Edit>("Vertical", each, { it.vertical }) { c, v -> c.copy(vertical = v) },
+    "horizontal" to Dial("Horizontal", each, { it.horizontal }) { c, v -> c.copy(horizontal = v) },
+    "distortion" to Dial("Distortion", each, { it.distortion }) { c, v -> c.copy(distortion = v) },
+    "aspect" to Dial("Aspect", each, { it.aspect }) { c, v -> c.copy(aspect = v) },
+    "scale" to Dial("Scale", 0.5f..1.5f, { it.scale }, 1f) { c, v -> c.copy(scale = v) },
+    "shiftX" to Dial("Move X", each, { it.shiftX }) { c, v -> c.copy(shiftX = v) },
+    "shiftY" to Dial("Move Y", each, { it.shiftY }) { c, v -> c.copy(shiftY = v) },
+)

@@ -4635,6 +4635,49 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_slant(
     }
 }
 
+/** Perspective, scale and bent edges, as turned() with a Warp in Turn.kt. */
+extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_warp(
+    JNIEnv* env, jclass, jintArray source, jint srcW, jint srcH, jfloatArray matrix, jfloat bend, jint fill, jintArray target, jint width, jint height) {
+    typedef float V4 __attribute__((vector_size(16)));
+    typedef int32_t I4 __attribute__((vector_size(16)));
+    try {
+        PoolUser user;
+        FloatArg ma(env, matrix);
+        IntArg in(env, source), out(env, target, true);
+        const int32_t* p = in.p;
+        const float* m = ma.p;
+        const float half = max(srcW, srcH) / 2.f;
+        auto weights = [](float t) { return V4{((-0.5f * t + 1) * t - 0.5f) * t, (1.5f * t - 2.5f) * t * t + 1, ((-1.5f * t + 2) * t + 0.5f) * t, (0.5f * t - 0.5f) * t * t}; };
+        parallel(height, 16, [&](int from, int until) {
+            for (int y = from; y < until; y++) for (int x = 0; x < width; x++) {
+                const float u = (x + 0.5f - width / 2.f) / half, v = (y + 0.5f - height / 2.f) / half;
+                const float q = 1 / max(m[6] * u + m[7] * v + m[8], 0.05f), a = (m[0] * u + m[1] * v + m[2]) * q, b = (m[3] * u + m[4] * v + m[5]) * q, d = 1 + bend * (a * a + b * b);
+                float sx = a * d * half + srcW / 2.f - 0.5f, sy = b * d * half + srcH / 2.f - 0.5f;
+                if (!fill && !(sx >= -0.5f && sy >= -0.5f && sx <= srcW - 0.5f && sy <= srcH - 0.5f)) { out.p[(size_t)y * width + x] = 0; continue; }
+                sx = clamp(sx, -1, srcW), sy = clamp(sy, -1, srcH);
+                const int x0 = (int)std::floor(sx), y0 = (int)std::floor(sy);
+                const V4 wx = weights(sx - x0), wy = weights(sy - y0);
+                V4 R = {0, 0, 0, 0}, G = R, B = R;
+                const bool inside = x0 >= 1 && x0 + 2 < srcW;
+                for (int j = 0; j < 4; j++) {
+                    const int32_t* line = p + (size_t)min(max(y0 - 1 + j, 0), srcH - 1) * srcW;
+                    I4 c;
+                    if (inside) memcpy(&c, line + x0 - 1, sizeof c);
+                    else for (int i = 0; i < 4; i++) c[i] = line[min(max(x0 - 1 + i, 0), srcW - 1)];
+                    R += __builtin_convertvector(c >> 20 & 1023, V4) * wy[j];
+                    G += __builtin_convertvector(c >> 10 & 1023, V4) * wy[j];
+                    B += __builtin_convertvector(c & 1023, V4) * wy[j];
+                }
+                R *= wx, G *= wx, B *= wx;
+                auto level = [](V4 c) { return (int32_t)(clamp(c[0] + c[1] + c[2] + c[3], 0, 1023) + 0.5f); };
+                out.p[(size_t)y * width + x] = level(R) << 20 | level(G) << 10 | level(B);
+            }
+        });
+    } catch (...) {
+        raise(env);
+    }
+}
+
 // ---------------------------------------------------------------- detail of the editor, as DetailWork.kt
 
 struct Field {

@@ -85,6 +85,9 @@ object NativeImage {
     /** Fills [target] with the middle of a picture turned clockwise by the angle with this cosine and sine. */
     @JvmStatic external fun slant(source: IntArray, srcW: Int, srcH: Int, cosine: Float, sine: Float, target: IntArray, width: Int, height: Int)
 
+    /** As [com.xlab.core.render.turned] with a [com.xlab.core.render.Warp]. */
+    @JvmStatic external fun warp(source: IntArray, srcW: Int, srcH: Int, matrix: FloatArray, bend: Float, fill: Int, target: IntArray, width: Int, height: Int)
+
     /** Noise, sharpness, texture, clarity and haze, as [com.xlab.core.edit.detailed]. [target] must not be [source]. */
     @JvmStatic external fun detail(
         source: IntArray, width: Int, height: Int, left: Int, top: Int, right: Int, bottom: Int, numbers: FloatArray,

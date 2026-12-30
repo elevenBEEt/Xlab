@@ -81,6 +81,15 @@ class WorkedTest {
         assertEquals(PhotoEdit(adjust = Adjust(sharpRadius = 3f)), parsePhotoEdit("Xlab edit 1;sharpRadius=99;sharpness=;noiseDetail=NaN"))
     }
 
+    @Test fun perspectiveStaysAsItWasWritten() {
+        val line = "Xlab edit 1;quarter=1;angle=2.0;shape=full;zoom=1.2;x=0.4;y=0.6;vertical=0.1;horizontal=-0.2;distortion=0.3;aspect=-0.4;scale=1.2;shiftX=0.05;shiftY=-0.06;fill=false"
+        val e = PhotoEdit(cut = com.xlab.core.render.Edit(1, 2f, "full", 1.2f, 0.4f, 0.6f, 0.1f, -0.2f, 0.3f, -0.4f, 1.2f, 0.05f, -0.06f, false))
+        assertEquals(e, parsePhotoEdit(line))
+        assertEquals(line, e.toText())
+        assertEquals(PhotoEdit(cut = com.xlab.core.render.Edit(shape = "5:4")), parsePhotoEdit("Xlab edit 1;shape=5:4;scale=x"))
+        assertEquals("a shape nobody knows", PhotoEdit(), parsePhotoEdit("Xlab edit 1;shape=9:1"))
+    }
+
     @Test fun aVignetteFollowsTheFrameAndSparesItsMiddle() {
         val grey = PackedImage(400, 300, IntArray(120_000) { PackedImage.pack(0.5f, 0.5f, 0.5f) })
         val frame = Frame(100, 50, 200, 200)
