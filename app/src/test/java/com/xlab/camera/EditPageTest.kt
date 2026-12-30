@@ -319,6 +319,8 @@ class EditPageTest {
         // it is asked for again the next time
         menu("Show histogram")
         rule.onNodeWithContentDescription("Histogram").assertIsDisplayed()
+        // the colors are counted from now on, without anything else changing
+        rule.waitUntil(20_000) { rule.onAllNodes(androidx.compose.ui.test.hasStateDescription("Red, green and blue")).fetchSemanticsNodes().isNotEmpty() }
         assertTrue(model.settings.value.on(com.xlab.core.settings.Keys.EDIT_HISTOGRAM))
         app.copied.value = null
     }
