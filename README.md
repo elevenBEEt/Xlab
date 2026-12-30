@@ -44,7 +44,7 @@ What it aims for:
 | **Manual** | Your own shutter time, ISO, light and focus | Several, or one when you choose it or the shutter time is long |
 
 - **A deep editor.** The camera saves a natural picture and keeps a clean original. Edit starts from exactly that: light, color, curves,
-  eight colors one by one, sharpness, noise, texture and haze, films, warm, cool and black and white presets, cut and perspective, and extras. Every step can be undone, holding the photo
+  eight colors one by one, sharpness, noise, texture and haze, films, warm, cool and black and white with a mix of its own, color wheels, cut and perspective, and extras. Every step can be undone, holding the photo
   shows it as it was, and two fingers bring you closer to it. Each result is a new photo, which can be opened again later with all its sliders where they were.
 - **Film extras.** Red glow around lamps, light leaks, a border and a printed date. You can turn each of them off.
 - **Lock.** Hold a finger on the picture to lock focus and exposure.
