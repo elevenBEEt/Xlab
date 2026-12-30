@@ -41,7 +41,7 @@ class SettingsTest {
     }
 
     @Test fun onlyChangedSettingsAreListed() =
-        assertEquals("quality=90 grid=true", Settings().with(Keys.GRID, "true").with(Keys.QUALITY, "90").changes())
+        assertEquals("quality=90 grid=true", Settings().with(Keys.GRID, "true").with(Keys.QUALITY, "90").with(Keys.LAST_EDIT, "Xlab edit 1;exposure=1.0").changes())
 
     @Test fun searchFindsByTitleOrHelp() {
         assertTrue(searchSpecs("grain").isNotEmpty() || searchSpecs("grid").isNotEmpty())

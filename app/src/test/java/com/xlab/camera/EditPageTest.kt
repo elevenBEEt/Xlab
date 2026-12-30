@@ -248,6 +248,83 @@ class EditPageTest {
         assertTrue("${tile()} $before", tile()[1] > before[1] * 1.2f)
     }
 
+    @Test fun settingsGoFromPhotoToPhoto() {
+        shoot("Photo")
+        val model = open()
+        fun menu(what: String) { rule.onNodeWithContentDescription("More").performClick(); rule.onNodeWithText(what).performClick(); rule.waitForIdle() }
+        rule.openTool("Light")
+        slide("Contrast", 0.5f)
+        rule.openTool("Crop")
+        // the shape the camera gave it is no change, and another one is
+        rule.onNodeWithContentDescription("Shape is changed").assertDoesNotExist()
+        rule.onNodeWithText("1:1").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Shape is changed").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Undo").performClick()
+        slide("Straighten", 4f)
+        menu("Copy settings")
+        rule.onNodeWithText("Copy").performClick()
+        assertEquals(0.5f, app.copied.value!!.first.adjust.contrast, 0f)
+        save(2)
+        // the crop belongs to that one photo
+        val last = com.xlab.core.edit.parsePhotoEdit(model.settings.value.text(com.xlab.core.settings.Keys.LAST_EDIT))!!
+        assertEquals(PhotoEdit(adjust = com.xlab.core.edit.Adjust(contrast = 0.5f)), last)
+        // the copy opens as it was saved, and goes back to that
+        edit()
+        rule.openTool("Light")
+        rule.waitUntil(20_000) { rule.onAllNodesWithText("+50").fetchSemanticsNodes().isNotEmpty() }
+        menu("Back to how it was taken")
+        rule.onNodeWithText("+50").assertDoesNotExist()
+        // the crop was of the copy, not of the photo
+        rule.openTool("Crop")
+        rule.onNodeWithText("0.0°").assertIsDisplayed()
+        rule.openTool("Light")
+        // what the photo has of its own stays
+        rule.openTool("Color")
+        slide("Vibrance", 0.3f)
+        rule.openTool("Light")
+        menu("Paste settings")
+        rule.onNodeWithText("+50").assertIsDisplayed()
+        rule.openTool("Color")
+        rule.onNodeWithText("+30").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Undo").performClick()
+        rule.waitForIdle()
+        // the cut and the border are its own as well, whatever the last one had
+        rule.openTool("Crop")
+        slide("Straighten", 2f)
+        rule.openTool("Extras")
+        rule.onNodeWithText("White").performScrollTo().performClick()
+        rule.openTool("Light")
+        for (from in listOf("Paste settings", "Same as last photo")) {
+            menu(from)
+            rule.openTool("Crop")
+            rule.onNodeWithText("2.0°").assertIsDisplayed()
+            rule.openTool("Extras")
+            rule.onNodeWithText("White").assertIsSelected()
+            rule.openTool("Light")
+            rule.onNodeWithText("+50").assertIsDisplayed()
+            rule.onNodeWithContentDescription("Undo").performClick()
+            rule.waitForIdle()
+            rule.onNodeWithText("+50").assertDoesNotExist()
+        }
+        // the page itself says what comes back
+        rule.openTool("Light")
+        slide("Blacks", 0.2f)
+        slide("Whites", 0.2f)
+        repeat(2) { rule.onNodeWithContentDescription("Undo").performClick(); rule.waitForIdle() }
+        rule.onNodeWithText("Blacks undone").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Redo").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Blacks redone").assertIsDisplayed()
+        // it is asked for again the next time
+        menu("Show histogram")
+        rule.onNodeWithContentDescription("Histogram").assertIsDisplayed()
+        // the colors are counted from now on, without anything else changing
+        rule.waitUntil(20_000) { rule.onAllNodes(androidx.compose.ui.test.hasStateDescription("Red, green and blue")).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(model.settings.value.on(com.xlab.core.settings.Keys.EDIT_HISTOGRAM))
+        app.copied.value = null
+    }
+
     @Test fun nothingIsLostWithoutAQuestion() {
         shoot("Photo")
         open()
@@ -263,6 +340,27 @@ class EditPageTest {
         rule.waitForIdle()
         rule.onNodeWithText("Edit").assertIsDisplayed()
         assertEquals(1, app.photos().size)
+    }
+
+    /** Swiping back asks as well, whatever was changed since the page opened, and asks nothing once it was all taken back. */
+    @Test fun theBackGestureKnowsWhatWasChanged() {
+        shoot("Photo")
+        open()
+        fun back() { rule.runOnUiThread { (rule as androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, *>).activity.let { it as androidx.activity.ComponentActivity }.onBackPressedDispatcher.onBackPressed() }; rule.waitForIdle() }
+        rule.openTool("Light")
+        slide("Exposure", 1f)
+        rule.waitForIdle()
+        repeat(2) {
+            back()
+            rule.onNodeWithText("Leave without saving?").assertIsDisplayed()
+            rule.onNodeWithText("Keep editing").performClick()
+            rule.waitForIdle()
+        }
+        rule.onNodeWithContentDescription("Undo").performClick()
+        rule.waitForIdle()
+        back()
+        rule.onNodeWithText("Leave without saving?").assertDoesNotExist()
+        rule.waitUntil(20_000) { rule.onAllNodesWithContentDescription("Close the editor").fetchSemanticsNodes().isEmpty() }
     }
 
     @Test fun aTouchFindsTheColorAtThatPlaceOfThePhoto() {

@@ -36,6 +36,24 @@ fun PhotoEdit.taking(from: PhotoEdit, shares: Set<Share>): PhotoEdit = shares.fo
 fun PhotoEdit.changed(start: PhotoEdit = PhotoEdit(neutral = neutral, cut = Edit(shape = cut.shape), extras = extras)): Set<Share> =
     Share.entries.filterTo(LinkedHashSet()) { taking(start, setOf(it)) != this }
 
+/** What a person would call the step from this edit to [to]. */
+fun PhotoEdit.stepTo(to: PhotoEdit): String {
+    val shares = to.changed(this).toList()
+    // a name that several sliders have says too little, so there the part is named. Light has the well known ones
+    val one = sliders.entries.singleOrNull { (_, s) -> s.get(adjust) != s.get(to.adjust) }?.takeIf { (key, s) -> key in lightSliders || sliders.values.count { it.label == s.label } == 1 }?.value?.label
+    val cut = geometrySliders.values.singleOrNull { it.get(cut) != it.get(to.cut) }?.label ?: "Straighten".takeIf { cut.copy(angle = to.cut.angle) == to.cut }
+    return when (shares.size) {
+        1 -> when (shares[0]) {
+            Share.FILM -> if (film == to.film) "Strength" else "Film"
+            Share.CUT -> cut
+            Share.LIGHT, Share.COLOR, Share.EFFECTS, Share.DETAIL -> one
+            else -> null
+        } ?: shares[0].label
+        2 -> "${shares[0].label} and ${shares[1].label.lowercase()}"
+        else -> "Several changes"
+    }
+}
+
 /** All that changes something, [by] times as strong. What only says how, like a radius, stays. */
 fun Adjust.scaled(by: Float): Adjust {
     if (by == 1f) return this

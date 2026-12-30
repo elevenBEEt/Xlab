@@ -47,7 +47,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -100,7 +102,7 @@ private fun DrawScope.lay(bitmap: Bitmap, part: Part) = withTransform({
 }) { drawImage(bitmap.asImageBitmap(), filterQuality = FilterQuality.Medium, dstSize = IntSize(bitmap.width, bitmap.height)) }
 
 @Composable
-internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cover: Cover?, tool: PhotoTool?, sliders: Map<String, Slider>, adjust: (Adjust, String) -> Unit) {
+internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cover: Cover?, tool: PhotoTool?, sliders: Map<String, Slider>, said: String?, adjust: (Adjust, String) -> Unit) {
     val picture = ui.picture ?: return
     val does by rememberUpdatedState(act)
     val cutting = tab == "Crop" && !ui.working && tool == null
@@ -271,11 +273,11 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
             "${swiped.label}  ${swiped.shown(swiped.get(ui.edit.adjust))}",
             Modifier.align(Alignment.TopCenter).padding(10.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 14.dp, vertical = 7.dp), style = MaterialTheme.typography.labelLarge.steady, maxLines = 1,
         )
-        val word = if (ui.comparing) "As it was" else if (hint && !cutting && !touches && tab != "Curve" && closer.scale == 1f) "Hold to compare" else null
+        val word = if (ui.comparing) "As it was" else said ?: if (hint && !cutting && !touches && tab != "Curve" && closer.scale == 1f) "Hold to compare" else null
         if (word != null) Box(Modifier.aspectRatio(shape), if (tab == "Curve") Alignment.TopCenter else Alignment.BottomCenter) {
             Text(
                 // may be wider than a narrow photo
-                word, Modifier.wrapContentWidth(unbounded = true).padding(10.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 12.dp, vertical = 5.dp),
+                word, Modifier.then(if (word == said) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier).wrapContentWidth(unbounded = true).padding(10.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 12.dp, vertical = 5.dp),
                 style = MaterialTheme.typography.labelMedium, maxLines = 1,
             )
         }

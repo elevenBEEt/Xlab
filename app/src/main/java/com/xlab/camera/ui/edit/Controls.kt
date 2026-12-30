@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,9 +54,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -85,14 +88,15 @@ import com.xlab.core.edit.Slider
 import com.xlab.core.edit.shown
 import java.util.Locale
 import kotlin.math.abs
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** With the largest letters a name, its slider and its number no longer fit side by side. */
 @Composable
 internal fun lettersAreLarge() = LocalDensity.current.fontScale > 1.5f
 
 /**
- * A slider with its name and number in one line. It only moves by dragging, wherever the finger starts, so scrolling past it or a
- * tap changes nothing. Two taps set it back to [usual], and a tap on the number asks for another one.
+ * A slider with its name and number in one line. It moves by dragging, wherever the finger starts, so scrolling past it changes nothing.
+ * A tap beside the knob is one small step, two taps on it or on the name set it back to [usual], and a tap on the number asks for another one.
  */
 @Composable
 fun AdjustRow(
@@ -113,6 +117,9 @@ fun AdjustRow(
     val hold by rememberUpdatedState(onHold)
     var typing by remember { mutableStateOf(false) }
     val span = range.endInclusive - range.start
+    // the smallest one that shows in the number
+    val step = if (unit == 100f) 0.01f else if (span > 100f) 1f else if (span > 20f) 0.1f else 0.05f
+    val touching = LocalHapticFeedback.current
     fun reset() {
         done()
         change(usual)
@@ -131,12 +138,31 @@ fun AdjustRow(
                     try { while (currentEvent.changes.any { it.pressed }) awaitPointerEvent(PointerEventPass.Final) } finally { hold?.invoke(false) }
                 }
             }).pointerInput(range.start, range.endInclusive) {
+                // A tap beside the knob is one small step toward it, at once, so several can follow quickly. On the knob two taps set it back,
+                // which the whole row sees to. A list that still moves takes the tap that stops it for itself, and a finger that rested to see
+                // something is no tap. It can still drag.
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    val knob = 9.dp.toPx() + (now - range.start) / span * (size.width - 18.dp.toPx())
+                    if (abs(down.position.x - knob) <= 18.dp.toPx()) return@awaitEachGesture
+                    down.consume()
+                    withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation() }?.let {
+                        it.consume()
+                        done()
+                        // counted from the start, so as many steps back lead exactly there
+                        change((usual + Math.round((now - usual) / step + if (down.position.x > knob) 1 else -1) * step).coerceIn(range.start, range.endInclusive))
+                        done()
+                    }
+                }
+            }.pointerInput(range.start, range.endInclusive) {
                 var at = 0f
                 detectHorizontalDragGestures(onDragStart = { at = now }, onDragEnd = { done() }, onDragCancel = { done() }) { touch, dx ->
                     touch.consume()
                     at = (at + dx / (size.width - 18.dp.toPx()) * span).coerceIn(range.start, range.endInclusive)
                     // the start holds on a little, so it is easy to find again
-                    change(if (abs(at - usual) < span * 0.008f) usual else at)
+                    val to = if (abs(at - usual) < span * 0.008f) usual else at
+                    if (to == usual && now != usual) touching.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    change(to)
                 }
             },
         ) {

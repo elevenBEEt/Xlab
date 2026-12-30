@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -80,6 +81,7 @@ import com.xlab.core.look.Look
 import com.xlab.core.render.Extras
 import com.xlab.core.render.Part
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** Everything the editor shows. */
@@ -108,8 +110,18 @@ data class EditUi(
     val source: Worked? = null,
     /** Films someone marked. */
     val favourites: Set<String> = emptySet(),
-    /** The photo as it came from the camera. */
+    /** The same for red, green and blue. */
+    val channels: List<List<Float>> = emptyList(),
+    /** The photo as it came from the camera, and as it was when it was opened here. */
     val taken: PhotoEdit = PhotoEdit(),
+    val opened: PhotoEdit = PhotoEdit(),
+    /** Something was copied from a photo, and another photo was edited before this one. */
+    val canPaste: Boolean = false,
+    val canRepeat: Boolean = false,
+    val showsHistogram: Boolean = false,
+    /** What the next step back or forward is called. */
+    val undoes: String? = null,
+    val redoes: String? = null,
     /** It takes longer than usual to draw what was changed. */
     val busy: Boolean = false,
 ) {
@@ -139,6 +151,11 @@ class EditActions(
     val swapPresets: (Preset, Preset) -> Unit = { _, _ -> },
     val favouriteFilm: (String, Boolean) -> Unit = { _, _ -> },
     val hideFilm: (String) -> Unit = {},
+    val copy: (Set<Share>) -> Unit = {},
+    val paste: () -> Unit = {},
+    /** The colors of the photo that was edited last. */
+    val repeat: () -> Unit = {},
+    val histogram: (Boolean) -> Unit = {},
     val save: () -> Unit = {},
 ) {
     /** A change that is a step of its own. */
@@ -217,7 +234,9 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
     val page = pages.getOrNull(t.pages[tab] ?: 0) ?: pages.firstOrNull()
     val sliders = page?.second.orEmpty()
     val cover = coverFor(ui, t)
-    fun adjust(to: Adjust, key: String) {
+    // Not a function handed on as ::adjust: Compose counts two of those as the same one, even when each holds another edit. The first
+    // would stay in use, and take back whatever else was changed since.
+    val adjust = { to: Adjust, key: String ->
         if (key in sliders) t.active[tab] = key
         act.change(edit.copy(adjust = to), key)
     }
@@ -228,20 +247,32 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
         does()
     }
     val ready = !ui.working && ui.picture != null
+    // what a step back or forward changed. The number tells two steps with the same name apart
+    var said by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    LaunchedEffect(said) {
+        delay(1_400)
+        said = null
+    }
+    fun step(name: String?, word: String, does: () -> Unit) {
+        does()
+        said = name?.let { "$it $word" to (said?.second ?: 0) + 1 }
+    }
     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         GlyphAction(Glyph.BACK, "Close the editor", enabled = !ui.working, onClick = act.cancel)
         Spacer(Modifier.weight(1f))
-        GlyphAction(Glyph.UNDO, "Undo", enabled = ready && ui.canUndo, onClick = act.undo)
-        GlyphAction(Glyph.REDO, "Redo", enabled = ready && ui.canRedo, onClick = act.redo)
+        GlyphAction(Glyph.UNDO, "Undo", enabled = ready && ui.canUndo, onClick = { step(ui.undoes, "undone", act.undo) })
+        GlyphAction(Glyph.REDO, "Redo", enabled = ready && ui.canRedo, onClick = { step(ui.redoes, "redone", act.redo) })
+        EditMenu(ui, act, ready)
         // the photo it is made from stays as it is
         TextAction(if (ui.working) "Saving" else if (LocalDensity.current.fontScale > 1.5f) "Save" else "Save copy", enabled = ready, tone = Color.Transparent, onClick = act.save)
     }
     val source = ui.source?.picture
     val tool = if (ui.working || ui.picture == null || source == null) null else remember(edit, act, source) { Touching(edit, act, t, source) }.forTab(tab)
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp), Alignment.Center) {
-        if (ui.picture != null) Shown(ui, tab, act, t, cover, tool, if (ui.working) emptyMap() else sliders, ::adjust) else Text(ui.problem ?: "Opening the photo", color = Quiet)
-        if (ui.picture != null && tab == "Curve") CurveOverPhoto(edit.adjust, channel, ui.histogram, ui.comparing, act.compare, ::adjust, act.done)
+        if (ui.picture != null) Shown(ui, tab, act, t, cover, tool, if (ui.working) emptyMap() else sliders, said?.first, adjust) else Text(ui.problem ?: "Opening the photo", color = Quiet)
+        if (ui.picture != null && tab == "Curve") CurveOverPhoto(edit.adjust, channel, ui.histogram, ui.comparing, act.compare, adjust, act.done)
         else if (tool != null) CompareButton(ui.comparing, act.compare, Modifier.align(Alignment.BottomEnd))
+        if (ui.picture != null && ui.showsHistogram && tab != "Curve" && !ui.comparing) Histogram(ui.histogram, ui.channels, Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 6.dp))
         if (ui.busy && ui.picture != null) CircularProgressIndicator(Modifier.align(Alignment.TopEnd).padding(12.dp).size(24.dp).semantics { contentDescription = "Working on the photo" }, color = Bright, strokeWidth = 2.5.dp)
     }
     if (ui.problem != null && ui.picture != null) Text(ui.problem, Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center)
@@ -259,15 +290,15 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
                 when (tab) {
                     "Presets" -> PresetPanel(ui, t, act)
                     "Crop" -> CropPanel(edit, ui.taken.cut.shape, t, source, act)
-                    "Light" -> LightPanel({ go { section = it } }, edit, t, source, act, ::adjust)
-                    "Color" -> ColorPanel({ go { section = it } }, edit, t, source, act, ::adjust)
-                    "Curve" -> CurvePanel(edit.adjust, channel, { channel = it }, ::adjust, act.done)
-                    "Mixer" -> MixerPanel(edit.adjust, ui.family, act.family, t.dragMix, { t.dragMix = it }, t.mixPart, { t.mixPart = it }, ::adjust, act.done)
-                    "Grading" -> GradingPanel(edit.adjust, t.wheel, { t.wheel = it }, ::adjust, act.done)
+                    "Light" -> LightPanel({ go { section = it } }, edit, t, source, act, adjust)
+                    "Color" -> ColorPanel({ go { section = it } }, edit, t, source, act, adjust)
+                    "Curve" -> CurvePanel(edit.adjust, channel, { channel = it }, adjust, act.done)
+                    "Mixer" -> MixerPanel(edit.adjust, ui.family, act.family, t.dragMix, { t.dragMix = it }, t.mixPart, { t.mixPart = it }, adjust, act.done)
+                    "Grading" -> GradingPanel(edit.adjust, t.wheel, { t.wheel = it }, adjust, act.done)
                     "Extras" -> ExtrasPanel(edit.extras, (ui.looks.find { it.id == edit.film }?.glow ?: 0f) > 0f, { act.once(edit.copy(extras = it)) }, { act.change(edit.copy(extras = it), "glow") }, act.done)
                     else -> Column {
                         Pages(pages.map { it.first }, page!!.first, pages.filter { (_, s) -> edit.adjust != edit.adjust.without(s) }.map { it.first }) { t.held = null; act.done(); t.pages[tab] = it }
-                        SlidersPanel(sliders, edit.adjust, ::adjust, act.done, setOf("sharpMasking"), { t.held = it }) {
+                        SlidersPanel(sliders, edit.adjust, adjust, act.done, setOf("sharpMasking"), { t.held = it }) {
                             if ("sharpMasking" in sliders && edit.adjust.sharpness > 0f) Hint("Hold Masking to see in white what is sharpened.")
                         }
                     }

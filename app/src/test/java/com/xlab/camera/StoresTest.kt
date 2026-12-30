@@ -133,6 +133,19 @@ class StoresTest {
         store.deleteAll()
     }
 
+    @Test fun movingPastAHiddenPresetKeepsItHidden() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<App>()
+        val store = com.xlab.camera.save.PresetStore(app)
+        for (n in listOf("One", "Two", "Three")) store.add(n, com.xlab.core.edit.PhotoEdit("gold"))
+        val (one, two, three) = store.presets.value
+        store.change(two.copy(hidden = true, favourite = true))
+        store.swap(one.id, three.id)
+        // its number changed, and nothing else
+        assertEquals(listOf("Three" to false, "Two" to true, "One" to false), com.xlab.camera.save.PresetStore(app).presets.value.map { it.name to it.hidden })
+        assertTrue(store.presets.value[1].favourite)
+        store.deleteAll()
+    }
+
     @Test fun presetsStayInTheOrderTheyWereMovedTo() {
         val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<App>()
         val store = com.xlab.camera.save.PresetStore(app)

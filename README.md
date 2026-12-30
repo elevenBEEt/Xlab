@@ -60,10 +60,12 @@ What it aims for:
 - **Everything in one place.** Light, color, curves by points or by regions, eight colors one by one, color wheels, black and white with a mix
   of its own, sharpness, noise, texture and haze, cut and perspective.
 - **A quick start.** Auto for everything, only for light or only for color, or pick something grey in the photo to set the color of the light.
-- **Quick hands.** Swipe over the photo to move a slider, or tap its number to type one. Resting on Exposure, Whites or Blacks marks where
-  light is lost.
+- **Quick hands.** Swipe over the photo to move a slider, tap beside its knob for a small step, or tap its number to type one. Resting on
+  Exposure, Whites or Blacks marks where light is lost.
 - **Room for the photo.** Presets, crop and edit lie at the bottom, and a second tap folds what is open away. A crop is kept with a check mark or
   left as if you had tried nothing. A dot shows what you changed.
+- **From photo to photo.** Copy what you did to one photo and paste it on another, or take over all colors of the last one. A
+  histogram can lie on the photo, and one tap brings back how it opened. Undo says what it took back.
 - **Presets.** 18 films, 12 more presets, and your own. A preset of your own holds only the parts you choose, and an amount from
   0 to 200 says how strong it is. They can be renamed, grouped, moved, hidden and marked as favorites.
 - **Extras.** Red glow around lamps, light leaks, a border and a printed date. Each of them can be left off.

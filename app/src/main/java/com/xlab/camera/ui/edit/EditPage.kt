@@ -44,9 +44,15 @@ import com.xlab.core.edit.EditColor
 import com.xlab.core.edit.Films
 import com.xlab.core.edit.History
 import com.xlab.core.edit.PhotoEdit
+import com.xlab.core.edit.Share
 import com.xlab.core.edit.Worked
 import com.xlab.core.edit.bakeEdit
+import com.xlab.core.edit.changed
 import com.xlab.core.edit.histogram
+import com.xlab.core.edit.histograms
+import com.xlab.core.edit.parsePhotoEdit
+import com.xlab.core.edit.stepTo
+import com.xlab.core.edit.taking
 import com.xlab.core.look.LUT_SIZE
 import com.xlab.core.look.Look
 import com.xlab.core.render.Edit
@@ -99,7 +105,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     var small by remember { mutableStateOf<Bitmap?>(null) }
     var samples by remember { mutableStateOf(emptyMap<String, Bitmap>()) }
     var busy by remember { mutableStateOf(false) }
-    var bars by remember { mutableStateOf(emptyList<Float>()) }
+    var bars by remember { mutableStateOf(emptyList<List<Float>>()) }
     var family by rememberSaveable { mutableIntStateOf(0) }
     var touched by remember { mutableStateOf<Offset?>(null) }
     var leaving by remember { mutableStateOf(false) }
@@ -107,6 +113,11 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     var working by remember { mutableStateOf(false) }
     val mine by model.app.presets.presets.collectAsStateWithLifecycle()
     val edit = history.now
+    val kept by model.app.copied.collectAsStateWithLifecycle()
+    val lastText = settings.text(Keys.LAST_EDIT)
+    val last = remember(lastText) { parsePhotoEdit(lastText)?.takeIf { it.changed().isNotEmpty() } }
+    /** Without anything done to it, but cut as it is now. */
+    fun before(e: PhotoEdit) = (if (copied) PhotoEdit(neutral = start.neutral) else asSaved).copy(cut = e.cut)
     val taken = remember(photo) { timeOf(photo.name) ?: 0 }
     val oneAtATime = remember { Mutex() }
     fun filmOf(e: PhotoEdit) = looks.find { it.id == e.film }
@@ -162,6 +173,8 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     // what the clear pictures on the screen were made from: a small copy that was finished late must not replace them
     var clear by remember { mutableStateOf<PhotoEdit?>(null) }
     var clearClose by remember { mutableStateOf<Pair<Part, PhotoEdit>?>(null) }
+    // the curve needs only how bright it is, and three colors take longer with every move of a finger
+    val colors by rememberUpdatedState(settings.on(Keys.EDIT_HISTOGRAM))
     // a small copy follows the finger, and the clear one comes once it rests
     val quick by rememberUpdatedState<suspend () -> Unit> {
         val near = part
@@ -176,10 +189,10 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
             val made = draw(from, e, LUT_SIZE) ?: return@let
             if (clear != e) shown = made
             // the clear picture has the same one, and leaves it to this
-            bars = withContext(Dispatchers.Default) { brightnessOf(made) }
+            bars = withContext(Dispatchers.Default) { brightnessOf(made, colors) }
         }
     }
-    LaunchedEffect(Unit) { snapshotFlow { rough to history.now }.conflate().collect { quick() } }
+    LaunchedEffect(Unit) { snapshotFlow { Triple(rough, history.now, colors) }.conflate().collect { quick() } }
     LaunchedEffect(picture, edit, looks, settings) {
         clear = null
         delay(250)
@@ -191,7 +204,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
             } ?: return@let
             shown = made
             clear = edit
-            if (part != null) bars = withContext(Dispatchers.Default) { brightnessOf(made) }
+            if (part != null) bars = withContext(Dispatchers.Default) { brightnessOf(made, colors) }
         }
     }
     LaunchedEffect(original, part != null, saving) {
@@ -215,7 +228,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     }
     LaunchedEffect(comparing) {
         // only its cut stays, or the eye would compare two different pictures
-        val was = (if (copied) PhotoEdit(neutral = start.neutral) else asSaved).copy(cut = edit.cut)
+        val was = before(edit)
         beforeClose = if (comparing) part?.let { drawClose(it, was, LUT_SIZE) } else null
         before = if (comparing) picture?.let { draw(it, was, LUT_SIZE) } else null
     }
@@ -234,8 +247,9 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     )
     EditPhoto(
         EditUi(
-            before ?: shown, edit, visibleLooks(looks, settings, edit.film), samples, mine, history.canUndo, history.canRedo, bars, family, touched, before != null, problem, working,
-            if (before != null) beforeClose else close, rough, settings.favourites().toSet(), fresh, busy,
+            before ?: shown, edit, visibleLooks(looks, settings, edit.film), samples, mine, history.canUndo, history.canRedo, bars.firstOrNull().orEmpty(), family, touched, before != null, problem, working,
+            if (before != null) beforeClose else close, rough, settings.favourites().toSet(),
+            bars.drop(1), before(edit).copy(cut = fresh.cut, extras = fresh.extras), start, kept != null, last != null, settings.on(Keys.EDIT_HISTOGRAM), history.previous?.stepTo(edit), history.next?.let(edit::stepTo), busy,
         ),
         EditActions(
             ::leave,
@@ -275,6 +289,10 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
             swapPresets = { a, b -> model.app.presets.swap(a.id, b.id) },
             favouriteFilm = { id, on -> model.favourite(id, on) },
             hideFilm = { id -> model.set(Keys.HIDDEN_LOOKS, (settings.hiddenLooks() + id).joinToString(",")) },
+            copy = { shares -> model.app.copied.value = history.now to shares },
+            paste = { kept?.let { (from, shares) -> history = history.settled().put(history.now.taking(from, shares), "paste").settled() } },
+            repeat = { last?.let { from -> history = history.settled().put(history.now.taking(from, Share.colors), "repeat").settled() } },
+            histogram = { on -> model.set(Keys.EDIT_HISTOGRAM, on.toString()) },
             save = {
                 working = true
                 problem = null
@@ -286,7 +304,10 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
                     model.app.pending.first { it == 0 }
                     val e = history.now
                     runCatching { withContext(Dispatchers.Default) { context.saveAgain(original, filmOf(e), bakeEdit(e, films(e)), settings, e) } }
-                        .onSuccess(saved)
+                        .onSuccess {
+                            model.set(Keys.LAST_EDIT, PhotoEdit().taking(e, Share.colors).toText())
+                            saved(it)
+                        }
                         .onFailure {
                             Diagnostics.log("Saving an edited photo failed", it)
                             problem = "The photo was not saved: ${it.message}"
@@ -301,8 +322,8 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
 /** How much of the memory this phone gives the app is in use. */
 private fun memory() = Runtime.getRuntime().let { "${(it.totalMemory() - it.freeMemory()) shr 20} of ${it.maxMemory() shr 20} MB in use" }
 
-private fun brightnessOf(picture: Bitmap): List<Float> {
+private fun brightnessOf(picture: Bitmap, colors: Boolean): List<List<Float>> {
     val pixels = IntArray(picture.width * picture.height)
     picture.getPixels(pixels, 0, picture.width, 0, 0, picture.width, picture.height)
-    return histogram(pixels)
+    return if (colors) histograms(pixels) else listOf(histogram(pixels))
 }

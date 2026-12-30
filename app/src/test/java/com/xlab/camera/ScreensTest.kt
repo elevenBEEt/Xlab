@@ -720,8 +720,22 @@ class ScreensTest {
         show("edit-slider") { e.Show() }
         rule.openTool("Light")
         val shadows = rule.onNodeWithContentDescription("Shadows")
-        // a tap is no change: it is how people stop a list that moves
-        shadows.performTouchInput { click(centerRight.copy(x = width * 0.7f)) }
+        // a tap beside the knob is a small step, and one on the knob or the name is none
+        fun tapAt(x: Float) { shadows.performTouchInput { click(centerRight.copy(x = width * x)) }; rule.mainClock.advanceTimeBy(1_000); rule.waitForIdle() }
+        tapAt(0.75f)
+        assertEquals(0.01f, e.edit.adjust.shadows, 1e-5f)
+        repeat(2) { tapAt(0.3f) }
+        assertEquals(-0.01f, e.edit.adjust.shadows, 1e-5f)
+        tapAt(0.54f)
+        tapAt(0.05f)
+        assertEquals(-0.01f, e.edit.adjust.shadows, 1e-5f)
+        repeat(3) { rule.onNodeWithContentDescription("Undo").performClick() }
+        assertEquals(0f, e.edit.adjust.shadows, 0f)
+        rule.onNodeWithContentDescription("Undo").assertIsNotEnabled()
+        // a finger that only rested there to see something is no tap
+        shadows.performTouchInput { down(centerRight.copy(x = width * 0.75f)); advanceEventTime(900) }
+        rule.mainClock.advanceTimeBy(900)
+        shadows.performTouchInput { up() }
         rule.mainClock.advanceTimeBy(1_000)
         assertEquals(0f, e.edit.adjust.shadows, 0f)
         shadows.performTouchInput { down(center); repeat(10) { moveBy(Offset(width * 0.02f, 0f)) }; up() }
@@ -734,7 +748,16 @@ class ScreensTest {
         rule.onNodeWithContentDescription("Undo").performClick()
         assertEquals(once, e.edit.adjust.shadows, 0f)
         rule.mainClock.advanceTimeBy(1_000)
-        shadows.performTouchInput { doubleClick() }
+        // on the knob, which moved with the finger, and on the name. Beside the knob it would be two small steps
+        val at = e.edit.adjust.shadows
+        shadows.performTouchInput { val from = (18 + 82).dp.toPx() + 9.dp.toPx(); val to = width - (18 + 44 + 9).dp.toPx(); doubleClick(Offset(from + (at + 1f) / 2f * (to - from), height / 2f)) }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        assertEquals(0f, e.edit.adjust.shadows, 0f)
+        rule.onNodeWithContentDescription("Undo").performClick()
+        assertEquals(at, e.edit.adjust.shadows, 0f)
+        shadows.performTouchInput { doubleClick(Offset(30.dp.toPx(), height / 2f)) }
+        rule.mainClock.advanceTimeBy(1_000)
         rule.waitForIdle()
         assertEquals(0f, e.edit.adjust.shadows, 0f)
         // back to where the finger left it, then to the start
