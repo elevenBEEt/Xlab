@@ -31,6 +31,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +62,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xlab.camera.ui.Accent
 import com.xlab.camera.ui.Bright
+import com.xlab.camera.ui.Glyph
+import com.xlab.camera.ui.GlyphAction
 import com.xlab.camera.ui.Quiet
 import com.xlab.camera.ui.Raised
 import com.xlab.camera.ui.TextAction
@@ -231,8 +234,18 @@ internal fun Panel(content: @Composable ColumnScope.() -> Unit) = Column(Modifie
 
 /** Buttons and choices above the sliders, as many as there are. */
 @Composable
-internal fun PanelRow(content: @Composable RowScope.() -> Unit) =
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 3.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically, content)
+internal fun PanelRow(content: @Composable RowScope.() -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
+    val back = LocalWayBack.current
+    if (back != null) GlyphAction(Glyph.BACK, "Back to ${back.to}", Modifier.padding(start = 4.dp), onClick = back.go)
+    Row(
+        Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = if (back != null) 2.dp else 14.dp, end = 14.dp, top = 3.dp, bottom = 3.dp),
+        Arrangement.spacedBy(6.dp), Alignment.CenterVertically, content,
+    )
+}
+
+/** Where a tool was opened from, as the curve from the light. */
+internal class WayBack(val to: String, val go: () -> Unit)
+internal val LocalWayBack = compositionLocalOf<WayBack?> { null }
 
 /** A line that says what can be done. */
 @Composable

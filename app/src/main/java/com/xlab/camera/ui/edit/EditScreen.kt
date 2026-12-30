@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -34,7 +36,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -56,6 +60,7 @@ import com.xlab.core.edit.PhotoEdit
 import com.xlab.core.edit.Share
 import com.xlab.core.edit.Slider
 import com.xlab.core.edit.Worked
+import com.xlab.core.edit.changed
 import com.xlab.core.edit.colorSliders
 import com.xlab.core.edit.effectSliders
 import com.xlab.core.edit.grainSliders
@@ -131,10 +136,24 @@ class EditActions(
     }
 }
 
+/** The row at the bottom. */
 internal val tools = listOf(
-    "Presets" to Glyph.FILM, "Light" to Glyph.LIGHT, "Color" to Glyph.COLOR, "Curve" to Glyph.CURVE, "Mixer" to Glyph.MIXER, "Grading" to Glyph.GRADING, "Effects" to Glyph.EFFECTS, "Detail" to Glyph.DETAIL,
-    "Crop" to Glyph.CROP, "Extras" to Glyph.EXTRAS,
+    "Presets" to Glyph.FILM, "Light" to Glyph.LIGHT, "Color" to Glyph.COLOR, "Effects" to Glyph.EFFECTS, "Detail" to Glyph.DETAIL, "Crop" to Glyph.CROP, "More" to Glyph.MORE,
 )
+
+/** Tools that are opened from another one. */
+private val inside = mapOf("Curve" to "Light", "Mixer" to "Color", "Grading" to "Color", "Extras" to "More")
+
+/** The tool of the row that a part of an edit belongs to. */
+private fun toolOf(share: Share) = when (share) {
+    Share.FILM -> "Presets"
+    Share.LIGHT, Share.CURVE -> "Light"
+    Share.COLOR, Share.MIXER, Share.GRADING -> "Color"
+    Share.EFFECTS -> "Effects"
+    Share.DETAIL -> "Detail"
+    Share.CUT -> "Crop"
+    Share.EXTRAS -> "More"
+}
 
 /** The sliders a swipe over the photo can move. */
 private fun slidersOf(tool: String): Map<String, Slider> = when (tool) {
@@ -164,6 +183,7 @@ private fun coverFor(ui: EditUi, tab: String, t: EditTools): Cover? {
 @Composable
 fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
     var tab by rememberSaveable { mutableStateOf("Presets") }
+    var open by rememberSaveable { mutableStateOf(true) }
     var channel by rememberSaveable { mutableStateOf("All") }
     val t = remember { EditTools() }
     val edit = ui.edit
@@ -193,11 +213,13 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
     if (ui.problem != null && ui.picture != null) Text(ui.problem, Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center)
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)).background(PanelSurface)) {
         // one height for all, so the picture stays where it is. Only the curve needs no more than a row, as it lies on the photo.
-        Box(Modifier.fillMaxWidth().then(if (tab == "Curve") Modifier.padding(bottom = 6.dp) else Modifier.height(250.dp)).padding(top = if (tab == "Curve") 6.dp else 10.dp)) {
+        val back = inside[tab]?.let { from -> WayBack(from) { t.leave(); tab = from } }
+        fun into(name: String) { t.leave(); tab = name }
+        if (open) CompositionLocalProvider(LocalWayBack provides back) { Box(Modifier.fillMaxWidth().then(if (tab == "Curve") Modifier.padding(bottom = 6.dp) else Modifier.height(222.dp)).padding(top = if (tab == "Curve") 6.dp else 10.dp)) {
             when (tab) {
                 "Presets" -> PresetPanel(ui, t, act)
-                "Light" -> LightPanel(edit, t, source, act, ::adjust)
-                "Color" -> ColorPanel(edit, t, source, act, ::adjust)
+                "Light" -> LightPanel(::into, edit, t, source, act, ::adjust)
+                "Color" -> ColorPanel(::into, edit, t, source, act, ::adjust)
                 "Curve" -> CurvePanel(edit.adjust, channel, { channel = it }, ::adjust, act.done)
                 "Mixer" -> MixerPanel(edit.adjust, ui.family, act.family, t.dragMix, { t.dragMix = it }, t.mixPart, { t.mixPart = it }, ::adjust, act.done)
                 "Grading" -> GradingPanel(edit.adjust, t.wheel, { t.wheel = it }, ::adjust, act.done)
@@ -206,19 +228,31 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
                     if (edit.adjust.sharpness > 0f) Hint("Hold Masking to see in white what is sharpened.")
                 }
                 "Crop" -> CropPanel(edit, t, source, act)
+                "More" -> Panel { PanelRow { TextAction("Extras", glyph = Glyph.EXTRAS) { into("Extras") } } }
                 else -> ExtrasPanel(edit.extras, (ui.looks.find { it.id == edit.film }?.glow ?: 0f) > 0f, { act.once(edit.copy(extras = it)) }, { act.change(edit.copy(extras = it), "glow") }, act.done)
             }
-        }
+        } }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp)) {
-            for ((name, glyph) in tools) {
-                val on = name == tab
-                Column(
-                    Modifier.widthIn(min = 66.dp).clip(RoundedCornerShape(14.dp)).selectable(on, enabled = !ui.working, role = Role.Tab) { t.leave(); tab = name }.padding(horizontal = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Tool(glyph, name, color = if (on) Bright else Quiet)
-                    Box(Modifier.size(26.dp, 2.dp).clip(CircleShape).background(if (on) Accent else Color.Transparent))
+        val used = remember(edit) { edit.changed().mapTo(HashSet(), ::toolOf) }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // all of them side by side, and only letters too large for that make the row longer than the screen
+            val each = (maxWidth - 8.dp) / tools.size
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
+                for ((name, glyph) in tools) {
+                    val on = name == (inside[tab] ?: tab)
+                    Box(
+                        Modifier.widthIn(min = each).clip(RoundedCornerShape(14.dp)).selectable(on, enabled = !ui.working, role = Role.Tab) {
+                            t.leave()
+                            if (on && tab == name) open = !open else { tab = name; open = true }
+                        }.semantics { if (on) if (open) collapse { open = false; true } else expand { open = true; true } },
+                        Alignment.TopCenter,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Tool(glyph, name, Modifier.padding(horizontal = 3.dp), if (on && open) Bright else Quiet)
+                            Box(Modifier.size(26.dp, 2.dp).clip(CircleShape).background(if (on && open) Accent else Color.Transparent))
+                        }
+                        if (name in used) ChangedDot("$name is changed", Modifier.padding(start = 28.dp, top = 7.dp))
+                    }
                 }
             }
         }
