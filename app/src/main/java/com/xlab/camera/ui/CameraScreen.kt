@@ -1,5 +1,9 @@
 package com.xlab.camera.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -128,8 +132,10 @@ class CameraActions(
 @Composable
 fun CameraScreen(ui: CameraUi, act: CameraActions, viewfinder: @Composable (Modifier) -> Unit) {
     val s = ui.settings
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+    // whatever a tall screen has left goes around the controls, not under them
+    Column(Modifier.fillMaxSize(), Arrangement.SpaceBetween) {
+    Column(Modifier.weight(1f, fill = false)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
             val flash = label(Keys.FLASH, ui.flash)
             if (s.on(Keys.SHOW_FLASH)) StatusPill(
                 flash, "Flash ${flash.lowercase()}", glyph = if (ui.flash == "off") Glyph.FLASH_OFF else Glyph.FLASH_ON,
@@ -138,8 +144,6 @@ fun CameraScreen(ui: CameraUi, act: CameraActions, viewfinder: @Composable (Modi
             val timer = label(Keys.TIMER, ui.timer)
             if (s.on(Keys.SHOW_TIMER)) StatusPill(timer, "Timer ${timer.lowercase()}", glyph = Glyph.TIMER, active = ui.timer != "0", onClick = act.timer)
             if (s.on(Keys.SHOW_ASPECT)) StatusPill(s.text(Keys.ASPECT), "Shape ${s.text(Keys.ASPECT)}", onClick = act.aspect)
-            Spacer(Modifier.weight(1f))
-            StatusPill(null, "Settings", glyph = Glyph.SETTINGS, onClick = act.settings)
         }
         Box(Modifier.weight(1f, fill = false).aspectRatio(3f / 4f).align(Alignment.CenterHorizontally)) {
             viewfinder(Modifier.fillMaxSize())
@@ -183,9 +187,9 @@ fun CameraScreen(ui: CameraUi, act: CameraActions, viewfinder: @Composable (Modi
                 Modifier.fillMaxWidth().clip(CircleShape).background(Ink.copy(alpha = 0.6f)).padding(start = 18.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ThinSlider("Exposure", ui.exposure, -2f..2f, Modifier.weight(1f)) { act.exposure(if (abs(it) < 0.12f) 0f else it) }
+                ThinSlider("Exposure", ui.exposure, -2f..2f, Modifier.weight(1f), color = Signal) { act.exposure(if (abs(it) < 0.12f) 0f else it) }
                 Box(Modifier.size(52.dp, 48.dp).clip(CircleShape).clickable(onClickLabel = "Reset exposure", role = Role.Button) { act.exposure(0f) }, Alignment.Center) {
-                    Text(String.format(Locale.US, "%+.1f", ui.exposure).let { if (ui.exposure == 0f) "0.0" else it }, style = MaterialTheme.typography.labelLarge)
+                    Text(String.format(Locale.US, "%+.1f", ui.exposure).let { if (ui.exposure == 0f) "0.0" else it }, style = MaterialTheme.typography.labelLarge.steady)
                 }
             }
             if (note != null) Text(
@@ -194,9 +198,10 @@ fun CameraScreen(ui: CameraUi, act: CameraActions, viewfinder: @Composable (Modi
             )
             }
         }
+    }
         if (s.on(Keys.SHOW_MODES)) Choices(ui, act.mode)
-        Spacer(Modifier.weight(0.01f))
         ShutterRow(ui, act)
+        Spacer(Modifier)
     }
 }
 
@@ -238,7 +243,7 @@ private fun gives(mode: String) = when (mode) {
 
 /** The kind of photo the shutter takes, above it. With large text the row slides instead of cutting a name off. */
 @Composable
-private fun Choices(ui: CameraUi, choose: (String) -> Unit) = Column(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+private fun Choices(ui: CameraUi, choose: (String) -> Unit) = Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
     Text(
         gives(ui.mode), Modifier.padding(horizontal = 24.dp), color = Quiet, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
     )
@@ -247,11 +252,11 @@ private fun Choices(ui: CameraUi, choose: (String) -> Unit) = Column(Modifier.fi
             val on = value == ui.mode
             val enabled = !ui.busy && (value == "photo" || ui.hasRaw)
             Column(
-                Modifier.selectable(on, enabled = enabled, role = Role.RadioButton) { choose(value) }.heightIn(min = 48.dp).widthIn(min = 62.dp).padding(horizontal = 8.dp),
+                Modifier.clip(RoundedCornerShape(14.dp)).selectable(on, enabled = enabled, role = Role.RadioButton) { choose(value) }.heightIn(min = 48.dp).widthIn(min = 62.dp).padding(horizontal = 8.dp),
                 Arrangement.Center, Alignment.CenterHorizontally,
             ) {
                 Text(name, style = MaterialTheme.typography.titleMedium, color = if (on) Signal else if (enabled) Bright else Track, maxLines = 1)
-                Box(Modifier.padding(top = 4.dp).size(18.dp, 3.dp).clip(CircleShape).background(if (on) Signal else Color.Transparent))
+                Box(Modifier.padding(top = 4.dp).size(18.dp, 2.dp).clip(CircleShape).background(if (on) Signal else Color.Transparent))
             }
         }
     }
@@ -271,7 +276,7 @@ fun LookStrip(looks: List<Look>, chosen: String, samples: Map<String, Bitmap>, o
         items(looks, key = { it.id }) { look ->
             val on = look.id == chosen
             Column(Modifier.width(92.dp).selectable(on, role = Role.RadioButton) { onChoose(look.id) }) {
-                Box(Modifier.fillMaxWidth().height(62.dp).border(1.5.dp, if (on) Bright else Color.Transparent, RoundedCornerShape(10.dp)).padding(3.dp)) {
+                Box(Modifier.fillMaxWidth().height(62.dp).border(2.dp, if (on) Accent else Color.Transparent, RoundedCornerShape(10.dp)).padding(3.dp)) {
                     val inside = Modifier.fillMaxSize().clip(RoundedCornerShape(7.dp))
                     val sample = samples[look.id]
                     if (sample != null) Image(sample.asImageBitmap(), null, inside, contentScale = ContentScale.Crop) else PatchStrip(look, inside)
@@ -289,10 +294,10 @@ private fun ShutterRow(ui: CameraUi, act: CameraActions) {
     val photos = @Composable {
         Box(Modifier.width(96.dp), Alignment.Center) {
             Box(
-                Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)).background(Raised)
+                Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(Raised).border(1.dp, Hairline, RoundedCornerShape(14.dp))
                     .clickable(role = Role.Button, onClick = act.photos).semantics { contentDescription = "Your photos" }, Alignment.Center,
             ) {
-                ui.thumbnail?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize()) }
+                ui.thumbnail?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                 if (ui.saving > 0) {
                     Box(Modifier.fillMaxSize().background(Ink.copy(alpha = 0.5f)))
                     CircularProgressIndicator(Modifier.size(26.dp).semantics { contentDescription = "Saving" }, color = Bright, strokeWidth = 2.dp)
@@ -302,23 +307,28 @@ private fun ShutterRow(ui: CameraUi, act: CameraActions) {
     }
     val shutter = @Composable {
         val enabled = ui.ready && !ui.busy && ui.saving < savingLimit(ui.mode)
+        val touch = remember { MutableInteractionSource() }
+        val pressed by touch.collectIsPressedAsState()
+        // gives way under the finger, like a real one
+        val give by animateFloatAsState(if (pressed) 0.88f else 1f, label = "shutter")
         Box(
             Modifier.size(80.dp).clip(CircleShape).border(3.dp, if (enabled) Bright else Track, CircleShape)
-                .clickable(enabled = enabled || ui.countdown > 0, role = Role.Button, onClick = act.shutter)
+                .clickable(touch, null, enabled = enabled || ui.countdown > 0, role = Role.Button, onClick = act.shutter)
                 .semantics { contentDescription = if (ui.countdown > 0) "Stop the timer" else "Take photo" },
             Alignment.Center,
         ) {
             val shape = if (ui.countdown > 0) RoundedCornerShape(6.dp) else CircleShape
-            Box(Modifier.size(if (ui.countdown > 0) 28.dp else 64.dp).clip(shape).background(if (enabled || ui.countdown > 0) Bright else Track))
+            Box(Modifier.size(if (ui.countdown > 0) 28.dp else 66.dp).graphicsLayer { scaleX = give; scaleY = give }.clip(shape).background(if (enabled || ui.countdown > 0) Bright else Track))
             if (ui.busy) CircularProgressIndicator(Modifier.size(80.dp), color = Signal, strokeWidth = 4.dp)
         }
     }
-    // nothing is here, and the shutter stays in the middle
-    val space = @Composable { Spacer(Modifier.width(96.dp)) }
+    val settings = @Composable {
+        Box(Modifier.width(96.dp), Alignment.Center) { GlyphAction(Glyph.SETTINGS, "Settings", Modifier.size(56.dp), 28.dp, act.settings) }
+    }
     val order = when (ui.settings.text(Keys.HAND)) {
-        "left" -> listOf(shutter, photos, space)
-        "right" -> listOf(photos, space, shutter)
-        else -> listOf(photos, shutter, space)
+        "left" -> listOf(shutter, photos, settings)
+        "right" -> listOf(settings, photos, shutter)
+        else -> listOf(photos, shutter, settings)
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) { order.forEach { it() } }
 }

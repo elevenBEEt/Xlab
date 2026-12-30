@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/screens.png" width="100%" alt="Four screens of Xlab from an older version: the camera with its films, Manual mode, tuning a film, and the settings">
+  <img src="docs/images/screens.png" width="100%" alt="Four screens of Xlab: the camera with its kinds of photo, a film in the editor, all photos, and the settings">
 </p>
 
 <p align="center">
@@ -198,7 +198,7 @@ Install the release build. Android runs debug builds many times slower.
 - [`core/src/main/cpp`](core/src/main/cpp): the heavy parts again in C++, for speed. `NativeTest` compares them with the Kotlin versions
 - [`app`](app/src/main/java/com/xlab/camera): camera, preview, saving and screens
 - [`app/src/main/assets/looks`](app/src/main/assets/looks): the looks. Adding a `.properties` file adds a look
-- [`tools`](tools): signing, measuring noise, making the look tables, checking that planted bugs still fail the tests
+- [`tools`](tools): signing, measuring noise, making the look tables and the screens above, checking that planted bugs still fail the tests
 - [`docs/INVARIANTS.md`](docs/INVARIANTS.md): the rules that must not move
 - [`docs/measurements.md`](docs/measurements.md): what was measured, with which script and how well
 

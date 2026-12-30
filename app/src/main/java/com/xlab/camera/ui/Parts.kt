@@ -1,5 +1,10 @@
 package com.xlab.camera.ui
 
+import com.xlab.camera.R
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -66,9 +71,9 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-// No tint anywhere in the interface: a colored frame changes how the eye reads the picture.
+// Surfaces have no tint: a colored frame changes how the eye reads the picture. Color is only for small marks.
 val Ink = Color.Black
-val Raised = Color(0xFF1F1F1F)
+val Raised = Color(0xFF2A2A2A)
 val Track = Color(0xFF4A4A4A)
 val Quiet = Color(0xFFA6A6A6)
 val Bright = Color.White
@@ -76,25 +81,48 @@ val Bright = Color.White
 /** Groups of rows lie on this, one small step above the frame. */
 val CardSurface = Color(0xFF141414)
 
+/** Where the editor keeps its tools. */
+val PanelSurface = Color(0xFF1C1C1C)
+
+/** The chosen part of [Segments]. */
+private val Lifted = Color(0xFF505050)
+
 /** The thinnest line that still separates. */
 val Hairline = Color.White.copy(alpha = 0.08f)
 
-/** Only ever means "straight", "focused" or "hot". */
+/** The live camera: what it is set to, straight, focused or hot. */
 val Signal = Color(0xFFFFD34E)
+
+/** Something a person adjusted, chose or switched on, everywhere but on the live camera. */
+val Accent = Color(0xFF2098F5)
+
+/** Slightly narrow, like the engraving on a lens. */
+private val Barlow = FontFamily(
+    Font(R.font.barlow_regular, FontWeight.Normal), Font(R.font.barlow_medium, FontWeight.Medium), Font(R.font.barlow_semibold, FontWeight.SemiBold),
+)
+
+/** Digits of one width, so a number does not jump while a slider moves. */
+val TextStyle.steady get() = copy(fontFeatureSettings = "tnum")
 
 @Composable
 fun XlabTheme(content: @Composable () -> Unit) = MaterialTheme(
     colorScheme = darkColorScheme(
         primary = Bright, onPrimary = Ink, background = Ink, surface = Ink, onSurface = Bright, onBackground = Bright, onSurfaceVariant = Quiet,
     ),
-    typography = Typography(
-        headlineMedium = TextStyle(fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.5).sp),
-        titleMedium = TextStyle(fontSize = 19.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium),
-        bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 22.sp),
-        bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 19.sp),
-        labelLarge = TextStyle(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium),
-        labelMedium = TextStyle(fontSize = 12.sp, lineHeight = 16.sp),
-    ),
+    typography = Typography().run {
+        copy(
+            headlineMedium = TextStyle(fontFamily = Barlow, fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold),
+            headlineSmall = TextStyle(fontFamily = Barlow, fontSize = 23.sp, lineHeight = 29.sp, fontWeight = FontWeight.SemiBold),
+            titleLarge = TextStyle(fontFamily = Barlow, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold),
+            titleMedium = TextStyle(fontFamily = Barlow, fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold),
+            bodyLarge = TextStyle(fontFamily = Barlow, fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.Medium),
+            bodyMedium = TextStyle(fontFamily = Barlow, fontSize = 15.sp, lineHeight = 20.sp),
+            bodySmall = bodySmall.copy(fontFamily = Barlow),
+            labelLarge = TextStyle(fontFamily = Barlow, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold),
+            labelMedium = TextStyle(fontFamily = Barlow, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium),
+            labelSmall = labelSmall.copy(fontFamily = Barlow),
+        )
+    },
     content = content,
 )
 
@@ -123,7 +151,7 @@ fun PatchStrip(look: Look, modifier: Modifier = Modifier) = Row(modifier) {
 }
 
 /** The few icons of the app, drawn as lines so they stay crisp at any size. */
-enum class Glyph { FLASH_ON, FLASH_OFF, TIMER, SETTINGS, BACK, SEARCH, CHECK, STAR, LOCK }
+enum class Glyph { FLASH_ON, FLASH_OFF, TIMER, SETTINGS, BACK, SEARCH, CHECK, STAR, LOCK, FILM, LIGHT, CROP, EXTRAS, SHARE, EDIT, DELETE, GRID, TURN }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, modifier: Modifier = Modifier, color: Color = Bright) = Canvas(modifier.size(18.dp)) {
@@ -171,6 +199,48 @@ fun GlyphIcon(glyph: Glyph, modifier: Modifier = Modifier, color: Color = Bright
             drawPath(path(5.5f, 11f, 18.5f, 11f, 18.5f, 20f, 5.5f, 20f, close = true), color, style = line)
             drawPath(path(8f, 11f, 8f, 7f, 10f, 4.2f, 14f, 4.2f, 16f, 7f, 16f, 11f), color, style = line)
         }
+        Glyph.FILM -> {
+            drawPath(path(3f, 5f, 21f, 5f, 21f, 19f, 3f, 19f, close = true), color, style = line)
+            drawPath(path(7.5f, 5f, 7.5f, 19f), color, style = line)
+            drawPath(path(16.5f, 5f, 16.5f, 19f), color, style = line)
+            for (y in listOf(9.6f, 14.4f)) for (x in listOf(3f, 16.5f)) drawPath(path(x, y, x + 4.5f, y), color, style = line)
+        }
+        Glyph.LIGHT -> {
+            drawCircle(color, 4f * unit, at(12f, 12f), style = line)
+            for (ray in 0 until 8) {
+                val angle = ray * PI.toFloat() / 4f
+                drawPath(path(12f + 7f * sin(angle), 12f - 7f * cos(angle), 12f + 9.6f * sin(angle), 12f - 9.6f * cos(angle)), color, style = line)
+            }
+        }
+        Glyph.CROP -> {
+            drawPath(path(6.5f, 2.5f, 6.5f, 17.5f, 21.5f, 17.5f), color, style = line)
+            drawPath(path(2.5f, 6.5f, 17.5f, 6.5f, 17.5f, 21.5f), color, style = line)
+        }
+        Glyph.EXTRAS -> for ((x, y, reach) in listOf(Triple(10f, 13.5f, 7.5f), Triple(18.5f, 5.5f, 3.8f))) drawPath(path(*FloatArray(16) {
+            val angle = it / 2 * PI.toFloat() / 4f
+            val far = if (it / 2 % 2 == 0) reach else reach * 0.36f
+            if (it % 2 == 0) x + far * sin(angle) else y - far * cos(angle)
+        }, close = true), color, style = line)
+        Glyph.SHARE -> {
+            drawPath(path(12f, 14.5f, 12f, 3f), color, style = line)
+            drawPath(path(7.5f, 7.2f, 12f, 2.8f, 16.5f, 7.2f), color, style = line)
+            drawPath(path(8f, 11f, 5f, 11f, 5f, 21f, 19f, 21f, 19f, 11f, 16f, 11f), color, style = line)
+        }
+        Glyph.EDIT -> for ((y, x) in listOf(6f to 15.5f, 12f to 8f, 18f to 14f)) {
+            drawPath(path(3f, y, x - 2.4f, y), color, style = line)
+            drawPath(path(x + 2.4f, y, 21f, y), color, style = line)
+            drawCircle(color, 2.4f * unit, at(x, y), style = line)
+        }
+        Glyph.DELETE -> {
+            drawPath(path(4f, 6.5f, 20f, 6.5f), color, style = line)
+            drawPath(path(9f, 6.5f, 9.6f, 3.5f, 14.4f, 3.5f, 15f, 6.5f), color, style = line)
+            drawPath(path(6f, 6.5f, 7f, 20.5f, 17f, 20.5f, 18f, 6.5f), color, style = line)
+        }
+        Glyph.GRID -> for (y in listOf(4f, 13.5f)) for (x in listOf(4f, 13.5f)) drawPath(path(x, y, x + 6.5f, y, x + 6.5f, y + 6.5f, x, y + 6.5f, close = true), color, style = line)
+        Glyph.TURN -> {
+            drawArc(color, -60f, 300f, false, at(4.5f, 5f), Size(15f * unit, 15f * unit), style = line)
+            drawPath(path(15.2f, 1.8f, 15.8f, 6f, 11.6f, 6.8f), color, style = line)
+        }
         Glyph.CHECK -> drawPath(path(5f, 12.5f, 10f, 17.5f, 19f, 7f), color, style = Stroke(2.6f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
@@ -200,13 +270,27 @@ fun TextAction(text: String, modifier: Modifier = Modifier, enabled: Boolean = t
 fun FilledAction(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) =
     Pill(if (enabled) Bright else Track, Ink, text, null, modifier, enabled, 20.dp, onClick)
 
-/** Shows a state and changes it. White while [active]. [description] says in words what icon and text show. */
+/** Shows a state of the camera and changes it. Yellow while [active]. [description] says in words what icon and text show. */
 @Composable
 fun StatusPill(text: String?, description: String, modifier: Modifier = Modifier, glyph: Glyph? = null, active: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) =
     Pill(
-        if (active && enabled) Bright else Raised, if (!enabled) Track else if (active) Ink else Bright, text, glyph,
-        modifier.semantics { contentDescription = description }, enabled, if (text == null) 9.dp else 12.dp, onClick,
+        Color.Transparent, if (!enabled) Track else if (active) Signal else Bright, text, glyph,
+        modifier.semantics { contentDescription = description }, enabled, 12.dp, onClick,
     )
+
+/** Only an icon. [description] says what it does. */
+@Composable
+fun GlyphAction(glyph: Glyph, description: String, modifier: Modifier = Modifier, size: Dp = 22.dp, onClick: () -> Unit) = Box(
+    modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = description }, Alignment.Center,
+) { GlyphIcon(glyph, Modifier.size(size)) }
+
+/** An icon with its name under it, for the bars at the bottom. */
+@Composable
+fun Tool(glyph: Glyph, name: String, modifier: Modifier = Modifier, color: Color = Bright) =
+    Column(modifier.heightIn(min = 60.dp).padding(vertical = 8.dp), Arrangement.spacedBy(5.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+        GlyphIcon(glyph, Modifier.size(22.dp), color)
+        Text(name, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1)
+    }
 
 /** One of several choices in a row that can be scrolled. */
 @Composable
@@ -218,9 +302,9 @@ fun ChoicePill(text: String, chosen: Boolean, modifier: Modifier = Modifier, onC
 
 @Composable
 fun ScreenTitle(title: String, onBack: () -> Unit, end: @Composable () -> Unit = {}) =
-    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextAction("Back", glyph = Glyph.BACK, tone = Color.Transparent, onClick = onBack)
-        Text(title, Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        GlyphAction(Glyph.BACK, "Back", onClick = onBack)
+        Text(title, Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         end()
     }
 
@@ -235,10 +319,8 @@ fun RowLine(modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth().padding
 
 /** The name above a [CardGroup]. */
 @Composable
-fun SectionLabel(text: String, modifier: Modifier = Modifier) = Text(
-    text.uppercase(Locale.US), modifier.padding(start = 16.dp, bottom = 8.dp).semantics { heading() },
-    color = Quiet, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium, letterSpacing = 1.sp,
-)
+fun SectionLabel(text: String, modifier: Modifier = Modifier) =
+    Text(text, modifier.padding(start = 16.dp, bottom = 10.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
 
 /** A row of a [CardGroup] that does something. */
 @Composable
@@ -250,44 +332,57 @@ fun ActionRow(title: String, help: String = "", enabled: Boolean = true, onClick
     if (help.isNotEmpty()) Text(help, style = MaterialTheme.typography.bodyMedium, color = Quiet)
 }
 
-/** With [tick] a small mark shows where zero is, on sliders that go both ways. */
+/** Lets a slider start and end where the text above it does, although its thumb reaches over the line. */
+fun Modifier.sliderInLine() = layout { measurable, limits ->
+    val more = 9.dp.roundToPx()
+    val placed = measurable.measure(limits.copy(minWidth = limits.maxWidth + 2 * more, maxWidth = limits.maxWidth + 2 * more))
+    layout(limits.maxWidth, placed.height) { placed.place(-more, 0) }
+}
+
+/** On sliders that go both ways the line grows out of zero, where a small mark is. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ThinSlider(
     label: String, value: Float, range: ClosedFloatingPointRange<Float>, modifier: Modifier = Modifier, onDone: () -> Unit = {},
-    tick: Boolean = range.start < 0f && range.endInclusive > 0f, onChange: (Float) -> Unit,
+    color: Color = Accent, onChange: (Float) -> Unit,
 ) {
     val state = remember(range.start, range.endInclusive) { SliderState(value, trackRange = range) }
     state.value = value
     fun part(v: Float) = ((v - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
+    val bothWays = range.start < 0f && range.endInclusive > 0f
     Slider(
         state, onValueChange = onChange, onValueChangeFinished = onDone, modifier = modifier.semantics { contentDescription = label },
         thumb = { Box(Modifier.size(18.dp).clip(CircleShape).background(Bright)) },
         track = {
             Box(
                 Modifier.fillMaxWidth().height(3.dp).drawBehind {
-                    if (!tick) return@drawBehind
-                    val x = size.width * part(0f)
-                    val reach = 6.dp.toPx()
-                    drawLine(Quiet, Offset(x, size.height / 2 - reach), Offset(x, size.height / 2 + reach), 1.5.dp.toPx(), StrokeCap.Round)
-                }.clip(CircleShape).background(Track),
-            ) {
-                Box(Modifier.fillMaxWidth(part(value)).fillMaxHeight().background(Bright))
-            }
+                    fun line(tone: Color, from: Float, to: Float) = drawLine(tone, Offset(size.width * from, size.height / 2), Offset(size.width * to, size.height / 2), size.height, StrokeCap.Round)
+                    line(Track, 0f, 1f)
+                    val from = if (bothWays) part(0f) else 0f
+                    if (part(value) != from) line(color, from, part(value))
+                    if (bothWays) {
+                        val reach = 5.dp.toPx()
+                        drawLine(Quiet, Offset(size.width * from, size.height / 2 - reach), Offset(size.width * from, size.height / 2 + reach), 1.5.dp.toPx(), StrokeCap.Round)
+                    }
+                },
+            )
         },
     )
 }
 
 @Composable
-fun SliderRow(title: String, help: String, value: Float, range: ClosedFloatingPointRange<Float>, whole: Boolean = false, onDone: (Float) -> Unit) {
+fun SliderRow(
+    title: String, help: String, value: Float, range: ClosedFloatingPointRange<Float>, whole: Boolean = false,
+    shown: (Float) -> String = { if (whole) Math.round(it).toString() else String.format(Locale.US, "%.2f", it) }, onDone: (Float) -> Unit,
+) {
     var now by remember(value) { mutableFloatStateOf(value) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(if (whole) Math.round(now).toString() else String.format(Locale.US, "%.2f", now), style = MaterialTheme.typography.bodyLarge)
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Text(shown(now), style = MaterialTheme.typography.bodyLarge.steady)
         }
         if (help.isNotEmpty()) Text(help, style = MaterialTheme.typography.bodyMedium, color = Quiet)
-        ThinSlider(title, now, range, onDone = { onDone(if (whole) Math.round(now).toFloat() else now) }) { now = it }
+        ThinSlider(title, now, range, Modifier.sliderInLine(), onDone = { onDone(if (whole) Math.round(now).toFloat() else now) }) { now = it }
     }
 }
 
@@ -300,7 +395,7 @@ fun ToggleRow(title: String, help: String, on: Boolean, onChange: (Boolean) -> U
         if (help.isNotEmpty()) Text(help, style = MaterialTheme.typography.bodyMedium, color = Quiet)
     }
     Switch(on, onCheckedChange = null, colors = SwitchDefaults.colors(
-        checkedThumbColor = Ink, checkedTrackColor = Bright, uncheckedThumbColor = Quiet, uncheckedTrackColor = Raised, uncheckedBorderColor = Track,
+        checkedThumbColor = Bright, checkedTrackColor = Accent, uncheckedThumbColor = Quiet, uncheckedTrackColor = Raised, uncheckedBorderColor = Track,
     ))
 }
 
@@ -311,10 +406,10 @@ fun Segments(options: List<Pair<String, String>>, chosen: String, modifier: Modi
     options.forEach { (value, label) ->
         val on = value == chosen
         Box(
-            Modifier.clip(RoundedCornerShape(17.dp)).background(if (on) Bright else Color.Transparent)
+            Modifier.clip(RoundedCornerShape(17.dp)).background(if (on) Lifted else Color.Transparent)
                 .selectable(on, enabled = enabled(value), role = Role.RadioButton) { onChoose(value) }.heightIn(min = 38.dp).padding(horizontal = 16.dp),
             contentAlignment = Alignment.Center,
-        ) { Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) Ink else if (enabled(value)) Bright else Track) }
+        ) { Text(label, style = MaterialTheme.typography.labelLarge, color = if (!enabled(value)) Track else if (on) Bright else Quiet) }
     }
 }
 

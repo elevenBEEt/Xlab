@@ -1,5 +1,14 @@
 package com.xlab.camera.ui
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -53,7 +62,7 @@ class EditActions(
     val save: () -> Unit = {},
 )
 
-private val tabs = listOf("Film", "Light", "Crop", "Extras").map { it to it }
+private val tools = listOf("Film" to Glyph.FILM, "Light" to Glyph.LIGHT, "Crop" to Glyph.CROP, "Extras" to Glyph.EXTRAS)
 
 /** Makes a new photo from the original of another one: film, brightness, cut and extras. */
 @Composable
@@ -62,26 +71,37 @@ fun EditPhoto(
 ) = Column(Modifier.fillMaxSize()) {
     var tab by rememberSaveable { mutableStateOf("Film") }
     val look = looks.find { it.id == lookId }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextAction("Cancel", enabled = !working, onClick = act.cancel)
-        Text(look?.fullName.orEmpty(), Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-        FilledAction(if (working) "Saving" else "Save", enabled = !working && picture != null, onClick = act.save)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextAction("Cancel", enabled = !working, tone = Color.Transparent, onClick = act.cancel)
+        Text(look?.fullName.orEmpty(), Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // the photo it is made from stays as it is
+        TextAction(if (working) "Saving" else "Save copy", enabled = !working && picture != null, tone = Color.Transparent, onClick = act.save)
     }
-    Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
+    Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp), Alignment.Center) {
         if (picture != null) Shown(picture, tab == "Crop" && !working, act.move) else Text(problem ?: "Opening the photo", color = Quiet)
     }
     if (problem != null && picture != null) Text(problem, Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center)
-    // one height for all, so the picture stays where it is
-    Box(Modifier.fillMaxWidth().height(200.dp).padding(top = 8.dp), Alignment.Center) {
-        when (tab) {
-            "Film" -> LookStrip(looks, lookId, samples, act.look)
-            "Light" -> Amount("Brightness", edit.brightness, -0.4f..0.4f, Math.round(edit.brightness * 100).let { if (it > 0) "+$it" else "$it" }) { act.edit(edit.copy(brightness = it)) }
-            "Crop" -> CropPanel(edit, act.edit)
-            else -> ExtrasPanel(extras, (look?.glow ?: 0f) > 0f, act.extras)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)).background(PanelSurface)) {
+        // one height for all, so the picture stays where it is
+        Box(Modifier.fillMaxWidth().height(184.dp).padding(top = 8.dp), Alignment.Center) {
+            when (tab) {
+                "Film" -> LookStrip(looks, lookId, samples, act.look)
+                "Light" -> Amount("Brightness", edit.brightness, -0.4f..0.4f, Math.round(edit.brightness * 100).let { if (it > 0) "+$it" else "$it" }) { act.edit(edit.copy(brightness = it)) }
+                "Crop" -> CropPanel(edit, act.edit)
+                else -> ExtrasPanel(extras, (look?.glow ?: 0f) > 0f, act.extras)
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+            for ((name, glyph) in tools) {
+                val on = name == tab
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).selectable(on, role = Role.Tab) { tab = name }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Tool(glyph, name, color = if (on) Bright else Quiet)
+                    Box(Modifier.size(26.dp, 2.dp).clip(CircleShape).background(if (on) Accent else Color.Transparent))
+                }
+            }
         }
     }
-    Segments(tabs, tab, Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp)) { tab = it }
-    Text("Saves a new photo. This one stays as it is.", Modifier.fillMaxWidth().padding(12.dp), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
 }
 
 @Composable
@@ -115,27 +135,27 @@ private fun Shown(picture: Bitmap, cutting: Boolean, move: (Float, Float, Float)
 private fun Amount(name: String, value: Float, range: ClosedFloatingPointRange<Float>, shown: String, change: (Float) -> Unit) = Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
         Text(name, style = MaterialTheme.typography.bodyLarge)
-        Text(shown, style = MaterialTheme.typography.bodyLarge)
+        Text(shown, style = MaterialTheme.typography.bodyLarge.steady, color = if (value == 0f) Bright else Accent)
     }
-    ThinSlider(name, value, range, onChange = change)
+    ThinSlider(name, value, range, Modifier.sliderInLine(), onChange = change)
 }
 
 @Composable
-private fun CropPanel(edit: Edit, change: (Edit) -> Unit) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+private fun CropPanel(edit: Edit, change: (Edit) -> Unit) = Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
         optionsOf(Keys.ASPECT).forEach { (shape, label) -> ChoicePill(label, edit.shape == shape) { change(edit.copy(shape = shape)) } }
         Spacer(Modifier.width(8.dp))
-        TextAction("Turn") { change(edit.copy(quarter = (edit.quarter + 1) % 4)) }
+        TextAction("Turn", glyph = Glyph.TURN) { change(edit.copy(quarter = (edit.quarter + 1) % 4)) }
     }
     Amount("Straighten", edit.angle, -15f..15f, String.format(Locale.US, "%.1f°", edit.angle)) { angle ->
         // the middle holds on a little, so straight is easy to find again
         change(edit.copy(angle = if (angle in -0.3f..0.3f) 0f else angle))
     }
-    Text("Drag and pinch the picture to choose the part to keep.", Modifier.fillMaxWidth(), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+    Text("Drag or pinch the photo to frame it.", Modifier.fillMaxWidth(), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
 }
 
 @Composable
-private fun ExtrasPanel(extras: Extras, glows: Boolean, change: (Extras) -> Unit) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
+private fun ExtrasPanel(extras: Extras, glows: Boolean, change: (Extras) -> Unit) = Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
     @Composable
     fun Line(name: String, content: @Composable () -> Unit) = Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Text(name, style = MaterialTheme.typography.bodyLarge)

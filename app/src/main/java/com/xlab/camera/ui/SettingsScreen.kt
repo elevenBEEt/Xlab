@@ -81,7 +81,7 @@ fun SettingsScreen(settings: Settings, looks: List<Look>, act: SettingsActions) 
     val typed = rememberTextFieldState()
     val query = typed.text.toString()
     var asking by rememberSaveable { mutableStateOf(false) }
-    val sections = specs.map { it.section }.filter { it.isNotEmpty() }.distinct().let { listOf(LOOKS) + it + APP }
+    val sections = specs.map { it.section }.filter { it.isNotEmpty() }.distinct().let { it + LOOKS + APP }
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -135,7 +135,7 @@ fun SettingsScreen(settings: Settings, looks: List<Look>, act: SettingsActions) 
         // one item per section, so the buttons above can jump to it
         LazyColumn(Modifier.weight(1f).padding(top = 10.dp), list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 48.dp)) {
             items(sections) { name ->
-                SectionLabel(name, Modifier.padding(top = 18.dp))
+                SectionLabel(name, Modifier.padding(top = 22.dp))
                 CardGroup {
                     when (name) {
                         LOOKS -> looks.forEachIndexed { i, look ->
