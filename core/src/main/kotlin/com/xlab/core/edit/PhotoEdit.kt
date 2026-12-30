@@ -41,6 +41,8 @@ data class PhotoEdit(
     val adjust: Adjust = Adjust(),
     val cut: Edit = Edit(),
     val extras: Extras = Extras(),
+    /** Xlab developed this photo, so Neutral lies under everything. Not so for the camera chip's own picture. */
+    val neutral: Boolean = false,
 ) {
     /** The colors of a preset. Cut and extras belong to the photo and stay. */
     fun withColorsOf(preset: PhotoEdit) = copy(film = preset.film, strength = preset.strength, adjust = preset.adjust)
@@ -55,6 +57,7 @@ data class PhotoEdit(
     fun toText(): String = buildList {
         add(HEAD)
         fun put(key: String, value: Any, usual: Any) { if (value != usual) add("$key=$value") }
+        put("start", if (neutral) "neutral" else "", "")
         put("film", film, "")
         put("strength", strength, 1f)
         for ((name, slider) in sliders) put(name, slider.get(adjust), 0f)
@@ -132,6 +135,7 @@ fun parsePhotoEdit(text: String): PhotoEdit? {
             number("zoom", usual.zoom, 1f..Edit.MOST_ZOOM), number("x", usual.x, 0f..1f), number("y", usual.y, 0f..1f),
         ),
         Extras(number("glow", plain.glow, 0f..2f), choice("border", Keys.BORDER, plain.border), values["date"] == "true", choice("leak", Keys.LEAK, plain.leak)),
+        values["start"] == "neutral",
     )
 }
 
@@ -164,9 +168,10 @@ fun Points.shown(): Points = ifEmpty { straight }
 /** A straight line needs no points, so nothing counts as changed. */
 private fun Points.plain(): Points = if (this == straight) emptyList() else this
 
-/** With one more point, and which one that is. */
-fun Points.withPoint(x: Float, y: Float): Pair<Points, Int> {
+/** With one more point, and which one that is. Null where the points beside it leave no room. */
+fun Points.withPoint(x: Float, y: Float): Pair<Points, Int>? {
     val at = shown().count { it.first < x }.coerceIn(1, shown().size - 1)
+    if (shown()[at].first - shown()[at - 1].first < 2.01f * CURVE_GAP) return null
     return shown().toMutableList().apply { add(at, x to y) }.moved(at, x, y) to at
 }
 
@@ -175,7 +180,7 @@ fun Points.moved(at: Int, x: Float, y: Float): Points {
     val p = shown()
     val low = if (at == 0) 0f else p[at - 1].first + CURVE_GAP
     val high = if (at == p.size - 1) 1f else p[at + 1].first - CURVE_GAP
-    return p.mapIndexed { i, point -> if (i == at) x.coerceIn(low, maxOf(low, high)) to y.coerceIn(0f, 1f) else point }.plain()
+    return p.mapIndexed { i, point -> if (i == at) (if (low < high) x.coerceIn(low, high) else point.first) to y.coerceIn(0f, 1f) else point }.plain()
 }
 
 /** Without point [at]. The two ends stay. */

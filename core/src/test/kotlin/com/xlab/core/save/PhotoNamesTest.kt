@@ -1,5 +1,8 @@
 package com.xlab.core.save
 
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
+import com.xlab.core.look.Look
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -37,5 +40,18 @@ class PhotoNamesTest {
         // photos from before version 0.5 do not say
         assertEquals("Photo", kindOf("$shot.jpg"))
         assertEquals("Photo", kindOf("${shot}_velvia.jpg"))
+    }
+
+    @Test fun theNameSaysHowAPhotoCameToItsColors() {
+        val shot = "XLAB_20261225_064056_123"
+        // the camera chip's own picture, since the camera has a choice of kinds
+        assertFalse(wasDeveloped("${shot}_Photo_Normal.jpg"))
+        assertFalse(wasDeveloped("${shot}_Photo_Normal (1).jpg"))
+        for (name in listOf("${shot}_Photo_Neutral.jpg", "${shot}_Photo_Fuji-Velvia.jpg", "${shot}_HDR_Neutral.jpg", "${shot}_HDR_Normal.jpg", "$shot.jpg")) assertTrue(name, wasDeveloped(name))
+        val looks = listOf(Look("neutral", "Neutral"), Look("velvia", "Velvia", "Fuji"), Look("mine-1", "My Gold & more", "Mine"))
+        assertEquals("velvia", filmOf("${shot}_Photo_Fuji-Velvia.jpg", looks)?.id)
+        assertEquals("velvia", filmOf("${shot}_Night_Fuji-Velvia (2).jpg", looks)?.id)
+        assertEquals("mine-1", filmOf(photoName(shot, "HDR", "Mine My Gold & more") + ".jpg", looks)?.id)
+        for (label in listOf("Neutral", "Normal", "Edited", "Kodak-Gone")) assertNull(label, filmOf("${shot}_Photo_$label.jpg", looks))
     }
 }

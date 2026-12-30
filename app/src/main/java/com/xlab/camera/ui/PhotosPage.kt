@@ -50,7 +50,8 @@ import com.xlab.core.render.colorAt
 import com.xlab.core.render.extrasOf
 import com.xlab.core.render.half
 import com.xlab.core.render.turnedSize
-import com.xlab.core.save.kindOf
+import com.xlab.core.save.filmOf
+import com.xlab.core.save.wasDeveloped
 import com.xlab.core.settings.Keys
 import com.xlab.core.settings.Settings
 import kotlinx.coroutines.Dispatchers
@@ -147,12 +148,16 @@ fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, leave:
 private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, photo: Photo, original: Uri, cancel: () -> Unit, saved: (Uri) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // photos from before the camera had a choice of kinds were saved with a film
+    val asSaved = remember(photo) { PhotoEdit(filmOf(photo.name, looks)?.id.orEmpty(), extras = Extras(glow = settings.number(Keys.GLOW)), neutral = wasDeveloped(photo.name)) }
     val fresh = remember(photo) {
         // the camera's neutral look is what a photo starts from anyway
         val film = settings.text(Keys.DEFAULT_LOOK).takeIf { id -> id != "neutral" && looks.any { it.id == id } }.orEmpty()
-        PhotoEdit(film, cut = Edit(shape = settings.text(Keys.ASPECT)), extras = extrasOf(settings))
+        asSaved.copy(film = asSaved.film.ifEmpty { film }, cut = Edit(shape = settings.text(Keys.ASPECT)), extras = extrasOf(settings))
     }
     var start by remember(photo) { mutableStateOf(fresh) }
+    // its name says the film of the copy, not of the photo it was made from
+    var copied by remember(photo) { mutableStateOf(false) }
     var history by remember(photo) { mutableStateOf(History(fresh)) }
     var picture by remember { mutableStateOf<PackedImage?>(null) }
     var rough by remember { mutableStateOf<PackedImage?>(null) }
@@ -171,10 +176,8 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
     val edit = history.now
     val taken = remember(photo) { timeOf(photo.name) ?: 0 }
     val oneAtATime = remember { Mutex() }
-    // the camera chip's own picture has no look, all others were developed with the neutral one
-    val developed = if (kindOf(photo.name) == "Photo") null else looks.find { it.id == "neutral" }
     fun filmOf(e: PhotoEdit) = looks.find { it.id == e.film }
-    fun films(e: PhotoEdit) = Films(developed, filmOf(e), settings.correction(), model.app.looks::table)
+    fun films(e: PhotoEdit) = Films(if (start.neutral) looks.find { it.id == "neutral" } else null, filmOf(e), settings.correction(), model.app.looks::table)
 
     LaunchedEffect(original) {
         withContext(Dispatchers.IO) { context.editOf(photo.uri) }?.let { was ->
@@ -182,6 +185,7 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
             if (!known) problem = "The film of this copy is no longer in the app"
             start = if (known) was else was.copy(film = "")
             history = History(start)
+            copied = true
         }
         withContext(Dispatchers.IO) { runCatching { context.loadOriginal(original, 1800) } }
             .onSuccess {
@@ -227,7 +231,7 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
     }
     LaunchedEffect(comparing) {
         // only its cut stays, or the eye would compare two different pictures
-        before = if (comparing) picture?.let { draw(it, PhotoEdit(cut = edit.cut, extras = Extras(glow = 0f)), LUT_SIZE) } else null
+        before = if (comparing) picture?.let { draw(it, (if (copied) PhotoEdit(neutral = start.neutral) else asSaved).copy(cut = edit.cut), LUT_SIZE) } else null
     }
 
     fun leave() {

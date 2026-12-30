@@ -7,6 +7,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.xlab.core.look.curveThrough
+import kotlin.random.Random
 
 class PhotoEditTest {
     private val full = PhotoEdit(
@@ -16,7 +18,7 @@ class PhotoEditTest {
             Curves(all = listOf(0f to 0.05f, 0.4f to 0.5f, 1f to 1f), blue = listOf(0f to 0f, 1f to 0.8f)),
             List(8) { Mix(it / 10f, -it / 10f, 0.05f) },
         ),
-        Edit(3, -4.5f, "1:1", 1.5f, 0.4f, 0.6f), Extras(0.5f, "white", true, "soft"),
+        Edit(3, -4.5f, "1:1", 1.5f, 0.4f, 0.6f), Extras(0.5f, "white", true, "soft"), neutral = true,
     )
 
     @Test fun everyValueComesBackFromAFile() {
@@ -71,7 +73,7 @@ class PhotoEditTest {
 
     @Test fun pointsOfACurveStayInOrder() {
         val straight = emptyList<Pair<Float, Float>>()
-        val (one, at) = straight.withPoint(0.5f, 0.6f)
+        val (one, at) = straight.withPoint(0.5f, 0.6f)!!
         assertEquals(listOf(0f to 0f, 0.5f to 0.6f, 1f to 1f), one)
         assertEquals(1, at)
         // it cannot pass its neighbours, and ends stay at the ends
@@ -81,5 +83,26 @@ class PhotoEditTest {
         assertEquals(straight, one.without(1))
         // ends are kept
         assertEquals(one, one.without(0))
+    }
+
+    @Test fun noTwoPointsOfACurveEverShareAPlace() {
+        val tight = listOf(0f to 0f, 0.5f to 0f, 0.52f to 1f, 1f to 1f)
+        assertNull(tight.withPoint(0.51f, 0.5f))
+        // a point without room, as a file could hold one, goes up and down but not sideways
+        val crowded = listOf(0f to 0f, 0.5f to 0f, 0.51f to 0.5f, 0.52f to 1f, 1f to 1f)
+        assertEquals(0.51f to 0.7f, crowded.moved(2, 0.9f, 0.7f)[2])
+        val r = Random(9)
+        var p: Points = emptyList()
+        repeat(20_000) { step ->
+            val at = r.nextInt(p.shown().size)
+            p = when (r.nextInt(8)) {
+                in 0..2 -> p.withPoint(r.nextFloat(), r.nextFloat())?.first ?: p
+                7 -> p.without(at)
+                else -> p.moved(at, r.nextFloat() * 1.4f - 0.2f, r.nextFloat() * 1.4f - 0.2f)
+            }
+            for ((a, b) in p.shown().zipWithNext()) assertTrue("step $step: ${p.shown()}", b.first - a.first > CURVE_GAP * 0.99f)
+            val curve = curveThrough(p.shown())
+            for (i in 0..20) assertTrue("step $step", curve(i / 20f).isFinite())
+        }
     }
 }

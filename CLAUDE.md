@@ -95,7 +95,8 @@ merged frame weights and the shading map.
   `EditColor.kt`) for preview and photo alike. It has no C++ twin and needs none: the table is used by the code that already has one. A new
   slider that only changes colors belongs there. One that looks at neighboring pixels does not. `PhotoEdit.toText` is kept inside saved copies, so
   old lines must stay readable. With nothing changed, a photo looks exactly as it was saved: the camera chip's picture untouched, all
-  others with Neutral.
+  others with Neutral. The file name tells them apart: only `Photo_Normal` is the chip's own (`wasDeveloped` in `PhotoNames.kt`). A photo
+  saved with a film before opens with that film.
 - The interface: lettering is Barlow (`res/font`), set once in `XlabTheme`. `Signal` yellow is only for the live camera. `Accent` blue is
   only for what someone adjusted, chose or switched on. Surfaces have no tint. Shared parts are in `Parts.kt`: use those before making new
   ones. Tests must pass at 360 dp and with large text. After a change of the look, run `*picturesForTheReadme` and `tools/make_screens.py`.

@@ -226,12 +226,13 @@ private fun CurveField(channel: Channel, points: Points, histogram: List<Float>,
                 down.consume()
                 val before = now.shown()
                 val near = before.indices.minBy { hypot(before[it].first - x(down.position), before[it].second - y(down.position)) }
-                val hit = hypot(before[near].first - x(down.position), before[near].second - y(down.position)) * side < 24.dp.toPx()
+                val close = hypot(before[near].first - x(down.position), before[near].second - y(down.position)) * side < 24.dp.toPx()
                 val place = x(down.position).coerceIn(0f, 1f)
                 // a new point starts on the line, so nothing jumps
-                val (start, k) = if (hit) before to near else before.withPoint(place, curveThrough(before)(place))
+                val added = if (close) null else before.withPoint(place, curveThrough(before)(place))
+                val (start, k) = added ?: (before to near)
                 val at = start.shown()[k]
-                if (!hit) set(start)
+                if (added != null) set(start)
                 while (true) {
                     val touch = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                     if (!touch.pressed) break

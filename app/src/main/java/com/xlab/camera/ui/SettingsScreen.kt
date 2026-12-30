@@ -157,7 +157,7 @@ fun SettingsScreen(settings: Settings, looks: List<Look>, act: SettingsActions) 
                             RowLine()
                             ActionRow("Import settings and looks", "Replaces your settings with an exported file.", onClick = act.import)
                             RowLine()
-                            ActionRow("Reset everything", "Settings and looks. Your photos stay.") { asking = true }
+                            ActionRow("Reset everything", "Settings, looks and your own presets. Your photos stay.") { asking = true }
                         }
                         else -> SettingRows(specs.filter { it.section == name }, settings, act.set)
                     }

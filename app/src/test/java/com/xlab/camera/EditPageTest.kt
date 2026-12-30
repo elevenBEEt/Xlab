@@ -55,13 +55,14 @@ class EditPageTest {
     }
 
     /** Blue above, brown below. */
-    private fun shoot(kind: String) {
+    private fun shoot(kind: String, note: String = "Normal", film: Look? = null) {
         val w = 240
         val h = 320
         val picture = PackedImage(w, h, IntArray(w * h) { if (it / w < h / 2) PackedImage.pack(0.25f, 0.42f, 0.75f) else PackedImage.pack(0.42f, 0.3f, 0.2f) })
         val file = jpegOf(picture, CubeLut.identity(2), Look("x", "X"), Frame(0, 0, w, h), 0f, 1, 97)
-        val meta = ShotMeta(1_700_000_000_000, 0, note = "Normal", kind = kind)
-        app.saveJpeg(file, meta)
+        val meta = ShotMeta(1_700_000_000_000, 0, note = note, kind = kind)
+        val saved = if (film == null) file else jpegOf(picture, bakeLook(film, Correction(), app.looks.table(film)), Look("x", "X"), Frame(0, 0, w, h), 0f, 1, 97)
+        app.saveJpeg(saved, meta)
         app.saveJpeg(file, meta.copy(note = "Original"), original = true)
     }
 
@@ -154,5 +155,47 @@ class EditPageTest {
             bakeLook(neutral, Correction(), null).sample(p[0], p[1], p[2], p)
             colorOf(copy.uri, y).forEachIndexed { c, v -> assertEquals("$y $c", p[c] * 255, v.toFloat(), 2.5f) }
         }
+    }
+
+    @Test fun photosFromBeforeTheChoiceOfKindsKeepTheLookTheyWereSavedWith() {
+        val velvia = app.looks.looks.value.first { it.id == "velvia" }
+        shoot("Photo", velvia.fullName, velvia)
+        val first = app.photos().single()
+        open()
+        rule.onNodeWithText("Velvia").assertIsSelected()
+        save(2)
+        val copy = app.photos().first { it.uri != first.uri }
+        for (y in listOf(0.2f, 0.8f)) colorOf(first.uri, y).zip(colorOf(copy.uri, y)).forEach { (a, b) -> assertEquals("$y", a.toFloat(), b.toFloat(), 4f) }
+    }
+
+    @Test fun anOlderPhotoWithoutFilmStartsFromNeutralAndSoDoItsCopies() {
+        val neutral = app.looks.looks.value.first { it.id == "neutral" }
+        shoot("Photo", "Neutral", neutral)
+        val first = app.photos().single()
+        open()
+        save(2)
+        val copy = app.photos().first { it.uri != first.uri }
+        // the name of the copy no longer tells what it came from
+        edit()
+        save(3)
+        val again = app.photos().first { it.uri != first.uri && it.uri != copy.uri }
+        for (y in listOf(0.2f, 0.8f)) for (made in listOf(copy, again)) {
+            colorOf(first.uri, y).zip(colorOf(made.uri, y)).forEach { (a, b) -> assertEquals("${made.name} $y", a.toFloat(), b.toFloat(), 2.5f) }
+        }
+    }
+
+    @Test fun comparingKeepsTheCut() {
+        shoot("Photo")
+        open()
+        val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
+        fun shape() = photo.fetchSemanticsNode().size.let { it.width / it.height.toFloat() }
+        rule.onNodeWithText("Crop").performClick()
+        rule.onNodeWithText("1:1").performClick()
+        rule.waitUntil(20_000) { shape() > 0.98f }
+        rule.onNodeWithText("Light").performClick()
+        slide("Exposure", 2f)
+        rule.runOnUiThread { photo.fetchSemanticsNode().config[SemanticsActions.CustomActions].first().action() }
+        rule.waitUntil(20_000) { rule.onAllNodesWithText("As it was").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1f, shape(), 0.02f)
     }
 }
