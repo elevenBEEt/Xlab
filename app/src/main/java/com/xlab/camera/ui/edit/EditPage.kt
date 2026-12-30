@@ -23,12 +23,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xlab.camera.Diagnostics
 import com.xlab.camera.save.CloseUp
 import com.xlab.camera.save.Photo
+import com.xlab.camera.save.dateOf
 import com.xlab.camera.save.editOf
 import com.xlab.camera.save.loadOriginal
 import com.xlab.camera.save.openedAt
-import com.xlab.camera.save.originOf
 import com.xlab.camera.save.photos
 import com.xlab.camera.save.saveAgain
+import com.xlab.camera.save.sharpenFor
 import com.xlab.camera.save.showCloseUp
 import com.xlab.camera.save.showEdited
 import com.xlab.camera.save.timeOf
@@ -133,7 +134,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
 
     LaunchedEffect(original) {
         // the date it is written on with is that of the photo, not of its copy
-        if (photo.foreign) taken = withContext(Dispatchers.IO) { context.originOf(original).timeMillis } ?: taken
+        if (photo.foreign) taken = withContext(Dispatchers.IO) { context.dateOf(original, photo.uri.takeIf { it != original }) }
         // a photo that is opened for the first time can be a finished one of Xlab. What was done to it is already in it
         if (photo.uri != original) withContext(Dispatchers.IO) { context.editOf(photo.uri) }?.let { was ->
             val known = was.film.isEmpty() || looks.any { it.id == was.film }
@@ -186,7 +187,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     suspend fun draw(from: Worked, s: Sight, size: Int) = s.edit.let { e -> drawn { showEdited(from.of(e), drawnFilm(s), bakeEdit(e, films(e), size), e, taken) } }
     suspend fun drawClose(of: Part, s: Sight, size: Int) = (full ?: picture)?.let { from ->
         val e = s.edit
-        drawn { showCloseUp(from.of(e), drawnFilm(s), bakeEdit(e, films(e), size), e, taken, settings.number(Keys.SHARPEN), of.wider(0.15f)) }
+        drawn { showCloseUp(from.of(e), drawnFilm(s), bakeEdit(e, films(e), size), e, taken, settings.sharpenFor(photo.foreign), of.wider(0.15f)) }
     }
     // what the clear pictures on the screen were made from: a small copy that was finished late must not replace them
     var clear by remember { mutableStateOf<Sight?>(null) }
@@ -317,7 +318,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
                     // both at once could be too much, and then the photo that is being finished would be lost
                     model.app.pending.first { it == 0 }
                     val e = history.now
-                    runCatching { withContext(Dispatchers.Default) { context.saveAgain(original, filmOf(e), bakeEdit(e, films(e)), settings, e, photo.foreign) } }
+                    runCatching { withContext(Dispatchers.Default) { context.saveAgain(original, filmOf(e), bakeEdit(e, films(e)), settings, e, photo.foreign, taken.takeIf { photo.foreign }) } }
                         .onSuccess {
                             model.set(Keys.LAST_EDIT, PhotoEdit().taking(e, Share.colors).toText())
                             saved(it)

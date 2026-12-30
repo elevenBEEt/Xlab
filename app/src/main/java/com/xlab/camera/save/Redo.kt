@@ -137,7 +137,7 @@ fun Context.editOf(photo: Uri): PhotoEdit? = runCatching {
 }.onFailure { Diagnostics.log("Could not read how a photo was edited", it) }.getOrNull()
 
 /** Saves a new photo from an original. [lut] has all the colors of the [edit], which is kept inside the photo so it can be changed again. */
-fun Context.saveAgain(uri: Uri, film: Look?, lut: CubeLut, settings: Settings, edit: PhotoEdit, /** Someone's own photo, not one that Xlab took. */ foreign: Boolean = false): Uri {
+fun Context.saveAgain(uri: Uri, film: Look?, lut: CubeLut, settings: Settings, edit: PhotoEdit, /** Someone's own photo, not one that Xlab took. */ foreign: Boolean = false, /** Its date as the editor showed it. */ dated: Long? = null): Uri {
     // better known now than when the copy opens without its changes
     val notes = checkNotNull(edit.textWithin(MOST_NOTES)) { "There are too many brush strokes in this photo" }
     val loaded = loadOriginal(uri)
@@ -152,7 +152,7 @@ fun Context.saveAgain(uri: Uri, film: Look?, lut: CubeLut, settings: Settings, e
         val from = originOf(uri)
         val now = System.currentTimeMillis()
         val shot = sourcesOfCopies().entries.firstOrNull { it.value == uri }?.key ?: shotAt(now)
-        ShotMeta(from.timeMillis ?: now, 0, note = note, details = notes, shot = shot, make = from.make, model = from.model)
+        ShotMeta(dated ?: from.timeMillis ?: now, 0, note = note, details = notes, shot = shot, make = from.make, model = from.model)
     } else {
         val name = contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
         val plain = ShotMeta(name?.let(::timeOf) ?: System.currentTimeMillis(), 0, note = note, details = notes)
@@ -160,7 +160,7 @@ fun Context.saveAgain(uri: Uri, film: Look?, lut: CubeLut, settings: Settings, e
         if (name == null) plain else plain.copy(kind = kindOf(name), shot = shotOf(name) ?: plain.shot)
     }
     val taken = meta.timeMillis
-    val made = saveJpeg(jpegOf(picture, lut, edit.finish(film), frame, settings.number(Keys.SHARPEN), taken.toInt(), settings.number(Keys.QUALITY).toInt(), edit.extras, taken), meta)
+    val made = saveJpeg(jpegOf(picture, lut, edit.finish(film), frame, settings.sharpenFor(foreign), taken.toInt(), settings.number(Keys.QUALITY).toInt(), edit.extras, taken), meta)
     if (foreign) keepSource(meta.shot, uri)
     return made
 }

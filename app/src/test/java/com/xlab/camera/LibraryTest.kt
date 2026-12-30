@@ -253,6 +253,16 @@ class LibraryTest {
         assertNotNull(app.photos().single().original)
     }
 
+    @Test fun deletingTheCopyOfOnePhotoLeavesThoseOfOthersAlone() {
+        val own = listOf("one.png", "two.png").map { name -> Uri.fromFile(File(app.filesDir, name).apply { outputStream().use { Bitmap.createBitmap(60, 40, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) } }) }
+        for (uri in own) app.saveAgain(uri, null, CubeLut.identity(2), Settings(), PhotoEdit(cut = Edit(shape = "full")), foreign = true)
+        val all = app.photos()
+        assertEquals(own.toSet(), all.map { it.original }.toSet())
+        app.deletePhoto(all.first { it.original == own[0] }, all)
+        assertEquals(listOf(own[1]), app.photos().map { it.original })
+        assertEquals(listOf(own[1]), app.contentResolver.persistedUriPermissions.map { it.uri })
+    }
+
     @Test fun aHugePhotoIsOpenedSmallerAndATinyOneNotAtAll() {
         assertEquals(1f, com.xlab.camera.save.openedAt(4080, 3060), 0f)
         for ((w, h) in listOf(16320 to 12240, 12000 to 3000, 3000 to 30000)) com.xlab.camera.save.openedAt(w, h).let { assertEquals(12.48f, w * it * h * it / 1e6f, 0.02f) }

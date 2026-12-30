@@ -6,6 +6,8 @@ import android.net.Uri
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 import com.xlab.camera.Diagnostics
+import com.xlab.core.settings.Keys
+import com.xlab.core.settings.Settings
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -41,6 +43,13 @@ internal fun Context.originOf(uri: Uri): Origin {
         ?.let { runCatching { SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).parse(it)?.time }.getOrNull() }
     return Origin(written ?: takenAsListed(uri), notes?.getAttribute(ExifInterface.TAG_MAKE), notes?.getAttribute(ExifInterface.TAG_MODEL))
 }
+
+/** When a photo from elsewhere was taken. One without a date keeps that of its first [copy], if this is one, and else it is today's. */
+internal fun Context.dateOf(original: Uri, copy: Uri?): Long =
+    originOf(original).timeMillis ?: copy?.let { originOf(it).timeMillis } ?: System.currentTimeMillis()
+
+/** The fine sharpening at the very end. A photo from elsewhere was sharpened already by whatever made it. */
+internal fun Settings.sharpenFor(foreign: Boolean) = if (foreign) 0f else number(Keys.SHARPEN)
 
 /** Pictures such as screenshots have no notes, but Android knows when they came. */
 private fun Context.takenAsListed(uri: Uri): Long? = runCatching {

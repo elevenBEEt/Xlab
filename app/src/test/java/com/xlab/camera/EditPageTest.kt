@@ -21,6 +21,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
+import com.xlab.camera.save.saveAgain
+import com.xlab.camera.save.dateOf
 import com.xlab.camera.save.ShotMeta
 import com.xlab.camera.save.editOf
 import com.xlab.camera.save.jpegOf
@@ -644,6 +646,42 @@ class EditPageTest {
         file.delete()
         rule.onNodeWithText("Edit").performClick()
         waitFor("The photo this copy was made from is gone")
+    }
+
+    /** Something else made it, and sharpened it already. */
+    @Test fun aPhotoFromElsewhereIsNotSharpenedASecondTime() {
+        val file = java.io.File(app.filesDir, "stripes.png").apply {
+            outputStream().use { Bitmap.createBitmap(IntArray(600 * 800) { (if (it % 600 / 12 % 2 == 0) 90 else 160).let { v -> android.graphics.Color.rgb(v, v, v) } }, 600, 800, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        app.settings.set(com.xlab.core.settings.Keys.SHARPEN, "1.0")
+        choosing(Uri.fromFile(file))
+        waitFor("Save copy")
+        val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
+        rule.waitUntil(20_000) { runCatching { photo.assertIsDisplayed() }.isSuccess }
+        rule.openTool("Light")
+        rule.runOnIdle { photo.fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == "Look closer" }.action() }
+        // the clear one comes a moment later
+        repeat(20) { Thread.sleep(60); rule.mainClock.advanceTimeBy(100); rule.waitForIdle() }
+        photo.captureToImage().asAndroidBitmap().let { b -> List(b.width / 2) { b.getPixel(b.width / 4 + it, b.height / 2) and 255 } }.let { assertTrue("close up ${it.min()} ${it.max()}", it.min() >= 86 && it.max() <= 164) }
+        save(1)
+        val saved = app.contentResolver.openInputStream(app.photos().single().uri)!!.use { BitmapFactory.decodeStream(it) }
+        List(600) { saved.getPixel(it, 400) and 255 }.let { assertTrue("saved ${it.min()} ${it.max()}", it.min() >= 86 && it.max() <= 164) }
+    }
+
+    /** A screenshot has no date. What the screen writes on it has to be what is saved, and a later copy has that of the first. */
+    @Test fun aPhotoWithoutADateKeepsThatOfItsFirstCopy() {
+        val file = java.io.File(app.filesDir, "undated.png").apply { outputStream().use { Bitmap.createBitmap(300, 400, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        val own = Uri.fromFile(file)
+        fun date(uri: Uri) = app.contentResolver.openInputStream(uri)!!.use { androidx.exifinterface.media.ExifInterface(it).getAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL)!! }
+        val now = System.currentTimeMillis()
+        assertTrue(app.dateOf(own, null) in now..now + 60_000)
+        val first = app.saveAgain(own, null, CubeLut.identity(2), com.xlab.core.settings.Settings(), PhotoEdit(cut = Edit(shape = "full")), foreign = true, dated = 1_000_000_000_000)
+        assertTrue(date(first), date(first).startsWith("2001:09:0"))
+        open()
+        rule.openTool("Light")
+        slide("Exposure", 1f)
+        save(2)
+        assertEquals(date(first), date(app.photos().first { it.uri != first }.uri))
     }
 
     @Test fun aNewCopyIsShownAlsoWhenTheGridWasOpen() {
