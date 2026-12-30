@@ -19,6 +19,7 @@ import com.xlab.core.edit.PhotoEdit
 import com.xlab.core.edit.Spot
 import com.xlab.core.edit.follow
 import com.xlab.core.raw.PackedImage
+import com.xlab.core.render.Edit
 import com.xlab.core.render.Guide
 import com.xlab.core.render.Placing
 import com.xlab.core.render.turnedSize
@@ -85,6 +86,9 @@ class EditTools {
     var mixPart by mutableIntStateOf(1)
     var wheel by mutableIntStateOf(0)
 
+    /** How the photo was cut before a finger took hold of the frame. */
+    var framed: Edit? = null
+
     /** What a finger holds on to. */
     var grab: Grab? = null
 
@@ -117,6 +121,8 @@ class PhotoTool(
     val cancel: () -> Unit = {},
     /** The same for whoever cannot see the photo. */
     val steps: List<Pair<String, () -> Unit>> = emptyList(),
+    /** It has something to hold on to at the very edge, where a finger lands beside the photo. */
+    val beside: Boolean = false,
     /** On top of the photo. [Seen] turns places of the photo into places on the screen. */
     val draw: DrawScope.(Seen) -> Unit = {},
 )
@@ -141,14 +147,15 @@ internal fun DrawScope.knob(at: Offset, color: Color = Bright, size: Float = 8f)
 }
 
 /** Everything a tool on the photo needs to know. What each of them does with it stands beside its panel. */
-class Touching(val edit: PhotoEdit, val act: EditActions, val t: EditTools, val source: PackedImage) {
+class Touching(val edit: PhotoEdit, val act: EditActions, val t: EditTools, val source: PackedImage, /** All of the photo is shown, as while it is cut. */ whole: Boolean = false) {
     val w = source.width
     val h = source.height
-    val placing = Placing(edit.cut, w, h, edit.extras.border)
+    private val shown = if (whole) edit.uncut() else edit
+    val placing = Placing(shown.cut, w, h, shown.extras.border)
     fun view(p: Spot) = placing.fromOriginal(p).let { Offset(it.x, it.y) }
     fun original(p: Offset) = placing.toOriginal(p.x, p.y)
     /** Width to height of what is shown, without a border. */
-    val shape: Float = turnedSize(w, h, edit.cut).let { (a, b) -> edit.cut.frame(a, b).let { it.width / it.height.toFloat() } }
+    val shape: Float = turnedSize(w, h, shown.cut).let { (a, b) -> shown.cut.frame(a, b).let { it.width / it.height.toFloat() } }
 
     fun forTab(tab: String): PhotoTool? = when (tab) {
         "Color" -> colorTouch()

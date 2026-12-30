@@ -140,4 +140,12 @@ class PhotoEditTest {
         assertEquals(0f, r[48] + b[32] + g[32], 0f)
         assertEquals(1f, g[0], 0f)
     }
+
+    @Test fun aFreeFrameIsKept() {
+        val e = PhotoEdit(cut = com.xlab.core.render.Edit(shape = "free", x = 0.4f, y = 0.55f, wide = 0.5f, high = 0.75f))
+        val line = "Xlab edit 1;shape=free;x=0.4;y=0.55;wide=0.5;high=0.75"
+        assertEquals(line, e.toText())
+        assertEquals(e, parsePhotoEdit(line))
+        assertEquals(1f / 6, parsePhotoEdit("Xlab edit 1;shape=free;wide=0;high=7")!!.cut.wide, 0f)
+    }
 }

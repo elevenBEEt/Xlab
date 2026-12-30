@@ -84,13 +84,67 @@ class TurnTest {
         for (zoom in listOf(1f, 1.7f, 6f)) for (x in listOf(-1f, 0f, 0.4f, 1f, 3f)) Edit(shape = "3:2", zoom = zoom, x = x, y = 1 - x).frame(4000, 3000).run {
             assertTrue("$this", this.x >= 0 && this.y >= 0 && this.x + width <= 4000 && this.y + height <= 3000 && width >= 600)
         }
-        // a cut that was pushed over the edge comes back at once, and the slowest finger still moves it
-        val far = Edit(zoom = 2f).moved(5f, 0f, 1f, 400, 300)
-        assertEquals(0.25f, far.x, 0.003f)
-        assertTrue(far.moved(-0.01f, 0f, 1f, 400, 300).x > far.x)
-        assertEquals(6f, Edit().moved(0f, 0f, 99f, 400, 300).zoom, 0f)
+        // a frame that was pushed over the edge comes back at once
+        assertEquals(0.75f, Edit(zoom = 2f).placed(5f, 0.5f, 400, 300).x, 0f)
         assertEquals(turned(scene(400, 300), 1, 4f).let { it.width to it.height }, turnedSize(400, 300, 1, 4f))
         val all = Edit().let { e -> generateSequence(e) { it.copy(quarter = (it.quarter + 1) % 4) }.take(4).map { it.quarter }.toList() }
         assertEquals(listOf(0, 1, 2, 3), all)
+    }
+
+    private fun near(want: Box, got: Box) = listOf(want.left to got.left, want.top to got.top, want.right to got.right, want.bottom to got.bottom).forEach { (a, b) -> assertEquals("$want $got", a, b, 1e-4f) }
+
+    /** Whatever corner is pulled, the one opposite stays, and a chosen shape stays that shape until a side is pulled. */
+    @Test fun aFrameIsPulledByItsCornersAndSides() {
+        val free = Edit(shape = "free")
+        near(Box(0f, 0f, 0.7f, 0.6f), free.pulled(1, 1, 0.7f, 0.6f, 4000, 3000).box(4000, 3000))
+        near(Box(0.2f, 0.1f, 1f, 1f), free.pulled(-1, -1, 0.2f, 0.1f, 4000, 3000).box(4000, 3000))
+        assertEquals(Frame(0, 0, 2800, 1800), free.pulled(1, 1, 0.7f, 0.6f, 4000, 3000).frame(4000, 3000))
+        for ((w, h) in listOf(4000 to 3000, 3000 to 4000)) for (shape in listOf("4:3", "1:1", "16:9", "full")) for (r in listOf(-1, 1)) for (d in listOf(-1, 1)) {
+            val from = Edit(shape = shape, zoom = 1.6f, x = 0.45f, y = 0.52f)
+            val a = from.box(w, h)
+            for ((px, py) in listOf(0.5f + r * 0.2f to 0.5f + d * 0.1f, 0.5f + r * 3f to 0.5f + d * 3f, 0.5f - r * 3f to 0.5f - d * 3f)) {
+                val e = from.pulled(r, d, px, py, w, h)
+                val b = e.box(w, h)
+                assertEquals(shape, e.shape)
+                assertEquals("$shape", a.width / a.height, b.width / b.height, 1e-3f)
+                assertEquals(if (r > 0) a.left else a.right, if (r > 0) b.left else b.right, 1e-4f)
+                assertEquals(if (d > 0) a.top else a.bottom, if (d > 0) b.top else b.bottom, 1e-4f)
+                assertTrue("$b", b.left > -1e-4f && b.top > -1e-4f && b.right < 1.0001f && b.bottom < 1.0001f && b.width > 0.09f)
+            }
+        }
+        // the finger is on the corner while there is room
+        assertEquals(0.8f, Edit(shape = "full", zoom = 2f).pulled(1, 1, 0.8f, 0.5f, 4000, 3000).box(4000, 3000).right, 1e-4f)
+        val side = Edit(shape = "1:1").pulled(1, 0, 0.6f, 0.9f, 4000, 3000)
+        assertEquals("free", side.shape)
+        near(Box(0.125f, 0f, 0.6f, 1f), side.box(4000, 3000))
+        // it can be pulled neither shut nor inside out
+        assertEquals(1f / 6, free.pulled(1, 0, -5f, 0f, 4000, 3000).wide, 1e-4f)
+        assertEquals(1f, free.pulled(-1, -1, -5f, -5f, 4000, 3000).wide, 0f)
+    }
+
+    @Test fun anotherShapeStaysInTheSamePlace() {
+        val square = Edit(shape = "1:1", zoom = 1.5f, x = 0.4f, y = 0.4f)
+        near(square.box(4000, 3000), square.shaped("free", 4000, 3000).box(4000, 3000))
+        val free = Edit(shape = "free", x = 0.3f, y = 0.6f, wide = 0.4f, high = 0.5f)
+        for (shape in listOf("1:1", "16:9", "full")) {
+            val e = free.shaped(shape, 4000, 3000)
+            val b = e.box(4000, 3000)
+            assertEquals(shape to (1f to 1f), e.shape to (e.wide to e.high))
+            assertTrue("$b", b.left > 0.0999f && b.right < 0.5001f && b.top > 0.3499f && b.bottom < 0.8501f)
+            assertTrue("one of them reaches the edge", b.width > 0.3999f || b.height > 0.4999f)
+        }
+    }
+
+    /** What is in the frame before a quarter turn is in it afterwards. */
+    @Test fun aFrameTurnsWithThePhoto() {
+        for (cut in listOf(Edit(shape = "free", x = 0.3f, y = 0.6f, wide = 0.4f, high = 0.5f), Edit(shape = "1:1", zoom = 2f, x = 0.3f, y = 0.7f), Edit(shape = "4:3", zoom = 2f, x = 0.3f, y = 0.6f))) {
+            val was = cut.frame(400, 300)
+            val now = cut.quarterTurned().frame(300, 400)
+            assertEquals(was.height to was.width, now.width to now.height)
+            // the first column is the last row now
+            assertEquals("$cut", 300f - was.y - was.height, now.x.toFloat(), 1f)
+            assertEquals("$cut", was.x.toFloat(), now.y.toFloat(), 1f)
+            assertEquals(cut, generateSequence(cut) { it.quarterTurned() }.elementAt(4).let { it.copy(x = Math.round(it.x * 1e4f) / 1e4f, y = Math.round(it.y * 1e4f) / 1e4f) })
+        }
     }
 }

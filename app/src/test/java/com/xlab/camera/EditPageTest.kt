@@ -466,8 +466,8 @@ class EditPageTest {
         fun shape() = photo.fetchSemanticsNode().size.let { it.width / it.height.toFloat() }
         rule.openTool("Crop")
         rule.onNodeWithText("1:1").performClick()
-        rule.waitUntil(20_000) { shape() > 0.98f }
         rule.openTool("Light")
+        rule.waitUntil(20_000) { shape() > 0.98f }
         slide("Exposure", 2f)
         rule.runOnUiThread { photo.fetchSemanticsNode().config[SemanticsActions.CustomActions].first().action() }
         rule.waitUntil(20_000) { rule.onAllNodesWithText("As it was").fetchSemanticsNodes().isNotEmpty() }
@@ -475,30 +475,34 @@ class EditPageTest {
     }
 
     /** The small copy that follows a finger is a little wider or narrower than the clear one, which must not end the touch. */
-    @Test fun cuttingByHandGoesAsFarAsTheFingers() = cuttingByHand(turned = false)
+    @Test fun cuttingByHandGoesAsFarAsTheFinger() = cuttingByHand(turned = false)
     /** Here a side of the photo is no longer the side of the original. */
-    @Test fun cuttingATurnedPhotoGoesAsFarAsTheFingers() = cuttingByHand(turned = true)
+    @Test fun cuttingATurnedPhotoGoesAsFarAsTheFinger() = cuttingByHand(turned = true)
 
     private fun cuttingByHand(turned: Boolean) {
         shoot("Photo", w = 1530, h = 2040)
         open()
         rule.openTool("Crop")
         if (turned) for (name in listOf("Turn", "1:1")) rule.onNodeWithText(name).performScrollTo().performClick()
-        if (turned) rule.waitUntil(20_000) { Thread.sleep(50); rule.onNodeWithContentDescription("The photo as it will be saved").fetchSemanticsNode().size.let { it.width == it.height } }
         val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
         fun settle() { repeat(4) { Thread.sleep(60); rule.waitForIdle() } }
         fun touch(what: androidx.compose.ui.test.TouchInjectionScope.() -> Unit) { photo.performTouchInput(what); settle() }
-        val size = photo.fetchSemanticsNode().size
-        touch { down(0, center - Offset(100f, 0f)); down(1, center + Offset(100f, 0f)) }
-        repeat(10) { touch { updatePointerBy(0, Offset(-10f, 0f)); updatePointerBy(1, Offset(10f, 0f)); move() } }
-        touch { up(0); up(1) }
-        touch { down(center) }
-        repeat(6) { touch { moveBy(Offset(0f, size.height * 0.05f)) } }
+        // all of it is there, lying on its side after a turn
+        rule.waitUntil(20_000) { Thread.sleep(50); photo.fetchSemanticsNode().size.let { kotlin.math.abs(it.width / it.height.toFloat() - if (turned) 4f / 3 else 3f / 4) < 0.02f } }
+        settle()
+        // the corner at the left and top comes half way, so half as much is kept in both directions
+        val from = if (turned) 0.125f else 0f
+        touch { down(Offset(width * from, 0f)) }
+        for (k in 1..6) touch { moveTo(Offset(width * (from + (0.5f - from) * k / 6), height * 0.5f * k / 6)) }
+        touch { up() }
+        touch { down(Offset(width * 0.7f, height * 0.75f)) }
+        repeat(6) { touch { moveBy(Offset(0f, -height * 0.05f)) } }
         touch { up() }
         save(2)
         val cut = app.photos().firstNotNullOf { app.editOf(it.uri) }.cut
         assertEquals("$cut", 2f, cut.zoom, 0.05f)
-        assertEquals("$cut", 0.35f, cut.y, 0.02f)
+        assertEquals("$cut", if (turned) 0.6875f else 0.75f, cut.x, 0.02f)
+        assertEquals("$cut", 0.45f, cut.y, 0.02f)
     }
 
     /** Close up it has to be every pixel of the original, sharpened as the saved photo is. */

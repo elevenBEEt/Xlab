@@ -42,9 +42,10 @@ class CropToolTest : EditorOnScreen() {
         // asked for and not wanted after all
         tap("Draw a line")
         tap("Draw a line")
-        // a drag frames the photo again
-        on { down(center); moveBy(Offset(width * 0.1f, 0f)); moveBy(Offset(width * 0.1f, 0f)); up() }
-        assertTrue(framed > 0.1f)
+        // a drag moves the frame again
+        val before = edit.cut
+        on { down(center); moveBy(Offset(width * 0.05f, 0f)); up() }
+        assertTrue(edit.cut.x > before.x + 0.02f)
         tap("Reset")
         tool("Perspective")
         rule.onNodeWithContentDescription("Vertical").performScrollTo()
@@ -86,6 +87,82 @@ class CropToolTest : EditorOnScreen() {
         rule.waitUntil(20_000) { edit.cut.angle != 0f }
         assertEquals(-6f, edit.cut.angle, 0.7f)
         assertEquals(1, steps)
+    }
+
+    private fun corner(from: Pair<Float, Float>, to: Pair<Float, Float>) = drag(from, (from.first + to.first) / 2 to (from.second + to.second) / 2, to)
+
+    @Test fun theFrameIsPulledByItsCornersAndSides() {
+        show(PhotoEdit(cut = Edit(shape = "full")))
+        val shape = photo.fetchSemanticsNode().size.let { it.width.toFloat() / it.height }
+        tool("Crop")
+        assertEquals("all of the photo", shape, photo.fetchSemanticsNode().size.let { it.width.toFloat() / it.height }, 0.01f)
+        // a chosen shape stays
+        corner(0f to 0f, 0.3f to 0.3f)
+        assertEquals("full", edit.cut.shape)
+        edit.cut.box(600, 450).let { assertEquals(0.3f, it.left, 0.01f); assertEquals(0.3f, it.top, 0.01f); assertEquals(1f, it.right, 0.001f); assertEquals(1f, it.bottom, 0.001f) }
+        picture("crop-shape")
+        tap("Free")
+        assertEquals("free", edit.cut.shape)
+        val drawings = drawn
+        corner(1f to 1f, 0.8f to 0.9f)
+        edit.cut.box(600, 450).let { assertEquals(0.3f, it.left, 0.01f); assertEquals(0.8f, it.right, 0.01f); assertEquals(0.9f, it.bottom, 0.01f) }
+        assertEquals("the photo itself stays as it is", drawings, drawn)
+        picture("crop-free")
+        assertEquals(3, steps)
+        // inside it is moved, no further than the edge
+        corner(0.5f to 0.6f, 0.4f to 0.6f)
+        assertEquals(0.2f, edit.cut.box(600, 450).left, 0.01f)
+        corner(0.4f to 0.6f, 0.9f to 0.6f)
+        assertEquals(1f, edit.cut.box(600, 450).right, 0.001f)
+        // out in the dark there is nothing to hold
+        val was = edit
+        corner(0.1f to 0.1f, 0.3f to 0.3f)
+        assertEquals(was, edit)
+        tap("Reset")
+        assertEquals(taken.cut, edit.cut)
+        // elsewhere only what is kept is shown
+        tap("1:1")
+        tool("Light")
+        assertEquals(1f, photo.fetchSemanticsNode().size.let { it.width.toFloat() / it.height }, 0.01f)
+    }
+
+    @Test fun aSideMakesTheShapeFreeAndASecondFingerTakesItBack() {
+        show(PhotoEdit(cut = Edit(shape = "1:1")))
+        tool("Crop")
+        corner(0.875f to 0.4f, 0.7f to 0.4f)
+        assertEquals("free", edit.cut.shape)
+        assertEquals(0.7f, edit.cut.box(600, 450).right, 0.01f)
+        assertEquals(0.125f, edit.cut.box(600, 450).left, 0.01f)
+        val was = edit
+        on { down(0, p(0.7f, 0.4f)); updatePointerBy(0, Offset(-60f, 0f)); move() }
+        assertTrue(edit != was)
+        on { down(1, p(0.3f, 0.6f)); updatePointerBy(1, Offset(-60f, 0f)); move(); up(1); up(0) }
+        assertEquals(was, edit)
+        assertEquals(1, steps)
+    }
+
+    /** A finger seldom lands exactly on a corner, and at the edge of the photo it lands beside it as often as on it. */
+    @Test fun aCornerIsHeldFromBesideThePhoto() {
+        show(PhotoEdit(cut = Edit(shape = "full")))
+        tool("Crop")
+        tap("Free")
+        val d = rule.density.density
+        on { down(Offset(-12 * d, -12 * d)); moveBy(Offset(width * 0.1f, height * 0.1f)); moveBy(Offset(width * 0.1f, height * 0.1f)); up() }
+        edit.cut.box(600, 450).let { assertEquals(0.2f, it.left, 0.005f); assertEquals(0.2f, it.top, 0.005f) }
+    }
+
+    @Test fun theFrameCanBeSetWithoutSeeingIt() {
+        show(PhotoEdit(cut = Edit(shape = "full")))
+        tool("Crop")
+        fun does(name: String) { rule.runOnUiThread { photo.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.CustomActions].first { it.label == name }.action() }; rule.waitForIdle() }
+        repeat(2) { does("Cut more off the left") }
+        does("Cut more off the bottom")
+        edit.cut.box(600, 450).let { assertEquals(0.1f, it.left, 1e-4f); assertEquals(0.95f, it.bottom, 1e-4f); assertEquals(1f, it.right, 1e-4f) }
+        does("Move the frame left")
+        assertEquals(0.05f, edit.cut.box(600, 450).left, 1e-4f)
+        does("Cut less off the bottom")
+        assertEquals(1f, edit.cut.box(600, 450).bottom, 1e-4f)
+        assertEquals(5, steps)
     }
 
     /** The white lines that Masking shows lie exactly on the edges of the photo, also when it is cut, set upright and has a border. */
@@ -150,8 +227,7 @@ class CropToolTest : EditorOnScreen() {
         tool("Light")
         tool("Crop")
         drag(0.2f to 0.4f, 0.4f to 0.45f, 0.7f to 0.5f)
-        assertEquals("it is framed again", 0f, edit.cut.angle, 0f)
-        assertTrue(framed > 0.1f)
+        assertEquals("the frame is there again", 0f, edit.cut.angle, 0f)
     }
 
     /** A line is drawn best from close up. After it all of the photo is there again, as fingers cut now and can no longer zoom out. */
@@ -164,9 +240,6 @@ class CropToolTest : EditorOnScreen() {
         drag(0.2f to 0.4f, 0.4f to 0.45f, 0.7f to 0.5f)
         assertTrue("${edit.cut}", edit.cut.angle != 0f)
         org.junit.Assert.assertNull(part)
-        val before = framed
-        drag(0.3f to 0.5f, 0.4f to 0.5f, 0.5f to 0.5f)
-        assertEquals("as far as the finger", 0.2f, framed - before, 0.04f)
     }
 
     @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 1f) fun everythingFitsASmallScreen() = everything("small")

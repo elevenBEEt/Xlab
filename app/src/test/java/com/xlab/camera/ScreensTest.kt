@@ -652,7 +652,8 @@ class ScreensTest {
         var touched by mutableStateOf<Offset?>(null)
         var comparing by mutableStateOf(false)
         var mine by mutableStateOf(emptyList<Preset>())
-        var moved = 0f
+        var whole by mutableStateOf(false)
+        var source by mutableStateOf<com.xlab.core.edit.Worked?>(null)
         var part by mutableStateOf<com.xlab.core.render.Part?>(null)
         val edit get() = history.now
         var working by mutableStateOf(false)
@@ -660,10 +661,10 @@ class ScreensTest {
 
         @Composable
         fun Show() = EditPhoto(
-            EditUi(picture, edit, looks, samples, mine, history.canUndo, history.canRedo, bars, family, touched, comparing, working = working),
+            EditUi(picture, edit, looks, samples, mine, history.canUndo, history.canRedo, bars, family, touched, comparing, working = working, source = source, whole = whole),
             EditActions(
                 change = { e, key -> history = history.put(e, key) }, done = { history = history.settled() }, undo = { history = history.undo() }, redo = { history = history.redo() },
-                compare = { comparing = it }, family = { family = it }, pick = { at, picked -> touched = at; family = 1; picked(1) }, move = { dx, _, _ -> moved += dx }, closer = { part = it },
+                compare = { comparing = it }, family = { family = it }, pick = { at, picked -> touched = at; family = 1; picked(1) }, whole = { whole = it }, closer = { part = it },
                 keepPreset = { n, s, g -> mine = mine + Preset("p${mine.size}", n, edit, s, g) }, changePreset = { p -> mine = mine.map { if (it.id == p.id) p else it } }, deletePreset = { mine = mine - it },
             ),
         )
@@ -680,9 +681,10 @@ class ScreensTest {
         assertEquals("portra", e.edit.film)
         slide("Strength", 0.6f)
         assertEquals(0.6f, e.edit.strength, 0.01f)
-        // the picture only moves while it is being cut
+        // a frame only moves while it is being cut
+        val cut = e.edit.cut
         thePhoto.performTouchInput { swipeRight() }
-        assertEquals(0f, e.moved, 0f)
+        assertEquals(cut, e.edit.cut)
 
         rule.openTool("Light")
         for ((name, slider) in lightSliders) {
@@ -698,13 +700,18 @@ class ScreensTest {
         picture("edit-color")
 
         rule.openTool("Crop")
+        // the shapes need to know how large the photo is
+        e.source = com.xlab.core.edit.Worked(com.xlab.core.raw.PackedImage(400, 300, IntArray(120_000)))
+        rule.waitForIdle()
         rule.onNodeWithText("1:1").performClick()
         rule.onNodeWithText("Turn").performClick()
         slide("Straighten", -3f)
         assertEquals("1:1" to 1, e.edit.cut.shape to e.edit.cut.quarter)
         assertEquals(-3f, e.edit.cut.angle, 0.1f)
-        thePhoto.performTouchInput { swipeRight() }
-        assertTrue("${e.moved}", e.moved > 0.2f)
+        // it is as wide as the photo, so it moves up and down
+        val y = e.edit.cut.y
+        thePhoto.performTouchInput { down(center); moveBy(Offset(0f, height * 0.05f)); moveBy(Offset(0f, height * 0.05f)); up() }
+        assertTrue("${e.edit.cut}", e.edit.cut.y > y + 0.05f)
         picture("edit-crop")
 
         rule.openTool("Extras")
@@ -833,7 +840,6 @@ class ScreensTest {
         rule.waitForIdle()
         assertEquals("${e.part}", 0f, e.part!!.top, 0.001f)
         assertEquals("${e.part}", part.bottom - part.top, e.part!!.bottom, 0.01f)
-        assertEquals(0f, e.moved, 0f)
         assertEquals(PhotoEdit(), e.edit)
 
         // it stays that close in another tool
@@ -919,6 +925,7 @@ class ScreensTest {
     @Test fun touchesFindThePhotoAfterItChangedItsSize() {
         val e = Editing(PhotoEdit(), looks, tone(3))
         var high by mutableStateOf(700.dp)
+        e.source = com.xlab.core.edit.Worked(com.xlab.core.raw.PackedImage(400, 300, IntArray(120_000)))
         show("edit-sizes") { Box(Modifier.height(high)) { e.Show() } }
         for (tool in listOf("Crop", "Mixer")) {
             rule.openTool(tool)
@@ -926,10 +933,11 @@ class ScreensTest {
                 high = h
                 rule.waitForIdle()
                 if (tool == "Crop") {
-                    e.moved = 0f
+                    e.history = History(PhotoEdit())
+                    rule.waitForIdle()
                     thePhoto.performTouchInput { down(centerLeft); moveBy(Offset(width * 0.25f, 0f)); moveBy(Offset(width * 0.25f, 0f)); up() }
                     rule.waitForIdle()
-                    assertEquals("$h", 0.5f, e.moved, 0.02f)
+                    assertEquals("$h", 0.5f, e.edit.cut.wide, 0.02f)
                 } else {
                     thePhoto.performTouchInput { click(Offset(width * 0.1f, height * 0.9f)) }
                     rule.mainClock.advanceTimeBy(1_000)

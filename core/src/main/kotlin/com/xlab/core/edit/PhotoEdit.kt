@@ -107,6 +107,9 @@ data class PhotoEdit(
     /** The colors of a preset. Cut, extras and masks belong to the photo and stay. */
     fun withColorsOf(preset: PhotoEdit) = copy(film = preset.film, strength = preset.strength, adjust = preset.adjust)
 
+    /** All of the photo, to see what is cut off. What belongs to the finished frame is left out. */
+    fun uncut() = copy(cut = cut.whole(), adjust = adjust.copy(vignette = 0f), extras = Extras(glow = extras.glow))
+
     /** What is drawn besides color: grain, glow and dark corners, as strong as the [look] is used. */
     fun finish(look: Look?): Look =
         (look?.copy(grain = look.grain * strength, glow = look.glow * strength, vignette = look.vignette * strength, sharpen = look.sharpen * strength) ?: Look("", "Edited")).let {
@@ -130,6 +133,8 @@ data class PhotoEdit(
         put("y", cut.y, usual.y)
         for ((name, slider) in geometrySliders) put(name, slider.get(cut), slider.usual)
         put("fill", cut.fill, usual.fill)
+        put("wide", cut.wide, usual.wide)
+        put("high", cut.high, usual.high)
         val plain = Extras()
         put("glow", extras.glow, plain.glow)
         put("border", extras.border, plain.border)
@@ -199,6 +204,7 @@ fun parsePhotoEdit(text: String): PhotoEdit? {
     val cut = Edit(
         read.number("quarter", 0f, 0f..3f).toInt(), read.number("angle", usual.angle, -15f..15f), values["shape"]?.takeIf { s -> shapes.any { it.first == s } } ?: usual.shape,
         read.number("zoom", usual.zoom, 1f..Edit.MOST_ZOOM), read.number("x", usual.x, 0f..1f), read.number("y", usual.y, 0f..1f), fill = values["fill"] != "false",
+        wide = read.number("wide", usual.wide, 1f / Edit.MOST_ZOOM..1f), high = read.number("high", usual.high, 1f / Edit.MOST_ZOOM..1f),
     )
     return PhotoEdit(
         values["film"].orEmpty(), read.number("strength", 1f, 0f..2f), read.adjust(""),
