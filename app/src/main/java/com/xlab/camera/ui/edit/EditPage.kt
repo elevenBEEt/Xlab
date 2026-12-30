@@ -48,6 +48,7 @@ import com.xlab.core.edit.Share
 import com.xlab.core.edit.Worked
 import com.xlab.core.edit.bakeEdit
 import com.xlab.core.edit.changed
+import com.xlab.core.edit.histogram
 import com.xlab.core.edit.histograms
 import com.xlab.core.edit.parsePhotoEdit
 import com.xlab.core.edit.stepTo
@@ -172,6 +173,8 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     // what the clear pictures on the screen were made from: a small copy that was finished late must not replace them
     var clear by remember { mutableStateOf<PhotoEdit?>(null) }
     var clearClose by remember { mutableStateOf<Pair<Part, PhotoEdit>?>(null) }
+    // the curve needs only how bright it is, and three colors take longer with every move of a finger
+    val colors by rememberUpdatedState(settings.on(Keys.EDIT_HISTOGRAM))
     // a small copy follows the finger, and the clear one comes once it rests
     val quick by rememberUpdatedState<suspend () -> Unit> {
         val near = part
@@ -186,10 +189,10 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
             val made = draw(from, e, LUT_SIZE) ?: return@let
             if (clear != e) shown = made
             // the clear picture has the same one, and leaves it to this
-            bars = withContext(Dispatchers.Default) { brightnessOf(made) }
+            bars = withContext(Dispatchers.Default) { brightnessOf(made, colors) }
         }
     }
-    LaunchedEffect(Unit) { snapshotFlow { rough to history.now }.conflate().collect { quick() } }
+    LaunchedEffect(Unit) { snapshotFlow { Triple(rough, history.now, colors) }.conflate().collect { quick() } }
     LaunchedEffect(picture, edit, looks, settings) {
         clear = null
         delay(250)
@@ -201,7 +204,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
             } ?: return@let
             shown = made
             clear = edit
-            if (part != null) bars = withContext(Dispatchers.Default) { brightnessOf(made) }
+            if (part != null) bars = withContext(Dispatchers.Default) { brightnessOf(made, colors) }
         }
     }
     LaunchedEffect(original, part != null, saving) {
@@ -319,8 +322,8 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
 /** How much of the memory this phone gives the app is in use. */
 private fun memory() = Runtime.getRuntime().let { "${(it.totalMemory() - it.freeMemory()) shr 20} of ${it.maxMemory() shr 20} MB in use" }
 
-private fun brightnessOf(picture: Bitmap): List<List<Float>> {
+private fun brightnessOf(picture: Bitmap, colors: Boolean): List<List<Float>> {
     val pixels = IntArray(picture.width * picture.height)
     picture.getPixels(pixels, 0, picture.width, 0, 0, picture.width, picture.height)
-    return histograms(pixels)
+    return if (colors) histograms(pixels) else listOf(histogram(pixels))
 }

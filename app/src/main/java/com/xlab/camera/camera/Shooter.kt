@@ -182,10 +182,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
         }
     }
 
-    /** A RAW problem must never cost the photo itself, so it is returned and told later. */
-    private fun saveRaw(frame: RawSource, raw: RawMeta, meta: ShotMeta) =
-        runCatching { app.saveDng(meta.copy(note = "RAW").name, frame, raw, meta) }.exceptionOrNull()
-
+    /** A RAW problem must never cost the photo itself, so it is told once the photo is safe. */
     private fun tell(rawProblem: Throwable?) {
         if (rawProblem == null) return
         Diagnostics.log("RAW was not saved", rawProblem)

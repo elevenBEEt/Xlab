@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.xlab.camera.ui.Quiet
 import com.xlab.camera.ui.Raised
@@ -62,7 +63,7 @@ private fun CopyDialog(there: Set<Share>, close: () -> Unit, copy: (Set<Share>) 
 /** How much of the photo is how bright, from black on the left to white on the right, in each of its three colors. */
 @Composable
 internal fun Histogram(all: List<Float>, colors: List<List<Float>>, modifier: Modifier) = Canvas(
-    modifier.size(128.dp, 60.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.5f)).semantics { contentDescription = "Histogram" },
+    modifier.size(128.dp, 60.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.5f)).semantics { contentDescription = "Histogram"; stateDescription = if (colors.size == 3) "Red, green and blue" else "Brightness" },
 ) {
     fun shape(v: List<Float>, color: Color) = drawPath(Path().apply {
         moveTo(0f, size.height)

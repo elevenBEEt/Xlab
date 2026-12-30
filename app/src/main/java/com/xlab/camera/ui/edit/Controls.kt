@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -95,7 +96,7 @@ internal fun lettersAreLarge() = LocalDensity.current.fontScale > 1.5f
 
 /**
  * A slider with its name and number in one line. It moves by dragging, wherever the finger starts, so scrolling past it changes nothing.
- * A tap beside the knob is one small step, two taps set it back to [usual], and a tap on the number asks for another one.
+ * A tap beside the knob is one small step, two taps on it or on the name set it back to [usual], and a tap on the number asks for another one.
  */
 @Composable
 fun AdjustRow(
@@ -137,14 +138,19 @@ fun AdjustRow(
                     try { while (currentEvent.changes.any { it.pressed }) awaitPointerEvent(PointerEventPass.Final) } finally { hold?.invoke(false) }
                 }
             }).pointerInput(range.start, range.endInclusive) {
-                // a tap beside the knob is one small step toward it. A list that still moves takes the tap that stops it for itself
-                // and a finger that rested to see something is no tap. It can still drag, so its touch must not be used up here
-                var rested = false
-                detectTapGestures(onDoubleTap = { reset() }, onPress = { rested = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { tryAwaitRelease() } == null }) { tap ->
+                // A tap beside the knob is one small step toward it, at once, so several can follow quickly. On the knob two taps set it back,
+                // which the whole row sees to. A list that still moves takes the tap that stops it for itself, and a finger that rested to see
+                // something is no tap. It can still drag.
+                awaitEachGesture {
+                    val down = awaitFirstDown()
                     val knob = 9.dp.toPx() + (now - range.start) / span * (size.width - 18.dp.toPx())
-                    if (!rested && abs(tap.x - knob) > 18.dp.toPx()) {
+                    if (abs(down.position.x - knob) <= 18.dp.toPx()) return@awaitEachGesture
+                    down.consume()
+                    withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation() }?.let {
+                        it.consume()
                         done()
-                        change((now + if (tap.x > knob) step else -step).coerceIn(range.start, range.endInclusive))
+                        // counted from the start, so as many steps back lead exactly there
+                        change((usual + Math.round((now - usual) / step + if (down.position.x > knob) 1 else -1) * step).coerceIn(range.start, range.endInclusive))
                         done()
                     }
                 }

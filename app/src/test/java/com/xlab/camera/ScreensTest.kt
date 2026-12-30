@@ -14,6 +14,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.Image
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import androidx.activity.OnBackPressedDispatcherOwner
@@ -93,7 +94,6 @@ import com.xlab.camera.ui.ViewerActions
 import com.xlab.camera.ui.XlabTheme
 import com.xlab.camera.ui.heatSign
 import com.xlab.camera.ui.lookSample
-import com.xlab.camera.ui.samplePicture
 import com.xlab.core.camera.Heat
 import com.xlab.core.look.Correction
 import com.xlab.core.look.bakeLook
@@ -114,7 +114,6 @@ import com.xlab.core.render.Extras
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import androidx.compose.ui.test.getBoundsInRoot
-import androidx.compose.ui.text.TextLayoutResult
 import org.robolectric.annotation.Config
 import org.junit.Rule
 import org.junit.Test
@@ -463,7 +462,7 @@ class ScreensTest {
         assertEquals(1, resets)
     }
 
-    private fun samples() = app.samplePicture().let { p -> looks.associate { it.id to lookSample(p, bakeLook(it, Correction(), app.looks.table(it), 17), it) } }
+    private fun samples() = checkNotNull(BitmapFactory.decodeStream(javaClass.getResourceAsStream("/sample.jpg"))).let { p -> looks.associate { it.id to lookSample(p, bakeLook(it, Correction(), app.looks.table(it), 17), it) } }
 
     @Test fun samplePictureFillsTheTilesAndTellsLooksApart() {
         val all = samples()
@@ -749,7 +748,16 @@ class ScreensTest {
         rule.onNodeWithContentDescription("Undo").performClick()
         assertEquals(once, e.edit.adjust.shadows, 0f)
         rule.mainClock.advanceTimeBy(1_000)
-        shadows.performTouchInput { doubleClick() }
+        // on the knob, which moved with the finger, and on the name. Beside the knob it would be two small steps
+        val at = e.edit.adjust.shadows
+        shadows.performTouchInput { val from = (18 + 82).dp.toPx() + 9.dp.toPx(); val to = width - (18 + 44 + 9).dp.toPx(); doubleClick(Offset(from + (at + 1f) / 2f * (to - from), height / 2f)) }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        assertEquals(0f, e.edit.adjust.shadows, 0f)
+        rule.onNodeWithContentDescription("Undo").performClick()
+        assertEquals(at, e.edit.adjust.shadows, 0f)
+        shadows.performTouchInput { doubleClick(Offset(30.dp.toPx(), height / 2f)) }
+        rule.mainClock.advanceTimeBy(1_000)
         rule.waitForIdle()
         assertEquals(0f, e.edit.adjust.shadows, 0f)
         // back to where the finger left it, then to the start
