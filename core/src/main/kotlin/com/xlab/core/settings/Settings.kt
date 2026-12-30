@@ -70,6 +70,8 @@ object Keys {
     const val TEST_MODE = "testMode"
     const val DEFAULT_LOOK = "defaultLook"
     const val HIDDEN_LOOKS = "hiddenLooks"
+    const val EDIT_HISTOGRAM = "editHistogram"
+    const val LAST_EDIT = "lastEdit"
     const val FAVOURITES = "favourites"
     const val SHOW_ZOOM = "showZoom"
     const val MODE = "mode"
@@ -143,6 +145,8 @@ val specs: List<Spec> = listOf(
 
     hidden(Keys.DEFAULT_LOOK, "neutral"),
     hidden(Keys.HIDDEN_LOOKS, ""),
+    hidden(Keys.EDIT_HISTOGRAM, "false"),
+    hidden(Keys.LAST_EDIT, ""),
     hidden(Keys.FAVOURITES, ""),
     Spec(Keys.MODE, "", "", "", "photo", Kind.Choice(listOf("photo" to "Normal", "raw" to "RAW", "hdr" to "HDR", "night" to "Night", "manual" to "Manual"))),
     Spec(Keys.FLASH, "", "", "", "off", Kind.Choice(listOf("off" to "Off", "auto" to "Auto", "on" to "On"))),

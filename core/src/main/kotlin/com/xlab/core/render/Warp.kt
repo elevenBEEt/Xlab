@@ -167,7 +167,9 @@ fun straightened(cut: Edit, guides: List<Guide>, how: Upright, width: Int, heigh
         }
         if (!better) for (k in 0..2) step[k] *= 0.6f
     }
-    return with(p).copy(zoom = 1f, x = 0.5f, y = 0.5f)
+    // no finer than the sliders show it, so what is level reads as zero
+    fun step(v: Float, per: Float) = Math.round(v * per) / per + 0f
+    return with(floatArrayOf(step(p[0], 20f), step(p[1], 200f), step(p[2], 200f))).copy(zoom = 1f, x = 0.5f, y = 0.5f)
 }
 
 /** Long straight edges that are nearly upright or level, the clearest first. */

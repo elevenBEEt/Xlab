@@ -3,7 +3,9 @@ package com.xlab.camera.save
 import android.content.Context
 import com.xlab.camera.Diagnostics
 import com.xlab.core.edit.PhotoEdit
+import com.xlab.core.edit.Share
 import com.xlab.core.edit.parsePhotoEdit
+import com.xlab.core.edit.taking
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.look.parseLook
@@ -11,6 +13,8 @@ import com.xlab.core.night.SensorPattern
 import com.xlab.core.settings.Settings
 import com.xlab.core.settings.parseSettings
 import java.io.File
+import java.net.URLDecoder
+import java.net.URLEncoder
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -95,9 +99,17 @@ class LookStore(private val context: Context) {
 }
 
 /** Colors a person kept, to use them on other photos. */
-data class Preset(val id: String, val name: String, val edit: PhotoEdit)
+data class Preset(
+    val id: String, val name: String, val edit: PhotoEdit,
+    /** What it changes. The rest of a photo stays as it is. */
+    val shares: Set<Share> = Share.colors,
+    val group: String = "",
+    val favourite: Boolean = false,
+    val hidden: Boolean = false,
+    val order: Int = 0,
+)
 
-/** Each is a small file: its name, and the edit in a line below. */
+/** Each is a small file: its name, the edit in a line below, and what else there is to know in a third. */
 class PresetStore(context: Context) {
     private val folder = File(context.filesDir, "presets").apply { mkdirs() }
     private val state = MutableStateFlow(load())
@@ -106,15 +118,47 @@ class PresetStore(context: Context) {
     private fun files() = folder.listFiles { f -> f.extension == "preset" }.orEmpty().sortedBy { it.name }
 
     private fun load() = files().mapNotNull { f ->
-        runCatching { f.readLines().let { lines -> Preset(f.nameWithoutExtension, lines[0], checkNotNull(parsePhotoEdit(lines[1]))) } }
-            .onFailure { Diagnostics.log("A preset could not be read", it) }.getOrNull()
-    }
+        runCatching {
+            val lines = f.readLines()
+            val more = lines.getOrNull(2).orEmpty().split(";").associate { it.substringBefore("=") to it.substringAfter("=", "") }
+            Preset(
+                f.nameWithoutExtension, lines[0], checkNotNull(parsePhotoEdit(lines[1])),
+                more["shares"]?.split(",")?.mapNotNull { name -> Share.entries.find { it.name == name } }?.toSet() ?: Share.colors,
+                URLDecoder.decode(more["group"].orEmpty(), "UTF-8"), more["favourite"] == "true", more["hidden"] == "true", more["order"]?.toIntOrNull() ?: 0,
+            )
+        }.onFailure { Diagnostics.log("A preset could not be read", it) }.getOrNull()
+    }.sortedBy { it.order }
 
-    /** Keeps the colors of [edit]. Its cut and extras belong to that one photo. */
-    fun add(name: String, edit: PhotoEdit) {
+    private fun line(text: String) = text.replace("\n", " ").trim()
+
+    private fun write(p: Preset) = File(folder, "${p.id}.preset").replaceText(
+        line(p.name).ifEmpty { "My preset" } + "\n" + PhotoEdit().taking(p.edit, p.shares intersect Share.colors).toText() +
+            "\nshares=${p.shares.joinToString(",") { it.name }};group=${URLEncoder.encode(line(p.group), "UTF-8")};favourite=${p.favourite};hidden=${p.hidden};order=${p.order}",
+    )
+
+    /** Keeps the [shares] of [edit]. */
+    fun add(name: String, edit: PhotoEdit, shares: Set<Share> = Share.colors, group: String = "") {
         var id = System.currentTimeMillis()
         while (File(folder, "$id.preset").exists()) id++
-        File(folder, "$id.preset").replaceText(name.replace("\n", " ").trim().ifEmpty { "My preset" } + "\n" + PhotoEdit().withColorsOf(edit).toText())
+        write(Preset(id.toString(), name, edit, shares, group, order = (state.value.maxOfOrNull { it.order } ?: 0)))
+        state.value = load()
+    }
+
+    /** Another name, group or edit for the preset with the same id. */
+    fun change(preset: Preset) {
+        if (state.value.none { it.id == preset.id }) return
+        write(preset)
+        state.value = load()
+    }
+
+    /** One place to the left with -1, or to the right with 1. */
+    fun move(id: String, by: Int) {
+        val all = state.value.toMutableList()
+        val from = all.indexOfFirst { it.id == id }
+        val to = from + by
+        if (from < 0 || to !in all.indices) return
+        all.add(to, all.removeAt(from))
+        all.forEachIndexed { i, p -> if (p.order != i) write(p.copy(order = i)) }
         state.value = load()
     }
 

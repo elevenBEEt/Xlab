@@ -9,7 +9,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** How large the largest blur is, as part of the longer side. */
-private const val LARGEST = 0.022f
+private const val LARGEST = 0.03f
 private const val WAYS = 96
 
 /** How much each place is out of focus, from 0 to 1. */

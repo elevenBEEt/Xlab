@@ -322,21 +322,27 @@ fun parsePhotoEdit(text: String): PhotoEdit? {
 }
 
 /** What was done, so it can be undone. Values that follow each other under one [key] are one step, until [settled]. */
-data class History<T>(val now: T, private val before: List<T> = emptyList(), private val after: List<T> = emptyList(), private val key: String? = null) {
+data class History<T>(
+    val now: T, private val before: List<Pair<T, String>> = emptyList(), private val after: List<Pair<T, String>> = emptyList(), private val key: String? = null,
+) {
     val canUndo get() = before.isNotEmpty()
     val canRedo get() = after.isNotEmpty()
+    /** What the next step back or forward is called. */
+    val undoes get() = before.lastOrNull()?.second
+    val redoes get() = after.firstOrNull()?.second
 
-    fun put(value: T, key: String): History<T> = when {
+    fun put(value: T, key: String, name: String = key): History<T> = when {
         value == now -> this
         key == this.key && canUndo -> copy(now = value, after = emptyList())
-        else -> History(value, before + now, emptyList(), key)
+        // enough for a long evening, and strokes do not fill the memory
+        else -> History(value, (before + (now to name)).takeLast(200), emptyList(), key)
     }
 
     /** The finger was lifted. */
     fun settled() = copy(key = null)
 
-    fun undo() = if (canUndo) History(before.last(), before.dropLast(1), listOf(now) + after) else this
-    fun redo() = if (canRedo) History(after.first(), before + now, after.drop(1)) else this
+    fun undo() = if (canUndo) History(before.last().first, before.dropLast(1), listOf(now to before.last().second) + after) else this
+    fun redo() = if (canRedo) History(after.first().first, before + (now to after.first().second), after.drop(1)) else this
 }
 
 /** The nearest two points of a curve can be. */

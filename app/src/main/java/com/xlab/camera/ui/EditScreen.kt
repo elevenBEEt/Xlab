@@ -1,5 +1,36 @@
 package com.xlab.camera.ui
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.contentDescription
+import com.xlab.camera.save.coverOf
+import com.xlab.core.edit.Dial
+import com.xlab.core.edit.Share
+import com.xlab.core.edit.Worked
+import com.xlab.core.edit.autoBalance
+import com.xlab.core.edit.autoLight
+import com.xlab.core.edit.changed
+import com.xlab.core.edit.effectSliders
+import com.xlab.core.edit.focusOf
+import com.xlab.core.edit.geometrySliders
+import com.xlab.core.edit.gradingSliders
+import com.xlab.core.edit.grainSliders
+import com.xlab.core.edit.maskPicture
+import com.xlab.core.edit.noiseSliders
+import com.xlab.core.edit.regionSliders
+import com.xlab.core.edit.sharpSliders
+import com.xlab.core.edit.taking
+import com.xlab.core.edit.vignetteSliders
+import com.xlab.core.raw.PackedImage
+import kotlin.math.abs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.size
@@ -73,10 +104,8 @@ import com.xlab.core.edit.PhotoEdit
 import com.xlab.core.edit.colorSliders
 import com.xlab.core.edit.lightSliders
 import com.xlab.core.look.Look
-import com.xlab.core.render.Edit
 import com.xlab.core.render.Extras
 import com.xlab.core.settings.Keys
-import java.util.Locale
 import kotlinx.coroutines.delay
 
 /** Everything the editor shows. */
@@ -101,6 +130,24 @@ data class EditUi(
     val working: Boolean = false,
     /** The part someone looks at closely, sharper than [picture]. */
     val close: CloseUp? = null,
+    /** Like [histogram], for red, green and blue. */
+    val channels: List<List<Float>> = emptyList(),
+    /** A small copy of the original, where colors are looked up. */
+    val source: PackedImage? = null,
+    /** The edit a photo has as the camera made it, and the one it was opened with. */
+    val taken: PhotoEdit = PhotoEdit(),
+    val opened: PhotoEdit = PhotoEdit(),
+    /** Films someone marked. */
+    val favourites: Set<String> = emptySet(),
+    /** Something was copied from a photo, and another photo was edited before this one. */
+    val canPaste: Boolean = false,
+    val canRepeat: Boolean = false,
+    /** What the next step back or forward is called. */
+    val undoes: String? = null,
+    val redoes: String? = null,
+    val showsHistogram: Boolean = false,
+    /** It takes longer than usual to draw what was changed. */
+    val busy: Boolean = false,
 )
 
 class EditActions(
@@ -118,42 +165,127 @@ class EditActions(
     val move: (dx: Float, dy: Float, factor: Float) -> Unit = { _, _, _ -> },
     /** Which part of the picture fills the screen, or null for all of it. */
     val closer: (Part?) -> Unit = {},
-    val keepPreset: (String) -> Unit = {},
+    val keepPreset: (name: String, shares: Set<Share>, group: String) -> Unit = { _, _, _ -> },
     val deletePreset: (Preset) -> Unit = {},
+    val changePreset: (Preset) -> Unit = {},
+    /** To the left with -1, to the right with 1. */
+    val movePreset: (Preset, Int) -> Unit = { _, _ -> },
+    val favouriteFilm: (String, Boolean) -> Unit = { _, _ -> },
+    val hideFilm: (String) -> Unit = {},
+    val copy: (Set<Share>) -> Unit = {},
+    val paste: () -> Unit = {},
+    /** What was done to the photo before this one. */
+    val repeat: () -> Unit = {},
+    val histogram: (Boolean) -> Unit = {},
     val save: () -> Unit = {},
 ) {
-    /** A change that is a step of its own. */
-    fun once(edit: PhotoEdit) {
+    /** A change that is a step of its own, called [name]. */
+    fun once(edit: PhotoEdit, name: String = "Change") {
         done()
-        change(edit, "once")
+        change(edit, name)
         done()
     }
 }
 
 private val tools = listOf(
-    "Presets" to Glyph.FILM, "Light" to Glyph.LIGHT, "Color" to Glyph.COLOR, "Curve" to Glyph.CURVE, "Mixer" to Glyph.MIXER, "Crop" to Glyph.CROP, "Extras" to Glyph.EXTRAS,
+    "Presets" to Glyph.FILM, "Crop" to Glyph.CROP, "Light" to Glyph.LIGHT, "Color" to Glyph.COLOR, "Curve" to Glyph.CURVE, "Mixer" to Glyph.MIXER, "Grading" to Glyph.GRADING,
+    "Effects" to Glyph.EFFECTS, "Detail" to Glyph.DETAIL, "Masks" to Glyph.MASKS, "Retouch" to Glyph.RETOUCH, "Blur" to Glyph.BLUR, "Extras" to Glyph.EXTRAS,
 )
+
+/** What belongs to each tool. The dot over its icon says that something of it is changed. */
+private fun sharesOf(tool: String): Set<Share> = when (tool) {
+    "Presets" -> setOf(Share.FILM)
+    "Crop" -> setOf(Share.CUT)
+    "Light" -> setOf(Share.LIGHT)
+    "Color" -> setOf(Share.COLOR)
+    "Curve" -> setOf(Share.CURVE)
+    "Mixer" -> setOf(Share.MIXER)
+    "Grading" -> setOf(Share.GRADING)
+    "Effects" -> setOf(Share.EFFECTS)
+    "Detail" -> setOf(Share.DETAIL)
+    "Masks" -> setOf(Share.MASKS)
+    "Retouch" -> setOf(Share.RETOUCH)
+    "Blur" -> setOf(Share.BLUR)
+    else -> setOf(Share.EXTRAS)
+}
+
+/** The sliders a swipe over the photo can move. */
+private fun slidersOf(tool: String): Map<String, Dial<Adjust>> = when (tool) {
+    "Light" -> lightSliders
+    "Color" -> colorSliders
+    "Effects" -> effectSliders + vignetteSliders + grainSliders
+    "Detail" -> sharpSliders + noiseSliders
+    else -> emptyMap()
+}
+
+private val names = (lightSliders + colorSliders + effectSliders + vignetteSliders + grainSliders + sharpSliders + noiseSliders + regionSliders + gradingSliders).mapValues { it.value.label } +
+    geometrySliders.mapValues { it.value.label } + mapOf("angle" to "Straighten", "move" to "Framing", "glow" to "Film glow", "strength" to "Strength", "blur" to "Blur", "grey" to "Black & white")
+
+/** How a step is called for the one who takes it back. */
+internal fun stepName(key: String): String = names[key] ?: when (key.substringBefore(".")) {
+    "mask", "piece" -> "Mask"
+    "patch", "source" -> "Retouching"
+    "blur", "focus" -> "Lens blur"
+    "curve", "region" -> "Curve"
+    "mixer", "greys" -> "Mixer"
+    "wheel", "wheels" -> "Grading"
+    "preset" -> "Preset"
+    else -> key
+}
 
 /** Makes a new photo from the original of another one. */
 @Composable
 fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
     var tab by rememberSaveable { mutableStateOf("Presets") }
-    var channel by rememberSaveable { mutableStateOf("All") }
+    val t = remember { EditTools() }
+    var said by remember { mutableStateOf<String?>(null) }
+    var copying by remember { mutableStateOf(false) }
     val edit = ui.edit
-    fun adjust(to: Adjust, key: String) = act.change(edit.copy(adjust = to), key)
+    fun adjust(to: Adjust, key: String) {
+        if (key in slidersOf(tab)) t.active[tab] = key
+        act.change(edit.copy(adjust = to), key)
+    }
     val ready = !ui.working && ui.picture != null
+    LaunchedEffect(said) {
+        delay(1_400)
+        said = null
+    }
+    // what was chosen can be gone after a step back
+    if (t.mask?.let { it >= edit.masks.size } == true) t.mask = null
+    if (t.patch?.let { it >= edit.patches.size } == true) t.patch = null
+    fun step(name: String?, word: String, does: () -> Unit) {
+        does()
+        said = name?.let { "${stepName(it)} $word" }
+    }
     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         TextAction("Cancel", enabled = !ui.working, tone = Color.Transparent, onClick = act.cancel)
         Row {
-            GlyphAction(Glyph.UNDO, "Undo", enabled = ready && ui.canUndo, onClick = act.undo)
-            GlyphAction(Glyph.REDO, "Redo", enabled = ready && ui.canRedo, onClick = act.redo)
+            GlyphAction(Glyph.UNDO, "Undo", enabled = ready && ui.canUndo) { step(ui.undoes, "undone", act.undo) }
+            GlyphAction(Glyph.REDO, "Redo", enabled = ready && ui.canRedo) { step(ui.redoes, "again", act.redo) }
+            if (ready) MoreMenu("More", buildList {
+                add("Copy settings" to { copying = true })
+                if (ui.canPaste) add("Paste settings" to act.paste)
+                if (ui.canRepeat) add("Same as last photo" to act.repeat)
+                add((if (ui.showsHistogram) "Hide histogram" else "Show histogram") to { act.histogram(!ui.showsHistogram) })
+                val adjusted = edit.taking(PhotoEdit(), setOf(Share.LIGHT, Share.COLOR))
+                if (adjusted != edit) add("Reset light and color" to { act.once(adjusted, "Reset light and color") })
+                t.mask?.let { k -> edit.masks.getOrNull(k)?.let { m -> if (tab == "Masks" && m.adjust != Adjust()) add("Reset this mask" to { act.once(edit.copy(masks = edit.masks.mapIndexed { i, old -> if (i == k) m.copy(adjust = Adjust()) else old }), "Reset mask") }) } }
+                if (edit != ui.opened) add("Back to how it opened" to { act.once(ui.opened, "Reset") })
+                if (edit != ui.taken && ui.taken != ui.opened) add("Back to how it was taken" to { act.once(ui.taken, "Reset") })
+            }) else Spacer(Modifier.width(48.dp))
         }
         // the photo it is made from stays as it is
-        TextAction(if (ui.working) "Saving" else if (LocalDensity.current.fontScale > 1.5f) "Save" else "Save copy", enabled = ready, tone = Color.Transparent, onClick = act.save)
+        TextAction(if (ui.working) "Saving" else if (LocalDensity.current.fontScale > 1.3f) "Save" else "Save copy", enabled = ready, tone = Color.Transparent, onClick = act.save)
     }
+    val touching = remember(edit.cut, edit, act, ui.source, ui.family, ui.extrasKey) { Touching(edit, act, t, ui.source, ui.family) }
+    val tool = if (ui.working || ui.picture == null) null else touching.forTab(tab)
+    val cover = coverFor(ui, tab, t)
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp), Alignment.Center) {
-        if (ui.picture != null) Shown(ui, tab, act) else Text(ui.problem ?: "Opening the photo", color = Quiet)
-        if (ui.picture != null && tab == "Curve") CurveOverPhoto(edit.adjust.curves, channel, ui.histogram, ui.comparing, act.compare, { c, key -> adjust(edit.adjust.copy(curves = c), key) }, act.done)
+        if (ui.picture != null) Shown(ui, tab, act, t, tool, cover, said, ::adjust) else Text(ui.problem ?: "Opening the photo", color = Quiet)
+        if (ui.picture != null && tab == "Curve") CurveOverPhoto(edit.adjust, t.channel, listOf(ui.histogram) + ui.channels, ui.comparing, act.compare, ::adjust, act.done)
+        else if (tool != null) CompareButton(ui.comparing, act.compare, Modifier.align(Alignment.BottomEnd))
+        if (ui.picture != null && ui.showsHistogram && tab != "Curve" && !ui.comparing) Histogram(ui.histogram, ui.channels, Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 6.dp))
+        if (ui.busy && ui.picture != null) CircularProgressIndicator(Modifier.align(Alignment.TopEnd).padding(12.dp).size(24.dp).semantics { contentDescription = "Working on the photo" }, color = Bright, strokeWidth = 2.5.dp)
     }
     if (ui.problem != null && ui.picture != null) Text(ui.problem, Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center)
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)).background(PanelSurface)) {
@@ -161,28 +293,131 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().then(if (tab == "Curve") Modifier.padding(bottom = 6.dp) else Modifier.height(250.dp)).padding(top = if (tab == "Curve") 6.dp else 10.dp)) {
             when (tab) {
                 "Presets" -> PresetPanel(ui, act)
-                "Light" -> SlidersPanel(lightSliders, edit.adjust, ::adjust, act.done)
-                "Color" -> SlidersPanel(colorSliders, edit.adjust, ::adjust, act.done)
-                "Curve" -> CurvePanel(edit.adjust.curves, channel, { channel = it }, { c, key -> adjust(edit.adjust.copy(curves = c), key) }, act.done)
-                "Mixer" -> MixerPanel(edit.adjust.mixer, ui.family, act.family, { m, key -> adjust(edit.adjust.copy(mixer = m), key) }, act.done)
-                "Crop" -> CropPanel(edit.cut, { act.once(edit.copy(cut = it)) }, { act.change(edit.copy(cut = it), "angle") }, act.done)
-                else -> ExtrasPanel(edit.extras, (ui.looks.find { it.id == edit.film }?.glow ?: 0f) > 0f, { act.once(edit.copy(extras = it)) }, { act.change(edit.copy(extras = it), "glow") }, act.done)
+                "Light" -> Panel {
+                    PanelRow {
+                        TextAction("Auto", enabled = ui.source != null) { act.once(edit.copy(adjust = autoLight(ui.source!!, edit.adjust)), "Auto light") }
+                        TextAction("Reset", enabled = lightSliders.values.any { it.get(edit.adjust) != 0f }) { act.once(edit.taking(PhotoEdit(), setOf(Share.LIGHT)), "Reset light") }
+                    }
+                    Dials(lightSliders, edit.adjust, ::adjust, act.done) { key, on -> t.held = key.takeIf { on && it in setOf("exposure", "whites", "blacks") } }
+                }
+                "Color" -> Panel {
+                    PanelRow {
+                        ChoicePill("As shot", edit.adjust.temperature == 0f && edit.adjust.tint == 0f) { act.once(edit.copy(adjust = edit.adjust.copy(temperature = 0f, tint = 0f)), "White balance") }
+                        TextAction("Auto", enabled = ui.source != null) { autoBalance(ui.source!!).let { (w, g) -> act.once(edit.copy(adjust = edit.adjust.copy(temperature = w, tint = g)), "White balance") } }
+                        ChoicePill("Pick grey", t.pickGrey) { t.pickGrey = !t.pickGrey }
+                        TextAction("Reset", enabled = colorSliders.values.any { it.get(edit.adjust) != 0f }) { act.once(edit.taking(PhotoEdit(), setOf(Share.COLOR)), "Reset color") }
+                    }
+                    if (t.pickGrey) Hint("Tap something in the photo that is really grey or white.")
+                    Dials(colorSliders, edit.adjust, ::adjust, act.done)
+                }
+                "Curve" -> CurvePanel(edit.adjust, t.channel, { t.channel = it }, ::adjust, act.done)
+                "Mixer" -> MixerPanel(edit.adjust, ui.family, act.family, t.dragMix, { t.dragMix = it }, t.mixPart, { t.mixPart = it }, ::adjust, act.done)
+                "Grading" -> GradingPanel(edit.adjust, t.wheel, { t.wheel = it }, ::adjust, act.done)
+                "Effects" -> Panel { Dials(effectSliders + vignetteSliders + grainSliders, edit.adjust, ::adjust, act.done) }
+                "Detail" -> Panel {
+                    Dials(sharpSliders + noiseSliders, edit.adjust, ::adjust, act.done) { key, on -> t.held = key.takeIf { on && it == "sharpMasking" } }
+                    if (edit.adjust.sharpness > 0f) Hint("Hold Masking to see in white what is sharpened.")
+                }
+                "Masks" -> MaskPanel(edit, t, act)
+                "Retouch" -> RetouchPanel(edit, t, ui.source, act)
+                "Blur" -> BlurPanel(edit, t, act)
+                "Crop" -> CropPanel(edit, t, ui.source, act)
+                else -> ExtrasPanel(edit.extras, (ui.looks.find { it.id == edit.film }?.glow ?: 0f) > 0f, { act.once(edit.copy(extras = it), "Extras") }, { act.change(edit.copy(extras = it), "glow") }, act.done)
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
+        val changed = remember(edit, ui.taken) { edit.changed(ui.taken) }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp)) {
             for ((name, glyph) in tools) {
                 val on = name == tab
                 Column(
-                    Modifier.widthIn(min = 66.dp).clip(RoundedCornerShape(14.dp)).selectable(on, enabled = !ui.working, role = Role.Tab) { tab = name }.padding(horizontal = 6.dp),
+                    Modifier.widthIn(min = 62.dp).clip(RoundedCornerShape(14.dp)).selectable(on, enabled = !ui.working, role = Role.Tab) { t.tool(); t.pickGrey = false; t.crop = CropTouch.FRAME; tab = name }.padding(horizontal = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Tool(glyph, name, color = if (on) Bright else Quiet)
+                    Box {
+                        Tool(glyph, name, color = if (on) Bright else Quiet)
+                        if (sharesOf(name).any { it in changed }) Box(Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = 7.dp).size(6.dp).clip(CircleShape).background(Accent))
+                    }
                     Box(Modifier.size(26.dp, 2.dp).clip(CircleShape).background(if (on) Accent else Color.Transparent))
                 }
             }
         }
     }
+    if (copying) CopyDialog(edit.changed(ui.taken), { copying = false }) { copying = false; act.copy(it) }
+}
+
+/** Where the touch layer has to be made anew: the border moves the photo. */
+private val EditUi.extrasKey get() = edit.extras.border
+
+@Composable
+private fun CopyDialog(there: Set<Share>, close: () -> Unit, copy: (Set<Share>) -> Unit) {
+    // what belongs to a place in this photo rarely fits another one
+    var chosen by remember { mutableStateOf(there - setOf(Share.CUT, Share.MASKS, Share.RETOUCH, Share.BLUR)) }
+    AlertDialog(
+        onDismissRequest = close, containerColor = Raised,
+        title = { Text("Copy settings") },
+        text = { if (there.isEmpty()) Text("Nothing is changed about this photo yet.", color = Quiet) else Column(Modifier.verticalScroll(rememberScrollState())) { ShareList(there, chosen) { chosen = it } } },
+        confirmButton = { TextAction("Copy", enabled = chosen.isNotEmpty()) { copy(chosen) } },
+        dismissButton = { TextAction("Cancel", tone = Color.Transparent, onClick = close) },
+    )
+}
+
+/** What lies over the photo: the place of a mask, what is out of focus, lost light, or the edges that are sharpened. */
+private class Cover(val picture: Bitmap, val onBlack: Boolean = false)
+
+@Composable
+private fun coverFor(ui: EditUi, tab: String, t: EditTools): Cover? {
+    val edit = ui.edit
+    val mask = t.mask?.let { edit.masks.getOrNull(it) }?.takeIf { tab == "Masks" && t.page == "Shape" && t.cover }
+    val focus = edit.blur.takeIf { tab == "Blur" && t.focusCover && it.amount > 0f }
+    val asked: Any? = when {
+        ui.comparing -> null
+        t.held == "sharpMasking" -> listOf("edges", edit.adjust.detail)
+        t.held != null -> listOf("lost", ui.picture)
+        mask != null -> listOf(mask.pieces, mask.inverted, t.coverColor, t.coverMost)
+        focus != null -> focus
+        else -> null
+    }
+    val made by produceState<Pair<Any, Cover>?>(null, asked, edit.cut, ui.source) {
+        val from = ui.source
+        if (asked == null || from == null) { value = null; return@produceState }
+        value = withContext(Dispatchers.Default) {
+            asked to when {
+                t.held == "sharpMasking" -> Worked(from).edges(edit).let { e -> Cover(coverOf(ByteArray(e.data.size) { (e.data[it] and 1023 shr 2).toByte() }, e.width, e.height, edit, 0xffffff, 1f), true) }
+                t.held != null -> Cover(lost(ui.picture!!))
+                mask != null -> Cover(coverOf(maskPicture(mask, from), from.width, from.height, edit, coverColors[t.coverColor].toArgb(), t.coverMost))
+                else -> focusOf(focus!!, from).let { f -> Cover(coverOf(ByteArray(f.v.size) { (f.v[it] * 255f).toInt().coerceIn(0, 255).toByte() }, f.width, f.height, edit, 0x3F8CFF, 0.7f)) }
+            }
+        }
+    }
+    return made?.takeIf { asked != null }?.second
+}
+
+/** Red where light is lost to white, blue where it is lost to black. */
+private fun lost(picture: Bitmap): Bitmap {
+    val pixels = IntArray(picture.width * picture.height)
+    picture.getPixels(pixels, 0, picture.width, 0, 0, picture.width, picture.height)
+    for (i in pixels.indices) {
+        val v = pixels[i]
+        val r = v shr 16 and 255
+        val g = v shr 8 and 255
+        val b = v and 255
+        pixels[i] = if (maxOf(r, g, b) >= 254) 0xffff3b30.toInt() else if (maxOf(r, g, b) <= 1) 0xff3f8cff.toInt() else 0
+    }
+    return Bitmap.createBitmap(pixels, picture.width, picture.height, Bitmap.Config.ARGB_8888)
+}
+
+@Composable
+private fun Histogram(all: List<Float>, colors: List<List<Float>>, modifier: Modifier) = Canvas(
+    modifier.size(104.dp, 56.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.5f)).semantics { contentDescription = "Histogram" },
+) {
+    fun shape(v: List<Float>, color: Color) = drawPath(Path().apply {
+        moveTo(0f, size.height)
+        v.forEachIndexed { i, y -> for (x in listOf(i, i + 1)) lineTo(x * size.width / v.size, size.height * (1f - 0.94f * y)) }
+        lineTo(size.width, size.height)
+        close()
+    }, color, blendMode = BlendMode.Screen)
+    if (colors.size == 3) colors.forEachIndexed { k, v -> shape(v, listOf(Color(0xFFB03028), Color(0xFF2C8A45), Color(0xFF2F5FC4))[k]) } else shape(all, Color(0xFF9A9A9A))
 }
 
 /** How the photo lies on the screen: [scale] times as large as it fits, and [offset] from the middle. */
@@ -216,10 +451,16 @@ private fun IntSize.middle() = Offset(width / 2f, height / 2f)
 private fun IntSize.fitted(shape: Float) = if (width > height * shape) Size(height * shape, height.toFloat()) else Size(width.toFloat(), width / shape)
 
 @Composable
-private fun Shown(ui: EditUi, tab: String, act: EditActions) {
+private fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, tool: PhotoTool?, cover: Cover?, said: String?, adjust: (Adjust, String) -> Unit) {
     val picture = ui.picture ?: return
     val does by rememberUpdatedState(act)
-    val cutting = tab == "Crop" && !ui.working
+    val cutting = tab == "Crop" && !ui.working && tool == null
+    val touches = tool != null
+    val now by rememberUpdatedState(tool)
+    val edit by rememberUpdatedState(ui.edit)
+    val change by rememberUpdatedState(adjust)
+    val sliders = if (ui.working) emptyMap() else slidersOf(tab)
+    var swiping by remember { mutableStateOf(false) }
     val picking = tab == "Mixer" && !ui.working
     val shape = picture.width.toFloat() / picture.height
     var hint by remember { mutableStateOf(true) }
@@ -241,11 +482,38 @@ private fun Shown(ui: EditUi, tab: String, act: EditActions) {
     }
     Box(
         Modifier.fillMaxSize().clipToBounds().onSizeChanged { area = it }
-            .pointerInput(cutting, shape) {
-                if (cutting) return@pointerInput
+            .pointerInput(cutting, touches, shape) {
+                if (!touches) return@pointerInput
+                // one finger is for the tool, two look closer
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    val photo = size.fitted(shape)
+                    val near = 30.dp.toPx() / (photo.width * closer.scale)
+                    fun place(at: Offset) = closer.place(at - size.middle(), photo)
+                    val from = place(down.position)
+                    var mine = from.x in -0.02f..1.02f && from.y in -0.02f..1.02f && now?.down?.invoke(from, closer.scale, near) == true
+                    var several = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.changes.none { it.pressed }) break
+                        if (event.changes.count { it.pressed } > 1) several = true
+                        if (several) {
+                            if (mine) now?.cancel?.invoke()
+                            mine = false
+                            closer = closer.moved(event.calculatePan(), event.calculateZoom(), event.calculateCentroid(useCurrent = false).takeIf { it.isSpecified }?.minus(size.middle()) ?: Offset.Zero, photo, size.toSize())
+                        } else if (mine) event.changes.firstOrNull { it.id == down.id }?.let { if (it.positionChanged()) now?.move?.invoke(place(it.position)) }
+                        event.changes.forEach { it.consume() }
+                    }
+                    if (mine) now?.up?.invoke()
+                }
+            }
+            .pointerInput(cutting, touches, shape, sliders.keys) {
+                if (cutting || touches) return@pointerInput
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     var moving = false
+                    var swipe: Dial<Adjust>? = null
+                    var at = 0f
                     var way = Offset.Zero
                     do {
                         val event = awaitPointerEvent()
@@ -254,14 +522,40 @@ private fun Shown(ui: EditUi, tab: String, act: EditActions) {
                         way += pan
                         // a finger that rests to compare is never quite still
                         if (several || way.getDistance() > viewConfiguration.touchSlop && closer.scale > 1f && !comparing) moving = true
+                        if (several) swipe = null
+                        if (!moving && !comparing && sliders.isNotEmpty() && (swipe != null || way.getDistance() > 1.5f * viewConfiguration.touchSlop)) {
+                            val there = sliders.filterValues { it.needed(edit.adjust) }.keys.toList()
+                            val key = t.active[tab]?.takeIf { it in there } ?: there.first()
+                            if (swipe == null) {
+                                if (abs(way.x) >= abs(way.y)) {
+                                    swipe = sliders.getValue(key)
+                                    at = swipe.get(edit.adjust)
+                                    swiping = true
+                                    t.active[tab] = key
+                                } else if (abs(way.y) > 34.dp.toPx()) {
+                                    // up and down goes to another slider
+                                    t.active[tab] = there[(there.indexOf(key) + if (way.y > 0) 1 else -1).coerceIn(there.indices)]
+                                    swiping = true
+                                    way = Offset.Zero
+                                }
+                            } else {
+                                val span = swipe.range.endInclusive - swipe.range.start
+                                at = (at + pan.x / size.width * span * 0.7f).coerceIn(swipe.range)
+                                change(swipe.set(edit.adjust, if (abs(at - swipe.usual) < span * 0.01f) swipe.usual else at), key)
+                            }
+                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
                         if (moving && event.changes.none { it.isConsumed }) {
                             closer = closer.moved(pan, event.calculateZoom(), event.calculateCentroid(useCurrent = false).takeIf { it.isSpecified }?.minus(size.middle()) ?: Offset.Zero, size.fitted(shape), size.toSize())
                             event.changes.forEach { if (it.positionChanged()) it.consume() }
                         }
                     } while (event.changes.any { it.pressed })
+                    if (swiping) does.done()
+                    swiping = false
                 }
             }
-            .pointerInput(cutting, picking, shape) {
+            .pointerInput(cutting, touches, picking, shape) {
+                if (touches) return@pointerInput
                 // asked for with each touch, as another tool can leave the photo more room or less
                 fun photo() = size.fitted(shape)
                 if (!cutting) {
@@ -292,6 +586,7 @@ private fun Shown(ui: EditUi, tab: String, act: EditActions) {
                 picture.asImageBitmap(), "The photo as it will be saved",
                 Modifier.fillMaxSize().graphicsLayer { scaleX = closer.scale; scaleY = closer.scale; translationX = closer.offset.x; translationY = closer.offset.y }.drawWithContent {
                     drawContent()
+                    if (cover?.onBlack == true) drawRect(Color.Black)
                     if (closer.scale > 1f) ui.close?.let {
                         val from = Offset(it.part.left * size.width, it.part.top * size.height)
                         // drawn in its own place, as whole pixels of the screen would be a step too coarse here
@@ -300,6 +595,7 @@ private fun Shown(ui: EditUi, tab: String, act: EditActions) {
                             scale((it.part.right - it.part.left) * size.width / it.bitmap.width, (it.part.bottom - it.part.top) * size.height / it.bitmap.height, Offset.Zero)
                         }) { drawImage(it.bitmap.asImageBitmap(), filterQuality = FilterQuality.Medium, dstSize = IntSize(it.bitmap.width, it.bitmap.height)) }
                     }
+                    cover?.let { drawImage(it.picture.asImageBitmap(), dstSize = IntSize(size.width.toInt() + 1, size.height.toInt() + 1)) }
                     if (cutting) for (k in 1..2) {
                         val line = Color.White.copy(alpha = 0.5f)
                         drawLine(line, Offset(size.width * k / 3, 0f), Offset(size.width * k / 3, size.height), 1.dp.toPx())
@@ -320,7 +616,13 @@ private fun Shown(ui: EditUi, tab: String, act: EditActions) {
                 },
             )
         }
-        val word = if (ui.comparing) "As it was" else if (hint && !cutting && tab != "Curve" && closer.scale == 1f) "Hold to compare" else null
+        if (tool != null && !ui.comparing) Canvas(Modifier.aspectRatio(shape)) { tool.draw(this, Seen(size.width, size.height, closer.scale, closer.offset)) }
+        val swiped = if (swiping) sliders[t.active[tab]] else null
+        if (swiped != null) Text(
+            "${swiped.label}  ${swiped.shown(swiped.get(ui.edit.adjust))}",
+            Modifier.align(Alignment.TopCenter).padding(10.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 14.dp, vertical = 7.dp), style = MaterialTheme.typography.labelLarge.steady, maxLines = 1,
+        )
+        val word = if (ui.comparing) "As it was" else said ?: if (hint && !cutting && !touches && tab != "Curve" && closer.scale == 1f) "Hold to compare" else null
         if (word != null) Box(Modifier.aspectRatio(shape), if (tab == "Curve") Alignment.TopCenter else Alignment.BottomCenter) {
             Text(
                 // may be wider than a narrow photo
@@ -329,17 +631,6 @@ private fun Shown(ui: EditUi, tab: String, act: EditActions) {
             )
         }
     }
-}
-
-@Composable
-private fun CropPanel(edit: Edit, change: (Edit) -> Unit, turn: (Edit) -> Unit, done: () -> Unit) = Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-        optionsOf(Keys.ASPECT).forEach { (shape, label) -> ChoicePill(label, edit.shape == shape) { change(edit.copy(shape = shape)) } }
-        Spacer(Modifier.width(8.dp))
-        TextAction("Turn", glyph = Glyph.TURN) { change(edit.copy(quarter = (edit.quarter + 1) % 4)) }
-    }
-    AdjustRow("Straighten", edit.angle, -15f..15f, String.format(Locale.US, "%.1f°", edit.angle), onDone = done) { turn(edit.copy(angle = it)) }
-    Text("Drag or pinch the photo to frame it.", Modifier.fillMaxWidth(), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
 }
 
 @Composable

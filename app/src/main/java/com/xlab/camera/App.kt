@@ -16,6 +16,8 @@ import com.xlab.camera.save.SettingsStore
 import com.xlab.camera.save.hideOldFiles
 import com.xlab.core.NativeImage
 import com.xlab.core.diag.appendTrimmed
+import com.xlab.core.edit.PhotoEdit
+import com.xlab.core.edit.Share
 import com.xlab.core.job.ProcessingQueue
 import java.io.File
 import java.time.LocalDateTime
@@ -63,6 +65,9 @@ class App : Application() {
     val phone by lazy { PhoneState(this) }
     val presets by lazy { PresetStore(this) }
     val pattern by lazy { PatternStore(this) }
+
+    /** What was copied from one photo to be used on others, and which parts of it. */
+    val copied = MutableStateFlow<Pair<PhotoEdit, Set<Share>>?>(null)
 
     val pending = MutableStateFlow(0)
     val lastPhoto = MutableStateFlow<SavedPhoto?>(null)

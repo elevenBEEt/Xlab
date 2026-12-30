@@ -13,8 +13,9 @@ import kotlin.math.sqrt
  * at once, and what [of] gives is only good until it is asked for the next.
  *
  * @param fillings from a small copy of the same photo, so a gap is filled alike in every size
+ * @param lean keeps only the end of it, for a photo with all its pixels. Each step would take 48 MB more.
  */
-class Worked(val picture: PackedImage, private val fillings: Fillings = Fillings(picture)) {
+class Worked(val picture: PackedImage, private val fillings: Fillings = Fillings(picture), private val lean: Boolean = false) {
     private class Step { var asked: Any? = null; var made: PackedImage? = null }
 
     private val steps = List(4) { Step() }
@@ -38,7 +39,24 @@ class Worked(val picture: PackedImage, private val fillings: Fillings = Fillings
         return surroundingsOf(src).also { around = src to it }
     }
 
+    private fun once(e: PhotoEdit): PackedImage {
+        val a = e.adjust
+        val lit = a.highlights != 0f || a.shadows != 0f
+        val masks = e.masks.filter { it.shown }
+        if (e.patches.isEmpty() && !lit && a.detail.nothing && masks.isEmpty() && e.blur.amount == 0f) return picture
+        val s = steps[3]
+        val asked = listOf(e.patches, if (lit) listOf(a.highlights, a.shadows, a.exposure) else null, a.detail, masks, e.blur)
+        s.made?.let { if (s.asked == asked) return it }
+        // first let go of the old one
+        s.made = null
+        return workedOnce(PackedImage(picture.width, picture.height, picture.data.copyOf()), e, fillings).also {
+            s.made = it
+            s.asked = asked
+        }
+    }
+
     fun of(e: PhotoEdit): PackedImage {
+        if (lean) return once(e)
         val a = e.adjust
         val clean = if (e.patches.isEmpty()) picture else step(0, e.patches) {
             picture.data.copyInto(it.data)

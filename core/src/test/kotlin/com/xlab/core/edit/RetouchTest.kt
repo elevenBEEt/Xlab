@@ -130,14 +130,14 @@ class LensBlurTest {
         val dark = PackedImage(1000, 1000, IntArray(1_000_000) { i -> if (hypot(i % 1000 - 500f, i / 1000 - 500f) < 3f) PackedImage.pack(1f, 1f, 1f) else PackedImage.pack(0.05f, 0.05f, 0.05f) })
         val everywhere = Blur(1f, lights = 1f, round = false, v = Blur.LINE, ramp = listOf(0.98f, 0.99f, 0.995f, 1f), more = listOf(Stroke(listOf(Spot(0.5f, 0.5f)), 0.2f, 0f)))
         fun at(b: Bokeh, dx: Int, dy: Int = 0) = (blurred(dark, everywhere.copy(bokeh = b))[(500 + dy) * 1000 + 500 + dx] and 1023) / 1023f
-        // 22 pixels wide
+        // 30 pixels wide
         assertTrue(at(Bokeh.CIRCLE, 15) > 0.12f && abs(at(Bokeh.CIRCLE, 15) - at(Bokeh.CIRCLE, 0)) < 0.05f)
-        assertEquals(0.05f, at(Bokeh.CIRCLE, 32), 0.01f)
-        assertTrue(at(Bokeh.BUBBLE, 18) > at(Bokeh.BUBBLE, 0) + 0.03f)
-        assertTrue(at(Bokeh.RING, 18) > at(Bokeh.RING, 0) + 0.1f)
+        assertEquals(0.05f, at(Bokeh.CIRCLE, 42), 0.01f)
+        assertTrue(at(Bokeh.BUBBLE, 24) > at(Bokeh.BUBBLE, 0) + 0.03f)
+        assertTrue(at(Bokeh.RING, 24) > at(Bokeh.RING, 0) + 0.1f)
         // light that is spread over its opening is brighter than without the extra for lights
         assertTrue(at(Bokeh.CIRCLE, 0) > (blurred(dark, everywhere.copy(lights = 0f))[500 * 1000 + 500] and 1023) / 1023f + 0.05f)
-        val corners = (0 until 72).map { k -> Math.toRadians(k * 5.0).let { at(Bokeh.BLADES, (19 * kotlin.math.cos(it)).toInt(), (19 * sin(it)).toInt()) } }
+        val corners = (0 until 72).map { k -> Math.toRadians(k * 5.0).let { at(Bokeh.BLADES, (26 * kotlin.math.cos(it)).toInt(), (26 * sin(it)).toInt()) } }
         assertTrue("five corners", corners.max() > corners.min() + 0.06f)
     }
 

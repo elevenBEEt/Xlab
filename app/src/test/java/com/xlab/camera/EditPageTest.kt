@@ -96,6 +96,9 @@ class EditPageTest {
         rule.waitUntil(20_000) { runCatching { rule.onNodeWithContentDescription("The photo as it will be saved").assertIsDisplayed() }.isSuccess }
     }
 
+    /** The tools are a row that can be scrolled, and some of their names are also inside of a tool. */
+    private fun tool(name: String) = rule.onNode(androidx.compose.ui.test.hasText(name) and androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Tab)).performScrollTo()
+
     private fun slide(name: String, to: Float) = rule.onNodeWithContentDescription(name).performSemanticsAction(SemanticsActions.SetProgress) { it(to) }
 
     private fun save(expect: Int) {
@@ -107,7 +110,7 @@ class EditPageTest {
         shoot("Photo")
         val first = app.photos().single()
         open()
-        rule.onNodeWithText("Light").performClick()
+        tool("Light").performClick()
         slide("Exposure", 1f)
         save(2)
         val copy = app.photos().first { it.uri != first.uri }
@@ -119,7 +122,7 @@ class EditPageTest {
 
         // the copy opens with what was changed about it
         edit()
-        rule.onNodeWithText("Light").performClick()
+        tool("Light").performClick()
         rule.onNodeWithText("+1.00").assertIsDisplayed()
         rule.onNodeWithContentDescription("Undo").assertIsNotEnabled()
         slide("Exposure", 0f)
@@ -132,7 +135,7 @@ class EditPageTest {
         shoot("Photo")
         val first = app.photos().single()
         open()
-        rule.onNodeWithText("Light").performClick()
+        tool("Light").performClick()
         slide("Shadows", 1f)
         val before = colorOf(first.uri, 0.8f)
         val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
@@ -165,7 +168,7 @@ class EditPageTest {
     @Test fun lookingCloserAndSavingWorkTogether() {
         shoot("Photo")
         open()
-        rule.onNodeWithText("Light").performClick()
+        tool("Light").performClick()
         val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
         fun closer() = photo.fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == "Look closer" || it.label == "Show all of it" }
         rule.runOnIdle { closer().action() }
@@ -180,9 +183,9 @@ class EditPageTest {
         shoot("Photo")
         val before = colorOf(app.photos().single().uri, 0.8f)
         open()
-        rule.onNodeWithText("Light").performClick()
+        tool("Light").performClick()
         slide("Shadows", 1f)
-        rule.onNodeWithText("Presets").performClick()
+        tool("Presets").performClick()
         rule.onNodeWithText("+ Save").performScrollTo().performClick()
         rule.onNode(hasSetTextAction()).performTextInput("Soft")
         rule.onNodeWithText("Save").performClick()
@@ -195,7 +198,7 @@ class EditPageTest {
     @Test fun nothingIsLostWithoutAQuestion() {
         shoot("Photo")
         open()
-        rule.onNodeWithText("Color").performClick()
+        tool("Color").performClick()
         slide("Warmth", 0.5f)
         rule.onNodeWithText("Cancel").performClick()
         rule.onNodeWithText("Leave without saving?").assertIsDisplayed()
@@ -212,7 +215,7 @@ class EditPageTest {
     @Test fun aTouchFindsTheColorAtThatPlaceOfThePhoto() {
         shoot("HDR")
         open()
-        rule.onNodeWithText("Mixer").performClick()
+        tool("Mixer").performClick()
         for ((y, name) in listOf(0.2f to "Blue", 0.8f to "Orange")) {
             rule.onNodeWithContentDescription("The photo as it will be saved").performTouchInput { click(Offset(width * 0.5f, height * y)) }
             rule.waitUntil(20_000) { runCatching { rule.onNodeWithContentDescription(name).assertIsSelected() }.isSuccess }
@@ -265,10 +268,10 @@ class EditPageTest {
         open()
         val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
         fun shape() = photo.fetchSemanticsNode().size.let { it.width / it.height.toFloat() }
-        rule.onNodeWithText("Crop").performClick()
+        tool("Crop").performClick()
         rule.onNodeWithText("1:1").performClick()
         rule.waitUntil(20_000) { shape() > 0.98f }
-        rule.onNodeWithText("Light").performClick()
+        tool("Light").performClick()
         slide("Exposure", 2f)
         rule.runOnUiThread { photo.fetchSemanticsNode().config[SemanticsActions.CustomActions].first().action() }
         rule.waitUntil(20_000) { rule.onAllNodesWithText("As it was").fetchSemanticsNodes().isNotEmpty() }

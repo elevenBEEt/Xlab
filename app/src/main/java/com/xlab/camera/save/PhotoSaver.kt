@@ -98,8 +98,8 @@ fun renderBitmap(src: PackedImage, lut: CubeLut, look: Look, frame: Frame, sharp
     return bitmap
 }
 
-/** Photo files take one line of plain letters, and no more than 64 KB of notes. */
-fun forExif(text: String): String = text.trim().replace(Regex("\\s*\\n\\s*"), " | ").replace(Regex("[^\\x20-\\x7E]"), "?").take(30_000)
+/** Photo files take one line of plain letters, and no more than 64 KB of notes. An edit with many strokes needs most of them. */
+fun forExif(text: String): String = text.trim().replace(Regex("\\s*\\n\\s*"), " | ").replace(Regex("[^\\x20-\\x7E]"), "?").take(60_000)
 
 /** The untouched picture. */
 val NO_EXTRAS = Extras(glow = 0f)

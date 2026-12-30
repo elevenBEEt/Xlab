@@ -396,6 +396,14 @@ fun bakeEdit(edit: PhotoEdit, films: Films, size: Int = EDIT_TABLE): CubeLut {
     return CubeLut(size, data)
 }
 
+/** [histogram] for all, red, green and blue, each against the most of the three. */
+fun histograms(argb: IntArray): List<List<Float>> {
+    val counts = Array(3) { IntArray(64) }
+    for (v in argb) for (c in 0..2) counts[c][(v shr (16 - 8 * c) and 255) shr 2]++
+    val most = maxOf(1, counts.maxOf { n -> (1..62).maxOf { n[it] } })
+    return listOf(histogram(argb)) + counts.map { n -> n.map { minOf(1f, it / most.toFloat()) } }
+}
+
 /** How many of these pixels are how bright, in 64 steps from black to white. The most is 1, but all that is lost at the two ends does not count for that. */
 fun histogram(argb: IntArray): List<Float> {
     val counts = IntArray(64)
