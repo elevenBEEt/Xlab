@@ -53,6 +53,7 @@ import com.xlab.camera.ui.TextAction
 import com.xlab.camera.ui.Tool
 import com.xlab.core.edit.Adjust
 import com.xlab.core.edit.PhotoEdit
+import com.xlab.core.edit.Share
 import com.xlab.core.edit.Slider
 import com.xlab.core.edit.Worked
 import com.xlab.core.edit.colorSliders
@@ -92,6 +93,8 @@ data class EditUi(
     val close: CloseUp? = null,
     /** A small copy of the original. */
     val source: Worked? = null,
+    /** Films someone marked. */
+    val favourites: Set<String> = emptySet(),
     /** It takes longer than usual to draw what was changed. */
     val busy: Boolean = false,
 )
@@ -111,8 +114,13 @@ class EditActions(
     val move: (dx: Float, dy: Float, factor: Float) -> Unit = { _, _, _ -> },
     /** Which part of the picture fills the screen, or null for all of it. */
     val closer: (Part?) -> Unit = {},
-    val keepPreset: (String) -> Unit = {},
+    val keepPreset: (name: String, shares: Set<Share>, group: String) -> Unit = { _, _, _ -> },
     val deletePreset: (Preset) -> Unit = {},
+    val changePreset: (Preset) -> Unit = {},
+    /** To the left with -1, to the right with 1. */
+    val movePreset: (Preset, Int) -> Unit = { _, _ -> },
+    val favouriteFilm: (String, Boolean) -> Unit = { _, _ -> },
+    val hideFilm: (String) -> Unit = {},
     val save: () -> Unit = {},
 ) {
     /** A change that is a step of its own. */
@@ -187,7 +195,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
         // one height for all, so the picture stays where it is. Only the curve needs no more than a row, as it lies on the photo.
         Box(Modifier.fillMaxWidth().then(if (tab == "Curve") Modifier.padding(bottom = 6.dp) else Modifier.height(250.dp)).padding(top = if (tab == "Curve") 6.dp else 10.dp)) {
             when (tab) {
-                "Presets" -> PresetPanel(ui, act)
+                "Presets" -> PresetPanel(ui, t, act)
                 "Light" -> LightPanel(edit, t, source, act, ::adjust)
                 "Color" -> ColorPanel(edit, t, source, act, ::adjust)
                 "Curve" -> CurvePanel(edit.adjust, channel, { channel = it }, ::adjust, act.done)

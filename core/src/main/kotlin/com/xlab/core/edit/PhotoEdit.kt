@@ -168,7 +168,7 @@ fun parsePhotoEdit(text: String): PhotoEdit? {
     val plain = Extras()
     val read = sliders.entries.fold(Adjust()) { a, (name, s) -> s.set(a, number(name, s.usual, s.range)) }
     return PhotoEdit(
-        values["film"].orEmpty(), number("strength", 1f, 0f..1f),
+        values["film"].orEmpty(), number("strength", 1f, 0f..2f),
         read.copy(
             curves = Curves(points("all"), points("red"), points("green"), points("blue")),
             mixer = List(8) { i ->

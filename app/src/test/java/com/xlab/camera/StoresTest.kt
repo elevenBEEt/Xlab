@@ -107,6 +107,21 @@ class StoresTest {
         assertEquals(forExif(text), ExifInterface(file).getAttribute(ExifInterface.TAG_USER_COMMENT))
     }
 
+    @Test fun aPresetKeptByAnOlderVersionStaysAndCanBeChanged() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<App>()
+        java.io.File(app.filesDir, "presets").mkdirs()
+        // these two lines are all that version 0.58 wrote
+        java.io.File(app.filesDir, "presets/1700000000000.preset").writeText("Beach day\nXlab edit 1;film=gold;strength=0.5;shadows=0.4")
+        val store = com.xlab.camera.save.PresetStore(app)
+        val edit = com.xlab.core.edit.PhotoEdit("gold", 0.5f, com.xlab.core.edit.Adjust(shadows = 0.4f))
+        val p = store.presets.value.single()
+        assertEquals("Beach day" to edit, p.name to p.edit)
+        assertEquals(com.xlab.core.edit.Share.colors, p.shares)
+        store.change(p.copy(favourite = true))
+        assertEquals(p.copy(favourite = true), com.xlab.camera.save.PresetStore(app).presets.value.single())
+        store.deleteAll()
+    }
+
     @Test fun aPresetKeepsColorsAndNothingOfThePhotoItWasMadeOn() {
         val edit = com.xlab.core.edit.PhotoEdit("gold", 0.5f, com.xlab.core.edit.Adjust(shadows = 0.4f), com.xlab.core.render.Edit(quarter = 1), com.xlab.core.render.Extras(border = "white"))
         val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<App>()

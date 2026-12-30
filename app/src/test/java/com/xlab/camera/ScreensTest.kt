@@ -663,7 +663,7 @@ class ScreensTest {
             EditActions(
                 change = { e, key -> history = history.put(e, key) }, done = { history = history.settled() }, undo = { history = history.undo() }, redo = { history = history.redo() },
                 compare = { comparing = it }, family = { family = it }, pick = { at, picked -> touched = at; family = 1; picked(1) }, move = { dx, _, _ -> moved += dx }, closer = { part = it },
-                keepPreset = { mine = mine + Preset("p${mine.size}", it, PhotoEdit().withColorsOf(edit)) }, deletePreset = { mine = mine - it },
+                keepPreset = { n, s, g -> mine = mine + Preset("p${mine.size}", n, edit, s, g) }, changePreset = { p -> mine = mine.map { if (it.id == p.id) p else it } }, deletePreset = { mine = mine - it },
             ),
         )
     }
@@ -1051,6 +1051,7 @@ class ScreensTest {
         assertEquals(PhotoEdit(cut = Edit(shape = "1:1")), e.edit)
         rule.onNodeWithText("Beach").performClick()
         assertEquals("warm-honey" to "1:1", e.edit.film to e.edit.cut.shape)
+        rule.onNodeWithContentDescription("More about Beach").performScrollTo().performClick()
         rule.onNodeWithText("Delete Beach").performClick()
         assertEquals(0, e.mine.size)
         rule.onNodeWithText("Change a photo until", substring = true).assertIsDisplayed()

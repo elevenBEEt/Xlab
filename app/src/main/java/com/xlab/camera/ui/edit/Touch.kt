@@ -25,6 +25,8 @@ class EditTools {
     var crop by mutableStateOf(CropTouch.FRAME)
     var guides by mutableStateOf(emptyList<Guide>())
 
+    /** The preset that was put on last. */
+    var laid by mutableStateOf<Laid?>(null)
     /** The slider of each tool that a swipe over the photo moves. */
     val active = mutableStateMapOf<String, String>()
     /** The slider a finger rests on. */

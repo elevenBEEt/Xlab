@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -20,14 +20,26 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.maxLength
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,18 +54,25 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.xlab.camera.save.Preset
 import com.xlab.camera.ui.Accent
 import com.xlab.camera.ui.Bright
 import com.xlab.camera.ui.ChoicePill
 import com.xlab.camera.ui.Glyph
+import com.xlab.camera.ui.GlyphAction
 import com.xlab.camera.ui.PatchStrip
 import com.xlab.camera.ui.Quiet
 import com.xlab.camera.ui.Raised
 import com.xlab.camera.ui.TextAction
 import com.xlab.core.edit.PhotoEdit
+import com.xlab.core.edit.Share
+import com.xlab.core.edit.changed
+import com.xlab.core.edit.taking
+import com.xlab.core.edit.withPreset
 import com.xlab.core.look.Look
 
-private val groups = listOf("Film", "Warm", "Cool", "B&W", "Mine")
+private const val FAVOURITES = "Favorites"
+private const val MINE = "Mine"
 
 private fun groupOf(look: Look) = when (look.group) {
     "warm" -> "Warm"
@@ -64,38 +83,134 @@ private fun groupOf(look: Look) = when (look.group) {
 
 private class Tile(val id: String, val name: String, val brand: String, val look: Look?, val chosen: Boolean, val choose: () -> Unit)
 
+/** Whether [e] looks as this preset makes it. */
+private fun Preset.fits(e: PhotoEdit) = e.taking(edit, shares) == e
+
+/** The preset that was put on last, how strong, and what the photo was like before, so the amount can still be changed. */
+class Laid(val preset: Preset, val before: PhotoEdit, val result: PhotoEdit, val amount: Float)
+
 @Composable
-fun PresetPanel(ui: EditUi, act: EditActions) {
+internal fun PresetPanel(ui: EditUi, t: EditTools, act: EditActions) {
     val edit = ui.edit
     val film = ui.looks.find { it.id == edit.film }
-    val mine = ui.mine.find { edit.sameColorsAs(it.edit) }
+    val shown = ui.mine.filter { !it.hidden }
+    val untouched = edit.changed().none { it in Share.colors }
+    // with an amount of nothing it changes nothing, and is still the one that was chosen
+    val put = t.laid?.takeIf { it.result == edit }
+    val mine = put?.let { l -> ui.mine.find { it.id == l.preset.id } } ?: if (untouched) null else ui.mine.find { it.edit.changed().isNotEmpty() && it.fits(edit) }
+    val kept = ui.mine.any { PhotoEdit().taking(it.edit, it.shares intersect Share.colors) == PhotoEdit().withColorsOf(edit) }
     var group by rememberSaveable { mutableStateOf(film?.let(::groupOf) ?: "Film") }
     var naming by rememberSaveable { mutableStateOf(false) }
-    val untouched = edit.sameColorsAs(PhotoEdit())
+    var renaming by remember { mutableStateOf<Preset?>(null) }
+    var regrouping by remember { mutableStateOf<Preset?>(null) }
+    val own = shown.map { it.group }.filter { it.isNotEmpty() }.distinct()
+    val starred = ui.favourites.isNotEmpty() || shown.any { it.favourite }
+    val groups = listOfNotNull(FAVOURITES.takeIf { starred }, "Film", "Warm", "Cool", "B&W", MINE) + own
+    if (group !in groups) group = "Film"
+    fun lay(p: Preset, by: Float) {
+        val before = t.laid?.takeIf { it.preset.id == p.id && it.result == edit }?.before ?: if (p.fits(edit)) edit.taking(PhotoEdit(), p.shares) else edit
+        val to = before.withPreset(p.edit, p.shares, by)
+        t.laid = Laid(p, before, to, by)
+        act.change(to, "preset.${p.id}")
+    }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+        PanelRow {
             for (g in groups) ChoicePill(g, g == group) { group = g }
-            TextAction("+ Save", enabled = !untouched && mine == null) { naming = true }
+            TextAction("+ Save", enabled = !untouched && !kept) { naming = true }
             TextAction("Reset", enabled = !untouched) { act.once(edit.withColorsOf(PhotoEdit())) }
         }
-        val tiles = if (group == "Mine") ui.mine.map { p -> Tile(p.id, p.name, "", null, p.id == mine?.id) { act.once(edit.withColorsOf(p.edit)) } } else buildList {
-            add(Tile("", "None", "No film", null, edit.film.isEmpty()) { act.once(edit.copy(film = "", strength = 1f)) })
-            for (l in ui.looks) if (groupOf(l) == group || group == "B&W" && l.mono.isNotEmpty()) {
-                add(Tile(l.id, l.name, l.brand, l, l.id == edit.film) { act.once(edit.copy(film = l.id, strength = 1f)) })
+        fun tile(p: Preset) = Tile(p.id, p.name, "", null, p.id == mine?.id) { act.done(); lay(p, 1f); act.done() }
+        fun tile(l: Look) = Tile(l.id, l.name, l.brand, l, l.id == edit.film) { act.once(edit.copy(film = l.id, strength = 1f)) }
+        val tiles = when (group) {
+            FAVOURITES -> ui.looks.filter { it.id in ui.favourites }.map(::tile) + shown.filter { it.favourite }.map(::tile)
+            MINE -> shown.filter { it.group.isEmpty() }.map(::tile)
+            in own -> shown.filter { it.group == group }.map(::tile)
+            else -> buildList {
+                add(Tile("", "None", "No film", null, edit.film.isEmpty()) { act.once(edit.copy(film = "", strength = 1f)) })
+                for (l in ui.looks) if (groupOf(l) == group || group == "B&W" && l.mono.isNotEmpty()) add(tile(l))
             }
         }
         if (tiles.isEmpty()) Text(
             "Change a photo until you like it, then tap Save. Its colors are kept here for your other photos.",
             Modifier.padding(horizontal = 18.dp, vertical = 24.dp), color = Quiet, style = MaterialTheme.typography.bodyMedium,
         ) else TileStrip(group, tiles, ui.samples)
-        if (group == "Mine") {
-            if (mine != null) TextAction("Delete ${mine.name}", Modifier.padding(horizontal = 14.dp), glyph = Glyph.DELETE, tone = Color.Transparent) { act.deletePreset(mine) }
-        } else if (film != null) AdjustRow("Strength", edit.strength, 0f..1f, "${Math.round(edit.strength * 100)}", 1f, act.done) { act.change(edit.copy(strength = it), "strength") }
+        val chosenFilm = tiles.any { it.chosen && it.look != null }
+        if (mine != null && tiles.any { it.id == mine.id }) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    // one that fits without having been put on here is there as strong as it was kept
+                    val by = put?.takeIf { it.preset.id == mine.id }?.amount ?: 1f
+                    AdjustRow("Amount", by, 0f..2f, "${Math.round(by * 100)}", 1f, act.done) { lay(mine, it) }
+                }
+                MoreMenu("More about ${mine.name}", listOf(
+                    (if (mine.favourite) "Remove from favorites" else "Add to favorites") to { act.changePreset(mine.copy(favourite = !mine.favourite)) },
+                    "Rename" to { renaming = mine },
+                    "Change group" to { regrouping = mine },
+                    "Move left" to { act.movePreset(mine, -1) },
+                    "Move right" to { act.movePreset(mine, 1) },
+                    "Hide" to { act.changePreset(mine.copy(hidden = true)) },
+                    "Delete ${mine.name}" to { act.deletePreset(mine) },
+                ), Modifier.padding(end = 6.dp))
+            }
+        } else if (film != null && chosenFilm) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { AdjustRow("Strength", edit.strength, 0f..2f, "${Math.round(edit.strength * 100)}", 1f, act.done) { act.change(edit.copy(strength = it), "strength") } }
+            MoreMenu("More about ${film.name}", listOf(
+                (if (film.id in ui.favourites) "Remove from favorites" else "Add to favorites") to { act.favouriteFilm(film.id, film.id !in ui.favourites) },
+                "Hide" to { act.hideFilm(film.id) },
+            ), Modifier.padding(end = 6.dp))
+        }
+        // changed since it was put on: the preset can be brought up to date
+        val last = t.laid?.preset?.let { p -> ui.mine.find { it.id == p.id } }
+        if (group != "Film" && mine == null && last != null && !untouched) PanelRow { TextAction("Update ${last.name}") { act.changePreset(last.copy(edit = edit)); t.laid = null } }
+        val hidden = ui.mine.filter { it.hidden }
+        if (group == MINE && hidden.isNotEmpty()) PanelRow { TextAction("Show ${hidden.size} hidden") { hidden.forEach { act.changePreset(it.copy(hidden = false)) } } }
     }
-    if (naming) TypeDialog("Name your preset", "", KeyboardType.Text, "Save", { naming = false }) {
-        act.keepPreset(it)
+    if (naming) KeepDialog(edit, own, { naming = false }) { name, shares, to ->
+        act.keepPreset(name, shares, to)
         naming = false
-        group = "Mine"
+        group = to.ifEmpty { MINE }
+    }
+    renaming?.let { p -> TypeDialog("Name your preset", p.name, KeyboardType.Text, "Save", { renaming = null }) { renaming = null; act.changePreset(p.copy(name = it.trim())) } }
+    regrouping?.let { p ->
+        TypeDialog("Group for ${p.name}", p.group.ifEmpty { MINE }, KeyboardType.Text, "Save", { regrouping = null }) {
+            regrouping = null
+            val to = it.trim().let { g -> if (g == MINE || g in listOf(FAVOURITES, "Film", "Warm", "Cool", "B&W")) "" else g }
+            act.changePreset(p.copy(group = to))
+            group = to.ifEmpty { MINE }
+        }
+    }
+}
+
+/** Name, group and what of the photo a new preset holds. */
+@Composable
+private fun KeepDialog(edit: PhotoEdit, groups: List<String>, close: () -> Unit, keep: (String, Set<Share>, String) -> Unit) {
+    val name = rememberTextFieldState()
+    val there = remember { edit.changed().filter { it in Share.colors }.toSet() }
+    var shares by remember { mutableStateOf(there) }
+    var group by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = close, containerColor = Raised,
+        title = { Text("Name your preset") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(name, Modifier.fillMaxWidth(), label = { Text("Name") }, inputTransformation = InputTransformation.maxLength(30), lineLimits = TextFieldLineLimits.SingleLine, shape = RoundedCornerShape(16.dp))
+                if (groups.isNotEmpty()) Row(Modifier.padding(top = 10.dp), Arrangement.spacedBy(6.dp)) { for (g in listOf("") + groups.take(2)) ChoicePill(g.ifEmpty { MINE }, g == group) { group = g } }
+                if (there.size > 1) ShareList(there, shares) { shares = it }
+            }
+        },
+        confirmButton = { TextAction("Save", enabled = name.text.isNotBlank() && shares.isNotEmpty()) { keep(name.text.toString(), shares, group) } },
+        dismissButton = { TextAction("Cancel", tone = Color.Transparent, onClick = close) },
+    )
+}
+
+/** What is taken along, one line each. */
+@Composable
+internal fun ShareList(all: Collection<Share>, chosen: Set<Share>, change: (Set<Share>) -> Unit) = Column(Modifier.padding(top = 8.dp)) {
+    for (s in Share.entries.filter { it in all }) Row(
+        Modifier.fillMaxWidth().toggleable(s in chosen, role = Role.Checkbox) { change(if (it) chosen + s else chosen - s) }.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(s in chosen, null, colors = CheckboxDefaults.colors(checkedColor = Accent, checkmarkColor = Bright))
+        Text(s.label, Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyLarge)
     }
 }
 
@@ -117,6 +232,18 @@ private fun TileStrip(group: String, tiles: List<Tile>, samples: Map<String, Bit
                 Text(tile.name, text, color = if (tile.chosen) Bright else Quiet, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(tile.brand, text, color = Quiet, style = MaterialTheme.typography.labelSmall, maxLines = 1)
             }
+        }
+    }
+}
+
+/** More about one thing, behind three dots. */
+@Composable
+internal fun MoreMenu(description: String, items: List<Pair<String, () -> Unit>>, modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        GlyphAction(Glyph.MORE, description) { open = true }
+        DropdownMenu(open, { open = false }, containerColor = Raised) {
+            for ((name, does) in items) DropdownMenuItem({ Text(name, style = MaterialTheme.typography.bodyLarge) }, onClick = { open = false; does() })
         }
     }
 }

@@ -222,12 +222,14 @@ class EditColor(edit: PhotoEdit, films: Films) {
         if (a.vibrance != 0f) vibrate(p)
         if (a.saturation != 0f) saturate(p, 1f + a.saturation)
         if (mixFirst) mix(p)
-        if (film == null || strength < 1f) {
+        if (film == null || strength != 1f) {
             p.copyInto(plain)
             developed?.invoke(plain)
         }
         if (film != null) film.invoke(p) else plain.copyInto(p)
-        if (film != null && strength < 1f) for (c in 0..2) p[c] = plain[c] + (p[c] - plain[c]) * strength
+        if (film != null && strength != 1f) for (c in 0..2) p[c] = plain[c] + (p[c] - plain[c]) * strength
+        // more of a film than there is can go past what can be shown
+        if (film != null && strength > 1f) fit(p)
     }
 
     private fun lit(p: FloatArray) {
