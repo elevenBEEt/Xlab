@@ -780,6 +780,10 @@ class ScreensTest {
         rule.waitForIdle()
         assertEquals("${e.part}", 1f, e.part!!.right, 0.001f)
         assertEquals(part.right - part.left, e.part!!.right - e.part!!.left, 0.01f)
+        room.performTouchInput { down(center.copy(y = height * 0.3f)); repeat(12) { moveBy(Offset(0f, height * 0.05f)) }; up() }
+        rule.waitForIdle()
+        assertEquals("${e.part}", 0f, e.part!!.top, 0.001f)
+        assertEquals("${e.part}", part.bottom - part.top, e.part!!.bottom, 0.01f)
         assertEquals(0f, e.moved, 0f)
         assertEquals(PhotoEdit(), e.edit)
 
@@ -819,6 +823,12 @@ class ScreensTest {
         rule.waitForIdle()
         assertEquals(0.5f, e.touched!!.x, 0.02f)
         assertTrue("${e.touched} in $part", e.touched!!.y in part.top..part.bottom)
+        // also far from the middle, where a photo that is not close up would give another place
+        rule.mainClock.advanceTimeBy(1_000)
+        room.performTouchInput { click(Offset(width * 0.9f, height * 0.3f)) }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        assertEquals("$part", part.left + 0.9f * (part.right - part.left), e.touched!!.x, 0.02f)
         rule.onNodeWithText("Crop").performClick()
         rule.waitForIdle()
         assertEquals(null, e.part)
