@@ -95,6 +95,8 @@ data class PhotoEdit(
         put("zoom", cut.zoom, usual.zoom)
         put("x", cut.x, usual.x)
         put("y", cut.y, usual.y)
+        for ((name, slider) in geometrySliders) put(name, slider.get(cut), slider.usual)
+        put("fill", cut.fill, usual.fill)
         val plain = Extras()
         put("glow", extras.glow, plain.glow)
         put("border", extras.border, plain.border)
@@ -130,10 +132,10 @@ fun parsePhotoEdit(text: String): PhotoEdit? {
                 if (m.size == 3) Mix(m[0], m[1], m[2]) else Mix()
             },
         ),
-        Edit(
-            number("quarter", 0f, 0f..3f).toInt(), number("angle", usual.angle, -15f..15f), choice("shape", Keys.ASPECT, usual.shape),
-            number("zoom", usual.zoom, 1f..Edit.MOST_ZOOM), number("x", usual.x, 0f..1f), number("y", usual.y, 0f..1f),
-        ),
+        geometrySliders.entries.fold(Edit(
+            number("quarter", 0f, 0f..3f).toInt(), number("angle", usual.angle, -15f..15f), values["shape"]?.takeIf { s -> shapes.any { it.first == s } } ?: usual.shape,
+            number("zoom", usual.zoom, 1f..Edit.MOST_ZOOM), number("x", usual.x, 0f..1f), number("y", usual.y, 0f..1f), fill = values["fill"] != "false",
+        )) { c, (name, s) -> s.set(c, number(name, s.usual, s.range)) },
         Extras(number("glow", plain.glow, 0f..2f), choice("border", Keys.BORDER, plain.border), values["date"] == "true", choice("leak", Keys.LEAK, plain.leak)),
         values["start"] == "neutral",
     )

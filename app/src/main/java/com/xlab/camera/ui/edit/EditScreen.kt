@@ -131,6 +131,7 @@ internal val tools = listOf(
 fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
     var tab by rememberSaveable { mutableStateOf("Presets") }
     var channel by rememberSaveable { mutableStateOf("All") }
+    val t = remember { EditTools() }
     // a finger rests on Masking
     var held by remember { mutableStateOf(false) }
     val edit = ui.edit
@@ -149,9 +150,12 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
         // the photo it is made from stays as it is
         TextAction(if (ui.working) "Saving" else if (LocalDensity.current.fontScale > 1.5f) "Save" else "Save copy", enabled = ready, tone = Color.Transparent, onClick = act.save)
     }
+    val source = ui.source?.picture
+    val tool = if (ui.working || ui.picture == null || source == null) null else remember(edit, act, source) { Touching(edit, act, t, source) }.forTab(tab)
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp), Alignment.Center) {
-        if (ui.picture != null) Shown(ui, tab, act, edges) else Text(ui.problem ?: "Opening the photo", color = Quiet)
+        if (ui.picture != null) Shown(ui, tab, act, edges, tool) else Text(ui.problem ?: "Opening the photo", color = Quiet)
         if (ui.picture != null && tab == "Curve") CurveOverPhoto(edit.adjust.curves, channel, ui.histogram, ui.comparing, act.compare, { c, key -> adjust(edit.adjust.copy(curves = c), key) }, act.done)
+        else if (tool != null) CompareButton(ui.comparing, act.compare, Modifier.align(Alignment.BottomEnd))
         if (ui.busy && ui.picture != null) CircularProgressIndicator(Modifier.align(Alignment.TopEnd).padding(12.dp).size(24.dp).semantics { contentDescription = "Working on the photo" }, color = Bright, strokeWidth = 2.5.dp)
     }
     if (ui.problem != null && ui.picture != null) Text(ui.problem, Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center)
@@ -168,7 +172,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
                 "Detail" -> SlidersPanel(sharpSliders + noiseSliders, edit.adjust, ::adjust, act.done, "sharpMasking" to { held = it }) {
                     if (edit.adjust.sharpness > 0f) Hint("Hold Masking to see in white what is sharpened.")
                 }
-                "Crop" -> CropPanel(edit.cut, { act.once(edit.copy(cut = it)) }, { act.change(edit.copy(cut = it), "angle") }, act.done)
+                "Crop" -> CropPanel(edit, t, source, act)
                 else -> ExtrasPanel(edit.extras, (ui.looks.find { it.id == edit.film }?.glow ?: 0f) > 0f, { act.once(edit.copy(extras = it)) }, { act.change(edit.copy(extras = it), "glow") }, act.done)
             }
         }
@@ -177,7 +181,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
             for ((name, glyph) in tools) {
                 val on = name == tab
                 Column(
-                    Modifier.widthIn(min = 66.dp).clip(RoundedCornerShape(14.dp)).selectable(on, enabled = !ui.working, role = Role.Tab) { tab = name }.padding(horizontal = 6.dp),
+                    Modifier.widthIn(min = 66.dp).clip(RoundedCornerShape(14.dp)).selectable(on, enabled = !ui.working, role = Role.Tab) { t.leave(); tab = name }.padding(horizontal = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Tool(glyph, name, color = if (on) Bright else Quiet)

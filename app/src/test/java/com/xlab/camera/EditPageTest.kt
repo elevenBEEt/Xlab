@@ -150,7 +150,7 @@ class EditPageTest {
         val h = 480
         fun original() = PackedImage(w, h, IntArray(w * h) { i -> (0.25f + 0.3f * ((i % w / 9 + i / w / 13) % 2) + 0.1f * (i % w) / w).let { PackedImage.pack(it, it * 0.9f, it * 0.8f) } })
         val a = com.xlab.core.edit.Adjust(highlights = -0.4f, shadows = 0.5f, texture = 0.4f, clarity = 0.3f, haze = 0.2f, vignette = -0.8f, grain = 0.3f, sharpness = 0.6f, noise = 0.3f, colorNoise = 0.4f)
-        for (cut in listOf(Edit(), Edit(quarter = 1, angle = 2f, shape = "1:1", zoom = 1.2f))) {
+        for (cut in listOf(Edit(), Edit(quarter = 1, angle = 2f, shape = "1:1", zoom = 1.2f), Edit(quarter = 3, shape = "5:4", vertical = 0.3f, distortion = -0.4f, scale = 1.1f))) {
             val e = PhotoEdit(adjust = a, cut = cut)
             val table = com.xlab.core.edit.bakeEdit(e, com.xlab.core.edit.Films(null, null))
             val once = com.xlab.core.edit.workedOnce(original(), e)
@@ -318,10 +318,16 @@ class EditPageTest {
     }
 
     /** The small copy that follows a finger is a little wider or narrower than the clear one, which must not end the touch. */
-    @Test fun cuttingByHandGoesAsFarAsTheFingers() {
+    @Test fun cuttingByHandGoesAsFarAsTheFingers() = cuttingByHand(turned = false)
+    /** Here a side of the photo is no longer the side of the original. */
+    @Test fun cuttingATurnedPhotoGoesAsFarAsTheFingers() = cuttingByHand(turned = true)
+
+    private fun cuttingByHand(turned: Boolean) {
         shoot("Photo", w = 1530, h = 2040)
         open()
         rule.onNodeWithText("Crop").performScrollTo().performClick()
+        if (turned) for (name in listOf("Turn", "1:1")) rule.onNodeWithText(name).performScrollTo().performClick()
+        if (turned) rule.waitUntil(20_000) { Thread.sleep(50); rule.onNodeWithContentDescription("The photo as it will be saved").fetchSemanticsNode().size.let { it.width == it.height } }
         val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
         fun settle() { repeat(4) { Thread.sleep(60); rule.waitForIdle() } }
         fun touch(what: androidx.compose.ui.test.TouchInjectionScope.() -> Unit) { photo.performTouchInput(what); settle() }

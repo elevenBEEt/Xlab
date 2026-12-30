@@ -130,6 +130,19 @@ object NativePairs {
             ),
         ),
         Pair(
+            name = "warp",
+            kotlin = "turned with a Warp",
+            kotlinFiles = listOf("render/Turn.kt", "render/Warp.kt"),
+            native = listOf("warp"),
+            jni = listOf("Java_com_xlab_core_NativeImage_warp"),
+            cpp = "Java_com_xlab_core_NativeImage_warp",
+            tolerance = "WarpTest.nativeMatches: each 10-bit channel within 4 of 1023, about 1 of 255. Bilinear places differ in the last bits of a float.",
+            critical = listOf(
+                "places counted from the middle in halves of the longer side; the matrix, then 1 + bend * r^2",
+                "Catmull and Rom over four by four pixels, edges repeated; outside is black only without fill",
+            ),
+        ),
+        Pair(
             name = "detail",
             kotlin = "detailed",
             kotlinFiles = listOf("edit/DetailWork.kt"),

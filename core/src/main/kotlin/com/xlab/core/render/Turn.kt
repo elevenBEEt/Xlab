@@ -14,16 +14,31 @@ data class Edit(
     val quarter: Int = 0,
     /** Degrees clockwise, up to 15 either way. */
     val angle: Float = 0f,
-    /** Width to height, as in the settings. */
+    /** Width to height, as in the settings, or "full" for that of the original. */
     val shape: String = "4:3",
     val zoom: Float = 1f,
     /** The middle of the cut, 0 to 1. */
     val x: Float = 0.5f,
     val y: Float = 0.5f,
+    /** What [Warp] does, each from -1 to 1 but [scale]. */
+    val vertical: Float = 0f,
+    val horizontal: Float = 0f,
+    val distortion: Float = 0f,
+    val aspect: Float = 0f,
+    val scale: Float = 1f,
+    val shiftX: Float = 0f,
+    val shiftY: Float = 0f,
+    /** Cuts away corners that would be empty. */
+    val fill: Boolean = true,
 ) {
+    /** More than turning. */
+    val warped get() = vertical != 0f || horizontal != 0f || distortion != 0f || aspect != 0f || scale != 1f || shiftX != 0f || shiftY != 0f || !fill && angle != 0f
+
+    fun straight() = copy(angle = 0f, vertical = 0f, horizontal = 0f, distortion = 0f, aspect = 0f, scale = 1f, shiftX = 0f, shiftY = 0f, fill = true)
+
     /** The part to keep of the turned picture, which has this [width] and [height]. */
     fun frame(width: Int, height: Int): Frame {
-        val most = frameFor(width, height, shape)
+        val most = if (shape == "full") Frame(0, 0, width and 1.inv(), height and 1.inv()) else frameFor(width, height, shape)
         val z = zoom.coerceIn(1f, MOST_ZOOM)
         val w = (most.width / z).toInt() and 1.inv()
         val h = (most.height / z).toInt() and 1.inv()
@@ -57,6 +72,58 @@ fun turnedSize(width: Int, height: Int, quarter: Int, angle: Float): Pair<Int, I
 
 /** Turned by [quarter] quarters and [angle] degrees, clockwise. After a slant the largest part of the same shape without empty corners is left. */
 fun turned(src: PackedImage, quarter: Int, angle: Float, native: Boolean = NativeImage.available): PackedImage = slanted(quarters(src, quarter and 3), angle, native)
+
+/** How large a picture is after all of [cut] but its frame. */
+fun turnedSize(width: Int, height: Int, cut: Edit): Pair<Int, Int> =
+    if (cut.warped) Warp(cut, width, height).size else turnedSize(width, height, cut.quarter, cut.angle)
+
+/** Turned, straightened and bent as in [cut]. */
+fun turned(src: PackedImage, cut: Edit, native: Boolean = NativeImage.available): PackedImage {
+    if (!cut.warped) return turned(src, cut.quarter, cut.angle, native)
+    val upright = quarters(src, cut.quarter and 3)
+    val warp = Warp(cut, src.width, src.height)
+    val (w, h) = warp.size
+    val out = PackedImage(w, h)
+    if (native) {
+        NativeImage.warp(upright.data, upright.width, upright.height, warp.m, warp.bend, if (cut.fill) 1 else 0, out.data, w, h)
+        return out
+    }
+    parallelChunks(h, 16) { from, until ->
+        val k = FloatArray(8)
+        val at = FloatArray(2)
+        for (y in from until until) for (x in 0 until w) {
+            warp.back((x + 0.5f - w / 2f) / warp.half, (y + 0.5f - h / 2f) / warp.half, at)
+            val sx = at[0] * warp.half + upright.width / 2f - 0.5f
+            val sy = at[1] * warp.half + upright.height / 2f - 0.5f
+            val outside = !(sx >= -0.5f && sy >= -0.5f && sx <= upright.width - 0.5f && sy <= upright.height - 0.5f)
+            out.data[y * w + x] = if (outside && !cut.fill) 0 else sampled(upright, sx.coerceIn(-1f, upright.width.toFloat()), sy.coerceIn(-1f, upright.height.toFloat()), k)
+        }
+    }
+    return out
+}
+
+/** Between four by four pixels. */
+private fun sampled(p: PackedImage, sx: Float, sy: Float, k: FloatArray): Int {
+    val x0 = floor(sx).toInt()
+    val y0 = floor(sy).toInt()
+    weights(sx - x0, k, 0)
+    weights(sy - y0, k, 4)
+    var r = 0f
+    var g = 0f
+    var b = 0f
+    for (j in 0..3) {
+        val line = (y0 - 1 + j).coerceIn(0, p.height - 1) * p.width
+        for (i in 0..3) {
+            val v = p.data[line + (x0 - 1 + i).coerceIn(0, p.width - 1)]
+            val f = k[i] * k[4 + j]
+            r += f * (v ushr 20)
+            g += f * (v shr 10 and 1023)
+            b += f * (v and 1023)
+        }
+    }
+    fun level(v: Float) = (v + 0.5f).toInt().coerceIn(0, 1023)
+    return level(r) shl 20 or (level(g) shl 10) or level(b)
+}
 
 private fun quarters(p: PackedImage, quarter: Int): PackedImage {
     if (quarter == 0) return p
@@ -100,25 +167,7 @@ private fun slanted(p: PackedImage, angle: Float, native: Boolean): PackedImage 
             val dy = y + 0.5f - h / 2f
             val sx = dx * c + dy * s + p.width / 2f - 0.5f
             val sy = dy * c - dx * s + p.height / 2f - 0.5f
-            val x0 = floor(sx).toInt()
-            val y0 = floor(sy).toInt()
-            weights(sx - x0, k, 0)
-            weights(sy - y0, k, 4)
-            var r = 0f
-            var g = 0f
-            var b = 0f
-            for (j in 0..3) {
-                val line = (y0 - 1 + j).coerceIn(0, p.height - 1) * p.width
-                for (i in 0..3) {
-                    val v = p.data[line + (x0 - 1 + i).coerceIn(0, p.width - 1)]
-                    val f = k[i] * k[4 + j]
-                    r += f * (v ushr 20)
-                    g += f * (v shr 10 and 1023)
-                    b += f * (v and 1023)
-                }
-            }
-            fun level(v: Float) = (v + 0.5f).toInt().coerceIn(0, 1023)
-            out.data[y * w + x] = level(r) shl 20 or (level(g) shl 10) or level(b)
+            out.data[y * w + x] = sampled(p, sx, sy, k)
         }
     }
     return out
@@ -138,7 +187,7 @@ fun PackedImage.half(): PackedImage {
 
 /** The color at [x] and [y] of a picture that is cut and turned like [cut], as parts of its width and height. Noise is averaged out. */
 fun colorAt(picture: PackedImage, cut: Edit, x: Float, y: Float): Int {
-    val whole = turned(picture, cut.quarter, cut.angle)
+    val whole = turned(picture, cut)
     val frame = cut.frame(whole.width, whole.height)
     val cx = frame.x + (x * frame.width).toInt()
     val cy = frame.y + (y * frame.height).toInt()

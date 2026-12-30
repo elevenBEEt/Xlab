@@ -1,0 +1,129 @@
+package com.xlab.camera
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.TouchInjectionScope
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import com.xlab.camera.save.showEdited
+import com.xlab.camera.ui.XlabTheme
+import com.xlab.camera.ui.edit.EditActions
+import com.xlab.camera.ui.edit.EditPhoto
+import com.xlab.camera.ui.edit.EditUi
+import com.xlab.core.edit.Films
+import com.xlab.core.edit.History
+import com.xlab.core.edit.PhotoEdit
+import com.xlab.core.edit.Worked
+import com.xlab.core.edit.bakeEdit
+import com.xlab.core.raw.PackedImage
+import com.xlab.core.render.Part
+import java.io.File
+import kotlin.math.hypot
+import kotlin.math.sin
+import org.junit.Rule
+
+/** The editor on the screen with a drawn picture that really changes, and hands to use it. */
+abstract class EditorOnScreen {
+    @get:Rule val rule = createComposeRule()
+
+    /** A house under a sky with a sun, and a dark spot on its wall. */
+    var source = PackedImage(600, 450, IntArray(270_000) { i ->
+        val x = i % 600
+        val y = i / 600
+        when {
+            hypot(x - 480f, y - 70f) < 16f -> PackedImage.pack(1f, 1f, 0.9f)
+            hypot(x - 300f, y - 300f) < 8f -> PackedImage.pack(0.1f, 0.05f, 0.05f)
+            x in 180..420 && y in 180..400 -> (0.6f + 0.03f * sin(y * 0.8f)).let { PackedImage.pack(it, it * 0.85f, it * 0.6f) }
+            y < 260 -> PackedImage.pack(0.35f + y / 1500f, 0.55f + y / 1500f, 0.85f)
+            else -> (0.3f + 0.05f * sin(x * 0.7f) * sin(y * 0.6f)).let { PackedImage.pack(it, it * 1.3f, it * 0.5f) }
+        }
+    })
+
+    var history by mutableStateOf(History(PhotoEdit()))
+    val edit get() = history.now
+    val steps get() = generateSequence(history) { if (it.canUndo) it.undo() else null }.count() - 1
+    /** How far the photo was moved in its frame. */
+    var framed = 0f
+
+    /** The part of the photo that is looked at closely, or null for all of it. */
+    var part: Part? = null
+
+    fun show(start: PhotoEdit = PhotoEdit()) {
+        history = History(start)
+        val worked = Worked(source)
+        // a copy of its own, as in the app, where two pictures can be drawn at once
+        val small = Worked(source)
+        rule.setContent {
+            XlabTheme {
+                Surface(Modifier.fillMaxSize()) {
+                    Box(Modifier.padding(top = 38.dp, bottom = 16.dp)) {
+                        val edit = history.now
+                        val picture = remember(edit) { showEdited(worked.of(edit), null, bakeEdit(edit, Films(null, null), 17), edit, 1L) }
+                        EditPhoto(
+                            EditUi(picture, edit, emptyList(), canUndo = history.canUndo, source = small),
+                            EditActions(
+                                change = { e, key -> history = history.put(e, key) }, done = { history = history.settled() }, undo = { history = history.undo() }, move = { dx, _, _ -> framed += dx }, closer = { part = it },
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+    }
+
+    fun picture(name: String) {
+        // what lies over the photo is made beside the screen
+        repeat(3) { Thread.sleep(60); rule.waitForIdle() }
+        File("build/screens/tool-$name.png").apply { parentFile!!.mkdirs() }.outputStream().use { rule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    fun tool(name: String) = rule.onNode(hasText(name) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).performScrollTo().performClick()
+    /** A button or choice in the panel, never one of the tools with the same name. */
+    fun tap(name: String) = reach(rule.onNode(hasText(name) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab).not())).performClick()
+
+    /** Scrolls a row to it and the panel around that row, as a hand would. */
+    fun reach(node: SemanticsNodeInteraction): SemanticsNodeInteraction {
+        fun scrolls(axis: androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.semantics.ScrollAxisRange>) =
+            generateSequence(node.fetchSemanticsNode().parent) { it.parent }.firstOrNull { axis in it.config }
+        for (axis in listOf(SemanticsProperties.HorizontalScrollAxisRange, SemanticsProperties.VerticalScrollAxisRange)) {
+            val box = scrolls(axis) ?: continue
+            val a = node.fetchSemanticsNode().positionInRoot
+            val size = node.fetchSemanticsNode().size
+            val by = Offset(a.x + size.width / 2f, a.y + size.height / 2f) - Offset(box.positionInRoot.x + box.size.width / 2f, box.positionInRoot.y + box.size.height / 2f)
+            rule.runOnUiThread { box.config[SemanticsActions.ScrollBy].action!!(if (axis == SemanticsProperties.HorizontalScrollAxisRange) by.x else 0f, if (axis == SemanticsProperties.VerticalScrollAxisRange) by.y else 0f) }
+            rule.mainClock.advanceTimeBy(1_000)
+            rule.waitForIdle()
+        }
+        return node
+    }
+
+    fun slide(name: String, to: Float) = rule.onNodeWithContentDescription(name).performSemanticsAction(SemanticsActions.SetProgress) { it(to) }
+    val photo get() = rule.onNodeWithContentDescription("The photo as it will be saved")
+    fun on(does: TouchInjectionScope.() -> Unit) { photo.performTouchInput(does); rule.waitForIdle() }
+    fun TouchInjectionScope.p(x: Float, y: Float) = Offset(width * x, height * y)
+    fun drag(vararg at: Pair<Float, Float>) = on { down(p(at[0].first, at[0].second)); for ((x, y) in at.drop(1)) moveTo(p(x, y)); up() }
+}

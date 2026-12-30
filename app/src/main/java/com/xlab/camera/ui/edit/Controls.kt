@@ -5,9 +5,12 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -46,6 +49,7 @@ import com.xlab.camera.ui.Quiet
 import com.xlab.camera.ui.Track
 import com.xlab.camera.ui.steady
 import com.xlab.core.edit.Adjust
+import com.xlab.core.edit.Dial
 import com.xlab.core.edit.Slider
 import com.xlab.core.edit.shown
 import java.util.Locale
@@ -137,22 +141,36 @@ fun AdjustRow(
 internal fun hundred(v: Float) = Math.round(v * 100).let { if (it > 0) "+$it" else "$it" }
 
 /** The number beside a slider, as people count it. */
-private fun Slider.shown(v: Float): String = when {
-    range.endInclusive > 1f -> String.format(Locale.US, if (range.start < 0f && v > 0f) "+%.2f" else "%.2f", v)
+private fun <T> Dial<T>.shown(v: Float): String = when {
+    range.endInclusive > 1.6f -> String.format(Locale.US, if (range.start < 0f && v > 0f) "+%.2f" else "%.2f", v)
     range.start < 0f -> hundred(v)
     else -> "${Math.round(v * 100)}"
 }
 
-/** Every slider that has something to do now, and [below] them whatever a tool still has to say. */
+/** Every slider that has something to do now. */
 @Composable
-fun SlidersPanel(sliders: Map<String, Slider>, adjust: Adjust, change: (Adjust, String) -> Unit, done: () -> Unit, hold: Pair<String, (Boolean) -> Unit>? = null, below: @Composable ColumnScope.() -> Unit = {}) =
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-        for ((key, s) in sliders) if (s.needed(adjust)) key(key) {
-            val v = s.get(adjust)
-            AdjustRow(s.label, v, s.range, s.shown(v), s.usual, done, hold?.takeIf { it.first == key }?.second) { change(s.set(adjust, it), key) }
-        }
-        below()
+fun <T> Dials(dials: Map<String, Dial<T>>, now: T, change: (T, String) -> Unit, done: () -> Unit, hold: Pair<String, (Boolean) -> Unit>? = null) {
+    for ((key, d) in dials) if (d.needed(now)) key(key) {
+        val v = d.get(now)
+        AdjustRow(d.label, v, d.range, d.shown(v), d.usual, done, hold?.takeIf { it.first == key }?.second) { change(d.set(now, it), key) }
     }
+}
+
+/** A tool made of sliders, and [below] them whatever it still has to say. */
+@Composable
+fun SlidersPanel(sliders: Map<String, Slider>, adjust: Adjust, change: (Adjust, String) -> Unit, done: () -> Unit, hold: Pair<String, (Boolean) -> Unit>? = null, below: @Composable () -> Unit = {}) = Panel {
+    Dials(sliders, adjust, change, done, hold)
+    below()
+}
+
+/** A tool that can need more room than there is scrolls. */
+@Composable
+internal fun Panel(content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), content = content)
+
+/** Buttons and choices above the sliders, as many as there are. */
+@Composable
+internal fun PanelRow(content: @Composable RowScope.() -> Unit) =
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 3.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically, content)
 
 /** A line that says what can be done. */
 @Composable

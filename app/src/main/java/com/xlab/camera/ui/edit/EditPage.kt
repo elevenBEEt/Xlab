@@ -261,7 +261,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
             move = { dx, dy, factor ->
                 picture?.picture?.let { p ->
                     val e = history.now
-                    val (w, h) = turnedSize(p.width, p.height, e.cut.quarter, e.cut.angle)
+                    val (w, h) = turnedSize(p.width, p.height, e.cut)
                     history = history.put(e.copy(cut = e.cut.moved(dx, dy, factor, w, h)), "move")
                 }
             },

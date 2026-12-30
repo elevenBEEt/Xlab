@@ -4,7 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -42,7 +40,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -109,26 +106,7 @@ fun CurveOverPhoto(
     if (!comparing) Box(Modifier.align(Alignment.TopCenter).offset(y = minOf((maxHeight - side) / 2, maxHeight - button - side)).size(side)) {
         CurveField(channel, channel.get(curves), histogram, { change(channel.set(curves, it), "curve." + channel.name) }, done)
     }
-    val hold by rememberUpdatedState(compare)
-    val now by rememberUpdatedState(comparing)
-    Box(
-        Modifier.align(Alignment.BottomEnd).padding(end = 10.dp).sizeIn(minWidth = 48.dp, minHeight = button).pointerInput(Unit) {
-            detectTapGestures(onPress = {
-                hold(true)
-                // also when another finger leaves this tool meanwhile
-                try { tryAwaitRelease() } finally { hold(false) }
-            })
-        }.semantics(mergeDescendants = true) {
-            role = Role.Button
-            onClick(if (now) "Show it as it will be" else "Show it as it was") { hold(!now); true }
-        },
-        Alignment.Center,
-    ) {
-        Text(
-            "Compare", Modifier.clip(CircleShape).background(if (comparing) Bright else Raised.copy(alpha = 0.85f)).padding(horizontal = 14.dp, vertical = 7.dp),
-            style = MaterialTheme.typography.labelLarge, color = if (comparing) Ink else Bright, maxLines = 1,
-        )
-    }
+    CompareButton(comparing, compare, Modifier.align(Alignment.BottomEnd))
 }
 
 @Composable
