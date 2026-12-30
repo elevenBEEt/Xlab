@@ -105,8 +105,8 @@ class EditActions(
     val redo: () -> Unit = {},
     val compare: (Boolean) -> Unit = {},
     val family: (Int) -> Unit = {},
-    /** Picks the color at a place of the picture, as parts of its width and height. */
-    val pick: (Offset) -> Unit = {},
+    /** Picks the color at a place of the picture, as parts of its width and height, and says which of the mixer it is. Null for grey. */
+    val pick: (Offset, picked: (Int?) -> Unit) -> Unit = { _, _ -> },
     /** Fingers moved over the picture, as parts of its width and height, and spread by a factor. */
     val move: (dx: Float, dy: Float, factor: Float) -> Unit = { _, _, _ -> },
     /** Which part of the picture fills the screen, or null for all of it. */
@@ -175,7 +175,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
         TextAction(if (ui.working) "Saving" else if (LocalDensity.current.fontScale > 1.5f) "Save" else "Save copy", enabled = ready, tone = Color.Transparent, onClick = act.save)
     }
     val source = ui.source?.picture
-    val tool = if (ui.working || ui.picture == null || source == null) null else remember(edit, act, source, ui.family) { Touching(edit, act, t, source, ui.family) }.forTab(tab)
+    val tool = if (ui.working || ui.picture == null || source == null) null else remember(edit, act, source) { Touching(edit, act, t, source) }.forTab(tab)
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp), Alignment.Center) {
         if (ui.picture != null) Shown(ui, tab, act, t, cover, tool, if (ui.working) emptyMap() else slidersOf(tab), ::adjust) else Text(ui.problem ?: "Opening the photo", color = Quiet)
         if (ui.picture != null && tab == "Curve") CurveOverPhoto(edit.adjust, channel, ui.histogram, ui.comparing, act.compare, ::adjust, act.done)

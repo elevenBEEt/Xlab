@@ -149,6 +149,20 @@ internal fun gradingShares(l: Float, g: Grading): FloatArray {
     return floatArrayOf(dark / sum, maxOf(0f, 1f - dark - bright), bright / sum)
 }
 
+/** What the wheels do to light. Each works on its own part, and still nothing that was brighter ends up darker. */
+internal fun gradingLight(g: Grading): (Float) -> Float {
+    fun lit(x: Float, by: Float, dark: Float) = if (by > 0f) x * (1f + 0.9f * by) / (1f + 0.9f * by * x) else x * (1f + dark * by)
+    val y = FloatArray(513)
+    for (i in 1..512) {
+        val x = i / 512f
+        val shares = gradingShares(x, g)
+        val own = listOf(g.shadows, g.middle, g.highlights).foldIndexed(x) { k, v, s -> lit(v, shares[k] * s.light, 0.4f) }
+        // where two parts pull against each other, a little of the difference stays
+        y[i] = maxOf(own, y[i - 1] + 0.2f / 512f)
+    }
+    return { v -> (v.coerceIn(0f, 1f) * 512f).let { at -> val i = minOf(at.toInt(), 511); lit(y[i] + (y[i + 1] - y[i]) * (at - i), g.all.light, 0.55f) } }
+}
+
 /** Does what an edit does to colors. It keeps notes while it works, so each thread needs one of its own. */
 class EditColor(edit: PhotoEdit, films: Films) {
     private val a = edit.adjust
@@ -175,6 +189,7 @@ class EditColor(edit: PhotoEdit, films: Films) {
     private val plain = FloatArray(3)
     private val regions = if (a.regions.straight) null else Line(regionCurve(a.regions))
     private val grades = if (a.grading.nothing) null else a.grading.let { listOf(it.shadows, it.middle, it.highlights, it.all) }
+    private val gradeLight = if (grades == null || grades.all { it.light == 0f }) null else Line(gradingLight(a.grading))
     /** The pure color of each wheel, without any light of its own. */
     private val tints = grades?.map { g -> FloatArray(3).also { turned(it, g.hue, 0f, 1f); val l = luma(it); for (c in 0..2) it[c] -= l } }
 
@@ -192,10 +207,10 @@ class EditColor(edit: PhotoEdit, films: Films) {
         val shares = gradingShares(l, a.grading)
         // black stays black and white stays white
         val much = minOf(1f, 6f * l, 6f * (1f - l))
+        if (gradeLight != null && l > 0f) (gradeLight.invoke(l) / l).let { for (c in 0..2) p[c] *= it }
         for (k in 0..3) {
             val g = grades!![k]
             val w = if (k == 3) 1f else shares[k]
-            if (g.light != 0f && l > 0f) (w * g.light).let { by -> for (c in 0..2) p[c] *= if (by > 0f) (1f + 0.9f * by) / (1f + 0.9f * by * l) else 1f + 0.55f * by }
             if (g.saturation > 0f) for (c in 0..2) p[c] += 0.32f * g.saturation * w * much * tints!![k][c]
         }
         fit(p)

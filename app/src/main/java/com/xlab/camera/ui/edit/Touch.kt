@@ -88,7 +88,7 @@ internal fun DrawScope.knob(at: Offset, color: Color = Bright, size: Float = 8f)
 }
 
 /** Everything a tool on the photo needs to know. What each of them does with it stands beside its panel. */
-class Touching(val edit: PhotoEdit, val act: EditActions, val t: EditTools, val source: PackedImage, val family: Int) {
+class Touching(val edit: PhotoEdit, val act: EditActions, val t: EditTools, val source: PackedImage) {
     val w = source.width
     val h = source.height
     private val placing = Placing(edit.cut, w, h, edit.extras.border)

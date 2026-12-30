@@ -105,6 +105,65 @@ class ColorToolsTest : EditorOnScreen() {
         picture("grey")
     }
 
+    /** The color chosen before is not the one under the finger, and the app needs a moment to find that one. */
+    @Test fun aDragChangesOnlyTheColorUnderTheFinger() {
+        slowly = true
+        show()
+        tool("Mixer")
+        slide("Hue", 0.01f)
+        val before = edit
+        tap("Drag on photo")
+        fun up(times: Int) = on { repeat(times) { moveBy(Offset(0f, -height * 0.02f)) } }
+        on { down(p(0.2f, 0.4f)) }
+        up(4)
+        assertEquals("nothing before the color is known", before, edit)
+        rule.runOnIdle { answer!!() }
+        up(3)
+        on { up() }
+        assertEquals(before.adjust.mixer[0], edit.adjust.mixer[0])
+        // Hue was the last slider that moved, so that is what a drag changes, as far as the finger went from the start
+        assertEquals(0.14f * 2.2f, edit.adjust.mixer[5].hue, 0.02f)
+        assertEquals(0f, edit.adjust.mixer[5].saturation, 0f)
+        // an answer that comes after the finger left changes nothing any more
+        val now = edit
+        on { down(p(0.4f, 0.55f)); up() }
+        val first = answer!!
+        rule.runOnIdle { first() }
+        assertEquals(now, edit)
+        // nor does it decide for the next finger, that is somewhere else by now
+        on { down(p(0.4f, 0.55f)); up(); down(p(0.2f, 0.9f)) }
+        val grass = answer!!
+        rule.runOnIdle { first() }
+        up(3)
+        assertEquals(now, edit)
+        rule.runOnIdle { grass() }
+        up(3)
+        on { up() }
+        assertEquals(now.adjust.mixer[5], edit.adjust.mixer[5])
+        assertTrue("${edit.adjust.mixer}", edit.adjust.mixer != now.adjust.mixer)
+    }
+
+    @Test fun aDragOnGreyChangesNothing() {
+        source = com.xlab.core.raw.PackedImage(600, 450, IntArray(270_000) { com.xlab.core.raw.PackedImage.pack(0.5f, 0.5f, 0.5f) })
+        show()
+        tool("Mixer")
+        tap("Drag on photo")
+        drag(0.2f to 0.6f, 0.2f to 0.5f, 0.2f to 0.4f)
+        assertEquals(PhotoEdit(), edit)
+    }
+
+    /** Looking closer is just what one does to hit something small. */
+    @Test fun twoFingersPickNoGrey() {
+        show()
+        tool("Color")
+        tap("Pick grey")
+        on { down(0, p(0.4f, 0.55f)); down(1, p(0.6f, 0.55f)); repeat(4) { updatePointerBy(0, Offset(-15f, 0f)); updatePointerBy(1, Offset(15f, 0f)); move() }; up(1); up(0) }
+        assertEquals(PhotoEdit(), edit)
+        // and then the next tap picks it
+        on { click(center) }
+        assertTrue("${edit.adjust}", edit.adjust.temperature < -0.2f)
+    }
+
     @Test fun resetTakesOnlyWhatBelongsToTheTool() {
         val start = Adjust(exposure = 1f, shadows = 0.2f, temperature = 0.3f, saturation = -0.2f, grain = 0.5f)
         show(PhotoEdit(adjust = start))

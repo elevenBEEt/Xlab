@@ -101,18 +101,23 @@ fun MixerPanel(
 
 /** Up and down on a color of the photo. */
 internal fun Touching.mixerTouch(): PhotoTool? = if (!t.dragMix) null else PhotoTool(
-    { at, _, _ -> act.pick(at); t.grab = Grab("mix", at, number = -1); true },
+    { at, _, _ ->
+        // which color is under the finger is known a moment later, and until then nothing changes. Grey never does
+        val asked = Grab("asked", at)
+        t.grab = asked
+        act.pick(at) { k -> if (t.grab === asked) t.grab = if (k == null) null else Grab("mix", at, listOf(edit.adjust.mixed(k, t.mixPart)), k) }
+        true
+    },
     { at ->
-        val grab = t.grab
-        if (grab != null) {
-            val a = edit.adjust
-            fun now() = if (a.grey) a.greys[family] else a.mixer[family].part(t.mixPart)
-            // the color under the finger is known a moment after it came down
-            if (grab.number != family) t.grab = Grab("mix", at, listOf(now()), family) else {
-                val to = (grab.v[0] + (grab.at.y - at.y) * 2.2f).coerceIn(-1f, 1f)
-                act.change(edit.copy(adjust = if (a.grey) a.copy(greys = a.greys.mapIndexed { i, v -> if (i == family) to else v }) else a.copy(mixer = a.mixer.mapIndexed { i, m -> if (i == family) m.withPart(t.mixPart, to) else m })), "mixer.drag.$family")
-            }
+        t.grab?.takeIf { it.what == "mix" }?.let { g ->
+            val to = (g.v[0] + (g.at.y - at.y) * 2.2f).coerceIn(-1f, 1f)
+            act.change(edit.copy(adjust = edit.adjust.withMixed(g.number, t.mixPart, to)), "mixer.drag.${g.number}")
         }
     },
     { t.grab = null; act.done() }, { t.grab = null; act.done() },
 )
+
+/** What a drag on color [k] changes: how bright it gets in black and white, or else the chosen [part] of the mixer. */
+private fun Adjust.mixed(k: Int, part: Int) = if (grey) greys[k] else mixer[k].part(part)
+private fun Adjust.withMixed(k: Int, part: Int, to: Float) =
+    if (grey) copy(greys = greys.mapIndexed { i, v -> if (i == k) to else v }) else copy(mixer = mixer.mapIndexed { i, m -> if (i == k) m.withPart(part, to) else m })
