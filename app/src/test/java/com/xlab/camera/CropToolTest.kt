@@ -136,6 +136,21 @@ class CropToolTest : EditorOnScreen() {
         assertTrue(framed > 0.1f)
     }
 
+    /** A line is drawn best from close up. After it all of the photo is there again, as fingers cut now and can no longer zoom out. */
+    @Test fun afterALineCloseUpAllOfThePhotoIsThereAgain() {
+        show()
+        tool("Crop")
+        tap("Draw a line")
+        on { down(0, p(0.45f, 0.5f)); down(1, p(0.55f, 0.5f)); repeat(6) { updatePointerBy(0, Offset(-width * 0.03f, 0f)); updatePointerBy(1, Offset(width * 0.03f, 0f)); move() }; up(1); up(0) }
+        org.junit.Assert.assertNotNull(part)
+        drag(0.2f to 0.4f, 0.4f to 0.45f, 0.7f to 0.5f)
+        assertTrue("${edit.cut}", edit.cut.angle != 0f)
+        org.junit.Assert.assertNull(part)
+        val before = framed
+        drag(0.3f to 0.5f, 0.4f to 0.5f, 0.5f to 0.5f)
+        assertEquals("as far as the finger", 0.2f, framed - before, 0.04f)
+    }
+
     @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 1f) fun everythingFitsASmallScreen() = everything("small")
     @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 2f) fun everythingFitsTheLargestText() = everything("largest")
 

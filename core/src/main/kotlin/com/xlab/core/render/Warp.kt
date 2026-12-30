@@ -151,6 +151,8 @@ fun straightened(cut: Edit, guides: List<Guide>, how: Upright, width: Int, heigh
     val base = cut.straight()
     val a = FloatArray(2)
     val b = FloatArray(2)
+    // which way a line should run is said for the original, and a quarter turn swaps it
+    fun upright(g: Guide) = g.upright == (cut.quarter % 2 == 0)
     val w0 = if (cut.quarter % 2 == 0) width else height
     val h0 = if (cut.quarter % 2 == 0) height else width
     val sum = used.sumOf { it.weight.toDouble() }
@@ -167,8 +169,7 @@ fun straightened(cut: Edit, guides: List<Guide>, how: Upright, width: Int, heigh
             place(g.to, b)
             val dx = abs(b[0] - a[0])
             val dy = abs(b[1] - a[1])
-            // which way it should run is said for the original, and a quarter turn swaps it
-            val upright = g.upright == (cut.quarter % 2 == 0)
+            val upright = upright(g)
             val t = atan2(if (upright) dx else dy, if (upright) dy else dx)
             // a few lines that belong to something else must not pull all the others along
             error += g.weight * minOf(t * t, 0.02f)
@@ -178,8 +179,10 @@ fun straightened(cut: Edit, guides: List<Guide>, how: Upright, width: Int, heigh
     val p = floatArrayOf(0f, 0f, 0f)
     var best = off(p)
     val step = floatArrayOf(4f, 0.3f, 0.3f)
-    val most = floatArrayOf(15f, 1f, 1f)
-    val free = booleanArrayOf(true, vertical, horizontal)
+    // a photo taken from above or along a wall is meant that way, and setting it upright would cost most of it. Nobody asked for that by "Auto"
+    val far = if (how == Upright.AUTO) 0.4f else 1f
+    val most = floatArrayOf(15f, far, far)
+    val free = booleanArrayOf(true, vertical, horizontal && (how == Upright.FULL || used.any(::upright)))
     repeat(60) {
         var better = false
         for (k in 0..2) if (free[k]) for (way in floatArrayOf(-1f, 1f)) {
@@ -192,7 +195,7 @@ fun straightened(cut: Edit, guides: List<Guide>, how: Upright, width: Int, heigh
     }
     // no finer than the sliders show it, so what is level reads as zero
     fun step(v: Float, per: Float) = Math.round(v * per) / per + 0f
-    return with(floatArrayOf(step(p[0], 20f), step(p[1], 200f), step(p[2], 200f))).copy(zoom = 1f, x = 0.5f, y = 0.5f)
+    return with(floatArrayOf(step(p[0], 20f), step(p[1], 200f), step(p[2], 200f)))
 }
 
 /** Long straight edges that are nearly upright or level, the clearest first. */

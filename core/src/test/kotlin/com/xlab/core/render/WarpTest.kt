@@ -132,5 +132,25 @@ class WarpTest {
         assertEquals(-3f, cut.angle, 0.3f)
     }
 
+    /** Taken from above, or along a wall: that is what the photo is about, and setting it upright would cost most of it. */
+    @Test fun autoLeavesAStrongViewAndFullDoesNot() {
+        fun wall(lean: Float) = listOf(0.1f, 0.3f, 0.7f, 0.9f).map { x -> Guide(Spot(x, 0f), Spot(0.5f + (x - 0.5f) * lean, 1f), true) }
+        fun shelf(lean: Float) = listOf(0.1f, 0.3f, 0.7f, 0.9f).map { y -> Guide(Spot(0f, y), Spot(1f, 0.5f + (y - 0.5f) * lean), false) }
+        fun set(lines: List<Guide>, how: Upright, cut: Edit = Edit()) = straightened(cut, lines, how, 800, 600)
+        assertEquals(0.4f, abs(set(wall(0.3f), Upright.AUTO).vertical), 0.001f)
+        assertTrue("${set(wall(0.3f), Upright.FULL)}", abs(set(wall(0.3f), Upright.FULL).vertical) > 0.6f)
+        // sideways only where upright lines agree that it is worth it
+        assertEquals(0f, set(shelf(0.6f), Upright.AUTO).horizontal, 0f)
+        assertTrue(abs(set(shelf(0.6f), Upright.FULL).horizontal) > 0.2f)
+        assertTrue(abs(set(shelf(0.8f) + wall(1f), Upright.AUTO).horizontal) > 0.05f)
+        // on its side, what is upright in the original is level on the screen
+        assertEquals(0f, set(wall(0.6f), Upright.AUTO, Edit(quarter = 1)).horizontal, 0f)
+    }
+
+    @Test fun settingUprightKeepsWhatWasFramed() {
+        val framed = Edit(shape = "1:1", zoom = 1.6f, x = 0.2f, y = 0.7f)
+        for (how in Upright.entries) straightened(framed, listOf(Guide(Spot(0.1f, 0.5f), Spot(0.9f, 0.55f), false)), how, 800, 600).let { assertEquals("$how", framed, it.straight()) }
+    }
+
     @Test fun nothingToFindIsNoGuide() = assertEquals(0, guidesIn(PackedImage(300, 200, IntArray(60_000) { PackedImage.pack(0.5f, 0.5f, 0.5f) })).size)
 }
