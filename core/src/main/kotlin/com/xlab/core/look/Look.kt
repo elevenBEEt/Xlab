@@ -36,12 +36,15 @@ data class Look(
     val highlightTint: List<Float> = emptyList(),
     val hues: Map<String, HueRule> = emptyMap(),
     val mono: List<Float> = emptyList(),
+    /** Where the editor keeps it: warm, cool or mono. Empty for films. */
+    val group: String = "",
 ) {
     val fullName: String get() = if (brand.isEmpty()) name else "$brand $name"
 
     fun toText(): String = buildString {
         appendLine("name=" + name.replace("\\", "").replace("\n", " "))
         if (brand.isNotEmpty()) appendLine("brand=" + brand.replace("\\", "").replace("\n", " "))
+        if (group.isNotEmpty()) appendLine("group=" + group.replace("\\", "").replace("\n", " "))
         appendLine("order=$order")
         appendLine("strength=$strength")
         appendLine("contrast=$contrast")
@@ -95,6 +98,7 @@ fun parseLook(id: String, text: String): Look {
         highlightTint = three("highlightTint"),
         hues = hues,
         mono = three("mono"),
+        group = p.getProperty("group")?.trim().orEmpty(),
     )
 }
 

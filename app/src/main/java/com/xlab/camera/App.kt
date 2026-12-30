@@ -10,6 +10,7 @@ import android.util.Log
 import com.xlab.camera.camera.PhoneState
 import com.xlab.camera.save.LookStore
 import com.xlab.camera.save.PatternStore
+import com.xlab.camera.save.PresetStore
 import com.xlab.camera.save.SaveService
 import com.xlab.camera.save.SettingsStore
 import com.xlab.camera.save.hideOldFiles
@@ -60,6 +61,7 @@ class App : Application() {
         private set
 
     val phone by lazy { PhoneState(this) }
+    val presets by lazy { PresetStore(this) }
     val pattern by lazy { PatternStore(this) }
 
     val pending = MutableStateFlow(0)

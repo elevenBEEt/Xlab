@@ -263,33 +263,6 @@ private fun Choices(ui: CameraUi, choose: (String) -> Unit) = Column(Modifier.fi
 }
 
 @Composable
-fun LookStrip(looks: List<Look>, chosen: String, samples: Map<String, Bitmap>, onChoose: (String) -> Unit) {
-    val list = rememberLazyListState()
-    LaunchedEffect(chosen, looks.size) {
-        val i = looks.indexOfFirst { it.id == chosen }
-        if (i >= 0) list.animateScrollToItem(maxOf(0, i - 1))
-    }
-    LazyRow(
-        Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp), list,
-        contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        items(looks, key = { it.id }) { look ->
-            val on = look.id == chosen
-            Column(Modifier.width(92.dp).selectable(on, role = Role.RadioButton) { onChoose(look.id) }) {
-                Box(Modifier.fillMaxWidth().height(62.dp).border(2.dp, if (on) Accent else Color.Transparent, RoundedCornerShape(10.dp)).padding(3.dp)) {
-                    val inside = Modifier.fillMaxSize().clip(RoundedCornerShape(7.dp))
-                    val sample = samples[look.id]
-                    if (sample != null) Image(sample.asImageBitmap(), null, inside, contentScale = ContentScale.Crop) else PatchStrip(look, inside)
-                }
-                val text = Modifier.padding(start = 4.dp)
-                Text(look.name, text, color = if (on) Bright else Quiet, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(look.brand, text, color = Quiet, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1)
-            }
-        }
-    }
-}
-
-@Composable
 private fun ShutterRow(ui: CameraUi, act: CameraActions) {
     val photos = @Composable {
         Box(Modifier.width(96.dp), Alignment.Center) {
@@ -323,7 +296,7 @@ private fun ShutterRow(ui: CameraUi, act: CameraActions) {
         }
     }
     val settings = @Composable {
-        Box(Modifier.width(96.dp), Alignment.Center) { GlyphAction(Glyph.SETTINGS, "Settings", Modifier.size(56.dp), 28.dp, act.settings) }
+        Box(Modifier.width(96.dp), Alignment.Center) { GlyphAction(Glyph.SETTINGS, "Settings", Modifier.size(56.dp), 28.dp, onClick = act.settings) }
     }
     val order = when (ui.settings.text(Keys.HAND)) {
         "left" -> listOf(shutter, photos, settings)

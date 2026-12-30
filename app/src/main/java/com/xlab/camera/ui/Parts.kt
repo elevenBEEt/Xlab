@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -151,7 +152,7 @@ fun PatchStrip(look: Look, modifier: Modifier = Modifier) = Row(modifier) {
 }
 
 /** The few icons of the app, drawn as lines so they stay crisp at any size. */
-enum class Glyph { FLASH_ON, FLASH_OFF, TIMER, SETTINGS, BACK, SEARCH, CHECK, STAR, LOCK, FILM, LIGHT, CROP, EXTRAS, SHARE, EDIT, DELETE, GRID, TURN }
+enum class Glyph { FLASH_ON, FLASH_OFF, TIMER, SETTINGS, BACK, SEARCH, CHECK, STAR, LOCK, FILM, LIGHT, COLOR, CURVE, MIXER, CROP, EXTRAS, SHARE, EDIT, DELETE, GRID, TURN, UNDO, REDO }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, modifier: Modifier = Modifier, color: Color = Bright) = Canvas(modifier.size(18.dp)) {
@@ -212,6 +213,21 @@ fun GlyphIcon(glyph: Glyph, modifier: Modifier = Modifier, color: Color = Bright
                 drawPath(path(12f + 7f * sin(angle), 12f - 7f * cos(angle), 12f + 9.6f * sin(angle), 12f - 9.6f * cos(angle)), color, style = line)
             }
         }
+        Glyph.COLOR -> drawPath(Path().apply {
+            at(12f, 3f).let { moveTo(it.x, it.y) }
+            cubicTo(16f * unit, 8f * unit, 18f * unit, 10.5f * unit, 18f * unit, 14f * unit)
+            cubicTo(18f * unit, 22f * unit, 6f * unit, 22f * unit, 6f * unit, 14f * unit)
+            cubicTo(6f * unit, 10.5f * unit, 8f * unit, 8f * unit, 12f * unit, 3f * unit)
+            close()
+        }, color, style = line)
+        Glyph.CURVE -> {
+            drawPath(path(3f, 3f, 3f, 21f, 21f, 21f), color, style = line)
+            drawPath(Path().apply {
+                at(4f, 20f).let { moveTo(it.x, it.y) }
+                cubicTo(12f * unit, 19f * unit, 11f * unit, 6f * unit, 20.5f * unit, 5f * unit)
+            }, color, style = line)
+        }
+        Glyph.MIXER -> for ((x, y) in listOf(12f to 8.5f, 8f to 15f, 16f to 15f)) drawCircle(color, 5.5f * unit, at(x, y), style = line)
         Glyph.CROP -> {
             drawPath(path(6.5f, 2.5f, 6.5f, 17.5f, 21.5f, 17.5f), color, style = line)
             drawPath(path(2.5f, 6.5f, 17.5f, 6.5f, 17.5f, 21.5f), color, style = line)
@@ -240,6 +256,15 @@ fun GlyphIcon(glyph: Glyph, modifier: Modifier = Modifier, color: Color = Bright
         Glyph.TURN -> {
             drawArc(color, -60f, 300f, false, at(4.5f, 5f), Size(15f * unit, 15f * unit), style = line)
             drawPath(path(15.2f, 1.8f, 15.8f, 6f, 11.6f, 6.8f), color, style = line)
+        }
+        Glyph.UNDO, Glyph.REDO -> scale(if (glyph == Glyph.UNDO) 1f else -1f, 1f) {
+            drawPath(path(8f, 5f, 4f, 9f, 8f, 13f), color, style = line)
+            drawPath(Path().apply {
+                at(4f, 9f).let { moveTo(it.x, it.y) }
+                lineTo(13f * unit, 9f * unit)
+                cubicTo(21f * unit, 9f * unit, 21f * unit, 20f * unit, 13f * unit, 20f * unit)
+                lineTo(8f * unit, 20f * unit)
+            }, color, style = line)
         }
         Glyph.CHECK -> drawPath(path(5f, 12.5f, 10f, 17.5f, 19f, 7f), color, style = Stroke(2.6f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
@@ -280,9 +305,9 @@ fun StatusPill(text: String?, description: String, modifier: Modifier = Modifier
 
 /** Only an icon. [description] says what it does. */
 @Composable
-fun GlyphAction(glyph: Glyph, description: String, modifier: Modifier = Modifier, size: Dp = 22.dp, onClick: () -> Unit) = Box(
-    modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = description }, Alignment.Center,
-) { GlyphIcon(glyph, Modifier.size(size)) }
+fun GlyphAction(glyph: Glyph, description: String, modifier: Modifier = Modifier, size: Dp = 22.dp, enabled: Boolean = true, onClick: () -> Unit) = Box(
+    modifier.size(48.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = description }, Alignment.Center,
+) { GlyphIcon(glyph, Modifier.size(size), if (enabled) Bright else Track) }
 
 /** An icon with its name under it, for the bars at the bottom. */
 @Composable

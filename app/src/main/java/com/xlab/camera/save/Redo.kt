@@ -5,11 +5,13 @@ import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.provider.MediaStore
+import androidx.exifinterface.media.ExifInterface
 import com.xlab.camera.Diagnostics
+import com.xlab.core.edit.PhotoEdit
+import com.xlab.core.edit.parsePhotoEdit
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.raw.PackedImage
-import com.xlab.core.render.Edit
 import com.xlab.core.render.Extras
 import com.xlab.core.render.Frame
 import com.xlab.core.render.argbToPacked
@@ -37,9 +39,9 @@ fun showWith(picture: PackedImage, look: Look, lut: CubeLut, glow: Float = 1f): 
     bitmapOf(picture, lut, look, Frame(0, 0, picture.width, picture.height), 0f, 1, Extras(glow))
 
 /** What [saveAgain] will save, from a smaller [picture]. */
-fun showEdited(picture: PackedImage, look: Look, lut: CubeLut, edit: Edit, extras: Extras, taken: Long): Bitmap {
-    val whole = turned(picture, edit.quarter, edit.angle)
-    return bitmapOf(whole, lut, look, edit.frame(whole.width, whole.height), 0f, taken.toInt(), extras, taken)
+fun showEdited(picture: PackedImage, film: Look?, lut: CubeLut, edit: PhotoEdit, taken: Long): Bitmap {
+    val whole = turned(picture, edit.cut.quarter, edit.cut.angle)
+    return bitmapOf(whole, lut, edit.finish(film), edit.cut.frame(whole.width, whole.height), 0f, taken.toInt(), edit.extras, taken)
 }
 
 /** When a photo was taken, from its name: Android knows no date for a file it does not see as a picture. */
@@ -47,17 +49,22 @@ fun timeOf(fileName: String): Long? = shotOf(fileName)?.let {
     runCatching { SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).parse(it.removePrefix("XLAB_"))?.time }.getOrNull()
 }
 
-/** Saves a new photo from a kept original. [lut] already has the brightness of the [edit]. */
-fun Context.saveAgain(uri: Uri, look: Look, lut: CubeLut, settings: Settings, edit: Edit, extras: Extras): Uri {
+/** What was changed about a saved copy, or null for a photo as the camera made it. */
+fun Context.editOf(photo: Uri): PhotoEdit? = runCatching {
+    contentResolver.openInputStream(photo)?.use { ExifInterface(it).getAttribute(ExifInterface.TAG_USER_COMMENT) }?.let(::parsePhotoEdit)
+}.onFailure { Diagnostics.log("Could not read how a photo was edited", it) }.getOrNull()
+
+/** Saves a new photo from a kept original. [lut] has all the colors of the [edit], which is kept inside the photo so it can be changed again. */
+fun Context.saveAgain(uri: Uri, film: Look?, lut: CubeLut, settings: Settings, edit: PhotoEdit): Uri {
     val loaded = loadOriginal(uri)
     val start = System.nanoTime()
-    val picture = turned(loaded, edit.quarter, edit.angle)
-    Diagnostics.log("Editing: turned by ${edit.quarter} quarters and ${edit.angle} degrees in ${(System.nanoTime() - start) / 1_000_000} ms")
+    val picture = turned(loaded, edit.cut.quarter, edit.cut.angle)
+    Diagnostics.log("Editing: turned by ${edit.cut.quarter} quarters and ${edit.cut.angle} degrees in ${(System.nanoTime() - start) / 1_000_000} ms")
     val name = contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
     val taken = name?.let(::timeOf) ?: System.currentTimeMillis()
-    val plain = ShotMeta(taken, 0, note = look.fullName)
+    val plain = ShotMeta(taken, 0, note = film?.fullName ?: "Edited", details = edit.toText())
     // the same shot in the name links the copy to its original
     val meta = if (name == null) plain else plain.copy(kind = kindOf(name), shot = shotOf(name) ?: plain.shot)
-    val frame = edit.frame(picture.width, picture.height)
-    return saveJpeg(jpegOf(picture, lut, look, frame, settings.number(Keys.SHARPEN), taken.toInt(), settings.number(Keys.QUALITY).toInt(), extras, taken), meta)
+    val frame = edit.cut.frame(picture.width, picture.height)
+    return saveJpeg(jpegOf(picture, lut, edit.finish(film), frame, settings.number(Keys.SHARPEN), taken.toInt(), settings.number(Keys.QUALITY).toInt(), edit.extras, taken), meta)
 }

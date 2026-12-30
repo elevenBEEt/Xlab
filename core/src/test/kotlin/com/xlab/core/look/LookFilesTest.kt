@@ -93,9 +93,23 @@ class LookFilesTest {
     }
 
     @Test fun onlyFilmGlows() {
-        val glow = files.associate { it.nameWithoutExtension to parseLook("x", it.readText()).glow }
+        val all = files.map { parseLook(it.nameWithoutExtension, it.readText()) }
+        for (look in all) if (look.group.isNotEmpty()) assertEquals(look.id, 0f, look.glow, 0f)
+        val glow = all.filter { it.group.isEmpty() }.associate { it.id to it.glow }
         for (id in listOf("neutral", "leica", "hasselblad", "canon")) assertEquals(id, 0f, glow.getValue(id), 0f)
         for ((id, g) in glow) if (id !in listOf("neutral", "leica", "hasselblad", "canon")) assertTrue(id, g in 0.05f..0.5f)
         assertTrue(glow.getValue("gold") > glow.getValue("provia"))
+    }
+
+    @Test fun theEditorHasWarmCoolAndBlackAndWhitePresetsBesidesTheFilms() {
+        val groups = files.map { parseLook(it.nameWithoutExtension, it.readText()) }.groupBy { it.group }
+        assertEquals(setOf("", "warm", "cool", "mono"), groups.keys)
+        for (g in listOf("warm", "cool", "mono")) assertEquals(g, 4, groups.getValue(g).size)
+        assertTrue(groups.getValue("mono").all { it.mono.size == 3 })
+        val grey = FloatArray(3)
+        for ((g, sign) in listOf("warm" to 1, "cool" to -1)) for (look in groups.getValue(g)) {
+            bakeLook(look, Correction(), null).sample(0.6f, 0.6f, 0.6f, grey)
+            assertTrue("${look.id} ${grey.toList()}", (grey[0] - grey[2]) * sign > 0.02f)
+        }
     }
 }

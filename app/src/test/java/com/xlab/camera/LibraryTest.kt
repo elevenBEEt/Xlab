@@ -30,6 +30,11 @@ import com.xlab.camera.save.timeOf
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.raw.PackedImage
+import com.xlab.core.edit.Adjust
+import com.xlab.core.edit.Curves
+import com.xlab.core.edit.Mix
+import com.xlab.core.edit.PhotoEdit
+import com.xlab.camera.save.editOf
 import com.xlab.core.render.Edit
 import com.xlab.core.render.Extras
 import com.xlab.core.render.Frame
@@ -132,7 +137,7 @@ class LibraryTest {
         assertEquals(listOf("$ORIGINALS/${shot}_HDR_Original.jpg.bin", "Download/Xlab/${shot}_HDR_TEST.dng.bin").sorted(), media.names("downloads").sorted())
         val photo = app.photos().single()
         assertEquals(64, app.loadOriginal(photo.original!!).width)
-        app.saveAgain(photo.original!!, Look("gold", "Gold", "Kodak"), CubeLut.identity(2), Settings(), Edit(), Extras())
+        app.saveAgain(photo.original!!, Look("gold", "Gold", "Kodak"), CubeLut.identity(2), Settings(), PhotoEdit("gold"))
         assertTrue(media.names("images").toString(), "$PHOTOS/${shot}_HDR_Kodak-Gold.jpg" in media.names("images"))
         assertEquals(0, app.hideOldFiles())
     }
@@ -158,12 +163,12 @@ class LibraryTest {
     @Test fun deletingEveryFilmOfAShotDeletesTheOriginalTheyShare() {
         oldShot()
         app.hideOldFiles()
-        app.saveAgain(app.photos().single().original!!, Look("gold", "Gold", "Kodak"), CubeLut.identity(2), Settings(), Edit(), Extras())
+        app.saveAgain(app.photos().single().original!!, Look("gold", "Gold", "Kodak"), CubeLut.identity(2), Settings(), PhotoEdit("gold"))
         val all = app.photos()
         assertEquals(2, all.size)
         app.deletePhotos(all.take(1), all)
         assertEquals(2, media.names("downloads").size)
-        app.saveAgain(app.photos().single().original!!, Look("gold", "Gold", "Kodak"), CubeLut.identity(2), Settings(), Edit(), Extras())
+        app.saveAgain(app.photos().single().original!!, Look("gold", "Gold", "Kodak"), CubeLut.identity(2), Settings(), PhotoEdit("gold"))
         val both = app.photos()
         app.deletePhotos(both, both)
         assertEquals(emptyList<String>(), media.names("images"))
@@ -181,8 +186,14 @@ class LibraryTest {
         val original = app.photos().single().original!!
         fun bytes(uri: Uri) = app.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
         val before = bytes(original)
-        val edit = Edit(brightness = 0.2f, quarter = 1, angle = 2f, shape = "1:1", zoom = 1.2f)
-        val made = app.saveAgain(original, Look("gold", "Gold", "Kodak"), CubeLut.identity(2), Settings(), edit, Extras(border = "white", date = true, leak = "soft"))
+        val edit = PhotoEdit(
+            "gold", 0.6f, Adjust(exposure = 0.75f, mixer = List(8) { Mix(saturation = it / 10f) }, curves = Curves(red = listOf(0f to 0f, 0.4f to 0.5f, 1f to 1f))),
+            Edit(quarter = 1, angle = 2f, shape = "1:1", zoom = 1.2f), Extras(border = "white", date = true, leak = "soft"),
+        )
+        val made = app.saveAgain(original, Look("gold", "Gold", "Kodak"), CubeLut.identity(2), Settings(), edit)
+        // the copy knows all that was changed, so it can be changed again
+        assertEquals(edit, app.editOf(made))
+        assertNull(app.editOf(app.photos().last { it.uri != made }.uri))
         org.junit.Assert.assertArrayEquals(before, bytes(original))
         val shown = bytes(made).let { BitmapFactory.decodeByteArray(it, 0, it.size) }
         assertEquals(shown.width, shown.height)

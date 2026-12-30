@@ -14,6 +14,8 @@ file, for 13 public domain (CC0) photos from [raw.pixls.us](https://raw.pixls.us
 and the comparison is `tools/compare_cameras.py`; `docs/measurements.md` says how little it can prove. No color tables, profiles or
 software from those companies are used.
 
+**Warm, cool and black and white presets** (`warm-*`, `cool-*`, `mono-*`): original recipes written for this app.
+
 **Sample picture** (`assets/sample.jpg`): a crop of image 23 of the Kodak Lossless True Color Image Suite. The site it
 comes from, [r0k.us](https://r0k.us/graphics/kodak/), understands the suite to be released by Kodak for unrestricted use.
 

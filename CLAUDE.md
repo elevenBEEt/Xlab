@@ -91,6 +91,12 @@ merged frame weights and the shading map.
 - Raise `versionCode` and `versionName` with every change of the app, and update the README when it no longer fits. Several fixes may share one later version bump; do not bump the version unless Roja asks.
 - After develop, the packed picture stays in a direct buffer. `encodePhoto`, `lightFor` and `renderPhoto` read that buffer. Do not call `PackedImage.data` on the finish path: that copies about 50 MB and the next encode writes it back.
 - Look tiles in Edit are made from one small copy of the opened photo (`lookSample` in `LookSample.kt`). Strength is in the baked table; grain is drawn on that copy only. Do not change `Develop`, `Merge` or `RenderPhoto` for the preview.
+- The editor: everything a person changes is one `PhotoEdit` (`core/edit/PhotoEdit.kt`), and all its colors go into one table (`bakeEdit` in
+  `EditColor.kt`) for preview and photo alike. It has no C++ twin and needs none: the table is used by the code that already has one. A new
+  slider that only changes colors belongs there. One that looks at neighboring pixels does not. `PhotoEdit.toText` is kept inside saved copies, so
+  old lines must stay readable. With nothing changed, a photo looks exactly as it was saved: the camera chip's picture untouched, all
+  others with Neutral. The file name tells them apart: only `Photo_Normal` is the chip's own (`wasDeveloped` in `PhotoNames.kt`). A photo
+  saved with a film before opens with that film.
 - The interface: lettering is Barlow (`res/font`), set once in `XlabTheme`. `Signal` yellow is only for the live camera. `Accent` blue is
   only for what someone adjusted, chose or switched on. Surfaces have no tint. Shared parts are in `Parts.kt`: use those before making new
   ones. Tests must pass at 360 dp and with large text. After a change of the look, run `*picturesForTheReadme` and `tools/make_screens.py`.

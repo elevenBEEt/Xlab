@@ -43,8 +43,9 @@ What it aims for:
 | **Night** | Dark places, when you can hold still for a moment | 4 to 15, you choose |
 | **Manual** | Your own shutter time, ISO, light and focus | Several, or one when the shutter time is long |
 
-- **Films come later.** The camera saves a natural picture. Xlab keeps a clean original, and Edit adds a film, light, cut, angle and
-  extras to get a new photo.
+- **A deep editor.** The camera saves a natural picture and keeps a clean original. Edit starts from exactly that: light, color, curves,
+  eight colors one by one, films, warm, cool and black and white presets, cut and extras. Every step can be undone, and holding the photo
+  shows it as it was. Each result is a new photo, which can be opened again later with all its sliders where they were.
 - **Film extras.** Red glow around lamps, light leaks, a border and a printed date. You can turn each of them off.
 - **Lock.** Hold a finger on the picture to lock focus and exposure.
 - **Faces lit well.** In HDR, Night and Manual, faces are kept from turning out black or white. Skin beside a lamp keeps its color
@@ -54,7 +55,8 @@ What it aims for:
 
 ## The looks
 
-There are 18, and each can be tuned: strength, grain and more.
+There are 18 films, and each can be tuned: strength, grain and more. Beside them are 12 presets: four warm, four cool and four in black and
+white. Your own go under "Mine".
 
 <p align="center">
   <img src="docs/images/looks.jpg" width="720" alt="The same photo of two parrots in all 18 looks: Neutral, eleven after Fuji, three after Kodak, and one each after Leica, Hasselblad and Canon">
@@ -76,7 +78,7 @@ flowchart TD
     E --> G
     G --> H([Finished photo])
     G --> I([Clean original])
-    I -. Edit .-> F[Film, light, cut and extras]
+    I -. Edit .-> F[Light, color, curves, mixer,<br>film, cut and extras]
     F -.-> N([New photo])
 ```
 
@@ -119,15 +121,23 @@ pass. A kept original is a second JPEG of the same picture, cut to 4:3, written 
 </details>
 
 <details>
-<summary><b>Film glow, extras and Edit</b></summary>
+<summary><b>Edit, film glow and extras</b></summary>
 
 <br>
+
+- **One table for all colors.** Light, color, film, mixer and curves become one table of 65 steps for each color (`EditColor.kt`). The preview and the
+  saved photo use the same one, so what you see is what is saved.
+- **In this order:** warmth and tint, light, contrast, vibrance and saturation, film, mixer, curves. In black and white the mixer comes before the
+  film, and decides how bright each color gets.
+- **Nothing is final.** What was changed is written into the copy as one line of numbers (`PhotoEdit.kt`), so it can be opened again. It
+  says nothing about the picture.
+- **Highlights and Shadows** treat a brightness the same everywhere in the photo. They do not look at what is around it yet.
 
 - In Edit, bright spots glow red as on real film. How much depends on the look.
 - The glow and the light leak are one small map that is added to the picture before the look (`Light.kt`, `xlab.cpp`). Date and border come with it
   (`Extras.kt`).
-- The camera adds none of them. Edit makes a new photo from the kept original with a film, brightness, cut or angle (`Turn.kt`,
-  `EditScreen.kt`).
+- The camera adds none of them. Edit makes a new photo from the kept original (`Turn.kt`, `EditScreen.kt`,
+  `EditPanels.kt`).
 
 </details>
 

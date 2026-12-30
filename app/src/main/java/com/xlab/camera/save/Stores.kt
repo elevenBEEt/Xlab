@@ -2,6 +2,8 @@ package com.xlab.camera.save
 
 import android.content.Context
 import com.xlab.camera.Diagnostics
+import com.xlab.core.edit.PhotoEdit
+import com.xlab.core.edit.parsePhotoEdit
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.look.parseLook
@@ -89,6 +91,41 @@ class LookStore(private val context: Context) {
                 }.onFailure { Diagnostics.log("Color table $name could not be read", it) }.getOrNull(),
             )
         }.orElse(null)
+    }
+}
+
+/** Colors a person kept, to use them on other photos. */
+data class Preset(val id: String, val name: String, val edit: PhotoEdit)
+
+/** Each is a small file: its name, and the edit in a line below. */
+class PresetStore(context: Context) {
+    private val folder = File(context.filesDir, "presets").apply { mkdirs() }
+    private val state = MutableStateFlow(load())
+    val presets: StateFlow<List<Preset>> = state
+
+    private fun files() = folder.listFiles { f -> f.extension == "preset" }.orEmpty().sortedBy { it.name }
+
+    private fun load() = files().mapNotNull { f ->
+        runCatching { f.readLines().let { lines -> Preset(f.nameWithoutExtension, lines[0], checkNotNull(parsePhotoEdit(lines[1]))) } }
+            .onFailure { Diagnostics.log("A preset could not be read", it) }.getOrNull()
+    }
+
+    /** Keeps the colors of [edit]. Its cut and extras belong to that one photo. */
+    fun add(name: String, edit: PhotoEdit) {
+        var id = System.currentTimeMillis()
+        while (File(folder, "$id.preset").exists()) id++
+        File(folder, "$id.preset").replaceText(name.replace("\n", " ").trim().ifEmpty { "My preset" } + "\n" + PhotoEdit().withColorsOf(edit).toText())
+        state.value = load()
+    }
+
+    fun delete(id: String) {
+        File(folder, "$id.preset").delete()
+        state.value = load()
+    }
+
+    fun deleteAll() {
+        files().forEach { it.delete() }
+        state.value = load()
     }
 }
 

@@ -106,4 +106,21 @@ class StoresTest {
         ExifInterface(file).apply { setAttribute(ExifInterface.TAG_USER_COMMENT, forExif(text)); saveAttributes() }
         assertEquals(forExif(text), ExifInterface(file).getAttribute(ExifInterface.TAG_USER_COMMENT))
     }
+
+    @Test fun aPresetKeepsColorsAndNothingOfThePhotoItWasMadeOn() {
+        val edit = com.xlab.core.edit.PhotoEdit("gold", 0.5f, com.xlab.core.edit.Adjust(shadows = 0.4f), com.xlab.core.render.Edit(quarter = 1), com.xlab.core.render.Extras(border = "white"))
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<App>()
+        val store = com.xlab.camera.save.PresetStore(app)
+        store.add("Beach\nday", edit)
+        store.add("  ", edit)
+        java.io.File(app.filesDir, "presets/0.preset").writeText("Broken")
+        // as after the app was closed
+        val again = com.xlab.camera.save.PresetStore(app)
+        assertEquals(listOf("Beach day", "My preset"), again.presets.value.map { it.name })
+        assertEquals(com.xlab.core.edit.PhotoEdit("gold", 0.5f, com.xlab.core.edit.Adjust(shadows = 0.4f)), again.presets.value.first().edit)
+        again.delete(again.presets.value.first().id)
+        assertEquals(listOf("My preset"), again.presets.value.map { it.name })
+        again.deleteAll()
+        assertEquals(0, com.xlab.camera.save.PresetStore(app).presets.value.size)
+    }
 }

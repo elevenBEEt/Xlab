@@ -1079,3 +1079,21 @@ and then only this comparison protects whoever is close by.
 A blur of 8 pixels is not noticed, so the lens stays. The other way round, a person blurred before a sharp background, is not covered when
 the camera sees no face. The two frames and moving the lens take time in those photos, by estimate 0.5 to 1 s and at most 3.2 s if the
 lens does not answer. The note says how long. Everything else starts as fast as before. Not tried on the phone.
+
+## The table of the editor
+
+Light, color, film, mixer and curves become one table. 6000 drawn colors through strong changes at once (exposure +2, contrast +60, highlights
+-80, shadows +70, whites +30, blacks -40, warmth, tint, vibrance, saturation and a film at 80 %), against working each color out exactly
+(`EditColorTest.theTableKeepsStrongChangesWithinOneLevel`). In levels of 255:
+
+| | Steps 65 |
+|---|---|
+| Half of the colors within | 0.05 |
+| 99 of 100 within | 1.05 |
+| Most | 11.2 |
+
+The most is reached only by almost pure colors, where one of the three just arrives at black or full inside a cell of the table. Making it took
+28 ms on the computer, and 6 ms with the 33 steps used while a finger moves. Not measured on the phone.
+
+How far the kept original can be brightened, on a drawn dark wall with the noise of a merged photo: the blotches a JPEG of quality 97 leaves
+are 0.33 levels as it is, 0.60 after 2 stops, 0.80 after 3 and 1.42 after 5.
