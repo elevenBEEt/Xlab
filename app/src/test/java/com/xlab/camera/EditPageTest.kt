@@ -255,6 +255,12 @@ class EditPageTest {
         rule.openTool("Light")
         slide("Contrast", 0.5f)
         rule.openTool("Crop")
+        // the shape the camera gave it is no change, and another one is
+        rule.onNodeWithContentDescription("Shape is changed").assertDoesNotExist()
+        rule.onNodeWithText("1:1").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Shape is changed").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Undo").performClick()
         slide("Straighten", 4f)
         menu("Copy settings")
         rule.onNodeWithText("Copy").performClick()
