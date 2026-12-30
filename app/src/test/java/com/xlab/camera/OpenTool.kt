@@ -12,7 +12,7 @@ import androidx.compose.ui.test.performScrollTo
 
 private val sections = listOf("Light", "Color", "Effects", "Detail", "Extras")
 private val inside = mapOf("Curve" to "Light", "Mixer" to "Color", "Grading" to "Color")
-private val pages = mapOf("Vignette" to "Effects", "Grain" to "Effects", "Noise" to "Detail", "Perspective" to "Crop")
+private val pages = mapOf("Vignette" to "Effects", "Grain" to "Effects", "Noise" to "Detail", "Shape" to "Crop", "Perspective" to "Crop")
 
 /** Goes to a tool of the editor the way a hand has to: through the row at the bottom, the row of Edit, and what is opened from there. */
 fun ComposeContentTestRule.openTool(name: String) {

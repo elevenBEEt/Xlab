@@ -108,9 +108,14 @@ data class EditUi(
     val source: Worked? = null,
     /** Films someone marked. */
     val favourites: Set<String> = emptySet(),
+    /** The photo as it came from the camera. */
+    val taken: PhotoEdit = PhotoEdit(),
     /** It takes longer than usual to draw what was changed. */
     val busy: Boolean = false,
-)
+) {
+    /** What someone did to the photo. The camera already gave it a shape, a border or a date, and those are no change. */
+    val changed: Set<Share> get() = edit.changed(PhotoEdit(neutral = edit.neutral, cut = taken.cut, extras = taken.extras))
+}
 
 class EditActions(
     val cancel: () -> Unit = {},
@@ -253,7 +258,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().then(height)) {
                 when (tab) {
                     "Presets" -> PresetPanel(ui, t, act)
-                    "Crop" -> CropPanel(edit, t, source, act)
+                    "Crop" -> CropPanel(edit, ui.taken.cut.shape, t, source, act)
                     "Light" -> LightPanel({ go { section = it } }, edit, t, source, act, ::adjust)
                     "Color" -> ColorPanel({ go { section = it } }, edit, t, source, act, ::adjust)
                     "Curve" -> CurvePanel(edit.adjust, channel, { channel = it }, ::adjust, act.done)
@@ -269,7 +274,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
                 }
             }
         }
-        val used = remember(edit) { edit.changed().mapTo(HashSet(), ::sectionOf) }
+        val used = remember(edit, ui.taken) { ui.changed.mapTo(HashSet(), ::sectionOf) }
         if (withRow) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
             ButtonRow(sections.size + 1) { each ->

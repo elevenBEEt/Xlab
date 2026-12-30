@@ -235,7 +235,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     EditPhoto(
         EditUi(
             before ?: shown, edit, visibleLooks(looks, settings, edit.film), samples, mine, history.canUndo, history.canRedo, bars, family, touched, before != null, problem, working,
-            if (before != null) beforeClose else close, rough, settings.favourites().toSet(), busy,
+            if (before != null) beforeClose else close, rough, settings.favourites().toSet(), fresh, busy,
         ),
         EditActions(
             ::leave,

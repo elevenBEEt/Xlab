@@ -54,6 +54,15 @@ class LayoutTest : EditorOnScreen() {
         tab("Color").performSemanticsAction(SemanticsActions.Collapse)
         rule.waitForIdle()
         assertTrue(!there("Warmth"))
+        tab("Light").assertIsDisplayed()
+        tab("Edit").performSemanticsAction(SemanticsActions.Collapse)
+        rule.waitForIdle()
+        tab("Light").assertDoesNotExist()
+        tool("Presets")
+        assertTrue(photo.getBoundsInRoot().bottom < whole)
+        tab("Presets").performSemanticsAction(SemanticsActions.Collapse)
+        rule.waitForIdle()
+        assertEquals(whole, photo.getBoundsInRoot().bottom)
     }
 
     @Test fun thePhotoStaysWhereItIsFromToolToTool() = still()
@@ -147,6 +156,73 @@ class LayoutTest : EditorOnScreen() {
         assertEquals(listOf(false, false, true), listOf("Look", "Vignette", "Grain").map { there("$it is changed") })
         tool("Crop")
         assertEquals(listOf(false, true), listOf("Shape", "Perspective").map { there("$it is changed") })
+    }
+
+    /** The open one has none, as it shows what was changed itself. */
+    private fun dots() = listOf("Presets", "Crop", "Edit", "Light", "Color", "Effects", "Detail", "Extras").filter { there("$it is changed") }
+
+    /** The camera can already have given the photo a shape and a border. */
+    @Test fun aShapeAndABorderHaveTheirDots() {
+        taken = PhotoEdit(cut = Edit(shape = "16:9"), extras = com.xlab.core.render.Extras(border = "white"))
+        show(taken)
+        tool("Light")
+        assertEquals(emptyList<String>(), dots())
+        change(edit.copy(extras = com.xlab.core.render.Extras()))
+        assertEquals(listOf("Extras"), dots())
+        change(taken)
+        tool("Crop")
+        assertTrue(!there("Shape is changed"))
+        tap("1:1")
+        rule.waitForIdle()
+        assertTrue(there("Shape is changed") && !there("Perspective is changed"))
+        rule.onNodeWithContentDescription("Done").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("Crop"), dots())
+    }
+
+    @Test fun theDotIsWhereTheToolIs() {
+        show()
+        tool("Light")
+        for ((name, a) in listOf(
+            "Color" to Adjust(grading = com.xlab.core.edit.Grading(all = com.xlab.core.edit.Shade(100f, 0.4f))),
+            "Color" to Adjust(grey = true),
+            "Light" to Adjust(regions = com.xlab.core.edit.Regions(darks = 0.2f)),
+            "Detail" to Adjust(noise = 0.2f),
+        )) {
+            change(PhotoEdit(adjust = a))
+            assertEquals("$a", listOf(name), dots())
+        }
+    }
+
+    private fun change(to: PhotoEdit) {
+        rule.runOnUiThread { history = history.put(to, "test").settled() }
+        rule.waitForIdle()
+    }
+
+    @Test fun drawingALineEndsWithItsPage() {
+        show()
+        tool("Crop")
+        tap("Draw a line")
+        tool("Perspective")
+        tool("Shape")
+        rule.waitForIdle()
+        // the finger moves the frame again, and draws nothing
+        on { down(center); repeat(8) { moveBy(Offset(width * 0.03f, width * 0.01f)) }; up() }
+        assertEquals(0f, edit.cut.angle, 0f)
+        assertTrue("$framed", framed > 0f)
+    }
+
+    @Test fun nothingMovesWhileThePhotoIsSaved() {
+        show()
+        tool("Light")
+        fun swipe() = on { down(center); repeat(10) { moveBy(Offset(width * 0.03f, 0f)) }; up() }
+        swipe()
+        assertTrue(edit.adjust.exposure > 0f)
+        val was = edit
+        working = true
+        rule.waitForIdle()
+        swipe()
+        assertEquals(was, edit)
     }
 
     @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 1f) fun everyButtonIsSeenWithoutScrolling() {

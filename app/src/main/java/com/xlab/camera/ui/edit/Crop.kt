@@ -33,7 +33,7 @@ import kotlinx.coroutines.withContext
 enum class CropTouch { FRAME, LINE, GUIDES }
 
 @Composable
-internal fun CropPanel(edit: PhotoEdit, t: EditTools, source: PackedImage?, act: EditActions) = Column {
+internal fun CropPanel(edit: PhotoEdit, taken: String, t: EditTools, source: PackedImage?, act: EditActions) = Column {
     val cut = edit.cut
     val scope = rememberCoroutineScope()
     var nothing by remember { mutableStateOf(false) }
@@ -42,7 +42,7 @@ internal fun CropPanel(edit: PhotoEdit, t: EditTools, source: PackedImage?, act:
     val does by rememberUpdatedState(act)
     val flat = geometrySliders.values.fold(cut) { c, s -> s.set(c, s.usual) }.copy(fill = true)
     val names = listOf("Shape", "Perspective")
-    Pages(names, names[t.cropPage], listOfNotNull(names[0].takeIf { flat != Edit(shape = cut.shape) }, names[1].takeIf { flat != cut })) {
+    Pages(names, names[t.cropPage], listOfNotNull(names[0].takeIf { flat != Edit(shape = taken) }, names[1].takeIf { flat != cut })) {
         t.crop = CropTouch.FRAME
         t.cropPage = it
     }
