@@ -1,5 +1,8 @@
 # Xlab Camera Implementation Plan
 
+> **Old.** Kept to show how Xlab began. Since 30 December 2026 it has another aim: a normal camera app with full control and a deep editor. See
+> [README.md](../../../README.md) and [CLAUDE.md](../../../CLAUDE.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans (recommended: tasks depend tightly on each other and two gates need your photos) or superpowers:subagent-driven-development. Steps use checkbox (`- [ ]`) syntax.
 
 **Goal:** a personal camera app for your Redmi Note 13 Pro 4G that puts photo quality first, with film looks and a night mode.

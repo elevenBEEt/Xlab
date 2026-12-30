@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>A camera app made for one phone.</b><br>
-  Take a natural photo, a RAW file or a merged burst, and give it a film look afterwards. All on the phone.
+  You are in control when you take a photo, you can keep it as a RAW file, and you can edit it deeply afterwards. All on the phone.
 </p>
 
 <p align="center">
@@ -17,7 +17,8 @@
 
 <p align="center">
   <a href="#what-it-does">What it does</a> ·
-  <a href="#the-looks">Looks</a> ·
+  <a href="#the-editor">Editor</a> ·
+  <a href="#where-it-is-going">Where it is going</a> ·
   <a href="#how-a-photo-is-made">How a photo is made</a> ·
   <a href="#privacy">Privacy</a> ·
   <a href="#build-it">Build it</a> ·
@@ -29,34 +30,43 @@ It may start on other 64-bit phones, but nobody has tuned it for them.
 
 What it aims for:
 
-- **Natural photos.** Black stays black, skin looks like skin, and fine detail is not smoothed into mush.
+- **You decide.** Leave everything to the camera, or set the shutter time, ISO, light and focus yourself.
+- **Natural photos.** Black stays black, skin looks like skin, and fine detail is not smoothed into mush. A photo looks good as it is, and
+  leaves room for editing.
+- **A deep editor in the same app.** Film looks are presets in there. The camera adds none.
 - **Quick to use.** The next photo can be taken while the last one is still being finished.
 - **Kind to the phone.** When it gets hot the work slows down. Photos never get smaller or worse because of heat.
 
 ## What it does
 
-| Mode | Best for | Sensor frames |
-|---|---|---|
-| **Normal** | Everyday: the camera chip's own 8 MP picture | 1 |
-| **RAW** | A 12 MP DNG for a RAW editor, with a normal photo beside it. Xlab cannot open the DNG itself yet | 1 |
-| **HDR** | Bright sky and dark shadows in one picture | 3 to 8, you choose |
-| **Night** | Dark places, when you can hold still for a moment | 4 to 15, you choose |
-| **Manual** | Your own shutter time, ISO, light and focus | Several, or one when you choose it or the shutter time is long |
+**Take a photo**
 
-- **A deep editor.** The camera saves a natural picture and keeps a clean original. Edit starts from exactly that: light, color, curves,
-  eight colors one by one, sharpness, noise, texture and haze, films, warm, cool and black and white presets, cut and perspective, and extras. Every step can be undone, holding the photo
-  shows it as it was, and two fingers bring you closer to it. Each result is a new photo, which can be opened again later with all its sliders where they were.
-- **Film extras.** Red glow around lamps, light leaks, a border and a printed date. You can turn each of them off.
+| Mode | What you get | Sensor frames |
+|---|---|---|
+| **Normal** | The camera chip's own 8 MP picture | 1 |
+| **RAW** | A 12 MP DNG for a RAW editor, with a normal photo beside it. Xlab cannot open the DNG itself yet | 1 |
+| **Manual** | Your own shutter time, ISO, light and focus | Several, or one when you choose it or the shutter time is long |
+| **HDR**, **Night** | Several frames merged into one. From before Xlab changed its aim, see [where it is going](#where-it-is-going) | 3 to 15 |
+
 - **Lock.** Hold a finger on the picture to lock focus and exposure.
-- **Faces lit well.** In HDR, Night and Manual, faces are kept from turning out black or white. Skin beside a lamp keeps its color
+- **Helpers.** Zoom, timer, flash, a grid, a level, four shapes, and volume buttons that do what you choose. Most buttons can be hidden.
+- **Faces lit well.** In Manual, HDR and Night, faces are kept from turning out black or white. Skin beside a lamp keeps its color
   even when a face was not found.
 - **Warm light stays warm.** In the same three, some of the golden color of lamps is left in the photo, but the skin of a face the app
-  found gets only a little of it. This can be turned off. In HDR a lamp's beam still goes over into white. At night a lamp can keep its shape: Night then takes every frame a stop darker.
+  found gets only a little of it. This can be turned off.
 
-## The looks
+**Edit it**
 
-There are 18 films, and each can be tuned: strength, grain and more. Beside them are 12 presets: four warm, four cool and four in black and
-white. Your own go under "Mine".
+- **Everything in one place.** Light, color, curves, eight colors one by one, sharpness, noise, texture and haze, cut and perspective.
+- **Presets.** 18 films, 12 more presets, and your own.
+- **Extras.** Red glow around lamps, light leaks, a border and a printed date. Each of them can be left off.
+- **Nothing is lost.** Every step can be undone, holding the photo shows it as it was, and two fingers bring you closer to it. Each result is a
+  new photo, which can be opened again later with all its sliders where they were.
+
+## The editor
+
+A film is a starting point here, not something a photo needs. There are 18 films, and each can be tuned: strength, grain and more. Beside
+them are 12 presets: four warm, four cool and four in black and white. Your own go under "Mine".
 
 <p align="center">
   <img src="docs/images/looks.jpg" width="720" alt="The same photo of two parrots in all 18 looks: Neutral, eleven after Fuji, three after Kodak, and one each after Leica, Hasselblad and Canon">
@@ -65,6 +75,20 @@ white. Your own go under "Mine".
 The names say what each look follows. None of these companies made or endorsed this app. Where the looks and the picture come from, and
 under which licenses, is in [LOOKS_LICENSES.md](LOOKS_LICENSES.md).
 
+## Where it is going
+
+Xlab began as an app that merged several sensor frames into one photo and gave it a film look. It is becoming a normal camera app with full
+control and a deep editor. This part is a plan, not what the app does today:
+
+- **One frame for each photo.** Manual can already do that, when Frames is set to One. Later every photo is made that way, and you choose who
+  makes the picture: the camera chip, or Xlab from the RAW frame.
+- **The rest of the editor,** which comes in one part after the other: color wheels, masks, healing and removing, and blur like a lens.
+- **More control** in the screens there are now: exact color temperature, separate locks, helpers for focus and highlights, bursts and brackets.
+- **Edit any photo on the phone,** also from other apps, and DNG files after that. Today the editor opens Xlab's own photos.
+- **No second file.** The photo itself is what the editor starts from, without a clean original beside it. Originals that are there stay.
+- **HDR, Night and merging go,** once photos from one frame are good enough in the dark. Such photos have more grain. Until then both
+  stay as they are and get nothing new.
+
 ## How a photo is made
 
 ```mermaid
@@ -72,41 +96,21 @@ flowchart TD
     A[Press the shutter] --> B{Which kind?}
     B -->|Normal, RAW| P[The camera chip's own picture]
     B -->|RAW| R([Sensor file, DNG])
-    B -->|HDR, Night, Manual| C[Line up and merge a burst<br>less noise, safer highlights]
+    B -->|Manual, HDR, Night| C[Sensor frames<br>more than one are lined up and merged]
     C --> E[Develop<br>color, light, noise, faces]
     P --> G[Sharpen and save]
     E --> G
     G --> H([Finished photo])
     G --> I([Clean original])
-    I -. Edit .-> F[Light, color, curves, mixer,<br>detail, effects,<br>film, cut and extras]
+    I -. Edit, if you like .-> F[Light, color, curves, mixer,<br>detail, effects,<br>presets, cut and extras]
     F -.-> N([New photo])
 ```
+
+Photos Xlab develops itself get its plain colors, called Neutral. Normal photos keep the colors of the camera chip. A film is never added here.
 
 The camera keeps the photo and RAW outputs open, so the shutter does not wait for a restart. Each burst takes every frame the reader
 already has, then copies those frames and gives the camera buffers back before the merge. The JPEG is written from that picture in one
 pass. A kept original is a second JPEG of the same picture, cut to 4:3, written while the finished file is saved.
-
-<details>
-<summary><b>Which frames are taken</b></summary>
-
-<br>
-
-- **HDR and Manual** use one short frame, which keeps the highlights, and two or more long ones, which keep the shadows clean
-  (`BracketPlan.kt`, `Merge.kt`). Manual takes a single frame when the shutter time is long, or when Frames is set to One.
-- **HDR** also takes one frame that is two stops darker than the short one. It takes the short one's place only when that is too bright
-  for the sensor in more than half a percent of the picture and the darker one saves a good part of it, or a third of a percent of the
-  picture (`needsDarker` in `BracketPlan.kt`). Otherwise it is dropped before any work is done.
-- **Night** merges up to 15 frames that are all exposed alike (`BurstPlan.kt`). With a lamp in view, and "Keep lamps at night" on, every frame is taken a stop darker so the lamp keeps its shape. Develop brightens the picture back. Deep shade gets a little more grain. The setting can turn this off.
-  In nearly no light, with no face in view and the lens close by, two test frames first tell whether the place is far away (`FarFocus.kt`).
-- **People** get a shutter of 1/50 s in HDR where there is light enough, as by day in a room, and 1/30 s where it is a bit
-  darker (`shutterForPeople` in `BracketPlan.kt`). By lamplight, where the picture needs the light more, nothing changes.
-- **In dim places** Xlab looks right after the button is pressed whether the phone and the scene hold still (`Stillness.kt`,
-  `Steadiness.kt`). If so it takes frames of 1/10 s, in Night 1/5 s when the phone is propped up. Otherwise they stay short.
-- **The sensor's own pattern:** each pixel reads a little too high or too low, the same in every frame, so merging cannot remove it. After
-  "Measure sensor noise" in the settings, done with the lens covered, it is taken out of every frame from ISO 800 on. Each photo shows by
-  itself how much of it there is (`SensorPattern.kt`).
-
-</details>
 
 <details>
 <summary><b>Zoom, lock and Manual</b></summary>
@@ -121,7 +125,7 @@ pass. A kept original is a second JPEG of the same picture, cut to 4:3, written 
 </details>
 
 <details>
-<summary><b>Edit, film glow and extras</b></summary>
+<summary><b>The editor</b></summary>
 
 <br>
 
@@ -137,12 +141,35 @@ pass. A kept original is a second JPEG of the same picture, cut to 4:3, written 
   says nothing about the picture.
 - **Highlights and Shadows** come first, before the table. They look at how bright it is around each place, so a dark corner gets lighter as a
   whole and the folds in it stay (`LocalLight.kt`, `xlab.cpp`).
-
 - In Edit, bright spots glow red as on real film. How much depends on the look.
 - The glow and the light leak are one small map that is added to the picture before the look (`Light.kt`, `xlab.cpp`). Date and border come with it
   (`Extras.kt`).
 - The camera adds none of them. Edit makes a new photo from the kept original (`Turn.kt`, `Warp.kt`, and one file
   for each tool in `ui/edit`).
+
+</details>
+
+<details>
+<summary><b>Several frames: HDR, Night and Manual</b></summary>
+
+<br>
+
+This is how merging works as long as it is part of the app.
+
+- **HDR and Manual** use one short frame, which keeps the highlights, and two or more long ones, which keep the shadows clean
+  (`BracketPlan.kt`, `Merge.kt`). Manual takes a single frame when the shutter time is long, or when Frames is set to One.
+- **HDR** also takes one frame that is two stops darker than the short one. It takes the short one's place only when that is too bright
+  for the sensor in more than half a percent of the picture and the darker one saves a good part of it, or a third of a percent of the
+  picture (`needsDarker` in `BracketPlan.kt`). Otherwise it is dropped before any work is done.
+- **Night** merges up to 15 frames that are all exposed alike (`BurstPlan.kt`). With a lamp in view, and "Keep lamps at night" on, every frame is taken a stop darker so the lamp keeps its shape. Develop brightens the picture back. Deep shade gets a little more grain. The setting can turn this off.
+  In nearly no light, with no face in view and the lens close by, two test frames first tell whether the place is far away (`FarFocus.kt`).
+- **People** get a shutter of 1/50 s in HDR where there is light enough, as by day in a room, and 1/30 s where it is a bit
+  darker (`shutterForPeople` in `BracketPlan.kt`). By lamplight, where the picture needs the light more, nothing changes.
+- **In dim places** Xlab looks right after the button is pressed whether the phone and the scene hold still (`Stillness.kt`,
+  `Steadiness.kt`). If so it takes frames of 1/10 s, in Night 1/5 s when the phone is propped up. Otherwise they stay short.
+- **The sensor's own pattern:** each pixel reads a little too high or too low, the same in every frame, so merging cannot remove it. After
+  "Measure sensor noise" in the settings, done with the lens covered, it is taken out of every frame from ISO 800 on. Each photo shows by
+  itself how much of it there is (`SensorPattern.kt`).
 
 </details>
 
@@ -212,7 +239,7 @@ Install the release build. Android runs debug builds many times slower.
 - [`core`](core/src/main/kotlin/com/xlab/core): all image math, tested without a phone
 - [`core/src/main/cpp`](core/src/main/cpp): the heavy parts again in C++, for speed. `NativeTest` compares them with the Kotlin versions
 - [`app`](app/src/main/java/com/xlab/camera): camera, preview, saving and screens
-- [`app/src/main/assets/looks`](app/src/main/assets/looks): the looks. Adding a `.properties` file adds a look
+- [`app/src/main/assets/looks`](app/src/main/assets/looks): the films and presets of the editor. Adding a `.properties` file adds a look
 - [`tools`](tools): signing, measuring noise, making the look tables and the screens above, checking that planted bugs still fail the tests
 - [`docs/INVARIANTS.md`](docs/INVARIANTS.md): the rules that must not move
 - [`docs/measurements.md`](docs/measurements.md): what was measured, with which script and how well
