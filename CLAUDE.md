@@ -97,7 +97,8 @@ merged frame weights and the shading map.
   `LocalLight.kt` lights each place by what is around it before the table, with a C++ twin, for preview, tiles and photo alike.
   Noise, sharpness, texture, clarity and haze do the same (`detailed` in `DetailWork.kt`), also with a C++ twin. `Worked` in `Worked.kt` is the one place
   that knows the order of these steps and keeps them for the preview. `workedOnce` does the same for saving, and both must give the same pixels. Finer
-  sliders are only shown while their main one is not at zero (`needed` in `Slider`). Zoom in Edit (`Closer` in `EditScreen.kt`) changes only
+  sliders are only shown while their main one is not at zero (`needed` in `Dial`). A touch on the photo that belongs to a tool is a `PhotoTool`
+  (`Touch.kt`), and what each tool does with it stands beside its panel. `Warp.kt` (perspective, C++ twin `warp`) works before the frame is cut. Zoom in Edit (`Closer` in `EditScreen.kt`) changes only
   the view. `showCloseUp` draws the visible rows from the full original with `renderPhoto(rows = ...)`, so anything new in the photo has to go through it too. `PhotoEdit.toText` is kept inside saved copies, so
   old lines must stay readable. With nothing changed, a photo looks exactly as it was saved: the camera chip's picture untouched, all
   others with Neutral. The file name tells them apart: only `Photo_Normal` is the chip's own (`wasDeveloped` in `PhotoNames.kt`). A photo
