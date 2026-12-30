@@ -620,7 +620,8 @@ class ScreensTest {
     }
 
     /** The editor with everything behind it but the picture itself. */
-    private class Editing(start: PhotoEdit, val looks: List<Look>, val picture: Bitmap, val samples: Map<String, Bitmap> = emptyMap()) {
+    private class Editing(start: PhotoEdit, val looks: List<Look>, picture: Bitmap, val samples: Map<String, Bitmap> = emptyMap()) {
+        var picture by mutableStateOf(picture)
         var history by mutableStateOf(History(start))
         var family by mutableStateOf(0)
         var touched by mutableStateOf<Offset?>(null)
@@ -824,6 +825,21 @@ class ScreensTest {
     }
 
     /** A message or a smaller window leaves the photo less room while a tool is open, and touches have to know. */
+    @Test fun touchesFindThePhotoAfterItChangedItsShape() {
+        val e = Editing(PhotoEdit(), looks, tone(3))
+        show("edit-shapes") { e.Show() }
+        rule.onNodeWithText("Mixer").performClick()
+        for ((w, h) in listOf(400 to 300, 300 to 500, 400 to 200)) {
+            e.picture = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            rule.waitForIdle()
+            thePhoto.performTouchInput { click(Offset(width * 0.1f, height * 0.9f)) }
+            rule.mainClock.advanceTimeBy(1_000)
+            rule.waitForIdle()
+            assertEquals("$w x $h", 0.1f, e.touched!!.x, 0.02f)
+            assertEquals("$w x $h", 0.9f, e.touched!!.y, 0.02f)
+        }
+    }
+
     /** Saving needs the memory of the close-up, and gives it back if it did not work. */
     @Test fun aCloseUpWaitsWhileThePhotoIsSaved() {
         val e = Editing(PhotoEdit(), looks, tone(3))
