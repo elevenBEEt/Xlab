@@ -1,5 +1,6 @@
 package com.xlab.camera.save
 
+import com.xlab.core.edit.EDIT_TABLE
 import kotlin.math.sqrt
 import android.content.Context
 import android.graphics.Bitmap
@@ -10,6 +11,7 @@ import androidx.exifinterface.media.ExifInterface
 import com.xlab.camera.Diagnostics
 import com.xlab.core.edit.PhotoEdit
 import com.xlab.core.edit.Worked
+import com.xlab.core.edit.textWithin
 import com.xlab.core.edit.parsePhotoEdit
 import com.xlab.core.edit.vignetted
 import com.xlab.core.edit.workedOnce
@@ -118,15 +120,17 @@ fun Context.editOf(photo: Uri): PhotoEdit? = runCatching {
 
 /** Saves a new photo from a kept original. [lut] has all the colors of the [edit], which is kept inside the photo so it can be changed again. */
 fun Context.saveAgain(uri: Uri, film: Look?, lut: CubeLut, settings: Settings, edit: PhotoEdit): Uri {
+    // better known now than when the copy opens without its changes
+    val notes = checkNotNull(edit.textWithin(MOST_NOTES)) { "There are too many brush strokes in this photo" }
     val loaded = loadOriginal(uri)
     val start = System.nanoTime()
     val worked = workedOnce(loaded, edit)
     val middle = System.nanoTime()
     val (picture, frame) = cutOut(worked, edit, keep = false)
-    Diagnostics.log("Editing: light and detail in ${(middle - start) / 1_000_000} ms, turned and cut in ${(System.nanoTime() - middle) / 1_000_000} ms")
+    Diagnostics.log("Editing: light, detail and masks in ${(middle - start) / 1_000_000} ms, turned and cut in ${(System.nanoTime() - middle) / 1_000_000} ms")
     val name = contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
     val taken = name?.let(::timeOf) ?: System.currentTimeMillis()
-    val plain = ShotMeta(taken, 0, note = film?.fullName ?: "Edited", details = edit.toText())
+    val plain = ShotMeta(taken, 0, note = film?.fullName ?: "Edited", details = notes)
     // the same shot in the name links the copy to its original
     val meta = if (name == null) plain else plain.copy(kind = kindOf(name), shot = shotOf(name) ?: plain.shot)
     return saveJpeg(jpegOf(picture, lut, edit.finish(film), frame, settings.number(Keys.SHARPEN), taken.toInt(), settings.number(Keys.QUALITY).toInt(), edit.extras, taken), meta)

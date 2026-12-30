@@ -38,6 +38,12 @@ fun PhotoEdit.changed(start: PhotoEdit = PhotoEdit(neutral = neutral, cut = Edit
 
 /** What a person would call the step from this edit to [to]. */
 fun PhotoEdit.stepTo(to: PhotoEdit): String {
+    if (masks != to.masks && copy(masks = to.masks) == to) {
+        // what one mask does to the photo is called like the same thing for all of it
+        val one = masks.zip(to.masks).filter { (a, b) -> a != b }.singleOrNull()?.takeIf { masks.size == to.masks.size } ?: return "Mask"
+        val (a, b) = one
+        return if (a.copy(adjust = b.adjust) == b) PhotoEdit(adjust = a.adjust).stepTo(PhotoEdit(adjust = b.adjust)) else if (a.copy(amount = b.amount) == b) "Amount" else "Mask"
+    }
     val shares = to.changed(this).toList()
     // a name that several sliders have says too little, so there the part is named. Light has the well known ones
     val one = sliders.entries.singleOrNull { (_, s) -> s.get(adjust) != s.get(to.adjust) }?.takeIf { (key, s) -> key in lightSliders || sliders.values.count { it.label == s.label } == 1 }?.value?.label

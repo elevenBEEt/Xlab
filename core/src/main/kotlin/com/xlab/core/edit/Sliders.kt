@@ -92,7 +92,9 @@ val gradingSliders = linkedMapOf(
     "balance" to Slider("Balance", each, { it.grading.balance }, 0f, graded) { a, v -> a.copy(grading = a.grading.copy(balance = v)) },
 )
 
-internal val sliders = lightSliders + colorSliders + effectSliders + vignetteSliders + grainSliders + sharpSliders + noiseSliders + regionSliders + splits + gradingSliders
+val hueSlider = linkedMapOf("hue" to Slider("Hue", each, { it.hue }) { a, v -> a.copy(hue = v) })
+
+internal val sliders = lightSliders + colorSliders + effectSliders + vignetteSliders + grainSliders + sharpSliders + noiseSliders + regionSliders + splits + gradingSliders + hueSlider
 
 /** The shapes a photo can be cut to. */
 val shapes = listOf("full" to "Original", "1:1" to "1:1", "4:3" to "4:3", "3:2" to "3:2", "16:9" to "16:9", "5:4" to "5:4", "7:5" to "7:5")
