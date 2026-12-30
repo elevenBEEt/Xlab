@@ -61,7 +61,7 @@ stay plain.
 2. The phone must not get hotter. Heat never blocks a photo or makes it smaller.
 3. Whoever is in the picture comes first.
 4. Keep detail, even if some grain stays, and more so with one frame. Warm light stays warm, black stays black.
-5. The glow a lens spreads around a lamp is taken out in the lamp's own color, weak or strong, when dark things lie in that glow. A pale ceiling with dark only far from the lamp still keeps its dark-ring guard. Kotlin in `Develop.kt` (and the helpers split from it: `Exposure.kt`, `Tone.kt`, `DenoiseDevelop.kt`, `FaceProtect.kt`) and C++ in `xlab.cpp` have to stay twins.
+5. The glow a lens spreads around a lamp is taken out in the lamp's own color, weak or strong, when dark things lie in that glow. A pale ceiling with dark only far from the lamp still keeps its dark-ring guard. Kotlin in `Develop.kt` (and the helpers split from it: `Exposure.kt`, `Tone.kt`, `DenoiseDevelop.kt`, `FaceProtect.kt`) and C++ in `develop.h` (with `tone.h` and `denoise.h`) have to stay twins.
 
 ### As long as HDR and Night are in the app
 
@@ -79,7 +79,7 @@ in [docs/measurements.md](docs/measurements.md). Not tried on the phone.
 A lamp's beam in HDR has to go over into white, without a cream wall and a white tip as two shapes. The beam rule is for cream and
 off-white walls. Skin beside that lamp keeps its color even when face detection misses a profile at the edge, from very pale through
 golden, olive, tan, brown and deep. A cream wall is low both in red minus blue and in how far green sits toward blue. Pale skin is kept
-by that second count. Golden and olive skin are kept by red minus blue. `FaceProtect.kt` (`skinBesideLamp`) and `xlab.cpp` use both, and only when a small
+by that second count. Golden and olive skin are kept by red minus blue. `FaceProtect.kt` (`skinBesideLamp`) and `develop.h` use both, and only when a small
 lamp was recognised. A beige, peach or tan wall can look like skin and keep more color. `main` is 0.58; several fixes can share one
 version bump.
 
@@ -100,12 +100,14 @@ merged frame weights and the shading map.
   Local Gradle build caching is on (`org.gradle.caching=true` in `gradle.properties`). After `clean`, Gradle can reuse task outputs from the local cache.
   Set `ANDROID_HOME` to the Android SDK first. On a new machine the first build runs without `--offline`, to fetch the libraries.
 - Look `.table` files are a little-endian 16-bit size, then every color as 16-bit numbers. Loading in `CubeLut.parse` checks the size header (2..128) and the exact byte count, and fails fast with expected vs actual bytes. A valid table must still load with the same numbers.
-- Heavy math is in `core/src/main/cpp/xlab.cpp` with a twin in Kotlin (`Develop.kt` and the files split from it). Both have to agree within 1 of 255.
+- Heavy math is in `core/src/main/cpp` with a twin in Kotlin, named in the first line of each file: `align.h`, `merge.h`, `tone.h`, `denoise.h`, `develop.h`,
+  `render.h`, `jpeg.h`, `light.h`, `detail.h`, on top of `crew.h` (memory, threads) and `simd.h`. `xlab.cpp` holds the JNI calls and includes the
+  rest. It stays the only file that is compiled, so the compiler sees all of it at once. Both have to agree within 1 of 255.
 - `NativePairs.kt` is the source of truth for every Kotlin ↔ C++ pair that must stay in lockstep: Kotlin entry, JNI binding,
   tolerance, and the weights, search limits and `shown()` times that must not change on only one side. A new `external fun` on
-  `NativeImage` or a new `Java_com_xlab_core_NativeImage_*` export in `xlab.cpp` belongs in that list. `NativePairsTest` fails
+  `NativeImage` or a new `Java_com_xlab_core_NativeImage_*` export in C++ belongs in that list. `NativePairsTest` fails
   when a JNI entry is missing from it. Direct-buffer forms (`*Direct`) are the same pair as the array form.
-- Merge (`align` and `add` in `xlab.cpp`) does the same formulas as `Merge.kt` and `Align.kt`. On the phone the hot loops run four
+- Merge (`align` in `align.h` and `add` in `merge.h`) does the same formulas as `Merge.kt` and `Align.kt`. On the phone the hot loops run four
   floats or eight 16-bit values at a time (NEON). Host tests use the same loops with SSE. HDR still works out `shown()` of every
   block once, then reads that map while comparing and mending. Do not change a weight, a search limit, or a `shown()` time in only
   one of those paths. Numbers from this change are in [docs/measurements.md](docs/measurements.md). The pair is listed in

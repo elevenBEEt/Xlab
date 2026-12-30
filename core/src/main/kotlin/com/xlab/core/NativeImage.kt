@@ -4,7 +4,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * The heavy image math in C++ (core/src/main/cpp/xlab.cpp), many times faster than Kotlin.
+ * The heavy image math in C++ (core/src/main/cpp), many times faster than Kotlin.
  * Without the library everything still works, only slowly.
  */
 object NativeImage {

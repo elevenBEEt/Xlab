@@ -29,20 +29,20 @@ class NativePairsTest {
     }
 
     @Test fun everyXlabJniExportIsInNativePairs() {
-        val cpp = source("src/main/cpp/xlab.cpp").readText()
+        val cpp = source("src/main/cpp").listFiles()!!.sorted().joinToString("\n") { it.readText() }
         val fromCpp = Regex("""Java_com_xlab_core_NativeImage_(\w+)""")
             .findAll(cpp)
             .map { it.groupValues[1] }
             .toSet()
         assertEquals(
-            "xlab.cpp JNI exports and NativePairs drifted. Add the new export to NativePairs, or drop a stale one.",
+            "The JNI exports in C++ and NativePairs drifted. Add the new export to NativePairs, or drop a stale one.",
             fromCpp,
             NativePairs.nativeMethods,
         )
         val expectedJni = NativePairs.nativeMethods.map { "Java_com_xlab_core_NativeImage_$it" }.toSet()
         assertEquals(expectedJni, NativePairs.jniNames)
         for (name in NativePairs.jniNames) {
-            assertTrue("$name is listed in NativePairs but missing from xlab.cpp", name in cpp)
+            assertTrue("$name is listed in NativePairs but missing from the C++", name in cpp)
         }
     }
 
@@ -90,7 +90,7 @@ class NativePairsTest {
         val candidates = generateSequence(start) { it.parentFile }.take(6).flatMap { dir ->
             sequenceOf(dir.resolve(relative), dir.resolve("core").resolve(relative))
         }
-        return candidates.firstOrNull { it.isFile }
+        return candidates.firstOrNull { it.exists() }
             ?: error("cannot find $relative from ${start.absolutePath}")
     }
 }
