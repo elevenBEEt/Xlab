@@ -1184,4 +1184,25 @@ class ScreensTest {
         rule.onNodeWithText("short replaced").assertIsDisplayed()
         rule.onNodeWithText("noise 0.001600 2.100e-05  ISO 800").assertIsDisplayed()
     }
+
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 1f) fun aPhotoFromElsewhereIsFoundOnASmallScreen() = elsewhere("small")
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 2f) fun aPhotoFromElsewhereIsFoundWithTheLargestText() = elsewhere("largest")
+
+    private fun elsewhere(size: String) {
+        var asked = 0
+        var photos by mutableStateOf(album)
+        show("photos-open-$size") { PhotoGrid(photos, 0, source, {}, {}, pick = { asked++ }) }
+        rule.onNodeWithText("Photos").assertIsDisplayed()
+        rule.onNodeWithText("Open a photo").assertIsDisplayed().performClick()
+        photos = emptyList()
+        rule.waitForIdle()
+        rule.onNodeWithText("Open a photo").assertIsDisplayed().performClick()
+        assertEquals(2, asked)
+        picture("photos-empty-$size")
+    }
+
+    @Test fun deletingSaysWhatStays() {
+        assertTrue("original" in com.xlab.camera.ui.deletes(foreign = false, one = true))
+        for (one in listOf(true, false)) com.xlab.camera.ui.deletes(foreign = true, one = one).let { assertTrue(it, "stays" in it && "original" !in it) }
+    }
 }

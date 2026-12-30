@@ -11,7 +11,7 @@ import com.xlab.camera.Diagnostics
 import com.xlab.core.save.shotOf
 
 /** A finished photo, with the untouched original it came from if that was kept. */
-data class Photo(val uri: Uri, val name: String, val original: Uri?)
+data class Photo(val uri: Uri, val name: String, val original: Uri?, /** [original] is someone's own photo from elsewhere. It is only ever read. */ val foreign: Boolean = false)
 
 private val pictures: Uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
 private val downloads: Uri = MediaStore.Downloads.EXTERNAL_CONTENT_URI
@@ -32,7 +32,13 @@ private fun Context.filesIn(base: Uri, folder: String, ending: String): List<Pai
 fun Context.photos(): List<Photo> {
     val originals = (filesIn(pictures, OLD_ORIGINALS, ".jpg") + filesIn(downloads, ORIGINALS, HIDDEN))
         .mapNotNull { (uri, name) -> shotOf(name)?.let { it to uri } }.toMap()
-    return filesIn(pictures, PHOTOS, ".jpg").map { (uri, name) -> Photo(uri, name, shotOf(name)?.let(originals::get)) }
+    val elsewhere = sourcesOfCopies()
+    return filesIn(pictures, PHOTOS, ".jpg").map { (uri, name) ->
+        val shot = shotOf(name)
+        val own = shot?.let(originals::get)
+        val source = if (own == null) shot?.let(elsewhere::get) else null
+        Photo(uri, name, own ?: source, source != null)
+    }
 }
 
 /**
@@ -62,10 +68,11 @@ fun Context.hideOldFiles(): Int {
 
 private fun Context.sizeOf(uri: Uri): Long = contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1
 
-/** Deletes a photo, and its original too unless another copy still uses it. */
+/** Deletes a photo, and its original too unless another copy still uses it. A photo from elsewhere always stays. */
 fun Context.deletePhoto(photo: Photo, all: List<Photo>) {
     contentResolver.delete(photo.uri, null, null)
-    if (photo.original != null && all.none { it.uri != photo.uri && it.original == photo.original }) contentResolver.delete(photo.original, null, null)
+    if (photo.original == null || all.any { it.uri != photo.uri && it.original == photo.original }) return
+    if (photo.foreign) forgetSource(photo.original) else contentResolver.delete(photo.original, null, null)
 }
 
 /** Deletes several. An original shared by some of them goes with the last one. */

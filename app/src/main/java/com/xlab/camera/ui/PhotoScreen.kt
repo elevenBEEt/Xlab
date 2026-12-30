@@ -77,6 +77,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.xlab.camera.save.Photo
+import com.xlab.camera.ui.edit.lettersAreLarge
 import com.xlab.core.look.Look
 import com.xlab.core.save.labelOf
 import kotlin.math.sign
@@ -101,6 +102,10 @@ private fun PhotoLabel(text: String, modifier: Modifier) = Text(
 
 private fun savingNote(saving: Int) = if (saving == 1) "1 photo is still being finished" else "$saving photos are still being finished"
 
+/** What is lost. A photo from elsewhere is never deleted, only its copy. */
+internal fun deletes(foreign: Boolean, one: Boolean) = (if (one) "It is removed from your phone for good" else "They are removed from your phone for good") +
+    if (foreign) ". A photo you opened from elsewhere stays." else if (one) ", with its original." else ", with their originals."
+
 /** One finger going over the photos: where it began, what was chosen before, and whether it adds or takes away. */
 private class Sweep(val from: Int, val before: Set<Uri>, val adding: Boolean, val start: Offset)
 
@@ -115,6 +120,8 @@ private val BAR = 68.dp
 @Composable
 fun PhotoGrid(
     photos: List<Photo>, saving: Int, source: PictureSource, back: () -> Unit, open: (Int) -> Unit, deleteSelected: (List<Photo>) -> Unit = {},
+    /** Asks for a photo from elsewhere on the phone. */
+    pick: () -> Unit = {},
 ) = Column(Modifier.fillMaxSize()) {
     val grid = rememberLazyGridState()
     val haptic = LocalHapticFeedback.current
@@ -192,13 +199,18 @@ fun PhotoGrid(
         TextAction("Cancel", tone = Color.Transparent, onClick = ::leave)
         Text("${chosen.size} selected", Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium, maxLines = 1)
         TextAction(if (all) "None" else "All", tone = Color.Transparent) { selection = if (all) emptySet() else photos.map { it.uri }.toSet() }
-    } else ScreenTitle("Photos", back) { if (photos.isNotEmpty()) Text("${photos.size}", color = Quiet, style = MaterialTheme.typography.bodyLarge) }
+    } else ScreenTitle("Photos", back) {
+        // the largest letters leave no room for both
+        if (photos.isNotEmpty() && !lettersAreLarge()) Text("${photos.size}", Modifier.padding(end = 12.dp), color = Quiet, style = MaterialTheme.typography.bodyLarge)
+        if (photos.isNotEmpty()) TextAction("Open a photo", onClick = pick)
+    }
     if (saving > 0) Text(savingNote(saving), Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = Quiet, style = MaterialTheme.typography.bodyMedium)
     if (photos.isEmpty()) {
         Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
             GlyphIcon(Glyph.GRID, Modifier.padding(bottom = 14.dp).size(40.dp), Track)
             Text("No photos yet", style = MaterialTheme.typography.titleLarge)
-            Text("Photos you take with Xlab appear here.", Modifier.padding(top = 6.dp), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
+            Text("Photos you take with Xlab appear here. You can also edit any other photo on your phone.", Modifier.padding(top = 6.dp, bottom = 16.dp), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
+            TextAction("Open a photo", onClick = pick)
         }
         return@Column
     }
@@ -253,7 +265,7 @@ fun PhotoGrid(
     if (asking) AlertDialog(
         onDismissRequest = { asking = false }, containerColor = Raised,
         title = { Text(if (chosen.size == 1) "Delete 1 photo?" else "Delete ${chosen.size} photos?") },
-        text = { Text(if (chosen.size == 1) "It is removed from your phone for good, with its original." else "They are removed from your phone for good, with their originals.", color = Quiet) },
+        text = { Text(if (chosen.size == 1) deletes(chosen.any { it.foreign }, one = true) else deletes(chosen.any { it.foreign }, one = false), color = Quiet) },
         confirmButton = {
             FilledAction("Delete") {
                 asking = false
@@ -334,7 +346,7 @@ fun PhotoViewer(photos: List<Photo>, at: Int, saving: Int, source: PictureSource
     if (asking) AlertDialog(
         onDismissRequest = { asking = false }, containerColor = Raised,
         title = { Text("Delete this photo?") },
-        text = { Text("It is removed from your phone for good, with its original.", color = Quiet) },
+        text = { Text(deletes(photo.foreign, one = true), color = Quiet) },
         confirmButton = { TextAction("Delete photo") { asking = false; act.delete(photo) } },
         dismissButton = { TextAction("Keep") { asking = false } },
     )

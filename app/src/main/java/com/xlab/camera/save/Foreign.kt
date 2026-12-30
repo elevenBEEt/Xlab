@@ -1,0 +1,48 @@
+package com.xlab.camera.save
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.MediaStore
+import androidx.exifinterface.media.ExifInterface
+import com.xlab.camera.Diagnostics
+import java.text.SimpleDateFormat
+import java.util.Locale
+
+/*
+ * Photos that Xlab did not take. They stay where they are and are only read. The app notes which copy was made from which, so a copy can
+ * be changed again. The note stays in the app and is not written into the copy.
+ */
+
+private val Context.sources get() = getSharedPreferences("sources", Context.MODE_PRIVATE)
+
+/** The photo each copy was made from, by what the names of its copies have in common. */
+internal fun Context.sourcesOfCopies(): Map<String, Uri> = sources.all.mapNotNull { (shot, uri) -> (uri as? String)?.let { shot to Uri.parse(it) } }.toMap()
+
+/** Notes it, and asks Android to let the app read that photo later too. Without that a copy is still a photo, only not to be changed again. */
+internal fun Context.keepSource(shot: String, uri: Uri) {
+    runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        .onSuccess { sources.edit().putString(shot, uri.toString()).apply() }
+        .onFailure { Diagnostics.log("A photo from elsewhere can only be read this once", it) }
+}
+
+/** After its last copy was deleted. The photo itself is not touched. */
+internal fun Context.forgetSource(uri: Uri) {
+    sources.edit().apply { for ((shot, kept) in sourcesOfCopies()) if (kept == uri) remove(shot) }.apply()
+    runCatching { contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }.onFailure { Diagnostics.log("Could not give a photo back", it) }
+}
+
+/** What a photo says about itself. */
+internal class Origin(val timeMillis: Long?, val make: String?, val model: String?)
+
+internal fun Context.originOf(uri: Uri): Origin {
+    val notes = runCatching { contentResolver.openInputStream(uri)?.use(::ExifInterface) }.onFailure { Diagnostics.log("Could not read the notes of a photo", it) }.getOrNull()
+    val written = notes?.run { getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL) ?: getAttribute(ExifInterface.TAG_DATETIME) }
+        ?.let { runCatching { SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).parse(it)?.time }.getOrNull() }
+    return Origin(written ?: takenAsListed(uri), notes?.getAttribute(ExifInterface.TAG_MAKE), notes?.getAttribute(ExifInterface.TAG_MODEL))
+}
+
+/** Pictures such as screenshots have no notes, but Android knows when they came. */
+private fun Context.takenAsListed(uri: Uri): Long? = runCatching {
+    contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATE_TAKEN), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0).takeIf { t -> t > 0 } else null }
+}.getOrNull()

@@ -565,4 +565,62 @@ class EditPageTest {
         photo.performTouchInput { up() }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("As it was").fetchSemanticsNodes().isEmpty() }
     }
+
+    /** Stands in for Android's list of photos and always chooses [answer]. */
+    private class Chooser(val answer: Uri?) : androidx.activity.result.ActivityResultRegistryOwner {
+        override val activityResultRegistry = object : androidx.activity.result.ActivityResultRegistry() {
+            override fun <I, O> onLaunch(requestCode: Int, contract: androidx.activity.result.contract.ActivityResultContract<I, O>, input: I, options: androidx.core.app.ActivityOptionsCompat?) {
+                @Suppress("UNCHECKED_CAST") dispatchResult(requestCode, answer as O)
+            }
+        }
+    }
+
+    private fun choosing(answer: Uri?) {
+        val model = CameraModel(app)
+        rule.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.activity.compose.LocalActivityResultRegistryOwner provides Chooser(answer)) {
+                XlabTheme { val looks by model.looks.collectAsState(); val settings by model.settings.collectAsState(); PhotosPage(model, settings, looks) {} }
+            }
+        }
+        waitFor("Open a photo")
+        rule.onNodeWithText("Open a photo").performClick()
+        rule.waitForIdle()
+    }
+
+    /** A copy of Xlab's that is chosen as a photo already has its edits in it, and must not get them twice. */
+    @Test fun anyPhotoIsOpenedAsItIsAndItsCopyCanBeChangedAgain() {
+        val file = java.io.File(app.filesDir, "holiday.png")
+        Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff406080.toInt()) }.let { b -> file.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        androidx.exifinterface.media.ExifInterface(file).apply { setAttribute(androidx.exifinterface.media.ExifInterface.TAG_USER_COMMENT, com.xlab.core.edit.PhotoEdit(adjust = com.xlab.core.edit.Adjust(exposure = 2f)).toText()); saveAttributes() }
+        val own = Uri.fromFile(file)
+        assertEquals(2f, app.editOf(own)!!.adjust.exposure, 0f)
+        choosing(own)
+        waitFor("Save copy")
+        rule.waitUntil(20_000) { runCatching { rule.onNodeWithContentDescription("The photo as it will be saved").assertIsDisplayed() }.isSuccess }
+        rule.onNodeWithContentDescription("Undo").assertIsNotEnabled()
+        rule.openTool("Light")
+        slide("Contrast", 0.1f)
+        slide("Contrast", 0f)
+        save(1)
+        val copy = app.photos().single()
+        assertTrue(copy.foreign && copy.original == own)
+        colorOf(copy.uri, 0.5f).zip(listOf(0x40, 0x60, 0x80)).forEach { (a, b) -> assertEquals(b.toFloat(), a.toFloat(), 3f) }
+        assertEquals("all of it is kept", 300 to 200, app.contentResolver.openInputStream(copy.uri)!!.use { BitmapFactory.decodeStream(it) }.let { it.width to it.height })
+        // the copy is on the screen now
+        edit()
+        rule.openTool("Light")
+        slide("Exposure", 1f)
+        save(2)
+        assertEquals(1f, app.editOf(app.photos().first { it.uri != copy.uri }.uri)!!.adjust.exposure, 0f)
+        // without the photo it came from, a copy says why it cannot be changed
+        file.delete()
+        rule.onNodeWithText("Edit").performClick()
+        waitFor("The photo this copy was made from is gone")
+    }
+
+    @Test fun choosingNoPhotoChangesNothing() {
+        choosing(null)
+        rule.onNodeWithText("Open a photo").assertIsDisplayed()
+        rule.onNodeWithText("Save copy").assertDoesNotExist()
+    }
 }

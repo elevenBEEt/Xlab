@@ -298,7 +298,7 @@ private fun LookPage(model: CameraModel, settings: Settings, looks: List<Look>, 
     var original by remember { mutableStateOf<PackedImage?>(null) }
     var sample by remember { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(Unit) {
-        original = withContext(Dispatchers.IO) { runCatching { context.photos().firstNotNullOfOrNull { it.original }?.let { context.loadOriginal(it, 900) } }.getOrNull() }
+        original = withContext(Dispatchers.IO) { runCatching { context.photos().firstNotNullOfOrNull { p -> p.original.takeIf { !p.foreign } }?.let { context.loadOriginal(it, 900) } }.getOrNull() }
     }
     LaunchedEffect(original, look, settings) {
         original?.let { o -> sample = withContext(Dispatchers.Default) { showWith(o, look, bakeLook(look, settings.correction(), store.table(look)), settings.number(Keys.GLOW)) } }

@@ -206,4 +206,58 @@ class LibraryTest {
         val shown = BitmapFactory.decodeByteArray(file, 0, file.size)
         assertEquals(104 to 64, shown.width to shown.height)
     }
+
+    /** Someone's own photo, taken with another camera, under a name that looks like one of Xlab's. */
+    private fun ownPhoto(name: String, comment: String? = null): Uri {
+        val file = File(app.filesDir, name).apply { writeBytes(jpeg()) }
+        ExifInterface(file).apply {
+            setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, "2015:07:04 12:30:00")
+            setAttribute(ExifInterface.TAG_MODEL, "Old camera")
+            setAttribute(ExifInterface.TAG_GPS_LATITUDE, "1/1,0/1,0/1")
+            setAttribute(ExifInterface.TAG_GPS_LATITUDE_REF, "N")
+            if (comment != null) setAttribute(ExifInterface.TAG_USER_COMMENT, comment)
+            saveAttributes()
+        }
+        return Uri.fromFile(file)
+    }
+
+    @Test fun aPhotoFromElsewhereIsOnlyReadAndItsCopyFindsItAgain() {
+        oldShot()
+        app.hideOldFiles()
+        val own = ownPhoto("${shot}_HDR_Neutral.jpg")
+        fun bytes(uri: Uri) = app.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+        val before = bytes(own)
+        val a = app.saveAgain(own, null, CubeLut.identity(2), Settings(), PhotoEdit(cut = Edit(shape = "full")), foreign = true)
+        val b = app.saveAgain(own, null, CubeLut.identity(2), Settings(), PhotoEdit(cut = Edit(shape = "1:1")), foreign = true)
+        val copies = app.photos().filter { it.uri == a || it.uri == b }
+        assertEquals(listOf(own, own), copies.map { it.original })
+        assertTrue(copies.all { it.foreign })
+        assertEquals("both belong together", 1, copies.map { com.xlab.core.save.shotOf(it.name) }.toSet().size)
+        assertTrue("its name says nothing about it", copies.none { shot in it.name })
+        assertTrue(app.photos().filter { it !in copies }.none { it.foreign })
+        // the copy says when and with what the photo was taken, and not where
+        val notes = ExifInterface(bytes(a).inputStream())
+        assertEquals("2015:07:04 12:30:00", notes.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL))
+        assertEquals("Old camera", notes.getAttribute(ExifInterface.TAG_MODEL))
+        assertNull(notes.getAttribute(ExifInterface.TAG_MAKE))
+        assertNull(notes.getAttribute(ExifInterface.TAG_GPS_LATITUDE))
+        assertTrue("nor which file it was", own.toString() !in String(bytes(a), Charsets.ISO_8859_1))
+        fun held() = app.contentResolver.persistedUriPermissions.map { it.uri }
+        assertEquals(listOf(own), held())
+        app.deletePhoto(copies[0], app.photos())
+        assertEquals("the other one still needs it", listOf(own), held())
+        app.deletePhoto(copies[1], app.photos())
+        assertEquals(emptyList<Uri>(), held())
+        org.junit.Assert.assertArrayEquals("it stays as it was", before, bytes(own))
+        assertEquals(1, app.photos().size)
+        assertNotNull(app.photos().single().original)
+    }
+
+    @Test fun aHugePhotoIsOpenedSmallerAndATinyOneNotAtAll() {
+        assertEquals(1f, com.xlab.camera.save.openedAt(4080, 3060), 0f)
+        for ((w, h) in listOf(16320 to 12240, 12000 to 3000, 3000 to 30000)) com.xlab.camera.save.openedAt(w, h).let { assertEquals(12.48f, w * it * h * it / 1e6f, 0.02f) }
+        assertEquals(1800f / 4080, com.xlab.camera.save.openedAt(4080, 3060, 1800), 1e-6f)
+        val file = File(app.filesDir, "tiny.png").apply { outputStream().use { Bitmap.createBitmap(20, 400, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        assertEquals("it is too small", runCatching { app.loadOriginal(Uri.fromFile(file)) }.exceptionOrNull()?.message)
+    }
 }

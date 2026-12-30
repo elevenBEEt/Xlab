@@ -25,6 +25,8 @@ import com.xlab.camera.save.CloseUp
 import com.xlab.camera.save.Photo
 import com.xlab.camera.save.editOf
 import com.xlab.camera.save.loadOriginal
+import com.xlab.camera.save.openedAt
+import com.xlab.camera.save.originOf
 import com.xlab.camera.save.photos
 import com.xlab.camera.save.saveAgain
 import com.xlab.camera.save.showCloseUp
@@ -80,8 +82,10 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // photos from before the camera had a choice of kinds were saved with a film
-    val asSaved = remember(photo) { PhotoEdit(filmOf(photo.name, looks)?.id.orEmpty(), extras = Extras(glow = settings.number(Keys.GLOW)), neutral = wasDeveloped(photo.name)) }
+    val asSaved = remember(photo) { if (photo.foreign) PhotoEdit(cut = Edit(shape = "full"), extras = Extras(glow = settings.number(Keys.GLOW))) else PhotoEdit(filmOf(photo.name, looks)?.id.orEmpty(), extras = Extras(glow = settings.number(Keys.GLOW)), neutral = wasDeveloped(photo.name)) }
+    // someone's own photo opens as it is: whole, and without the film and border the camera adds
     val fresh = remember(photo) {
+        if (photo.foreign) return@remember asSaved
         // the camera's neutral look is what a photo starts from anyway
         val film = settings.text(Keys.DEFAULT_LOOK).takeIf { id -> id != "neutral" && looks.any { it.id == id } }.orEmpty()
         asSaved.copy(film = asSaved.film.ifEmpty { film }, cut = Edit(shape = settings.text(Keys.ASPECT)), extras = extrasOf(settings))
@@ -121,20 +125,24 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     val last = remember(lastText) { parsePhotoEdit(lastText)?.takeIf { it.changed().isNotEmpty() } }
     /** Without anything done to it, but cut as it is now. */
     fun before(e: PhotoEdit) = (if (copied) PhotoEdit(neutral = start.neutral) else asSaved).copy(cut = e.cut)
-    val taken = remember(photo) { timeOf(photo.name) ?: 0 }
+    var taken by remember(photo) { mutableStateOf(timeOf(photo.name) ?: 0) }
+    var large by remember { mutableStateOf<String?>(null) }
     val oneAtATime = remember { Mutex() }
     fun filmOf(e: PhotoEdit) = looks.find { it.id == e.film }
     fun films(e: PhotoEdit) = Films(if (start.neutral) looks.find { it.id == "neutral" } else null, filmOf(e), settings.correction(), model.app.looks::table)
 
     LaunchedEffect(original) {
-        withContext(Dispatchers.IO) { context.editOf(photo.uri) }?.let { was ->
+        // the date it is written on with is that of the photo, not of its copy
+        if (photo.foreign) taken = withContext(Dispatchers.IO) { context.originOf(original).timeMillis } ?: taken
+        // a photo that is opened for the first time can be a finished one of Xlab. What was done to it is already in it
+        if (photo.uri != original) withContext(Dispatchers.IO) { context.editOf(photo.uri) }?.let { was ->
             val known = was.film.isEmpty() || looks.any { it.id == was.film }
             if (!known) problem = "The film of this copy is no longer in the app"
             start = if (known) was else was.copy(film = "")
             history = History(start)
             copied = true
         }
-        withContext(Dispatchers.IO) { runCatching { context.loadOriginal(original, 1800) } }
+        withContext(Dispatchers.IO) { runCatching { context.loadOriginal(original, 1800) { w, h -> if (openedAt(w, h) < 1f) large = "This photo has ${Math.round(w / 1e6f * h)} megapixels. It is opened and saved with 12." } } }
             .onSuccess {
                 Diagnostics.log("Editor: a photo is open, ${memory()}")
                 rough = withContext(Dispatchers.Default) { Worked(it.half()) }
@@ -142,7 +150,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
             }
             .onFailure {
                 Diagnostics.log("Could not open an original", it)
-                problem = "This photo could not be opened"
+                problem = if (it.message == "it is too small") "This photo is too small to edit" else if (photo.foreign && photo.uri != original) "The photo this copy was made from is gone" else "This photo could not be opened"
             }
         val whole = picture?.picture ?: return@LaunchedEffect
         small = withContext(Dispatchers.Default) {
@@ -153,6 +161,10 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
                 (0xff shl 24) or ((v shr 22 and 255) shl 16) or ((v shr 12 and 255) shl 8) or (v shr 2 and 255)
             }, w, h, Bitmap.Config.ARGB_8888)
         }
+    }
+    LaunchedEffect(large) {
+        delay(6_000)
+        large = null
     }
     LaunchedEffect(small, looks, mine) {
         val from = small ?: return@LaunchedEffect
@@ -255,7 +267,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     )
     EditPhoto(
         EditUi(
-            before ?: shown, edit, visibleLooks(looks, settings, edit.film), samples, mine, history.canUndo, history.canRedo, bars.firstOrNull().orEmpty(), family, touched, before != null, problem, working,
+            before ?: shown, edit, visibleLooks(looks, settings, edit.film), samples, mine, history.canUndo, history.canRedo, bars.firstOrNull().orEmpty(), family, touched, before != null, problem ?: large, working,
             if (before != null) beforeClose else close, rough, settings.favourites().toSet(),
             bars.drop(1), before(edit).copy(cut = fresh.cut, extras = fresh.extras), start, kept != null, last != null, settings.on(Keys.EDIT_HISTOGRAM), history.previous?.stepTo(edit), history.next?.let(edit::stepTo), busy, shownWhole,
         ),
@@ -305,7 +317,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
                     // both at once could be too much, and then the photo that is being finished would be lost
                     model.app.pending.first { it == 0 }
                     val e = history.now
-                    runCatching { withContext(Dispatchers.Default) { context.saveAgain(original, filmOf(e), bakeEdit(e, films(e)), settings, e) } }
+                    runCatching { withContext(Dispatchers.Default) { context.saveAgain(original, filmOf(e), bakeEdit(e, films(e)), settings, e, photo.foreign) } }
                         .onSuccess {
                             model.set(Keys.LAST_EDIT, PhotoEdit().taking(e, Share.colors).toText())
                             saved(it)
