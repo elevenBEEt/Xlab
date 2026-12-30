@@ -120,8 +120,11 @@ class MasksTest {
         ),
     )
 
+    /** The second looks for what is dark, and the first has made more of it dark. */
+    private val afterEachOther = PhotoEdit(masks = listOf(Mask("a", listOf(left), Adjust(exposure = -2f)), Mask("b", listOf(Piece(PieceKind.LIGHT, listOf(0f, 0f, 0.1f, 0.15f))), Adjust(saturation = -1f, exposure = 2f))))
+
     @Test fun savingMakesTheSameAsLookingFromFarAndClose() {
-        for (e in listOf(all, all.copy(masks = all.masks.take(1), adjust = Adjust()), all.copy(masks = all.masks.drop(1)), all.copy(adjust = Adjust(haze = 0.5f)), all.copy(adjust = Adjust(shadows = 1f)), PhotoEdit())) {
+        for (e in listOf(all, afterEachOther, all.copy(masks = all.masks.take(1), adjust = Adjust()), all.copy(masks = all.masks.drop(1)), all.copy(adjust = Adjust(haze = 0.5f)), all.copy(adjust = Adjust(shadows = 1f)), PhotoEdit())) {
             val p = two()
             val seen = Worked(p).of(e).data.copyOf()
             assertArrayEquals(seen, Worked(p, lean = true).of(e).data)
