@@ -236,7 +236,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
     t.follow(edit.masks)
     val mask = t.maskOf(edit).takeIf { masking }
     // it can be gone after a step back, and its sliders with it
-    if (masking && mask == null) t.maskSection = ""
+    if (masking && mask == null) t.maskSection = SHAPE
     val sliders = if (masking) maskSlidersOf(t.maskSection) else page?.second.orEmpty()
     val cover = coverFor(ui, t) ?: if (masking) maskCover(ui, t) else null
     // Not a function handed on as ::adjust: Compose counts two of those as the same one, even when each holds another edit. The first
@@ -277,12 +277,9 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp), Alignment.Center) {
         if (ui.picture != null) Shown(ui, tab, act, t, cover, tool, if (ui.working) emptyMap() else sliders, mask?.adjust ?: edit.adjust, said?.first, adjust) else Text(ui.problem ?: "Opening the photo", color = Quiet)
         if (ui.picture != null && tab == "Curve") CurveOverPhoto(edit.adjust, channel, ui.histogram, ui.comparing, act.compare, adjust, act.done)
-        else if (tool != null) CompareButton(ui.comparing, act.compare, Modifier.align(if (masking) Alignment.BottomCenter else Alignment.BottomEnd))
-        if (masking && touch != null && !ui.comparing) {
-            MaskStrip(edit, t, touch, act, Modifier.align(Alignment.CenterEnd))
-            if (tool != null) PartStrip(edit, t, act, Modifier.align(Alignment.CenterStart))
-        }
-        if (ui.picture != null && ui.showsHistogram && tab != "Curve" && !ui.comparing && !(masking && tool != null)) Histogram(ui.histogram, ui.channels, Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 6.dp))
+        // nothing lies over the photo but the mask itself. Its sliders have holding the photo to compare
+        else if (tool != null && !masking) CompareButton(ui.comparing, act.compare, Modifier.align(Alignment.BottomEnd))
+        if (ui.picture != null && ui.showsHistogram && tab != "Curve" && !ui.comparing && !(masking && t.maskSection == SHAPE)) Histogram(ui.histogram, ui.channels, Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 6.dp))
         if (ui.busy && ui.picture != null) CircularProgressIndicator(Modifier.align(Alignment.TopEnd).padding(12.dp).size(24.dp).semantics { contentDescription = "Working on the photo" }, color = Bright, strokeWidth = 2.5.dp)
     }
     if (ui.problem != null && ui.picture != null) Text(ui.problem, Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center)
@@ -291,15 +288,17 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
         val withRow = masking || main == "Edit" && tab !in inside
         val row = 46.dp + with(LocalDensity.current) { 17.sp.toDp() }
         // the curve needs no more than a row, as it lies on the photo
-        val height = if (tab == "Curve") Modifier.padding(top = 6.dp, bottom = 6.dp) else Modifier.height(PANEL + if (withRow) 0.dp else row + 1.dp).padding(top = 10.dp)
+        val height = if (tab == "Curve") Modifier.padding(top = 6.dp, bottom = 6.dp) else Modifier.height(if (masking) MASK_PANEL else PANEL + if (withRow) 0.dp else row + 1.dp).padding(top = 10.dp)
         val back = inside[tab]?.let { from -> WayBack(from) { go { section = from } } }
         // the arrow scrolls away with a long panel, so the back button and the button of Edit lead there too
         BackHandler(enabled = back != null && !ui.working) { back?.go?.invoke() }
-        if (masking && t.maskSection.isEmpty()) Hint(maskHint(edit, t)) else if (tab.isNotEmpty()) CompositionLocalProvider(LocalWayBack provides back) {
+        val choice = MaskChoice(edit, t, act, touch)
+        if (masking) MaskRow(edit, t, act, choice, source)
+        if (tab.isNotEmpty()) CompositionLocalProvider(LocalWayBack provides back) {
             Box(Modifier.fillMaxWidth().then(height)) {
                 when (tab) {
                     "Presets" -> PresetPanel(ui, t, act)
-                    "Masks" -> MaskPanel(edit, t, act, adjust)
+                    "Masks" -> if (t.maskSection == SHAPE) ShapePanel(edit, t, act, choice) else MaskPanel(edit, t, act, adjust)
                     "Crop" -> CropPanel(edit, ui.taken.cut.shape, t, source, act)
                     "Light" -> LightPanel({ go { section = it } }, edit, t, source, act, adjust)
                     "Color" -> ColorPanel({ go { section = it } }, edit, t, source, act, adjust)
@@ -323,7 +322,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
                 val changed = mask?.used().orEmpty()
                 for ((name, glyph) in maskSections) {
                     val on = t.maskSection == name
-                    ToolButton(name, glyph, each.height(row).folding(on) { go { t.maskSection = "" } }, on, name in changed, mask != null && !ui.working) { go { t.maskSection = if (on) "" else name } }
+                    ToolButton(name, glyph, each.height(row), on, name in changed, (mask != null || name == SHAPE) && !ui.working) { go { t.maskSection = name } }
                 }
             }
         } else if (withRow) {
@@ -359,6 +358,9 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
 
 /** How high the sliders of Edit are. */
 private val PANEL = 206.dp
+
+/** Lower, as the row of masks is above it. */
+private val MASK_PANEL = 178.dp
 
 /** What TalkBack offers for a tool that is open. */
 private fun Modifier.folding(open: Boolean, fold: (Boolean) -> Unit) = semantics { if (open) collapse { fold(true); true } }

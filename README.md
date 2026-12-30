@@ -62,7 +62,7 @@ What it aims for:
 - **A quick start.** Auto for everything, only for light or only for color, or pick something grey in the photo to set the color of the light.
 - **Quick hands.** Swipe over the photo to move a slider, tap beside its knob for a small step, or tap its number to type one. Resting on
   Exposure, Whites or Blacks marks where light is lost.
-- **Only a part of the photo.** A mask is painted with a brush, or is a gradient, an ellipse, everything of one brightness or everything of one
+- **Only a part of the photo.** A mask is painted with a brush, or is a gradient, a circle, everything of one brightness or everything of one
   color. Several of them can be added, taken away or crossed, and light, color, effects and detail then change only there. Red shows what is covered.
 - **Room for the photo.** Presets, crop, edit and masks lie at the bottom, and a second tap folds what is open away. Crop and masks are kept with a check mark or
   left as if you had tried nothing. A dot shows what you changed.

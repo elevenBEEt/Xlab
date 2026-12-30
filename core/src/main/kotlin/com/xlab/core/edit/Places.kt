@@ -23,7 +23,7 @@ data class Stroke(
     val auto: Boolean = false,
 )
 
-enum class PieceKind(val label: String) { BRUSH("Brush"), LINEAR("Linear"), RADIAL("Radial"), LIGHT("Brightness"), COLOR("Color") }
+enum class PieceKind(val label: String) { BRUSH("Brush"), LINEAR("Gradient"), RADIAL("Circle"), LIGHT("Brightness"), COLOR("Color") }
 enum class Join(val label: String) { ADD("Add"), SUBTRACT("Subtract"), INTERSECT("Intersect") }
 
 /**

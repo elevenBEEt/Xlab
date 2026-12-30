@@ -270,7 +270,7 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
         }
         if (tool != null && !ui.comparing) Canvas(Modifier.aspectRatio(shape)) { tool.draw(this, Seen(size.width, size.height, closer.scale, closer.offset)) }
         val swiped = if (swiping) sliders[t.active[tab]] else null
-        val moving = swiped?.let { it.label to it.shown(it.get(colors)) } ?: t.telling
+        val moving = swiped?.let { it.label to it.shown(it.get(colors)) }
         if (moving != null) Text(
             "${moving.first}  ${moving.second}",
             Modifier.align(Alignment.TopCenter).padding(10.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 14.dp, vertical = 7.dp), style = MaterialTheme.typography.labelLarge.steady, maxLines = 1,

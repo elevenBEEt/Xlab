@@ -133,9 +133,10 @@ merged frame weights and the shading map.
   from a part of Edit and has its own way back, `pagesOf` the pages of a part. The photo must not move from tool to tool, only the curve gives it
   more room (`LayoutTest`). Crop and Masks are kept or left as a whole (`Task`).
   Never hand on a local function as `::name` where it holds the edit: Compose counts two of those as equal and keeps the old one. Use a lambda.
-- Masks (`Masking.kt`): with its sliders folded away a mask is shaped, with handles, the strip at the left edge and red over what it covers. With a
-  section open the photo stays clean. Whatever a handle does needs a step in `PhotoTool.steps` for TalkBack. The math is in `Masks.kt`. `Covers`
-  keeps drawn strokes, and `Worked` what the masks before the changed one make: compare with a fresh start after any change there.
+- Masks (`Masking.kt`): nothing lies over the photo but the mask itself. Roja said no to bars there and to words like Feather, so say things
+  in plain words. In Shape a mask is shaped, with handles and red over what it covers. In the other sections the photo stays clean. Whatever a
+  handle does needs a step in `PhotoTool.steps` for TalkBack. The math is in `Masks.kt`. `Covers` keeps drawn strokes, and `Worked` what the
+  masks before the changed one make: compare with a fresh start after any change there.
 - Tests go to a tool of the editor with `openTool`, by the same buttons as a hand.
 - The interface: lettering is Barlow (`res/font`), set once in `XlabTheme`. `Signal` yellow is only for the live camera. `Accent` blue is
   only for what someone adjusted, chose or switched on. Surfaces have no tint. Shared parts are in `Parts.kt`: use those before making new

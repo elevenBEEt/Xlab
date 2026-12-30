@@ -61,16 +61,14 @@ class EditTools {
     /** Chooses the mask [at] of [now], which are about to be the masks of the photo. */
     fun choose(at: Int?, part: Int, now: List<Mask>) { masks = now; mask = at; piece = part }
 
-    /** What the chosen mask is made of is listed under it. */
-    var parts by mutableStateOf(true)
-    /** Its sliders that are open, or none while it is shaped. */
-    var maskSection by mutableStateOf("")
+    /** What is open for it, one of [maskSections]. */
+    var maskSection by mutableStateOf(SHAPE)
     /** The red stays, and does not only come while a finger shapes a mask. */
     var cover by mutableStateOf(false)
     /** A finger shapes a mask. */
     var finger by mutableStateOf(false)
-    /** The number at the edge of the photo that is being dragged. */
-    var telling by mutableStateOf<Pair<String, String>?>(null)
+    /** The size of the brush is being changed, and shown on the photo. */
+    var sizing by mutableStateOf(false)
     /** No more strokes fit into the notes of the photo. */
     var full by mutableStateOf(false)
     var size by mutableFloatStateOf(0.06f)
@@ -100,7 +98,7 @@ class EditTools {
         pickGrey = false
         held = null
         finger = false
-        telling = null
+        sizing = false
         full = false
         crop = CropTouch.FRAME
     }
