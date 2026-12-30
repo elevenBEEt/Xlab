@@ -1131,3 +1131,18 @@ Times for a photo of 12 MP on the computer with 4 cores (`DetailWorkTest.howLong
 One copy of 12 MP takes 49 MB of memory. Saving with these tools holds two at once, the photo and a second one to write into. Close up the editor
 keeps two as well (`lean` in `Worked`), and a third for a moment when Highlights or Shadows are used with them. If memory runs out there, the
 picture on the screen stays and the copy of 1800 pixels has to do.
+
+## One frame in Manual
+
+Manual can take a single sensor frame, to compare with Night and with the phone's own picture. It is as bright as the camera measured and has no
+darker frame beside it, so what the sensor cannot hold stays white. Drawn dark halves of 0.01 and 0.06, developed with the same settings
+(`DevelopTest.oneFrameHasMoreGrainButTheSameLightAndEdges`), grain in levels of 255:
+
+| Frames, all alike | In the dark | Beside it |
+|---|---|---|
+| 1 | 5.0 | 3.8 |
+| 5 | 2.3 | 1.6 |
+| 10 | 2.5 | 1.1 |
+
+Developing needed no change: it already works out the noise from how many frames there were. Brightness differs by at most 2 levels, and the
+edge between the halves is as strong. Not tried on the phone.
