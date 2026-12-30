@@ -261,6 +261,23 @@ class EditPageTest {
         }
     }
 
+    /** The page itself has to tell the tool which color it found. */
+    @Test fun aDragOnThePhotoChangesTheColorThatIsThere() {
+        shoot("Photo")
+        open()
+        rule.onNodeWithText("Mixer").performScrollTo().performClick()
+        rule.onNodeWithText("Drag on photo").performScrollTo().performClick()
+        val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
+        photo.performTouchInput { down(Offset(width * 0.5f, height * 0.4f)) }
+        rule.waitUntil(20_000) { Thread.sleep(30); rule.waitForIdle(); rule.onNodeWithContentDescription("Blue").fetchSemanticsNode().config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Selected) { false } }
+        repeat(5) { photo.performTouchInput { moveBy(Offset(0f, -height * 0.04f)) }; rule.waitForIdle() }
+        photo.performTouchInput { up() }
+        save(2)
+        val mixer = app.photos().firstNotNullOf { app.editOf(it.uri) }.adjust.mixer
+        assertEquals(0.44f, mixer[5].saturation, 0.03f)
+        assertTrue("$mixer", mixer.filterIndexed { i, _ -> i != 5 }.all { it == com.xlab.core.edit.Mix() })
+    }
+
     @Test fun aPhotoXlabDevelopedStartsAsItWasSavedAndNotAsItsPlainOriginal() {
         shoot("HDR")
         val first = app.photos().single()
