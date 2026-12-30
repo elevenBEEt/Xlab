@@ -77,6 +77,7 @@ class PresetToolTest : EditorOnScreen() {
     @Test fun theAmountCanBeChangedAgainAndPresetsAddUp() {
         mine = listOf(evening, fog)
         show(PhotoEdit(adjust = Adjust(tint = 0.1f)))
+        tool("Presets")
         tap("Mine")
         tap("Evening")
         for (v in listOf(0f, 0.7f, 2f, 1f)) {
@@ -94,6 +95,7 @@ class PresetToolTest : EditorOnScreen() {
     @Test fun theAmountStaysKnownAfterOtherChangesAndUndo() {
         mine = listOf(evening)
         show()
+        tool("Presets")
         fun amount(v: Int) = reach(rule.onNodeWithContentDescription("Amount")).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "$v"))
         tap("Mine")
         tap("Evening")
@@ -121,6 +123,7 @@ class PresetToolTest : EditorOnScreen() {
     @Test fun everyGroupCanBeChosen() {
         mine = listOf("X", "Y", "A long name for a group", "Z").mapIndexed { i, g -> evening.copy(id = "$i", group = g) }
         show(PhotoEdit(adjust = Adjust(contrast = 0.2f)))
+        tool("Presets")
         tap("+ Save")
         rule.onNode(hasSetTextAction()).performTextReplacement("New")
         rule.onNode(hasText("Z") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
@@ -132,6 +135,7 @@ class PresetToolTest : EditorOnScreen() {
     @Test fun presetsAreRenamedGroupedMovedHiddenAndDeleted() {
         mine = listOf(evening, fog)
         show()
+        tool("Presets")
         tap("Mine")
         tap("Evening")
         // it is the first, and one of another group or a hidden one is not beside it
@@ -166,6 +170,7 @@ class PresetToolTest : EditorOnScreen() {
     @Test fun aPresetIsBroughtUpToDate() {
         mine = listOf(evening)
         show()
+        tool("Presets")
         tap("Mine")
         tap("Evening")
         // it is kept already
@@ -185,6 +190,7 @@ class PresetToolTest : EditorOnScreen() {
     private fun everything(size: String) {
         mine = listOf(evening, fog.copy(group = "Travel"))
         show()
+        tool("Presets")
         tap("Mine")
         tap("Evening")
         picture("presets-$size")

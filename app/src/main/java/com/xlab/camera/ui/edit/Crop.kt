@@ -1,5 +1,6 @@
 package com.xlab.camera.ui.edit
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,45 +33,61 @@ import kotlinx.coroutines.withContext
 enum class CropTouch { FRAME, LINE, GUIDES }
 
 @Composable
-internal fun CropPanel(edit: PhotoEdit, t: EditTools, source: PackedImage?, act: EditActions) = Panel {
+internal fun CropPanel(edit: PhotoEdit, taken: String, t: EditTools, source: PackedImage?, act: EditActions) = Column {
     val cut = edit.cut
     val scope = rememberCoroutineScope()
     var nothing by remember { mutableStateOf(false) }
     // finding lines takes a moment, and what was changed meanwhile must stay
     val latest by rememberUpdatedState(edit)
     val does by rememberUpdatedState(act)
-    PanelRow {
-        TextAction("Turn", glyph = Glyph.TURN) { act.once(edit.copy(cut = cut.copy(quarter = (cut.quarter + 1) % 4))) }
-        for ((shape, label) in shapes) ChoicePill(label, cut.shape == shape) { act.once(edit.copy(cut = cut.copy(shape = shape))) }
+    val flat = geometrySliders.values.fold(cut) { c, s -> s.set(c, s.usual) }.copy(fill = true)
+    val names = listOf("Shape", "Perspective")
+    Pages(names, names[t.cropPage], listOfNotNull(names[0].takeIf { flat != Edit(shape = taken) }, names[1].takeIf { flat != cut })) {
+        t.crop = CropTouch.FRAME
+        t.cropPage = it
     }
-    AdjustRow("Straighten", cut.angle, -15f..15f, String.format(Locale.US, "%.1f°", cut.angle), onDone = act.done, unit = 1f) { act.change(edit.copy(cut = cut.copy(angle = it)), "angle") }
-    PanelRow {
-        ChoicePill("Draw a line", t.crop == CropTouch.LINE) { t.crop = if (t.crop == CropTouch.LINE) CropTouch.FRAME else CropTouch.LINE }
-        for (how in Upright.entries) TextAction(how.label, enabled = source != null) {
-            t.crop = CropTouch.FRAME
-            scope.launch {
-                val lines = withContext(Dispatchers.Default) { guidesIn(source!!) }
-                nothing = lines.isEmpty()
-                if (!nothing) {
-                    val made = withContext(Dispatchers.Default) { straightened(latest.cut, lines, how, source!!.width, source.height) }
-                    does.once(latest.copy(cut = made))
+    Panel {
+        if (t.cropPage == 0) {
+            PanelRow {
+                TextAction("Turn", glyph = Glyph.TURN) { act.once(edit.copy(cut = cut.copy(quarter = (cut.quarter + 1) % 4))) }
+                for ((shape, label) in shapes) ChoicePill(label, cut.shape == shape) { act.once(edit.copy(cut = cut.copy(shape = shape))) }
+            }
+            AdjustRow("Straighten", cut.angle, -15f..15f, String.format(Locale.US, "%.1f°", cut.angle), onDone = act.done, unit = 1f) { act.change(edit.copy(cut = cut.copy(angle = it)), "angle") }
+            PanelRow {
+                ChoicePill("Draw a line", t.crop == CropTouch.LINE) { t.crop = if (t.crop == CropTouch.LINE) CropTouch.FRAME else CropTouch.LINE }
+                TextAction("Reset", enabled = cut != Edit(shape = cut.shape)) { t.guides = emptyList(); act.once(edit.copy(cut = Edit(shape = cut.shape))) }
+            }
+        } else {
+            PanelRow {
+                for (how in Upright.entries) TextAction(how.label, enabled = source != null) {
+                    t.crop = CropTouch.FRAME
+                    scope.launch {
+                        val lines = withContext(Dispatchers.Default) { guidesIn(source!!) }
+                        nothing = lines.isEmpty()
+                        if (!nothing) {
+                            val made = withContext(Dispatchers.Default) { straightened(latest.cut, lines, how, source!!.width, source.height) }
+                            does.once(latest.copy(cut = made))
+                        }
+                    }
                 }
+                ChoicePill("Guided", t.crop == CropTouch.GUIDES) {
+                    t.guides = emptyList()
+                    t.crop = if (t.crop == CropTouch.GUIDES) CropTouch.FRAME else CropTouch.GUIDES
+                }
+                TextAction("Reset", enabled = cut != Edit(shape = cut.shape)) { t.guides = emptyList(); act.once(edit.copy(cut = Edit(shape = cut.shape))) }
             }
         }
-        ChoicePill("Guided", t.crop == CropTouch.GUIDES) {
-            t.guides = emptyList()
-            t.crop = if (t.crop == CropTouch.GUIDES) CropTouch.FRAME else CropTouch.GUIDES
+        Hint(when {
+            nothing -> "There is no straight line to go by. Draw one instead."
+            t.crop == CropTouch.LINE -> "Draw along something that should be level or upright."
+            t.crop == CropTouch.GUIDES -> "Draw 2 to 4 lines along walls or the horizon."
+            else -> "Drag or pinch the photo to frame it."
+        })
+        if (t.cropPage == 1) {
+            Dials(geometrySliders, cut, { c, key -> act.change(edit.copy(cut = c), key) }, act.done)
+            PanelRow { ChoicePill("Cut empty corners", cut.fill) { act.once(edit.copy(cut = cut.copy(fill = !cut.fill))) } }
         }
-        TextAction("Reset", enabled = cut != Edit(shape = cut.shape)) { t.guides = emptyList(); act.once(edit.copy(cut = Edit(shape = cut.shape))) }
     }
-    Hint(when {
-        nothing -> "There is no straight line to go by. Draw one instead."
-        t.crop == CropTouch.LINE -> "Draw along something that should be level or upright."
-        t.crop == CropTouch.GUIDES -> "Draw 2 to 4 lines along walls or the horizon."
-        else -> "Drag or pinch the photo to frame it."
-    })
-    Dials(geometrySliders, cut, { c, key -> act.change(edit.copy(cut = c), key) }, act.done)
-    PanelRow { ChoicePill("Cut empty corners", cut.fill) { act.once(edit.copy(cut = cut.copy(fill = !cut.fill))) } }
 }
 
 internal fun Touching.cropTouch(): PhotoTool? = when (t.crop) {

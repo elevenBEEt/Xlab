@@ -1,5 +1,6 @@
 package com.xlab.camera
 
+import androidx.compose.ui.test.performClick
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
@@ -33,10 +34,13 @@ class DetailToolsTest : EditorOnScreen() {
         show()
         tool("Detail")
         for ((main, finer) in listOf("Sharpening" to listOf("Radius", "Masking"), "Noise" to listOf("Contrast"), "Color noise" to listOf("Smoothness"))) {
+            tool(if (main == "Sharpening") "Detail" else "Noise")
+            if (main == "Sharpening") rule.onNodeWithText("Sharpness").performClick()
             for (f in finer) missing(f)
             slide(main, 0.5f)
             for (f in finer) reached(f)
         }
+        rule.onNodeWithText("Sharpness").performClick()
         slide("Radius", 2f)
         reached("Radius")
         rule.onNodeWithText("2.00", useUnmergedTree = true).assertExists()
@@ -45,16 +49,19 @@ class DetailToolsTest : EditorOnScreen() {
         missing("Radius")
         // it is remembered for the next time
         assertEquals(2f, now.sharpRadius, 0.01f)
-        tool("Effects")
-        for (f in listOf("Midpoint", "Roughness")) missing(f)
+        tool("Vignette")
+        missing("Midpoint")
         slide("Vignette", -0.6f)
         reached("Highlights")
         // a brighter edge has nothing to spare
         slide("Vignette", 0.4f)
         missing("Highlights")
         slide("Vignette", -0.6f)
+        tool("Grain")
+        missing("Roughness")
         slide("Grain", 0.4f)
         reached("Roughness")
+        rule.onNodeWithText("Look").performClick()
         slide("Dehaze", 0.3f)
         assertEquals(listOf(-0.6f, 0.4f, 0.3f), now.let { listOf(it.vignette, it.grain, it.haze) })
         picture("effects$size")

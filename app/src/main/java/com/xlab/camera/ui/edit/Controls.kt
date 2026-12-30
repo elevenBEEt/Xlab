@@ -1,24 +1,29 @@
 package com.xlab.camera.ui.edit
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
@@ -32,6 +37,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +46,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -51,6 +58,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -64,6 +72,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xlab.camera.ui.Accent
 import com.xlab.camera.ui.Bright
+import com.xlab.camera.ui.Glyph
+import com.xlab.camera.ui.GlyphAction
 import com.xlab.camera.ui.Quiet
 import com.xlab.camera.ui.Raised
 import com.xlab.camera.ui.TextAction
@@ -239,8 +249,31 @@ internal fun Panel(content: @Composable ColumnScope.() -> Unit) = Column(Modifie
 
 /** Buttons and choices above the sliders, as many as there are. */
 @Composable
-internal fun PanelRow(content: @Composable RowScope.() -> Unit) =
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 3.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically, content)
+internal fun PanelRow(content: @Composable RowScope.() -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
+    val back = LocalWayBack.current
+    if (back != null) GlyphAction(Glyph.BACK, "Back to ${back.to}", Modifier.padding(start = 4.dp), onClick = back.go)
+    Row(
+        Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = if (back != null) 2.dp else 14.dp, end = 14.dp, top = 3.dp, bottom = 3.dp),
+        Arrangement.spacedBy(6.dp), Alignment.CenterVertically, content,
+    )
+}
+
+/** Pages of a panel, side by side. The ones where something was changed have a dot. */
+@Composable
+internal fun Pages(names: List<String>, chosen: String, changed: List<String>, choose: (Int) -> Unit) = Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+    names.forEachIndexed { k, name ->
+        val on = name == chosen
+        Box(Modifier.clip(RoundedCornerShape(10.dp)).selectable(on, role = Role.RadioButton) { choose(k) }.heightIn(min = 44.dp).padding(horizontal = 12.dp), Alignment.Center) {
+            Text(name, style = MaterialTheme.typography.labelLarge, color = if (on) Bright else Quiet, maxLines = 1)
+            if (on) Box(Modifier.matchParentSize(), Alignment.BottomCenter) { Box(Modifier.size(26.dp, 2.dp).clip(CircleShape).background(Accent)) }
+            if (name in changed) Box(Modifier.matchParentSize(), Alignment.TopEnd) { ChangedDot("$name is changed", Modifier.offset(x = 9.dp, y = 7.dp)) }
+        }
+    }
+}
+
+/** Where a tool was opened from, as the curve from the light. */
+internal class WayBack(val to: String, val go: () -> Unit)
+internal val LocalWayBack = compositionLocalOf<WayBack?> { null }
 
 /** A line that says what can be done. */
 @Composable

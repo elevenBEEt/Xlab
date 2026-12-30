@@ -78,6 +78,9 @@ abstract class EditorOnScreen {
     var family by mutableIntStateOf(0)
     /** How far the photo was moved in its frame. */
     var framed = 0f
+    /** As the camera left it. */
+    var taken = PhotoEdit()
+    var working by mutableStateOf(false)
     var comparing by mutableStateOf(false)
 
     /** The part of the photo that is looked at closely, or null for all of it. */
@@ -100,7 +103,7 @@ abstract class EditorOnScreen {
                         val picture = remember(if (closeOnly) Unit else edit) { showEdited(worked.of(edit), null, bakeEdit(edit, Films(null, null), 17), edit, 1L) }
                         val close = if (!closeOnly) null else part?.let { remember(edit, it) { showCloseUp(worked.of(edit), null, bakeEdit(edit, Films(null, null), 17), edit, 1L, 0f, it) } }
                         EditPhoto(
-                            EditUi(picture, edit, films, mine = mine, comparing = comparing, close = close, canUndo = history.canUndo, family = family, source = small),
+                            EditUi(picture, edit, films, taken = taken, working = working, mine = mine, comparing = comparing, close = close, canUndo = history.canUndo, family = family, source = small),
                             EditActions(
                                 change = { e, key -> history = history.put(e, key) }, done = { history = history.settled() }, undo = { history = history.undo() }, move = { dx, _, _ -> framed += dx }, closer = { part = it },
                                 family = { family = it }, compare = { comparing = it },
@@ -125,7 +128,7 @@ abstract class EditorOnScreen {
         File("build/screens/tool-$name.png").apply { parentFile!!.mkdirs() }.outputStream().use { rule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    fun tool(name: String) = rule.onNode(hasText(name) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).performScrollTo().performClick()
+    fun tool(name: String) = rule.openTool(name)
     /** A button or choice in the panel, never one of the tools with the same name. */
     fun tap(name: String) = reach(rule.onNode(hasText(name) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab).not())).performClick()
 

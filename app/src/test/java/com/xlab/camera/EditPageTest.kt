@@ -1,5 +1,6 @@
 package com.xlab.camera
 
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -99,14 +100,14 @@ class EditPageTest {
 
     private fun save(expect: Int) {
         rule.onNodeWithText("Save copy").performClick()
-        rule.waitUntil(20_000) { app.photos().size == expect && rule.onAllNodesWithText("Edit").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(20_000) { app.photos().size == expect && rule.onAllNodesWithText("Edit").fetchSemanticsNodes().isNotEmpty() && rule.onAllNodesWithContentDescription("Close the editor").fetchSemanticsNodes().isEmpty() }
     }
 
     @Test fun aCopyIsSavedAsShownAndCanBeChangedAgain() {
         shoot("Photo")
         val first = app.photos().single()
         open()
-        rule.onNodeWithText("Light").performScrollTo().performClick()
+        rule.openTool("Light")
         slide("Exposure", 1f)
         save(2)
         val copy = app.photos().first { it.uri != first.uri }
@@ -118,7 +119,7 @@ class EditPageTest {
 
         // the copy opens with what was changed about it
         edit()
-        rule.onNodeWithText("Light").performScrollTo().performClick()
+        rule.openTool("Light")
         rule.onNodeWithText("+1.00").assertIsDisplayed()
         rule.onNodeWithContentDescription("Undo").assertIsNotEnabled()
         slide("Exposure", 0f)
@@ -131,7 +132,7 @@ class EditPageTest {
         shoot("Photo")
         val first = app.photos().single()
         open()
-        rule.onNodeWithText("Light").performScrollTo().performClick()
+        rule.openTool("Light")
         slide("Shadows", 1f)
         val before = colorOf(first.uri, 0.8f)
         val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
@@ -170,9 +171,9 @@ class EditPageTest {
     @Test fun aVignetteAndSharpeningLastUntilTheCopyIsOpenedAgain() {
         shoot("Photo")
         open()
-        rule.onNodeWithText("Effects").performScrollTo().performClick()
+        rule.openTool("Vignette")
         slide("Vignette", -1f)
-        rule.onNodeWithText("Detail").performScrollTo().performClick()
+        rule.openTool("Detail")
         slide("Sharpening", 0.5f)
         slide("Radius", 2f)
         save(2)
@@ -207,7 +208,7 @@ class EditPageTest {
     @Test fun lookingCloserAndSavingWorkTogether() {
         shoot("Photo")
         open()
-        rule.onNodeWithText("Light").performScrollTo().performClick()
+        rule.openTool("Light")
         val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
         fun closer() = photo.fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == "Look closer" || it.label == "Show all of it" }
         rule.runOnIdle { closer().action() }
@@ -223,7 +224,7 @@ class EditPageTest {
         val model = open()
         val films = model.looks.value.filter { it.group.isEmpty() }
         model.set(com.xlab.core.settings.Keys.HIDDEN_LOOKS, films[3].id)
-        rule.onNodeWithText("Presets").performScrollTo().performClick()
+        rule.openTool("Presets")
         rule.onNodeWithText(films[0].name).performScrollTo().performClick()
         rule.onNodeWithContentDescription("More about ${films[0].name}").performScrollTo().performClick()
         rule.onNodeWithText("Hide").performClick()
@@ -235,9 +236,9 @@ class EditPageTest {
         shoot("Photo")
         val before = colorOf(app.photos().single().uri, 0.8f)
         open()
-        rule.onNodeWithText("Light").performScrollTo().performClick()
+        rule.openTool("Light")
         slide("Shadows", 1f)
-        rule.onNodeWithText("Presets").performScrollTo().performClick()
+        rule.openTool("Presets")
         rule.onNodeWithText("+ Save").performScrollTo().performClick()
         rule.onNode(hasSetTextAction()).performTextInput("Soft")
         rule.onNodeWithText("Save").performClick()
@@ -250,15 +251,15 @@ class EditPageTest {
     @Test fun nothingIsLostWithoutAQuestion() {
         shoot("Photo")
         open()
-        rule.onNodeWithText("Color").performScrollTo().performClick()
+        rule.openTool("Color")
         slide("Warmth", 0.5f)
-        rule.onNodeWithText("Cancel").performClick()
+        rule.onNodeWithContentDescription("Close the editor").performClick()
         rule.onNodeWithText("Leave without saving?").assertIsDisplayed()
         rule.onNodeWithText("Keep editing").performClick()
         rule.onNodeWithText("+50").assertIsDisplayed()
         // nothing changed any more, so there is nothing to ask
         rule.onNodeWithContentDescription("Undo").performClick()
-        rule.onNodeWithText("Cancel").performClick()
+        rule.onNodeWithContentDescription("Close the editor").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Edit").assertIsDisplayed()
         assertEquals(1, app.photos().size)
@@ -267,7 +268,7 @@ class EditPageTest {
     @Test fun aTouchFindsTheColorAtThatPlaceOfThePhoto() {
         shoot("HDR")
         open()
-        rule.onNodeWithText("Mixer").performScrollTo().performClick()
+        rule.openTool("Mixer")
         for ((y, name) in listOf(0.2f to "Blue", 0.8f to "Orange")) {
             rule.onNodeWithContentDescription("The photo as it will be saved").performTouchInput { click(Offset(width * 0.5f, height * y)) }
             rule.waitUntil(20_000) { runCatching { rule.onNodeWithContentDescription(name).assertIsSelected() }.isSuccess }
@@ -278,7 +279,7 @@ class EditPageTest {
     @Test fun aDragOnThePhotoChangesTheColorThatIsThere() {
         shoot("Photo")
         open()
-        rule.onNodeWithText("Mixer").performScrollTo().performClick()
+        rule.openTool("Mixer")
         rule.onNodeWithText("Drag on photo").performScrollTo().performClick()
         val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
         photo.performTouchInput { down(Offset(width * 0.5f, height * 0.4f)) }
@@ -310,6 +311,7 @@ class EditPageTest {
         shoot("Photo", velvia.fullName, velvia)
         val first = app.photos().single()
         open()
+        rule.openTool("Presets")
         rule.onNodeWithText("Velvia").assertIsSelected()
         save(2)
         val copy = app.photos().first { it.uri != first.uri }
@@ -337,10 +339,10 @@ class EditPageTest {
         open()
         val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
         fun shape() = photo.fetchSemanticsNode().size.let { it.width / it.height.toFloat() }
-        rule.onNodeWithText("Crop").performScrollTo().performClick()
+        rule.openTool("Crop")
         rule.onNodeWithText("1:1").performClick()
         rule.waitUntil(20_000) { shape() > 0.98f }
-        rule.onNodeWithText("Light").performScrollTo().performClick()
+        rule.openTool("Light")
         slide("Exposure", 2f)
         rule.runOnUiThread { photo.fetchSemanticsNode().config[SemanticsActions.CustomActions].first().action() }
         rule.waitUntil(20_000) { rule.onAllNodesWithText("As it was").fetchSemanticsNodes().isNotEmpty() }
@@ -355,7 +357,7 @@ class EditPageTest {
     private fun cuttingByHand(turned: Boolean) {
         shoot("Photo", w = 1530, h = 2040)
         open()
-        rule.onNodeWithText("Crop").performScrollTo().performClick()
+        rule.openTool("Crop")
         if (turned) for (name in listOf("Turn", "1:1")) rule.onNodeWithText(name).performScrollTo().performClick()
         if (turned) rule.waitUntil(20_000) { Thread.sleep(50); rule.onNodeWithContentDescription("The photo as it will be saved").fetchSemanticsNode().size.let { it.width == it.height } }
         val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
@@ -386,7 +388,7 @@ class EditPageTest {
         app.saveJpeg(file, meta.copy(note = "Original"), original = true)
         val model = open()
         model.set(com.xlab.core.settings.Keys.SHARPEN, "0.0")
-        rule.onNodeWithText("Light").performScrollTo().performClick()
+        rule.openTool("Light")
         val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
         rule.runOnIdle { photo.fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == "Look closer" }.action() }
         // the pixels of a square in the middle, away from the words on the photo
@@ -424,7 +426,7 @@ class EditPageTest {
         val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
         fun shape() = photo.fetchSemanticsNode().size.let { it.width / it.height.toFloat() }
         val plain = shape()
-        rule.onNodeWithText("Extras").performScrollTo().performClick()
+        rule.openTool("Extras")
         rule.onNodeWithText("White").performScrollTo().performClick()
         rule.waitUntil(20_000) { kotlin.math.abs(shape() - plain) > 0.005f }
         photo.performTouchInput { down(center) }

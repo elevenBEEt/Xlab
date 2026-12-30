@@ -188,12 +188,12 @@ class HandsOnTest : EditorOnScreen() {
     }
 
     @Test fun aSwipeReachesOnlySlidersThatAreThere() {
-        show(PhotoEdit(adjust = com.xlab.core.edit.Adjust(noise = 0.2f)))
+        show()
         tool("Detail")
-        // down to the next one after Sharpening: its finer sliders are not on the screen
+        // its finer sliders are not on the screen yet, so there is nothing below Sharpening
         on { down(center); repeat(8) { moveBy(Offset(0f, 6.dp.toPx())) }; repeat(6) { moveBy(Offset(width * 0.05f, 0f)) }; up() }
         assertEquals(com.xlab.core.edit.Adjust().sharpRadius, edit.adjust.sharpRadius, 0f)
-        assertTrue("${edit.adjust}", edit.adjust.noise > 0.25f)
+        assertTrue("${edit.adjust}", edit.adjust.sharpness > 0.05f)
     }
 
     @Test fun theDialogIsReadyToTypeAndKeepsWhatWasThere() {
@@ -240,6 +240,7 @@ class HandsOnTest : EditorOnScreen() {
         assertEquals(0.5f, edit.extras.glow, 1e-4f)
         tool("Crop")
         type("Straighten", "4.5")
+        tool("Perspective")
         type("Scale", "120")
         assertEquals(4.5f to 1.2f, edit.cut.angle to edit.cut.scale)
         tool("Grading")

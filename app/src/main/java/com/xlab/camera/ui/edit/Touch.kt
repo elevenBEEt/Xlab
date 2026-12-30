@@ -25,6 +25,8 @@ import kotlin.math.hypot
 class EditTools {
     var crop by mutableStateOf(CropTouch.FRAME)
     var guides by mutableStateOf(emptyList<Guide>())
+    /** Shape or perspective. */
+    var cropPage by mutableIntStateOf(0)
 
     /** The preset that was put on last. */
     var laid by mutableStateOf<Preset?>(null)
@@ -32,6 +34,8 @@ class EditTools {
     val amounts = HashMap<Pair<Preset, PhotoEdit>, Float>()
     /** The slider of each tool that a swipe over the photo moves. */
     val active = mutableStateMapOf<String, String>()
+    /** The page that is open in each part of Edit. */
+    val pages = mutableStateMapOf<String, Int>()
     /** The slider a finger rests on. */
     var held by mutableStateOf<String?>(null)
 

@@ -1,0 +1,238 @@
+package com.xlab.camera
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.dp
+import com.xlab.core.edit.Adjust
+import com.xlab.core.edit.PhotoEdit
+import com.xlab.core.render.Edit
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** The two rows of the editor, what folds away, and what stays in its place. */
+@RunWith(RobolectricTestRunner::class)
+class LayoutTest : EditorOnScreen() {
+    private fun tab(name: String) = rule.onNode((hasText(name).let { t -> SemanticsMatcher(name) { t.matches(it) || hasContentDescription(name).matches(it) } }) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+    private fun there(name: String) = rule.onAllNodesWithContentDescription(name).fetchSemanticsNodes().isNotEmpty()
+
+    @Test fun aSecondTapFoldsAToolAwayAndThePhotoGetsItsRoom() {
+        show()
+        val whole = photo.getBoundsInRoot().bottom
+        tab("Edit").performClick()
+        assertTrue(there("Exposure"))
+        assertTrue("${photo.getBoundsInRoot().bottom} $whole", photo.getBoundsInRoot().bottom < whole)
+        // its sliders fold, and its row stays
+        tab("Light").performClick()
+        assertTrue(!there("Exposure"))
+        tab("Color").performClick()
+        assertTrue(there("Warmth"))
+        tab("Edit").performClick()
+        assertTrue(!there("Warmth"))
+        assertEquals(whole, photo.getBoundsInRoot().bottom)
+        // it opens where it was
+        tab("Edit").performClick()
+        assertTrue(there("Warmth"))
+        // and the same for whoever cannot see it
+        tab("Color").performSemanticsAction(SemanticsActions.Collapse)
+        rule.waitForIdle()
+        assertTrue(!there("Warmth"))
+        tab("Light").assertIsDisplayed()
+        tab("Edit").performSemanticsAction(SemanticsActions.Collapse)
+        rule.waitForIdle()
+        tab("Light").assertDoesNotExist()
+        tool("Presets")
+        assertTrue(photo.getBoundsInRoot().bottom < whole)
+        tab("Presets").performSemanticsAction(SemanticsActions.Collapse)
+        rule.waitForIdle()
+        assertEquals(whole, photo.getBoundsInRoot().bottom)
+    }
+
+    @Test fun thePhotoStaysWhereItIsFromToolToTool() = still()
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 1f) fun thePhotoStaysOnASmallScreen() = still()
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 2f) fun thePhotoStaysWithTheLargestText() = still()
+
+    private fun still() {
+        show()
+        tool("Presets")
+        val at = photo.getBoundsInRoot()
+        for (name in listOf("Light", "Color", "Mixer", "Grading", "Vignette", "Noise", "Extras", "Crop")) {
+            tool(name)
+            val now = photo.getBoundsInRoot()
+            assertTrue("$name $now was $at", listOf(now.left - at.left, now.top - at.top, now.bottom - at.bottom).all { it in (-1.5).dp..1.5.dp })
+        }
+    }
+
+    @Test fun aCropIsKeptOrLeftAsIfNothingWasTried() {
+        show(PhotoEdit(adjust = Adjust(contrast = 0.2f), cut = Edit(zoom = 1.3f)))
+        tool("Crop")
+        slide("Straighten", 3f)
+        tap("Turn")
+        rule.onNodeWithContentDescription("Leave it as it was").performClick()
+        rule.waitForIdle()
+        assertEquals(PhotoEdit(adjust = Adjust(contrast = 0.2f), cut = Edit(zoom = 1.3f)), edit)
+        assertTrue(!there("Straighten"))
+        tool("Crop")
+        slide("Straighten", 3f)
+        rule.onNodeWithContentDescription("Done").performClick()
+        rule.waitForIdle()
+        assertEquals(3f, edit.cut.angle, 0f)
+        // looking and leaving is no step
+        val before = steps
+        tool("Crop")
+        rule.onNodeWithContentDescription("Leave it as it was").performClick()
+        assertEquals(before, steps)
+    }
+
+    @Test fun backKeepsTheCropAndDoesNotLeaveTheEditor() {
+        show()
+        tool("Crop")
+        slide("Straighten", 3f)
+        back()
+        rule.waitForIdle()
+        assertTrue(!there("Straighten"))
+        assertEquals(3f, edit.cut.angle, 0f)
+    }
+
+    private fun back() = rule.runOnUiThread { (rule as androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, *>).activity.let { it as androidx.activity.ComponentActivity }.onBackPressedDispatcher.onBackPressed() }
+
+    @Test fun backAndTheButtonOfEditLeadOutOfTheMixer() {
+        show()
+        for (button in listOf(false, true)) {
+            tool("Mixer")
+            if (button) tab("Edit").performClick() else back()
+            rule.waitForIdle()
+            assertTrue(there("Warmth") && !there("Hue"))
+        }
+    }
+
+    /** A finger still holds a slider while another one opens a tool. */
+    @Test fun aSliderThatIsCutOffIsAStepOfItsOwn() {
+        show()
+        tool("Light")
+        rule.onNodeWithContentDescription("Exposure").performTouchInput { down(center); repeat(8) { moveBy(Offset(width * 0.03f, 0f)) } }
+        rule.waitForIdle()
+        assertEquals(1, steps)
+        tab("Color").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+        photo.performTouchInput { up() }
+        tool("Light")
+        slide("Exposure", -1f)
+        assertEquals(2, steps)
+    }
+
+    @Test fun oneAutoForLightAndColorIsOneStep() {
+        show()
+        tool("Light")
+        slide("Contrast", 0.3f)
+        rule.onNode(hasText("Auto") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).performClick()
+        rule.waitForIdle()
+        assertTrue("${edit.adjust}", edit.adjust.temperature != 0f && edit.adjust.copy(temperature = 0f, tint = 0f, contrast = 0f) != Adjust())
+        assertEquals(2, steps)
+    }
+
+    @Test fun dotsTellWhatWasChanged() {
+        show(PhotoEdit("gold", adjust = Adjust(grain = 0.3f, curves = com.xlab.core.edit.Curves(red = listOf(0f to 0.1f, 1f to 1f))), cut = Edit(vertical = 0.2f)))
+        for (name in listOf("Presets", "Crop", "Edit")) assertTrue(name, there("$name is changed"))
+        tool("Effects")
+        assertEquals(listOf(true, false, true, false), listOf("Light", "Color", "Effects", "Detail").map { there("$it is changed") })
+        assertEquals(listOf(false, false, true), listOf("Look", "Vignette", "Grain").map { there("$it is changed") })
+        tool("Crop")
+        assertEquals(listOf(false, true), listOf("Shape", "Perspective").map { there("$it is changed") })
+    }
+
+    /** The open one has none, as it shows what was changed itself. */
+    private fun dots() = listOf("Presets", "Crop", "Edit", "Light", "Color", "Effects", "Detail", "Extras").filter { there("$it is changed") }
+
+    /** The camera can already have given the photo a shape and a border. */
+    @Test fun aShapeAndABorderHaveTheirDots() {
+        taken = PhotoEdit(cut = Edit(shape = "16:9"), extras = com.xlab.core.render.Extras(border = "white"))
+        show(taken)
+        tool("Light")
+        assertEquals(emptyList<String>(), dots())
+        change(edit.copy(extras = com.xlab.core.render.Extras()))
+        assertEquals(listOf("Extras"), dots())
+        change(taken)
+        tool("Crop")
+        assertTrue(!there("Shape is changed"))
+        tap("1:1")
+        rule.waitForIdle()
+        assertTrue(there("Shape is changed") && !there("Perspective is changed"))
+        rule.onNodeWithContentDescription("Done").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("Crop"), dots())
+    }
+
+    @Test fun theDotIsWhereTheToolIs() {
+        show()
+        tool("Light")
+        for ((name, a) in listOf(
+            "Color" to Adjust(grading = com.xlab.core.edit.Grading(all = com.xlab.core.edit.Shade(100f, 0.4f))),
+            "Color" to Adjust(grey = true),
+            "Light" to Adjust(regions = com.xlab.core.edit.Regions(darks = 0.2f)),
+            "Detail" to Adjust(noise = 0.2f),
+        )) {
+            change(PhotoEdit(adjust = a))
+            assertEquals("$a", listOf(name), dots())
+        }
+    }
+
+    private fun change(to: PhotoEdit) {
+        rule.runOnUiThread { history = history.put(to, "test").settled() }
+        rule.waitForIdle()
+    }
+
+    @Test fun drawingALineEndsWithItsPage() {
+        show()
+        tool("Crop")
+        tap("Draw a line")
+        tool("Perspective")
+        tool("Shape")
+        rule.waitForIdle()
+        // the finger moves the frame again, and draws nothing
+        on { down(center); repeat(8) { moveBy(Offset(width * 0.03f, width * 0.01f)) }; up() }
+        assertEquals(0f, edit.cut.angle, 0f)
+        assertTrue("$framed", framed > 0f)
+    }
+
+    @Test fun nothingMovesWhileThePhotoIsSaved() {
+        show()
+        tool("Light")
+        fun swipe() = on { down(center); repeat(10) { moveBy(Offset(width * 0.03f, 0f)) }; up() }
+        swipe()
+        assertTrue(edit.adjust.exposure > 0f)
+        val was = edit
+        working = true
+        rule.waitForIdle()
+        swipe()
+        assertEquals(was, edit)
+    }
+
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 1f) fun everyButtonIsSeenWithoutScrolling() {
+        show()
+        for (name in listOf("Presets", "Crop", "Edit")) tab(name).assertIsDisplayed()
+        tool("Light")
+        for (name in listOf("Light", "Color", "Effects", "Detail", "Extras")) assertTrue(name, tab(name).getBoundsInRoot().let { it.left >= 0.dp && it.right <= 360.dp })
+        rule.onNodeWithText("Auto").assertIsDisplayed()
+        // the whole wheel, not half of it
+        tool("Grading")
+        rule.onNodeWithContentDescription("Shadows color wheel").let { w -> assertTrue("${w.getBoundsInRoot()}", w.getBoundsInRoot().let { it.bottom - it.top > 90.dp }) }
+    }
+}

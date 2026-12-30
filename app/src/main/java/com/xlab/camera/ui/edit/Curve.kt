@@ -48,6 +48,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.xlab.camera.ui.Accent
 import com.xlab.camera.ui.Bright
+import com.xlab.camera.ui.Glyph
+import com.xlab.camera.ui.GlyphAction
 import com.xlab.camera.ui.Ink
 import com.xlab.camera.ui.PanelSurface
 import com.xlab.camera.ui.Raised
@@ -79,7 +81,8 @@ private val channels = listOf(
 @Composable
 fun CurvePanel(adjust: Adjust, chosen: String, choose: (String) -> Unit, change: (Adjust, String) -> Unit, done: () -> Unit) = Column(Modifier.fillMaxWidth()) {
     val curves = adjust.curves
-    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        LocalWayBack.current?.let { GlyphAction(Glyph.BACK, "Back to ${it.to}", onClick = it.go) }
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
             @Composable
             fun Choice(name: String, color: Color?, changed: Boolean) {

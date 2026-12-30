@@ -26,10 +26,10 @@ class ColorToolsTest : EditorOnScreen() {
     @Test fun autoIsOneStep() {
         show()
         tool("Light")
-        tap("Auto")
+        tap("Auto light")
         assertTrue("${edit.adjust}", edit.adjust != Adjust() && steps == 1)
         tool("Color")
-        tap("Auto")
+        tap("Auto color")
         assertTrue(edit.adjust.temperature != 0f)
         rule.onNodeWithContentDescription("Undo").performClick()
         assertEquals(0f, edit.adjust.temperature, 0f)
@@ -49,6 +49,8 @@ class ColorToolsTest : EditorOnScreen() {
     @Test fun wheelsGiveColorToDarkAndBright() {
         show()
         tool("Grading")
+        // or the first touch would seem to follow another one, as the clock starts at nothing
+        rule.mainClock.advanceTimeBy(1_000)
         val wheel = rule.onNodeWithContentDescription("Shadows color wheel")
         wheel.performTouchInput { down(center); moveBy(Offset(width * 0.1f, 0f)); moveBy(Offset(width * 0.1f, 0f)); up() }
         val s = edit.adjust.grading.shadows
@@ -205,7 +207,7 @@ class ColorToolsTest : EditorOnScreen() {
         fun there(vararg names: String) { for (name in names) reach(rule.onNodeWithContentDescription(name)).assertIsDisplayed() }
         tool("Color")
         picture("color-$size")
-        for (name in listOf("Auto", "Pick grey", "Pick grey", "As shot")) tap(name)
+        for (name in listOf("Auto color", "Pick grey", "Pick grey", "As shot")) tap(name)
         there("Warmth", "Saturation")
         tool("Curve")
         tap("Regions")
