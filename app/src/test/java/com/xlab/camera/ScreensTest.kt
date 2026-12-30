@@ -626,6 +626,7 @@ class ScreensTest {
         var comparing by mutableStateOf(false)
         var mine by mutableStateOf(emptyList<Preset>())
         var moved = 0f
+        var part by mutableStateOf<com.xlab.core.render.Part?>(null)
         val edit get() = history.now
         val bars = List(64) { kotlin.math.exp(-(it - 22f) * (it - 22f) / 220f) }
 
@@ -634,7 +635,7 @@ class ScreensTest {
             EditUi(picture, edit, looks, samples, mine, history.canUndo, history.canRedo, bars, family, touched, comparing),
             EditActions(
                 change = { e, key -> history = history.put(e, key) }, done = { history = history.settled() }, undo = { history = history.undo() }, redo = { history = history.redo() },
-                compare = { comparing = it }, family = { family = it }, pick = { touched = it; family = 1 }, move = { dx, _, _ -> moved += dx },
+                compare = { comparing = it }, family = { family = it }, pick = { touched = it; family = 1 }, move = { dx, _, _ -> moved += dx }, closer = { part = it },
                 keepPreset = { mine = mine + Preset("p${mine.size}", it, PhotoEdit().withColorsOf(edit)) }, deletePreset = { mine = mine - it },
             ),
         )
@@ -752,6 +753,72 @@ class ScreensTest {
         rule.onNodeWithText("All").performClick()
         field("all").performTouchInput { down(Offset(width * (0.04f + 0.92f * bent.first), height * (0.96f - 0.92f * bent.second))); moveTo(Offset(width * 0.4f, -height * 0.3f)); up() }
         assertEquals(PhotoEdit(), e.edit)
+    }
+
+    @Test fun twoFingersLookCloserAndTwoTapsShowAllOfItAgain() {
+        val e = Editing(PhotoEdit(), looks, tone(3))
+        show("edit-zoom") { e.Show() }
+        rule.onNodeWithText("Light").performClick()
+        assertEquals(null, e.part)
+        val whole = thePhoto.getBoundsInRoot()
+        // what lies between the fingers stays there
+        thePhoto.performTouchInput { pinch(Offset(width * 0.2f, height * 0.25f), Offset(width * 0.1f, height * 0.25f), Offset(width * 0.3f, height * 0.25f), Offset(width * 0.4f, height * 0.25f)) }
+        rule.waitForIdle()
+        val part = e.part!!
+        assertEquals("$part", 0.25f - 0.25f / 3, part.top, 0.01f)
+        assertEquals("$part", 0.25f + 0.75f / 3, part.bottom, 0.01f)
+        // sideways it only starts to move once it is as wide as the screen
+        assertEquals("$part", 0.25f, (part.left + part.right) / 2, 0.13f)
+        picture("edit-zoom-close")
+
+        // one finger moves it, but not past its edges, and changes nothing about the photo
+        val room = rule.onRoot()
+        room.performTouchInput { down(center.copy(y = height * 0.3f)); repeat(12) { moveBy(Offset(-width * 0.2f, 0f)) }; up() }
+        rule.waitForIdle()
+        assertEquals("${e.part}", 1f, e.part!!.right, 0.001f)
+        assertEquals(part.right - part.left, e.part!!.right - e.part!!.left, 0.01f)
+        assertEquals(0f, e.moved, 0f)
+        assertEquals(PhotoEdit(), e.edit)
+
+        // it stays that close in another tool
+        rule.onNodeWithText("Color").performClick()
+        rule.waitForIdle()
+        assertTrue(e.part != null)
+        rule.mainClock.advanceTimeBy(1_000)
+        room.performTouchInput { doubleClick(center.copy(y = height * 0.3f)) }
+        rule.waitForIdle()
+        assertEquals(null, e.part)
+        assertEquals(whole, thePhoto.getBoundsInRoot())
+    }
+
+    @Test fun holdingStillComparesCloseUpAndCropShowsAllOfIt() {
+        val e = Editing(PhotoEdit(), looks, tone(3))
+        show("edit-zoom-hold") { e.Show() }
+        rule.onNodeWithText("Mixer").performClick()
+        val room = rule.onRoot()
+        room.performTouchInput { doubleClick(center.copy(y = height * 0.3f)) }
+        rule.waitForIdle()
+        val part = e.part!!
+        assertEquals("$part", 0.5f, (part.left + part.right) / 2, 0.02f)
+        // a finger is never quite still
+        room.performTouchInput { down(center.copy(y = height * 0.3f)); moveBy(Offset(2f, 1f)); advanceEventTime(800) }
+        rule.mainClock.advanceTimeBy(800)
+        rule.waitForIdle()
+        assertTrue(e.comparing)
+        assertEquals(part, e.part)
+        room.performTouchInput { up() }
+        rule.waitForIdle()
+        assertTrue(!e.comparing)
+        // a touch finds its place in the photo, not on the screen
+        rule.mainClock.advanceTimeBy(1_000)
+        room.performTouchInput { click(center.copy(y = height * 0.3f)) }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        assertEquals(0.5f, e.touched!!.x, 0.02f)
+        assertTrue("${e.touched} in $part", e.touched!!.y in part.top..part.bottom)
+        rule.onNodeWithText("Crop").performClick()
+        rule.waitForIdle()
+        assertEquals(null, e.part)
     }
 
     private fun theCurveIsLarge(share: Float) {

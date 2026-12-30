@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xlab.camera.Diagnostics
+import com.xlab.camera.save.CloseUp
 import com.xlab.camera.save.Photo
 import com.xlab.camera.save.deletePhoto
 import com.xlab.camera.save.deletePhotos
@@ -31,6 +32,7 @@ import com.xlab.camera.save.editOf
 import com.xlab.camera.save.loadOriginal
 import com.xlab.camera.save.photos
 import com.xlab.camera.save.saveAgain
+import com.xlab.camera.save.showCloseUp
 import com.xlab.camera.save.showEdited
 import com.xlab.camera.save.timeOf
 import com.xlab.camera.save.thumbnailOf
@@ -46,6 +48,7 @@ import com.xlab.core.look.LUT_SIZE
 import com.xlab.core.look.Look
 import com.xlab.core.render.Edit
 import com.xlab.core.render.Extras
+import com.xlab.core.render.Part
 import com.xlab.core.render.colorAt
 import com.xlab.core.render.extrasOf
 import com.xlab.core.render.half
@@ -161,8 +164,13 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
     var history by remember(photo) { mutableStateOf(History(fresh)) }
     var picture by remember { mutableStateOf<LitCopy?>(null) }
     var rough by remember { mutableStateOf<LitCopy?>(null) }
+    // every pixel, but only once someone looks closely
+    var full by remember { mutableStateOf<LitCopy?>(null) }
+    var part by remember { mutableStateOf<Part?>(null) }
+    var close by remember { mutableStateOf<CloseUp?>(null) }
     var shown by remember { mutableStateOf<Bitmap?>(null) }
     var before by remember { mutableStateOf<Bitmap?>(null) }
+    var beforeClose by remember { mutableStateOf<CloseUp?>(null) }
     var comparing by remember { mutableStateOf(false) }
     var small by remember { mutableStateOf<Bitmap?>(null) }
     var samples by remember { mutableStateOf(emptyMap<String, Bitmap>()) }
@@ -216,9 +224,19 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
     suspend fun draw(from: LitCopy, e: PhotoEdit, size: Int) = withContext(Dispatchers.Default) {
         oneAtATime.withLock { showEdited(from.of(e.adjust), filmOf(e), bakeEdit(e, films(e), size), e, taken) }
     }
+    suspend fun drawClose(of: Part, e: PhotoEdit, size: Int) = (full ?: picture)?.let { from ->
+        withContext(Dispatchers.Default) {
+            oneAtATime.withLock { showCloseUp(from.of(e.adjust), filmOf(e), bakeEdit(e, films(e), size), e, taken, settings.number(Keys.SHARPEN), of.wider(0.15f)) }
+        }
+    }
     // a small copy follows the finger, and the clear one comes once it rests
     val quick by rememberUpdatedState<suspend () -> Unit> {
-        rough?.let { from ->
+        val near = part
+        val from = picture
+        if (near != null && from != null) {
+            val e = history.now
+            close = withContext(Dispatchers.Default) { oneAtATime.withLock { showCloseUp(from.of(e.adjust), filmOf(e), bakeEdit(e, films(e), LUT_SIZE), e, taken, 0f, near.wider(0.15f)) } }
+        } else rough?.let { from ->
             val made = draw(from, history.now, LUT_SIZE)
             shown = made
             bars = withContext(Dispatchers.Default) { brightnessOf(made) }
@@ -227,11 +245,29 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
     LaunchedEffect(Unit) { snapshotFlow { rough to history.now }.conflate().collect { quick() } }
     LaunchedEffect(picture, edit, looks, settings) {
         delay(250)
-        picture?.let { shown = draw(it, edit, EDIT_TABLE) }
+        picture?.let { from ->
+            val made = draw(from, edit, EDIT_TABLE)
+            shown = made
+            if (part != null) bars = withContext(Dispatchers.Default) { brightnessOf(made) }
+        }
+    }
+    LaunchedEffect(original, part != null) {
+        if (part == null || full != null) return@LaunchedEffect
+        withContext(Dispatchers.IO) { runCatching { LitCopy(context.loadOriginal(original)) } }
+            .onSuccess { full = it }.onFailure { Diagnostics.log("Could not open all pixels of an original", it) }
+    }
+    LaunchedEffect(part, full, picture, edit, looks, settings) {
+        val near = part
+        if (near == null) close = null else {
+            delay(250)
+            close = drawClose(near, edit, EDIT_TABLE)
+        }
     }
     LaunchedEffect(comparing) {
         // only its cut stays, or the eye would compare two different pictures
-        before = if (comparing) picture?.let { draw(it, (if (copied) PhotoEdit(neutral = start.neutral) else asSaved).copy(cut = edit.cut), LUT_SIZE) } else null
+        val was = (if (copied) PhotoEdit(neutral = start.neutral) else asSaved).copy(cut = edit.cut)
+        beforeClose = if (comparing) part?.let { drawClose(it, was, LUT_SIZE) } else null
+        before = if (comparing) picture?.let { draw(it, was, LUT_SIZE) } else null
     }
 
     fun leave() {
@@ -249,6 +285,7 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
     EditPhoto(
         EditUi(
             before ?: shown, edit, visibleLooks(looks, settings, edit.film), samples, mine, history.canUndo, history.canRedo, bars, family, touched, before != null, problem, working,
+            if (before != null) beforeClose else close,
         ),
         EditActions(
             ::leave,
@@ -279,11 +316,16 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
                     history = history.put(e.copy(cut = e.cut.moved(dx, dy, factor, w, h)), "move")
                 }
             },
+            // close to the whole photo, the picture on the screen is as sharp as the screen
+            closer = { part = it?.takeIf { p -> (p.right - p.left) * (p.bottom - p.top) < 0.55f } },
             keepPreset = { name -> model.app.presets.add(name, history.now) },
             deletePreset = { model.app.presets.delete(it.id) },
             save = {
                 working = true
                 problem = null
+                // saving needs that memory
+                full = null
+                part = null
                 scope.launch {
                     val e = history.now
                     runCatching { withContext(Dispatchers.Default) { context.saveAgain(original, filmOf(e), bakeEdit(e, films(e)), settings, e) } }

@@ -21,6 +21,7 @@ import com.xlab.core.render.Border
 import com.xlab.core.render.Extras
 import com.xlab.core.render.Frame
 import com.xlab.core.render.LightMap
+import com.xlab.core.render.Part
 import com.xlab.core.render.borderFor
 import com.xlab.core.render.encodePhoto
 import com.xlab.core.render.lightFor
@@ -123,6 +124,21 @@ fun bitmapOf(
         Canvas(it).drawBitmap(inner, border.width.toFloat(), border.width.toFloat(), null)
         inner.recycle()
     }
+}
+
+/** A [part] of the finished picture with each of its pixels. */
+class CloseUp(val bitmap: Bitmap, val part: Part)
+
+/** The pixels of [bitmapOf] in and around [part], and only those. Null when it shows nothing but border. */
+fun closeUpOf(
+    src: PackedImage, lut: CubeLut, look: Look, frame: Frame, sharpen: Float, seed: Int, extras: Extras, timeMillis: Long, part: Part,
+): CloseUp? = with(extras, src, look, frame, seed, timeMillis, 0) { light, border ->
+    val at = part.pixels(frame, border.width) ?: return@with null
+    val bitmap = Bitmap.createBitmap(at.width, at.height, Bitmap.Config.ARGB_8888)
+    renderPhoto(src, lut, look, frame, sharpen, seed, light = light, rows = at.y until at.y + at.height) { y, rows, pixels ->
+        synchronized(bitmap) { bitmap.setPixels(pixels, at.x, frame.width, 0, y - at.y, at.width, rows) }
+    }
+    CloseUp(bitmap, Part.of(at, frame, border.width))
 }
 
 /**

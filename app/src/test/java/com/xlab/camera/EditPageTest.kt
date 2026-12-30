@@ -39,6 +39,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
+import com.xlab.camera.save.bitmapOf
+import com.xlab.camera.save.showCloseUp
+import com.xlab.core.edit.PhotoEdit
+import com.xlab.core.render.Edit
+import com.xlab.core.render.Extras
+import com.xlab.core.render.Part
+import com.xlab.core.render.turned
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -132,6 +139,38 @@ class EditPageTest {
         save(2)
         val saved = colorOf(app.photos().first { it.uri != first.uri }.uri, 0.75f)
         saved.zip(seen).forEach { (a, b) -> assertEquals("saved $saved, shown $seen, before $before", b.toFloat(), a.toFloat(), 3f) }
+    }
+
+    /** What someone sees close up has to be what is saved, with every pixel, its sharpening, grain, cut and border. */
+    @Test fun aCloseUpHasThePixelsThatAreSaved() {
+        val w = 400
+        val h = 300
+        val original = PackedImage(w, h, IntArray(w * h) { i -> (0.3f + 0.4f * ((i % w / 5 + i / w / 7) % 2)).let { PackedImage.pack(it, it * 0.8f, 0.5f) } })
+        val film = app.looks.looks.value.first { it.grain > 0f }
+        for (cut in listOf(Edit(), Edit(quarter = 1, zoom = 1.4f, x = 0.4f), Edit(angle = 4f))) for (border in listOf("none", "white")) {
+            val e = PhotoEdit(film.id, cut = cut, extras = Extras(border = border, date = true))
+            val table = bakeLook(film, Correction(), app.looks.table(film))
+            val whole = turned(original, cut.quarter, cut.angle)
+            val saved = bitmapOf(whole, table, e.finish(film), cut.frame(whole.width, whole.height), 0.25f, 77, e.extras, 77L)
+            val close = showCloseUp(original, film, table, e, 77L, 0.25f, Part(0.3f, 0.4f, 0.8f, 1f))!!
+            val left = Math.round(close.part.left * saved.width)
+            val top = Math.round(close.part.top * saved.height)
+            for (y in 0 until close.bitmap.height step 3) for (x in 0 until close.bitmap.width step 3) assertEquals("$cut $border at $x $y", saved.getPixel(left + x, top + y), close.bitmap.getPixel(x, y))
+        }
+    }
+
+    @Test fun lookingCloserAndSavingWorkTogether() {
+        shoot("Photo")
+        open()
+        rule.onNodeWithText("Light").performClick()
+        val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
+        fun closer() = photo.fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == "Look closer" || it.label == "Show all of it" }
+        rule.runOnIdle { closer().action() }
+        rule.waitUntil(5_000) { closer().label == "Show all of it" }
+        slide("Exposure", 0.5f)
+        rule.waitForIdle()
+        save(2)
+        assertEquals(1, app.photos().count { it.name.endsWith("_Edited.jpg") })
     }
 
     @Test fun nothingIsLostWithoutAQuestion() {

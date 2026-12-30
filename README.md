@@ -44,8 +44,8 @@ What it aims for:
 | **Manual** | Your own shutter time, ISO, light and focus | Several, or one when the shutter time is long |
 
 - **A deep editor.** The camera saves a natural picture and keeps a clean original. Edit starts from exactly that: light, color, curves,
-  eight colors one by one, films, warm, cool and black and white presets, cut and extras. Every step can be undone, and holding the photo
-  shows it as it was. Each result is a new photo, which can be opened again later with all its sliders where they were.
+  eight colors one by one, films, warm, cool and black and white presets, cut and extras. Every step can be undone, holding the photo
+  shows it as it was, and two fingers bring you closer to it. Each result is a new photo, which can be opened again later with all its sliders where they were.
 - **Film extras.** Red glow around lamps, light leaks, a border and a printed date. You can turn each of them off.
 - **Lock.** Hold a finger on the picture to lock focus and exposure.
 - **Faces lit well.** In HDR, Night and Manual, faces are kept from turning out black or white. Skin beside a lamp keeps its color
@@ -129,6 +129,8 @@ pass. A kept original is a second JPEG of the same picture, cut to 4:3, written 
   saved photo use the same one, so what you see is what is saved.
 - **In this order:** warmth and tint, light, contrast, vibrance and saturation, film, mixer, curves. In black and white the mixer comes before the
   film, and decides how bright each color gets.
+- **Close up you see the pixels that will be saved.** Only the part on the screen is drawn from the whole original, with the same code and the same
+  sharpening as the saved photo (`showCloseUp` in `Redo.kt`). While a slider moves, a smaller copy stands in for it.
 - **Nothing is final.** What was changed is written into the copy as one line of numbers (`PhotoEdit.kt`), so it can be opened again. It
   says nothing about the picture.
 - **Highlights and Shadows** come first, before the table. They look at how bright it is around each place, so a dark corner gets lighter as a
