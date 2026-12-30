@@ -1,9 +1,12 @@
 package com.xlab.camera.ui.edit
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,12 +19,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -56,11 +61,15 @@ private fun lettersAreLarge() = LocalDensity.current.fontScale > 1.5f
  */
 @Composable
 fun AdjustRow(
-    name: String, value: Float, range: ClosedFloatingPointRange<Float>, shown: String, usual: Float = 0f, onDone: () -> Unit = {}, onChange: (Float) -> Unit,
+    name: String, value: Float, range: ClosedFloatingPointRange<Float>, shown: String, usual: Float = 0f, onDone: () -> Unit = {},
+    /** Called while a finger rests on it. */
+    onHold: ((Boolean) -> Unit)? = null,
+    onChange: (Float) -> Unit,
 ) {
     val now by rememberUpdatedState(value)
     val change by rememberUpdatedState(onChange)
     val done by rememberUpdatedState(onDone)
+    val hold by rememberUpdatedState(onHold)
     val span = range.endInclusive - range.start
     fun reset() {
         done()
@@ -71,7 +80,15 @@ fun AdjustRow(
     val number = @Composable { modifier: Modifier -> Text(shown, modifier, textAlign = TextAlign.End, style = MaterialTheme.typography.labelLarge.steady, color = if (value == usual) Bright else Accent, maxLines = 1) }
     val line = @Composable { modifier: Modifier ->
         Canvas(
-            modifier.height(40.dp).pointerInput(range.start, range.endInclusive) {
+            modifier.height(40.dp).then(if (onHold == null) Modifier else Modifier.pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    // a finger that only passes by asks for nothing
+                    if (withTimeoutOrNull(250) { while (currentEvent.changes.any { it.pressed }) awaitPointerEvent(PointerEventPass.Final) } != null) return@awaitEachGesture
+                    hold?.invoke(true)
+                    try { while (currentEvent.changes.any { it.pressed }) awaitPointerEvent(PointerEventPass.Final) } finally { hold?.invoke(false) }
+                }
+            }).pointerInput(range.start, range.endInclusive) {
                 var at = 0f
                 detectHorizontalDragGestures(onDragStart = { at = now }, onDragEnd = { done() }, onDragCancel = { done() }) { touch, dx ->
                     touch.consume()
@@ -85,9 +102,10 @@ fun AdjustRow(
             val y = size.height / 2
             fun x(v: Float) = inset + (v - range.start) / span * (size.width - 2 * inset)
             drawLine(Track, Offset(inset, y), Offset(size.width - inset, y), 3.dp.toPx(), StrokeCap.Round)
-            val from = if (range.start < 0f) 0f else range.start
+            // the line starts where the slider changes nothing
+            val from = if (range.start < 0f) 0f else usual
             if (value != from) drawLine(Accent, Offset(x(from), y), Offset(x(value), y), 3.dp.toPx(), StrokeCap.Round)
-            if (range.start < 0f) drawLine(Quiet, Offset(x(0f), y - 5.dp.toPx()), Offset(x(0f), y + 5.dp.toPx()), 1.5.dp.toPx(), StrokeCap.Round)
+            if (from > range.start) drawLine(Quiet, Offset(x(from), y - 5.dp.toPx()), Offset(x(from), y + 5.dp.toPx()), 1.5.dp.toPx(), StrokeCap.Round)
             drawCircle(Bright, inset, Offset(x(value), y))
         }
     }
@@ -118,12 +136,24 @@ fun AdjustRow(
 /** From -1 to 1 as people count it, from -100 to 100. */
 internal fun hundred(v: Float) = Math.round(v * 100).let { if (it > 0) "+$it" else "$it" }
 
+/** The number beside a slider, as people count it. */
+private fun Slider.shown(v: Float): String = when {
+    range.endInclusive > 1f -> String.format(Locale.US, if (range.start < 0f && v > 0f) "+%.2f" else "%.2f", v)
+    range.start < 0f -> hundred(v)
+    else -> "${Math.round(v * 100)}"
+}
+
+/** Every slider that has something to do now, and [below] them whatever a tool still has to say. */
 @Composable
-fun SlidersPanel(sliders: Map<String, Slider>, adjust: Adjust, change: (Adjust, String) -> Unit, done: () -> Unit) =
+fun SlidersPanel(sliders: Map<String, Slider>, adjust: Adjust, change: (Adjust, String) -> Unit, done: () -> Unit, hold: Pair<String, (Boolean) -> Unit>? = null, below: @Composable ColumnScope.() -> Unit = {}) =
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-        for ((key, s) in sliders) {
+        for ((key, s) in sliders) if (s.needed(adjust)) key(key) {
             val v = s.get(adjust)
-            val shown = if (key == "exposure") String.format(Locale.US, if (v > 0f) "+%.2f" else "%.2f", v) else hundred(v)
-            AdjustRow(s.label, v, s.range, shown, onDone = done) { change(s.set(adjust, it), key) }
+            AdjustRow(s.label, v, s.range, s.shown(v), s.usual, done, hold?.takeIf { it.first == key }?.second) { change(s.set(adjust, it), key) }
         }
+        below()
     }
+
+/** A line that says what can be done. */
+@Composable
+internal fun Hint(text: String) = Text(text, Modifier.padding(horizontal = 18.dp, vertical = 6.dp), color = Quiet, style = MaterialTheme.typography.bodySmall)

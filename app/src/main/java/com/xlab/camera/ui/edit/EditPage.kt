@@ -42,8 +42,8 @@ import com.xlab.core.edit.EDIT_TABLE
 import com.xlab.core.edit.EditColor
 import com.xlab.core.edit.Films
 import com.xlab.core.edit.History
-import com.xlab.core.edit.LitCopy
 import com.xlab.core.edit.PhotoEdit
+import com.xlab.core.edit.Worked
 import com.xlab.core.edit.bakeEdit
 import com.xlab.core.edit.histogram
 import com.xlab.core.look.LUT_SIZE
@@ -60,6 +60,7 @@ import com.xlab.core.save.wasDeveloped
 import com.xlab.core.settings.Keys
 import com.xlab.core.settings.Settings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
@@ -83,10 +84,10 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     // its name says the film of the copy, not of the photo it was made from
     var copied by remember(photo) { mutableStateOf(false) }
     var history by remember(photo) { mutableStateOf(History(fresh)) }
-    var picture by remember { mutableStateOf<LitCopy?>(null) }
-    var rough by remember { mutableStateOf<LitCopy?>(null) }
+    var picture by remember { mutableStateOf<Worked?>(null) }
+    var rough by remember { mutableStateOf<Worked?>(null) }
     // every pixel, but only once someone looks closely
-    var full by remember { mutableStateOf<LitCopy?>(null) }
+    var full by remember { mutableStateOf<Worked?>(null) }
     val saving = model.app.pending.collectAsStateWithLifecycle().value > 0
     var part by remember { mutableStateOf<Part?>(null) }
     var close by remember { mutableStateOf<CloseUp?>(null) }
@@ -96,6 +97,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     var comparing by remember { mutableStateOf(false) }
     var small by remember { mutableStateOf<Bitmap?>(null) }
     var samples by remember { mutableStateOf(emptyMap<String, Bitmap>()) }
+    var busy by remember { mutableStateOf(false) }
     var bars by remember { mutableStateOf(emptyList<Float>()) }
     var family by rememberSaveable { mutableIntStateOf(0) }
     var touched by remember { mutableStateOf<Offset?>(null) }
@@ -119,8 +121,9 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
         }
         withContext(Dispatchers.IO) { runCatching { context.loadOriginal(original, 1800) } }
             .onSuccess {
-                rough = withContext(Dispatchers.Default) { LitCopy(it.half()) }
-                picture = LitCopy(it)
+                Diagnostics.log("Editor: a photo is open, ${memory()}")
+                rough = withContext(Dispatchers.Default) { Worked(it.half()) }
+                picture = Worked(it)
             }
             .onFailure {
                 Diagnostics.log("Could not open an original", it)
@@ -143,13 +146,17 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
             all.associate { (id, e) -> id to lookSample(litSample(from, e.adjust), bakeEdit(e, films(e), 17), e.finish(filmOf(e))) }
         }
     }
-    suspend fun draw(from: LitCopy, e: PhotoEdit, size: Int) = withContext(Dispatchers.Default) {
-        oneAtATime.withLock { showEdited(from.of(e.adjust), filmOf(e), bakeEdit(e, films(e), size), e, taken) }
+    /** Null if there was not enough memory. What is on the screen then stays, and the smaller copy has to do from there on. */
+    suspend fun <T> drawn(make: () -> T): T? = try {
+        withContext(Dispatchers.Default) { oneAtATime.withLock { make() } }
+    } catch (e: OutOfMemoryError) {
+        Diagnostics.log("Not enough memory to show an edit, ${memory()}", e)
+        full = null
+        null
     }
+    suspend fun draw(from: Worked, e: PhotoEdit, size: Int) = drawn { showEdited(from.of(e), filmOf(e), bakeEdit(e, films(e), size), e, taken) }
     suspend fun drawClose(of: Part, e: PhotoEdit, size: Int) = (full ?: picture)?.let { from ->
-        withContext(Dispatchers.Default) {
-            oneAtATime.withLock { showCloseUp(from.of(e.adjust), filmOf(e), bakeEdit(e, films(e), size), e, taken, settings.number(Keys.SHARPEN), of.wider(0.15f)) }
-        }
+        drawn { showCloseUp(from.of(e), filmOf(e), bakeEdit(e, films(e), size), e, taken, settings.number(Keys.SHARPEN), of.wider(0.15f)) }
     }
     // what the clear pictures on the screen were made from: a small copy that was finished late must not replace them
     var clear by remember { mutableStateOf<PhotoEdit?>(null) }
@@ -160,12 +167,12 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
         val from = picture
         if (near != null && from != null) {
             val e = history.now
-            val made = withContext(Dispatchers.Default) { oneAtATime.withLock { showCloseUp(from.of(e.adjust), filmOf(e), bakeEdit(e, films(e), LUT_SIZE), e, taken, 0f, near.wider(0.15f)) } }
+            val made = drawn { showCloseUp(from.of(e), filmOf(e), bakeEdit(e, films(e), LUT_SIZE), e, taken, 0f, near.wider(0.15f)) } ?: return@rememberUpdatedState
             // someone can have moved on meanwhile
             if (part == near && clearClose != near to e) close = made
         } else rough?.let { from ->
             val e = history.now
-            val made = draw(from, e, LUT_SIZE)
+            val made = draw(from, e, LUT_SIZE) ?: return@let
             if (clear != e) shown = made
             // the clear picture has the same one, and leaves it to this
             bars = withContext(Dispatchers.Default) { brightnessOf(made) }
@@ -176,7 +183,11 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
         clear = null
         delay(250)
         picture?.let { from ->
-            val made = draw(from, edit, EDIT_TABLE)
+            // most changes are there at once, and then nothing has to turn
+            val made = coroutineScope {
+                val turning = launch { delay(300); busy = true }
+                try { draw(from, edit, EDIT_TABLE) } finally { turning.cancel(); busy = false }
+            } ?: return@let
             shown = made
             clear = edit
             if (part != null) bars = withContext(Dispatchers.Default) { brightnessOf(made) }
@@ -186,8 +197,11 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
         // a photo that is being finished needs the memory more, and would be lost without it
         if (saving) full = null
         if (part == null || full != null || saving) return@LaunchedEffect
-        withContext(Dispatchers.IO) { runCatching { LitCopy(context.loadOriginal(original)) } }
-            .onSuccess { full = it }.onFailure { Diagnostics.log("Could not open all pixels of an original", it) }
+        withContext(Dispatchers.IO) { runCatching { Worked(context.loadOriginal(original), lean = true) } }
+            .onSuccess {
+                full = it
+                Diagnostics.log("Editor: all pixels are open, ${memory()}")
+            }.onFailure { Diagnostics.log("Could not open all pixels of an original", it) }
     }
     LaunchedEffect(part, full, picture, edit, looks, settings) {
         val near = part
@@ -195,7 +209,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
         if (near == null) close = null else {
             delay(250)
             close = drawClose(near, edit, EDIT_TABLE)
-            clearClose = near to edit
+            if (close != null) clearClose = near to edit
         }
     }
     LaunchedEffect(comparing) {
@@ -220,7 +234,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     EditPhoto(
         EditUi(
             before ?: shown, edit, visibleLooks(looks, settings, edit.film), samples, mine, history.canUndo, history.canRedo, bars, family, touched, before != null, problem, working,
-            if (before != null) beforeClose else close,
+            if (before != null) beforeClose else close, rough, busy,
         ),
         EditActions(
             ::leave,
@@ -277,6 +291,9 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
         ),
     )
 }
+
+/** How much of the memory this phone gives the app is in use. */
+private fun memory() = Runtime.getRuntime().let { "${(it.totalMemory() - it.freeMemory()) shr 20} of ${it.maxMemory() shr 20} MB in use" }
 
 private fun brightnessOf(picture: Bitmap): List<Float> {
     val pixels = IntArray(picture.width * picture.height)

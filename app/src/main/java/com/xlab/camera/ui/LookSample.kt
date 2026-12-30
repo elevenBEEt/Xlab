@@ -2,9 +2,12 @@ package com.xlab.camera.ui
 
 import android.graphics.Bitmap
 import com.xlab.core.edit.Adjust
-import com.xlab.core.edit.locallyLit
+import com.xlab.core.edit.PhotoEdit
+import com.xlab.core.edit.Worked
+import com.xlab.core.edit.vignetted
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
+import com.xlab.core.render.Frame
 import com.xlab.core.render.GRAIN
 import com.xlab.core.render.argbToPacked
 import com.xlab.core.render.grainCell
@@ -60,12 +63,14 @@ fun lookSample(picture: Bitmap, table: CubeLut, look: Look, seed: Int = 1): Bitm
     return Bitmap.createBitmap(out, picture.width, picture.height, Bitmap.Config.ARGB_8888)
 }
 
-/** [picture] with the light that no table can give, or as it is when [adjust] asks for none. */
+/** [picture] with the light and detail that no table can give, or as it is when [adjust] asks for none. */
 fun litSample(picture: Bitmap, adjust: Adjust): Bitmap {
     val pixels = IntArray(picture.width * picture.height)
     picture.getPixels(pixels, 0, picture.width, 0, 0, picture.width, picture.height)
     val plain = argbToPacked(picture.width, picture.height, pixels)
-    val lit = locallyLit(plain, adjust)
+    // noise and sharpness are too fine to be seen this small
+    val seen = adjust.copy(noise = 0f, colorNoise = 0f, sharpness = 0f)
+    val lit = vignetted(Worked(plain).of(PhotoEdit(adjust = seen)), Frame(0, 0, plain.width, plain.height), seen)
     if (lit === plain) return picture
     for (i in pixels.indices) lit.data[i].let { pixels[i] = (0xff shl 24) or ((it ushr 22) shl 16) or ((it shr 12 and 255) shl 8) or (it shr 2 and 255) }
     return Bitmap.createBitmap(pixels, picture.width, picture.height, Bitmap.Config.ARGB_8888)
