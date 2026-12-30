@@ -1,5 +1,7 @@
 package com.xlab.camera
 
+import com.xlab.core.edit.Share
+import com.xlab.core.edit.PhotoEdit
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -64,6 +66,8 @@ class App : Application() {
     val presets by lazy { PresetStore(this) }
     val pattern by lazy { PatternStore(this) }
 
+    /** What was copied from one photo to be used on others, and which parts of it. */
+    val copied = MutableStateFlow<Pair<PhotoEdit, Set<Share>>?>(null)
     val pending = MutableStateFlow(0)
     val lastPhoto = MutableStateFlow<SavedPhoto?>(null)
 

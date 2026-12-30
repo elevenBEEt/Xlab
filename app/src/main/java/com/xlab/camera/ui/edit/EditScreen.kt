@@ -108,6 +108,15 @@ data class EditUi(
     val source: Worked? = null,
     /** Films someone marked. */
     val favourites: Set<String> = emptySet(),
+    /** The same for red, green and blue. */
+    val channels: List<List<Float>> = emptyList(),
+    /** The photo as it was when it was taken, and as it was when it was opened here. */
+    val taken: PhotoEdit = PhotoEdit(),
+    val opened: PhotoEdit = PhotoEdit(),
+    /** Something was copied from a photo, and another photo was edited before this one. */
+    val canPaste: Boolean = false,
+    val canRepeat: Boolean = false,
+    val showsHistogram: Boolean = false,
     /** It takes longer than usual to draw what was changed. */
     val busy: Boolean = false,
 )
@@ -134,6 +143,11 @@ class EditActions(
     val swapPresets: (Preset, Preset) -> Unit = { _, _ -> },
     val favouriteFilm: (String, Boolean) -> Unit = { _, _ -> },
     val hideFilm: (String) -> Unit = {},
+    val copy: (Set<Share>) -> Unit = {},
+    val paste: () -> Unit = {},
+    /** The colors of the photo that was edited last. */
+    val repeat: () -> Unit = {},
+    val histogram: (Boolean) -> Unit = {},
     val save: () -> Unit = {},
 ) {
     /** A change that is a step of its own. */
@@ -228,6 +242,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
         Spacer(Modifier.weight(1f))
         GlyphAction(Glyph.UNDO, "Undo", enabled = ready && ui.canUndo, onClick = act.undo)
         GlyphAction(Glyph.REDO, "Redo", enabled = ready && ui.canRedo, onClick = act.redo)
+        EditMenu(ui, act, ready)
         // the photo it is made from stays as it is
         TextAction(if (ui.working) "Saving" else if (LocalDensity.current.fontScale > 1.5f) "Save" else "Save copy", enabled = ready, tone = Color.Transparent, onClick = act.save)
     }
@@ -237,6 +252,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
         if (ui.picture != null) Shown(ui, tab, act, t, cover, tool, if (ui.working) emptyMap() else sliders, ::adjust) else Text(ui.problem ?: "Opening the photo", color = Quiet)
         if (ui.picture != null && tab == "Curve") CurveOverPhoto(edit.adjust, channel, ui.histogram, ui.comparing, act.compare, ::adjust, act.done)
         else if (tool != null) CompareButton(ui.comparing, act.compare, Modifier.align(Alignment.BottomEnd))
+        if (ui.picture != null && ui.showsHistogram && tab != "Curve" && !ui.comparing) Histogram(ui.histogram, ui.channels, Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 6.dp))
         if (ui.busy && ui.picture != null) CircularProgressIndicator(Modifier.align(Alignment.TopEnd).padding(12.dp).size(24.dp).semantics { contentDescription = "Working on the photo" }, color = Bright, strokeWidth = 2.5.dp)
     }
     if (ui.problem != null && ui.picture != null) Text(ui.problem, Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center)

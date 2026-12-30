@@ -1,5 +1,6 @@
 package com.xlab.camera
 
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.semantics.Role
@@ -127,6 +128,51 @@ class LayoutTest : EditorOnScreen() {
         tool("Light")
         slide("Exposure", -1f)
         assertEquals(2, steps)
+    }
+
+    private fun menu(what: String) {
+        rule.onNodeWithContentDescription("More").performClick()
+        rule.onNodeWithText(what).performClick()
+        rule.waitForIdle()
+    }
+
+    @Test fun theMenuCopiesGoesBackAndShowsTheHistogram() {
+        show()
+        rule.onNodeWithContentDescription("More").performClick()
+        // only what there is something for
+        for (name in listOf("Paste settings", "Same as last photo", "Back to how it opened", "Back to how it was taken")) rule.onNodeWithText(name).assertDoesNotExist()
+        rule.onNodeWithText("Show histogram").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Histogram").assertIsDisplayed()
+        tool("Light")
+        slide("Contrast", 0.5f)
+        tool("Crop")
+        slide("Straighten", 3f)
+        picture("menu-histogram")
+        menu("Copy settings")
+        picture("menu-copy")
+        // the crop is offered, but only taken when someone says so
+        rule.onNode(hasText("Crop") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox)).assertIsOff()
+        rule.onNodeWithText("Copy").performClick()
+        rule.waitForIdle()
+        assertEquals(setOf(com.xlab.core.edit.Share.LIGHT), copied)
+        menu("Paste settings")
+        assertEquals(1, pasted)
+        menu("Back to how it opened")
+        assertEquals(PhotoEdit(), edit)
+        rule.onNodeWithContentDescription("Undo").performClick()
+        assertEquals(3f, edit.cut.angle, 0f)
+        menu("Hide histogram")
+        assertTrue(!there("Histogram"))
+    }
+
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 2f) fun theTopFitsTheLargestText() {
+        show(PhotoEdit(adjust = Adjust(contrast = 0.3f)))
+        for (name in listOf("Close the editor", "Undo", "Redo", "More")) rule.onNodeWithContentDescription(name).assertIsDisplayed()
+        assertTrue(rule.onNodeWithText("Save").getBoundsInRoot().right <= 360.dp)
+        rule.onNodeWithContentDescription("More").performClick()
+        for (name in listOf("Copy settings", "Show histogram")) rule.onNodeWithText(name).assertIsDisplayed()
+        picture("menu-largest")
     }
 
     @Test fun oneAutoForLightAndColorIsOneStep() {

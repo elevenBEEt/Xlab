@@ -248,6 +248,41 @@ class EditPageTest {
         assertTrue("${tile()} $before", tile()[1] > before[1] * 1.2f)
     }
 
+    @Test fun settingsGoFromPhotoToPhoto() {
+        shoot("Photo")
+        val model = open()
+        fun menu(what: String) { rule.onNodeWithContentDescription("More").performClick(); rule.onNodeWithText(what).performClick(); rule.waitForIdle() }
+        rule.openTool("Light")
+        slide("Contrast", 0.5f)
+        rule.openTool("Crop")
+        slide("Straighten", 4f)
+        menu("Copy settings")
+        rule.onNodeWithText("Copy").performClick()
+        assertEquals(0.5f, app.copied.value!!.first.adjust.contrast, 0f)
+        save(2)
+        // the crop belongs to that one photo
+        val last = com.xlab.core.edit.parsePhotoEdit(model.settings.value.text(com.xlab.core.settings.Keys.LAST_EDIT))!!
+        assertEquals(PhotoEdit(adjust = com.xlab.core.edit.Adjust(contrast = 0.5f)), last)
+        // the copy opens as it was saved, and goes back to that
+        edit()
+        rule.openTool("Light")
+        rule.waitUntil(20_000) { rule.onAllNodesWithText("+50").fetchSemanticsNodes().isNotEmpty() }
+        menu("Back to how it was taken")
+        rule.onNodeWithText("+50").assertDoesNotExist()
+        for (from in listOf("Paste settings", "Same as last photo")) {
+            menu(from)
+            rule.onNodeWithText("+50").assertIsDisplayed()
+            rule.onNodeWithContentDescription("Undo").performClick()
+            rule.waitForIdle()
+            rule.onNodeWithText("+50").assertDoesNotExist()
+        }
+        // it is asked for again the next time
+        menu("Show histogram")
+        rule.onNodeWithContentDescription("Histogram").assertIsDisplayed()
+        assertTrue(model.settings.value.on(com.xlab.core.settings.Keys.EDIT_HISTOGRAM))
+        app.copied.value = null
+    }
+
     @Test fun nothingIsLostWithoutAQuestion() {
         shoot("Photo")
         open()

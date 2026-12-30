@@ -1,5 +1,6 @@
 package com.xlab.camera
 
+import com.xlab.core.edit.Share
 import com.xlab.core.look.Look
 import com.xlab.camera.save.showCloseUp
 import android.graphics.Bitmap
@@ -78,6 +79,10 @@ abstract class EditorOnScreen {
     var family by mutableIntStateOf(0)
     /** How far the photo was moved in its frame. */
     var framed = 0f
+    var opened by mutableStateOf(PhotoEdit())
+    var histogram by mutableStateOf(false)
+    var copied by mutableStateOf<Set<Share>?>(null)
+    var pasted = 0
     var comparing by mutableStateOf(false)
 
     /** The part of the photo that is looked at closely, or null for all of it. */
@@ -89,6 +94,7 @@ abstract class EditorOnScreen {
 
     fun show(start: PhotoEdit = PhotoEdit()) {
         history = History(start)
+        opened = start
         val worked = Worked(source)
         // a copy of its own, as in the app, where two pictures can be drawn at once
         val small = Worked(source)
@@ -100,10 +106,10 @@ abstract class EditorOnScreen {
                         val picture = remember(if (closeOnly) Unit else edit) { showEdited(worked.of(edit), null, bakeEdit(edit, Films(null, null), 17), edit, 1L) }
                         val close = if (!closeOnly) null else part?.let { remember(edit, it) { showCloseUp(worked.of(edit), null, bakeEdit(edit, Films(null, null), 17), edit, 1L, 0f, it) } }
                         EditPhoto(
-                            EditUi(picture, edit, films, mine = mine, comparing = comparing, close = close, canUndo = history.canUndo, family = family, source = small),
+                            EditUi(picture, edit, films, opened = opened, taken = opened, showsHistogram = histogram, histogram = List(64) { 0.5f }, canPaste = copied != null, mine = mine, comparing = comparing, close = close, canUndo = history.canUndo, family = family, source = small),
                             EditActions(
                                 change = { e, key -> history = history.put(e, key) }, done = { history = history.settled() }, undo = { history = history.undo() }, move = { dx, _, _ -> framed += dx }, closer = { part = it },
-                                family = { family = it }, compare = { comparing = it },
+                                family = { family = it }, compare = { comparing = it }, copy = { copied = it }, histogram = { histogram = it }, paste = { pasted++ },
                                 keepPreset = { n, s, g -> mine = mine + Preset("p${mine.size}", n, edit, s, g) }, changePreset = { p -> mine = mine.map { if (it.id == p.id) p else it } },
                                 swapPresets = { p, q -> mine = mine.map { if (it.id == p.id) q else if (it.id == q.id) p else it } }, deletePreset = { mine = mine - it },
                                 pick = { at, picked ->

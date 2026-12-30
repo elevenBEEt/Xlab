@@ -121,4 +121,14 @@ class PhotoEditTest {
             floatArrayOf(0.3f, 0.5f, 0.2f) to floatArrayOf(0.38709503f, 0.7091034f, 0.13225774f),
         )) org.junit.Assert.assertArrayEquals(to, from.also { colors.paint(it) }, 1e-4f)
     }
+
+    @Test fun theHistogramCountsEachColor() {
+        // three quarters dark red, one quarter bright blue, and what is lost at the ends does not make the rest flat
+        val (all, r, g, b) = histograms(IntArray(400) { if (it < 300) 0xff800000.toInt() else 0xff0000c0.toInt() })
+        assertEquals(listOf(64, 64, 64, 64), listOf(all, r, g, b).map { it.size })
+        assertEquals(1f, r[32], 0f)
+        assertEquals(1f / 3, b[48], 1e-4f)
+        assertEquals(0f, r[48] + b[32] + g[32], 0f)
+        assertEquals(1f, g[0], 0f)
+    }
 }
