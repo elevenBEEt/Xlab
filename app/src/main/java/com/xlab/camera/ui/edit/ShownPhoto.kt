@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.customActions
@@ -89,8 +90,8 @@ private const val MOST_CLOSE = 8f
 
 private fun IntSize.middle() = Offset(width / 2f, height / 2f)
 
-/** The largest of this shape that fits into the area. */
-private fun IntSize.fitted(shape: Float) = if (width > height * shape) Size(height * shape, height.toFloat()) else Size(width.toFloat(), width / shape)
+/** The largest of this shape that fits into the area, with a [rim] around it. */
+private fun IntSize.fitted(shape: Float, rim: Size) = (width - 2 * rim.width to height - 2 * rim.height).let { (w, h) -> if (w > h * shape) Size(h * shape, h) else Size(w, w / shape) }
 
 /** What lies over the photo while a finger rests on a slider: the edges that are sharpened, or the light that is lost. */
 internal class Cover(val picture: Bitmap, val onBlack: Boolean = false, val part: Part = Part(0f, 0f, 1f, 1f))
@@ -105,7 +106,9 @@ private fun DrawScope.lay(bitmap: Bitmap, part: Part) = withTransform({
 internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cover: Cover?, tool: PhotoTool?, sliders: Map<String, Slider>, colors: Adjust, said: String?, adjust: (Adjust, String) -> Unit) {
     val picture = ui.picture ?: return
     val does by rememberUpdatedState(act)
-    val cutting = tab == "Crop" && !ui.working && tool == null
+    // room for a finger beside the corners, and away from where the phone takes a swipe for the way back
+    val (beside, above) = if (ui.whole) 24.dp to 12.dp else 0.dp to 0.dp
+    val rim = with(LocalDensity.current) { Size(beside.toPx(), above.toPx()) }
     val touches = tool != null
     val now by rememberUpdatedState(tool)
     // of the whole photo, or of the chosen mask
@@ -124,10 +127,10 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
         delay(3_000)
         hint = false
     }
-    // whoever cuts has to see all of it, also after a line was drawn close up
-    LaunchedEffect(cutting) { if (cutting) closer = Closer() }
+    // the photo is another one while it is cut. After a line was drawn close up, the frame has to be seen again
+    LaunchedEffect(ui.whole, t.crop) { closer = Closer() }
     LaunchedEffect(closer, area, shape, ui.working) {
-        val photo = area.fitted(shape)
+        val photo = area.fitted(shape, rim)
         // the area can have become larger or smaller with another tool
         val fits = if (area == IntSize.Zero) closer else closer.moved(Offset.Zero, 1f, Offset.Zero, photo, area.toSize())
         closer = fits
@@ -136,16 +139,17 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
     }
     Box(
         Modifier.fillMaxSize().clipToBounds().onSizeChanged { area = it }
-            .pointerInput(cutting, touches) {
+            .pointerInput(touches, rim) {
                 if (!touches) return@pointerInput
                 // one finger is for the tool, two look closer
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    val photo = size.fitted(shape)
+                    val photo = size.fitted(shape, rim)
                     val near = 30.dp.toPx() / (photo.width * closer.scale)
                     fun place(at: Offset) = closer.place(at - size.middle(), photo)
                     val from = place(down.position)
-                    var mine = from.x in -0.02f..1.02f && from.y in -0.02f..1.02f && now?.down?.invoke(from, closer.scale, near) == true
+                    val off = if (now?.beside == true) near * maxOf(1f, shape) else 0.02f
+                    var mine = from.x in -off..1f + off && from.y in -off..1f + off && now?.down?.invoke(from, closer.scale, near) == true
                     var several = false
                     while (true) {
                         val event = awaitPointerEvent()
@@ -161,8 +165,8 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
                     if (mine) now?.up?.invoke()
                 }
             }
-            .pointerInput(cutting, touches, sliders.keys) {
-                if (cutting || touches) return@pointerInput
+            .pointerInput(touches, rim, sliders.keys) {
+                if (touches) return@pointerInput
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     var moving = false
@@ -200,7 +204,7 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
                                 event.changes.forEach { if (it.positionChanged()) it.consume() }
                             }
                             if (moving && event.changes.none { it.isConsumed }) {
-                                closer = closer.moved(pan, event.calculateZoom(), event.calculateCentroid(useCurrent = false).takeIf { it.isSpecified }?.minus(size.middle()) ?: Offset.Zero, size.fitted(shape), size.toSize())
+                                closer = closer.moved(pan, event.calculateZoom(), event.calculateCentroid(useCurrent = false).takeIf { it.isSpecified }?.minus(size.middle()) ?: Offset.Zero, size.fitted(shape, rim), size.toSize())
                                 event.changes.forEach { if (it.positionChanged()) it.consume() }
                             }
                         } while (event.changes.any { it.pressed })
@@ -211,34 +215,20 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
                     }
                 }
             }
-            .pointerInput(cutting, touches, picking) {
+            .pointerInput(touches, rim, picking) {
                 if (touches) return@pointerInput
                 // asked for with each touch, as another tool can leave the photo more room or less
-                fun photo() = size.fitted(shape)
-                if (!cutting) {
-                    detectTapGestures(
-                        onLongPress = { hint = false; does.compare(true) },
-                        onPress = { tryAwaitRelease(); does.compare(false) },
-                        onDoubleTap = { closer = if (closer.scale > 1f) Closer() else closer.moved(Offset.Zero, 3f, it - size.middle(), photo(), size.toSize()) },
-                        onTap = { tap -> closer.place(tap - size.middle(), photo()).let { if (picking && it.x in 0f..1f && it.y in 0f..1f) does.pick(it) {} } },
-                    )
-                    return@pointerInput
-                }
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    do {
-                        val event = awaitPointerEvent()
-                        val pan = event.calculatePan()
-                        val spread = event.calculateZoom()
-                        if (pan != Offset.Zero || spread != 1f) does.move(pan.x / photo().width, pan.y / photo().height, spread)
-                        event.changes.forEach { if (it.positionChanged()) it.consume() }
-                    } while (event.changes.any { it.pressed })
-                    does.done()
-                }
+                fun photo() = size.fitted(shape, rim)
+                detectTapGestures(
+                    onLongPress = { hint = false; does.compare(true) },
+                    onPress = { tryAwaitRelease(); does.compare(false) },
+                    onDoubleTap = { closer = if (closer.scale > 1f) Closer() else closer.moved(Offset.Zero, 3f, it - size.middle(), photo(), size.toSize()) },
+                    onTap = { tap -> closer.place(tap - size.middle(), photo()).let { if (picking && it.x in 0f..1f && it.y in 0f..1f) does.pick(it) {} } },
+                )
             },
         Alignment.Center,
     ) {
-        Box(Modifier.aspectRatio(shape)) {
+        Box(Modifier.padding(beside, above).aspectRatio(shape)) {
             Image(
                 picture.asImageBitmap(), "The photo as it will be saved",
                 Modifier.fillMaxSize().graphicsLayer { scaleX = closer.scale; scaleY = closer.scale; translationX = closer.offset.x; translationY = closer.offset.y }.drawWithContent {
@@ -248,11 +238,6 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
                         if (it.onBlack) drawRect(Color.Black)
                         lay(it.picture, it.part)
                     }
-                    if (cutting) for (k in 1..2) {
-                        val line = Color.White.copy(alpha = 0.5f)
-                        drawLine(line, Offset(size.width * k / 3, 0f), Offset(size.width * k / 3, size.height), 1.dp.toPx())
-                        drawLine(line, Offset(0f, size.height * k / 3), Offset(size.width, size.height * k / 3), 1.dp.toPx())
-                    }
                     if (picking && !ui.comparing) ui.touched?.let {
                         val at = Offset(it.x * size.width, it.y * size.height)
                         // as large on the screen however close the photo is
@@ -261,22 +246,22 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
                     }
                 }.semantics {
                     customActions = listOf(CustomAccessibilityAction(if (ui.comparing) "Show it as it will be" else "Show it as it was") { does.compare(!ui.comparing); true }) +
-                        if (cutting) emptyList() else listOf(CustomAccessibilityAction(if (closer.scale > 1f) "Show all of it" else "Look closer") {
-                            closer = if (closer.scale > 1f) Closer() else closer.moved(Offset.Zero, 3f, Offset.Zero, area.fitted(shape), area.toSize())
+                        listOf(CustomAccessibilityAction(if (closer.scale > 1f) "Show all of it" else "Look closer") {
+                            closer = if (closer.scale > 1f) Closer() else closer.moved(Offset.Zero, 3f, Offset.Zero, area.fitted(shape, rim), area.toSize())
                             true
                         }) + tool?.steps.orEmpty().map { (name, does) -> CustomAccessibilityAction(name) { does(); true } }
                 },
             )
         }
-        if (tool != null && !ui.comparing) Canvas(Modifier.aspectRatio(shape)) { tool.draw(this, Seen(size.width, size.height, closer.scale, closer.offset)) }
+        if (tool != null && !ui.comparing) Canvas(Modifier.padding(beside, above).aspectRatio(shape)) { tool.draw(this, Seen(size.width, size.height, closer.scale, closer.offset)) }
         val swiped = if (swiping) sliders[t.active[tab]] else null
         val moving = swiped?.let { it.label to it.shown(it.get(colors)) }
         if (moving != null) Text(
             "${moving.first}  ${moving.second}",
             Modifier.align(Alignment.TopCenter).padding(10.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 14.dp, vertical = 7.dp), style = MaterialTheme.typography.labelLarge.steady, maxLines = 1,
         )
-        val word = if (ui.comparing) "As it was" else said ?: if (hint && !cutting && !touches && tab != "Curve" && closer.scale == 1f) "Hold to compare" else null
-        if (word != null) Box(Modifier.aspectRatio(shape), if (tab == "Curve") Alignment.TopCenter else Alignment.BottomCenter) {
+        val word = if (ui.comparing) "As it was" else said ?: if (hint && !touches && tab != "Curve" && closer.scale == 1f) "Hold to compare" else null
+        if (word != null) Box(Modifier.padding(beside, above).aspectRatio(shape), if (tab == "Curve") Alignment.TopCenter else Alignment.BottomCenter) {
             Text(
                 // may be wider than a narrow photo
                 word, Modifier.then(if (word == said) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier).wrapContentWidth(unbounded = true).padding(10.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 12.dp, vertical = 5.dp),

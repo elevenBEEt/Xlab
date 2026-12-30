@@ -79,8 +79,10 @@ abstract class EditorOnScreen {
     var answer: (() -> Unit)? = null
     var mine by mutableStateOf(emptyList<Preset>())
     var family by mutableIntStateOf(0)
-    /** How far the photo was moved in its frame. */
-    var framed = 0f
+    /** All of the photo is shown, as while it is cut. */
+    var whole by mutableStateOf(false)
+    /** The app needs a moment to draw all of the photo. Then it stays cut until [whole] is set. */
+    var wholeLater = false
     var opened by mutableStateOf(PhotoEdit())
     var histogram by mutableStateOf(false)
     var copied by mutableStateOf<Set<Share>?>(null)
@@ -89,6 +91,9 @@ abstract class EditorOnScreen {
     var taken = PhotoEdit()
     var working by mutableStateOf(false)
     var comparing by mutableStateOf(false)
+
+    /** How often the photo was drawn. */
+    var drawn = 0
 
     /** The part of the photo that is looked at closely, or null for all of it. */
     var part by mutableStateOf<Part?>(null)
@@ -108,13 +113,14 @@ abstract class EditorOnScreen {
                 Surface(Modifier.fillMaxSize()) {
                     Box(Modifier.padding(top = 38.dp, bottom = 16.dp)) {
                         val edit = history.now
-                        val picture = remember(if (closeOnly) Unit else edit) { showEdited(worked.of(edit), null, bakeEdit(edit, Films(null, null), 17), edit, 1L) }
-                        val close = if (!closeOnly) null else part?.let { remember(edit, it) { showCloseUp(worked.of(edit), null, bakeEdit(edit, Films(null, null), 17), edit, 1L, 0f, it) } }
+                        val seen = remember(edit, whole) { if (whole) edit.uncut() else edit }
+                        val picture = remember(if (closeOnly) Unit else seen) { drawn++; showEdited(worked.of(seen), null, bakeEdit(seen, Films(null, null), 17), seen, 1L) }
+                        val close = if (!closeOnly) null else part?.let { remember(seen, it) { showCloseUp(worked.of(seen), null, bakeEdit(seen, Films(null, null), 17), seen, 1L, 0f, it) } }
                         val bars = remember(picture, histogram) { if (histogram) histograms(IntArray(picture.width * picture.height).also { picture.getPixels(it, 0, picture.width, 0, 0, picture.width, picture.height) }) else emptyList() }
                         EditPhoto(
-                            EditUi(picture, edit, films, undoes = history.previous?.stepTo(edit), redoes = history.next?.let(edit::stepTo), canRedo = history.canRedo, opened = opened, taken = taken, working = working, showsHistogram = histogram, histogram = bars.firstOrNull().orEmpty(), channels = bars.drop(1), canPaste = copied != null, mine = mine, comparing = comparing, close = close, canUndo = history.canUndo, family = family, source = small),
+                            EditUi(picture, edit, films, undoes = history.previous?.stepTo(edit), redoes = history.next?.let(edit::stepTo), canRedo = history.canRedo, opened = opened, taken = taken, working = working, showsHistogram = histogram, histogram = bars.firstOrNull().orEmpty(), channels = bars.drop(1), canPaste = copied != null, mine = mine, comparing = comparing, close = close, canUndo = history.canUndo, family = family, source = small, whole = whole),
                             EditActions(
-                                change = { e, key -> history = history.put(e, key) }, done = { history = history.settled() }, undo = { history = history.undo() }, redo = { history = history.redo() }, move = { dx, _, _ -> framed += dx }, closer = { part = it },
+                                change = { e, key -> history = history.put(e, key) }, done = { history = history.settled() }, undo = { history = history.undo() }, redo = { history = history.redo() }, whole = { if (!wholeLater) whole = it }, closer = { part = it },
                                 family = { family = it }, compare = { comparing = it }, copy = { copied = it }, histogram = { histogram = it }, paste = { pasted++ },
                                 keepPreset = { n, s, g -> mine = mine + Preset("p${mine.size}", n, edit, s, g) }, changePreset = { p -> mine = mine.map { if (it.id == p.id) p else it } },
                                 swapPresets = { p, q -> mine = mine.map { if (it.id == p.id) q else if (it.id == q.id) p else it } }, deletePreset = { mine = mine - it },

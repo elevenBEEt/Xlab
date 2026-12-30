@@ -61,7 +61,6 @@ import com.xlab.core.render.Part
 import com.xlab.core.render.colorAt
 import com.xlab.core.render.extrasOf
 import com.xlab.core.render.half
-import com.xlab.core.render.turnedSize
 import com.xlab.core.save.filmOf
 import com.xlab.core.save.wasDeveloped
 import com.xlab.core.settings.Keys
@@ -99,6 +98,9 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     var part by remember { mutableStateOf<Part?>(null) }
     var close by remember { mutableStateOf<CloseUp?>(null) }
     var shown by remember { mutableStateOf<Bitmap?>(null) }
+    // while it is cut, all of the photo is there. The frame lies on it and needs no new picture
+    var cutting by remember { mutableStateOf(false) }
+    var shownWhole by remember { mutableStateOf(false) }
     var before by remember { mutableStateOf<Bitmap?>(null) }
     var beforeClose by remember { mutableStateOf<CloseUp?>(null) }
     var comparing by remember { mutableStateOf(false) }
@@ -113,6 +115,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     var working by remember { mutableStateOf(false) }
     val mine by model.app.presets.presets.collectAsStateWithLifecycle()
     val edit = history.now
+    val sight = remember(edit, cutting) { edit.seen(cutting) }
     val kept by model.app.copied.collectAsStateWithLifecycle()
     val lastText = settings.text(Keys.LAST_EDIT)
     val last = remember(lastText) { parsePhotoEdit(lastText)?.takeIf { it.changed().isNotEmpty() } }
@@ -166,13 +169,16 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
         full = null
         null
     }
-    suspend fun draw(from: Worked, e: PhotoEdit, size: Int) = drawn { showEdited(from.of(e), filmOf(e), bakeEdit(e, films(e), size), e, taken) }
-    suspend fun drawClose(of: Part, e: PhotoEdit, size: Int) = (full ?: picture)?.let { from ->
-        drawn { showCloseUp(from.of(e), filmOf(e), bakeEdit(e, films(e), size), e, taken, settings.number(Keys.SHARPEN), of.wider(0.15f)) }
+    // the dark corners of a film belong to the finished frame
+    fun drawnFilm(s: Sight) = filmOf(s.edit)?.let { if (s.whole) it.copy(vignette = 0f) else it }
+    suspend fun draw(from: Worked, s: Sight, size: Int) = s.edit.let { e -> drawn { showEdited(from.of(e), drawnFilm(s), bakeEdit(e, films(e), size), e, taken) } }
+    suspend fun drawClose(of: Part, s: Sight, size: Int) = (full ?: picture)?.let { from ->
+        val e = s.edit
+        drawn { showCloseUp(from.of(e), drawnFilm(s), bakeEdit(e, films(e), size), e, taken, settings.number(Keys.SHARPEN), of.wider(0.15f)) }
     }
     // what the clear pictures on the screen were made from: a small copy that was finished late must not replace them
-    var clear by remember { mutableStateOf<PhotoEdit?>(null) }
-    var clearClose by remember { mutableStateOf<Pair<Part, PhotoEdit>?>(null) }
+    var clear by remember { mutableStateOf<Sight?>(null) }
+    var clearClose by remember { mutableStateOf<Pair<Part, Sight>?>(null) }
     // the curve needs only how bright it is, and three colors take longer with every move of a finger
     val colors by rememberUpdatedState(settings.on(Keys.EDIT_HISTOGRAM))
     // a small copy follows the finger, and the clear one comes once it rests
@@ -180,30 +186,32 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
         val near = part
         val from = picture
         if (near != null && from != null) {
-            val e = history.now
-            val made = drawn { showCloseUp(from.of(e), filmOf(e), bakeEdit(e, films(e), LUT_SIZE), e, taken, 0f, near.wider(0.15f)) } ?: return@rememberUpdatedState
+            val s = history.now.seen(cutting)
+            val e = s.edit
+            val made = drawn { showCloseUp(from.of(e), drawnFilm(s), bakeEdit(e, films(e), LUT_SIZE), e, taken, 0f, near.wider(0.15f)) } ?: return@rememberUpdatedState
             // someone can have moved on meanwhile
-            if (part == near && clearClose != near to e) close = made
+            if (part == near && clearClose != near to s) close = made
         } else rough?.let { from ->
-            val e = history.now
-            val made = draw(from, e, LUT_SIZE) ?: return@let
-            if (clear != e) shown = made
+            val s = history.now.seen(cutting)
+            val made = draw(from, s, LUT_SIZE) ?: return@let
+            if (clear != s) { shown = made; shownWhole = s.whole }
             // the clear picture has the same one, and leaves it to this
             bars = withContext(Dispatchers.Default) { brightnessOf(made, colors) }
         }
     }
-    LaunchedEffect(Unit) { snapshotFlow { Triple(rough, history.now, colors) }.conflate().collect { quick() } }
-    LaunchedEffect(picture, edit, looks, settings) {
+    LaunchedEffect(Unit) { snapshotFlow { Triple(rough, history.now.seen(cutting), colors) }.conflate().collect { quick() } }
+    LaunchedEffect(picture, sight, looks, settings) {
         clear = null
         delay(250)
         picture?.let { from ->
             // most changes are there at once, and then nothing has to turn
             val made = coroutineScope {
                 val turning = launch { delay(300); busy = true }
-                try { draw(from, edit, EDIT_TABLE) } finally { turning.cancel(); busy = false }
+                try { draw(from, sight, EDIT_TABLE) } finally { turning.cancel(); busy = false }
             } ?: return@let
             shown = made
-            clear = edit
+            shownWhole = sight.whole
+            clear = sight
             if (part != null) bars = withContext(Dispatchers.Default) { brightnessOf(made, colors) }
         }
     }
@@ -217,18 +225,18 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
                 Diagnostics.log("Editor: all pixels are open, ${memory()}")
             }.onFailure { Diagnostics.log("Could not open all pixels of an original", it) }
     }
-    LaunchedEffect(part, full, picture, edit, looks, settings) {
+    LaunchedEffect(part, full, picture, sight, looks, settings) {
         val near = part
         clearClose = null
         if (near == null) close = null else {
             delay(250)
-            close = drawClose(near, edit, EDIT_TABLE)
-            if (close != null) clearClose = near to edit
+            close = drawClose(near, sight, EDIT_TABLE)
+            if (close != null) clearClose = near to sight
         }
     }
     LaunchedEffect(comparing) {
         // only its cut stays, or the eye would compare two different pictures
-        val was = before(edit)
+        val was = before(edit).seen(cutting)
         beforeClose = if (comparing) part?.let { drawClose(it, was, LUT_SIZE) } else null
         before = if (comparing) picture?.let { draw(it, was, LUT_SIZE) } else null
     }
@@ -249,7 +257,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
         EditUi(
             before ?: shown, edit, visibleLooks(looks, settings, edit.film), samples, mine, history.canUndo, history.canRedo, bars.firstOrNull().orEmpty(), family, touched, before != null, problem, working,
             if (before != null) beforeClose else close, rough, settings.favourites().toSet(),
-            bars.drop(1), before(edit).copy(cut = fresh.cut, extras = fresh.extras), start, kept != null, last != null, settings.on(Keys.EDIT_HISTOGRAM), history.previous?.stepTo(edit), history.next?.let(edit::stepTo), busy,
+            bars.drop(1), before(edit).copy(cut = fresh.cut, extras = fresh.extras), start, kept != null, last != null, settings.on(Keys.EDIT_HISTOGRAM), history.previous?.stepTo(edit), history.next?.let(edit::stepTo), busy, shownWhole,
         ),
         EditActions(
             ::leave,
@@ -274,13 +282,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
                     picked(k)
                 }
             },
-            move = { dx, dy, factor ->
-                picture?.picture?.let { p ->
-                    val e = history.now
-                    val (w, h) = turnedSize(p.width, p.height, e.cut)
-                    history = history.put(e.copy(cut = e.cut.moved(dx, dy, factor, w, h)), "move")
-                }
-            },
+            whole = { cutting = it },
             // close to the whole photo, the picture on the screen is as sharp as the screen
             closer = { part = it?.takeIf { p -> (p.right - p.left) * (p.bottom - p.top) < 0.55f } },
             keepPreset = { name, shares, group -> model.app.presets.add(name, history.now, shares, group) },
@@ -327,3 +329,8 @@ private fun brightnessOf(picture: Bitmap, colors: Boolean): List<List<Float>> {
     picture.getPixels(pixels, 0, picture.width, 0, 0, picture.width, picture.height)
     return if (colors) histograms(pixels) else listOf(histogram(pixels))
 }
+
+/** What is on the screen: the photo as it will be, or [whole] while it is cut. */
+private data class Sight(val edit: PhotoEdit, val whole: Boolean)
+
+private fun PhotoEdit.seen(whole: Boolean) = Sight(if (whole) uncut() else this, whole)
