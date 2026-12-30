@@ -24,6 +24,8 @@ data class Look(
     val warmth: Float = 0f,
     val grain: Float = 0f,
     val grainSize: Float = 1f,
+    /** How much of the grain are uneven clumps. Only the editor asks for it. */
+    val grainRough: Float = 0f,
     val vignette: Float = 0f,
     /** Red glow around very bright spots, as on film (halation). */
     val glow: Float = 0f,

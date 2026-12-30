@@ -209,7 +209,7 @@ class NativeTest {
         val rnd = Random(4)
         val src = PackedImage(200, 150, IntArray(30_000) { rnd.nextInt() and 0x3fffffff })
         val lut = CubeLut(17, FloatArray(17 * 17 * 17 * 3) { rnd.nextFloat() })
-        val look = Look("x", "X", grain = 0.7f, grainSize = 2f, vignette = 0.5f, sharpen = 0.4f)
+        val look = Look("x", "X", grain = 0.7f, grainSize = 2f, grainRough = 0.6f, vignette = 0.5f, sharpen = 0.4f)
         val frame = Frame(10, 6, 180, 140)
         fun draw(native: Boolean) = IntArray(180 * 140).also { out ->
             renderPhoto(src, lut, look, frame, 0.3f, 9, native) { y, rows, px -> px.copyInto(out, y * 180, 0, rows * 180) }
@@ -333,7 +333,7 @@ class NativeTest {
         developWith(image.asReadOnlyBuffer().order(ByteOrder.nativeOrder()), NativeImage.directBytes(w * h * 4))
         val table = FloatArray(2 * 2 * 2 * 3) { 0.5f }
         fun encodeWith(src: ByteBuffer) = NativeImage.encodeDirect(
-            src, w, h, table, 2, 0, 0, w, h, 0f, 1.01f, 0f, 0f, 1, null, 0, 0, 1, 0, 0, 90,
+            src, w, h, table, 2, 0, 0, w, h, 0f, 1.01f, 0f, 0f, 0f, 1, null, 0, 0, 1, 0, 0, 90,
         )
         assertTrue(refused { encodeWith(ByteBuffer.allocate(w * h * 4)) })
         assertTrue(refused { encodeWith(NativeImage.directBytes(w * h * 4 - 4)) })
@@ -341,7 +341,7 @@ class NativeTest {
         assertTrue(encodeWith(out.asReadOnlyBuffer().order(ByteOrder.nativeOrder())).isNotEmpty())
         val drawn = IntArray(w * h)
         fun drawWith(src: ByteBuffer) = NativeImage.renderRowsDirect(
-            src, w, h, table, 2, 0, 0, w, h, 0f, 1.01f, 0f, 0f, 1, null, 0, 0, 1, 0, 1, drawn,
+            src, w, h, table, 2, 0, 0, w, h, 0f, 1.01f, 0f, 0f, 0f, 1, null, 0, 0, 1, 0, 1, drawn,
         )
         assertTrue(refused { drawWith(ByteBuffer.allocate(w * h * 4)) })
         assertTrue(refused { drawWith(NativeImage.directBytes(w * h * 4 - 4)) })

@@ -1,0 +1,98 @@
+package com.xlab.core.edit
+
+import com.xlab.core.parallelChunks
+import com.xlab.core.raw.PackedImage
+import com.xlab.core.render.Frame
+import kotlin.math.abs
+import kotlin.math.pow
+import kotlin.math.sqrt
+
+/**
+ * Everything about a photo that no color table can do and that comes before it is turned and cut, in this order: highlights and
+ * shadows, detail. It keeps what each step made, as most changes leave the earlier one alone. Not for two threads at once, and what
+ * [of] gives is only good until it is asked for the next.
+ *
+ * @param lean keeps only the end of it, for a photo with all its pixels. Each step would take 48 MB more.
+ */
+class Worked(val picture: PackedImage, private val lean: Boolean = false) {
+    private class Step { var asked: Any? = null; var made: PackedImage? = null }
+
+    private val steps = List(2) { Step() }
+    private val around by lazy { surroundingsOf(picture) }
+
+    /** What step [k] makes, or what it made before. [asked] has to hold everything it depends on, also of the steps before it. */
+    private fun step(k: Int, asked: Any, make: (into: PackedImage) -> Unit): PackedImage {
+        val s = steps[k]
+        s.made?.let { if (s.asked == asked) return it }
+        s.asked = null
+        return (s.made ?: PackedImage(picture.width, picture.height).also { s.made = it }).also {
+            make(it)
+            s.asked = asked
+        }
+    }
+
+    fun of(e: PhotoEdit): PackedImage {
+        val a = e.adjust
+        val light = if (a.highlights == 0f && a.shadows == 0f) null else listOf(a.highlights, a.shadows, a.exposure)
+        fun lit() = if (light == null) picture else step(if (lean) 1 else 0, light) { locallyLit(picture, a, around, it) }
+        if (a.detail.nothing) return lit()
+        if (!lean) return lit().let { lit -> step(1, listOf(light, a.detail)) { detailed(lit, a.detail, out = it) } }
+        // the light is worked out anew each time, and its copy is gone right after
+        return step(1, listOf(light, a.detail)) { detailed(locallyLit(picture, a, around), a.detail, out = it) }
+    }
+
+    /** The edges that are sharpened, white on black. */
+    fun edges(e: PhotoEdit) = detailed(picture, e.adjust.detail.copy(showMasking = true))
+}
+
+/** The same once and for all, with as little memory as it takes. [picture] is used up. */
+fun workedOnce(picture: PackedImage, e: PhotoEdit): PackedImage {
+    val lit = locallyLit(picture, e.adjust, into = picture)
+    return if (e.adjust.detail.nothing) lit else detailed(lit, e.adjust.detail)
+}
+
+/** Darker or brighter toward the edges of the [frame] that is kept. [into] may be [src] itself. */
+fun vignetted(src: PackedImage, frame: Frame, a: Adjust, into: PackedImage = PackedImage(src.width, src.height)): PackedImage {
+    if (a.vignette == 0f) return src
+    if (into !== src) src.data.copyInto(into.data)
+    // from an ellipse to a circle, or to a rectangle with round corners
+    val short = minOf(frame.width, frame.height).toFloat()
+    val round = maxOf(0f, a.vignetteRound)
+    val wide = 1f + (frame.width / short - 1f) * round
+    val high = 1f + (frame.height / short - 1f) * round
+    val power = 2f + 6f * maxOf(0f, -a.vignetteRound)
+    val most = (wide.pow(power) + high.pow(power)).pow(1f / power)
+    val soft = 0.04f + 0.55f * a.vignetteFeather
+    val middle = 0.3f + 0.65f * a.vignetteMiddle
+    // worked out for a grid of distances once
+    val gain = FloatArray(258) { i ->
+        val t = ((i / 256f - middle + soft) / (2f * soft)).coerceIn(0f, 1f)
+        2f.pow(1.3f * a.vignette * t * t * (3f - 2f * t))
+    }
+    parallelChunks(frame.height, 16) { from, until ->
+        for (y in from until until) {
+            val dy = abs((y + 0.5f) / frame.height * 2f - 1f) * high
+            val yy = if (power == 2f) dy * dy else dy.pow(power)
+            for (x in 0 until frame.width) {
+                val dx = abs((x + 0.5f) / frame.width * 2f - 1f) * wide
+                val d = if (power == 2f) sqrt(dx * dx + yy) else (dx.pow(power) + yy).pow(1f / power)
+                val at = minOf(256f, d / most * 256f)
+                val i = at.toInt()
+                var g = gain[i] + (gain[i + 1] - gain[i]) * (at - i)
+                if (g == 1f) continue
+                val k = (y + frame.y) * src.width + x + frame.x
+                val v = src.data[k]
+                val r = (v ushr 20) / 1023f
+                val gr = (v shr 10 and 1023) / 1023f
+                val b = (v and 1023) / 1023f
+                val light = maxOf(r, gr, b)
+                // a lamp in the corner goes on shining
+                if (g < 1f && a.vignetteLights > 0f) g += (1f - g) * a.vignetteLights * light * light
+                // brighter never reaches past white
+                val by = if (g < 1f) g else g / (1f + light * (g - 1f))
+                into.data[k] = PackedImage.pack(r * by, gr * by, b * by)
+            }
+        }
+    }
+    return into
+}

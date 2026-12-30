@@ -80,7 +80,7 @@ class NativePairsTest {
             assertTrue(helper.notes.isNotBlank())
         }
         assertEquals(
-            setOf("merge", "develop", "light", "render", "slant", "localLight", "yuv"),
+            setOf("merge", "develop", "light", "render", "slant", "detail", "localLight", "yuv"),
             NativePairs.pairs.map { it.name }.toSet(),
         )
     }
