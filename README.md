@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>A camera app made for one phone.</b><br>
-  It takes the phone's own picture, a RAW file, or merges several sensor frames, and adds film looks when you edit.
+  Take a natural photo, a RAW file or a merged burst, and give it a film look afterwards. All on the phone.
 </p>
 
 <p align="center">
@@ -38,7 +38,7 @@ What it aims for:
 | Mode | Best for | Sensor frames |
 |---|---|---|
 | **Normal** | Everyday: the camera chip's own 8 MP picture | 1 |
-| **RAW** | Editing elsewhere: a 12 MP DNG, with a normal photo beside it | 1 |
+| **RAW** | A 12 MP DNG for a RAW editor, with a normal photo beside it. Xlab cannot open the DNG itself yet | 1 |
 | **HDR** | Bright sky and dark shadows in one picture | 3 to 8, you choose |
 | **Night** | Dark places, when you can hold still for a moment | 4 to 15, you choose |
 | **Manual** | Your own shutter time, ISO, light and focus | Several, or one when the shutter time is long |
@@ -47,10 +47,10 @@ What it aims for:
   extras to get a new photo.
 - **Film extras.** Red glow around lamps, light leaks, a border and a printed date. You can turn each of them off.
 - **Lock.** Hold a finger on the picture to lock focus and exposure.
-- **Faces lit well.** In HDR, Night and Manual, faces are kept from turning out black or white. Skin beside a lamp keeps its color even when a face was not found.
-- **Warm light stays warm.** Some of the golden color of lamps is left in the photo, but the skin of a face the app found gets only a
-  little of it. This can be turned off. In HDR a lamp's beam still
-  goes over into white. At night a lamp can keep its shape: Night then takes every frame a stop darker.
+- **Faces lit well.** In HDR, Night and Manual, faces are kept from turning out black or white. Skin beside a lamp keeps its color
+  even when a face was not found.
+- **Warm light stays warm.** In the same three, some of the golden color of lamps is left in the photo, but the skin of a face the app
+  found gets only a little of it. This can be turned off. In HDR a lamp's beam still goes over into white. At night a lamp can keep its shape: Night then takes every frame a stop darker.
 
 ## The looks
 
@@ -68,15 +68,16 @@ under which licenses, is in [LOOKS_LICENSES.md](LOOKS_LICENSES.md).
 ```mermaid
 flowchart TD
     A[Press the shutter] --> B{Which kind?}
-    B -->|Normal or RAW| P[The camera chip's picture]
-    B -->|RAW too| R([Sensor file, DNG])
+    B -->|Normal, RAW| P[The camera chip's own picture]
+    B -->|RAW| R([Sensor file, DNG])
     B -->|HDR, Night, Manual| C[Line up and merge a burst<br>less noise, safer highlights]
     C --> E[Develop<br>color, light, noise, faces]
     P --> G[Sharpen and save]
     E --> G
     G --> H([Finished photo])
     G --> I([Clean original])
-    I -. Edit .-> F[Film and extras]
+    I -. Edit .-> F[Film, light, cut and extras]
+    F -.-> N([New photo])
 ```
 
 The camera keeps the photo and RAW outputs open, so the shutter does not wait for a restart. Each burst takes every frame the reader
@@ -110,8 +111,8 @@ pass. A kept original is a second JPEG of the same picture, cut to 4:3, written 
 
 <br>
 
-- **Zoom** in Normal is the camera's own. In HDR, Night and Manual it is cut out of the sensor frames before they are merged (`zoomCrop`). The photo holds real pixels only, 3 MP at 2x, and is
-  finished sooner.
+- **Zoom** in Normal is the camera's own. In HDR, Night and Manual it is cut out of the
+  sensor frames before they are merged (`zoomCrop`), so the photo holds real pixels only, 3 MP at 2x, and is finished sooner.
 - **Lock** holds focus and exposure where your finger was (`Aim.kt`).
 - **Manual:** a chosen shutter time or ISO also decides how bright the photo is, and Xlab adds nothing of its own (`Manual.kt`).
 
@@ -155,7 +156,7 @@ asking for every core again does not get the missing cores back.
 - **Test files:** `Download/Xlab`, ending in `_TEST.dng.bin`
 
 ```
-XLAB_20261225_064056_123_HDR_Fuji-Velvia.jpg
+XLAB_20261225_064056_123_Photo_Normal.jpg
 ```
 
 A name says when, how and with which look the photo was taken. Galleries show picture files from every folder, so originals and test
