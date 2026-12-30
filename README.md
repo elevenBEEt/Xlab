@@ -57,8 +57,9 @@ What it aims for:
 
 **Edit it**
 
-- **Everything in one place.** Light, color, curves, eight colors one by one, color wheels, black and white with a mix of its own,
-  sharpness, noise, texture and haze, cut and perspective.
+- **Everything in one place.** Light, color, curves by points or by regions, eight colors one by one, color wheels, black and white with a mix
+  of its own, sharpness, noise, texture and haze, cut and perspective.
+- **A quick start.** Auto for light and for color, or pick something grey in the photo to set the color of the light.
 - **Presets.** 18 films, 12 more presets, and your own.
 - **Extras.** Red glow around lamps, light leaks, a border and a printed date. Each of them can be left off.
 - **Nothing is lost.** Every step can be undone, holding the photo shows it as it was, and two fingers bring you closer to it. Each result is a
@@ -130,11 +131,12 @@ pass. A kept original is a second JPEG of the same picture, cut to 4:3, written 
 
 <br>
 
-- **What looks around each place comes before the table,** in this order: Highlights and Shadows, noise, haze, clarity, texture and sharpness. Then the
-  photo is turned, straightened, set upright and gets its vignette (`Worked.kt`). Each step is kept, so moving a slider only works out what comes after it.
-- **One table for all colors.** Light, color, film, mixer and curves become one table of 65 steps for each color (`EditColor.kt`). The preview and the
+- **What looks around each place comes before the table,** in this order: Highlights and Shadows, noise, sharpness with texture
+  and clarity, haze. Then the photo is turned, straightened, set upright and gets its vignette (`Worked.kt`). Each step is kept, so moving a
+  slider only works out what comes after it.
+- **One table for all colors.** Light, color, film, mixer, curves and color wheels become one table of 65 steps for each color (`EditColor.kt`). The preview and the
   saved photo use the same one, so what you see is what is saved.
-- **In this order:** warmth and tint, light, contrast, vibrance and saturation, film, mixer, curves. In black and white the mixer comes before the
+- **In this order:** warmth and tint, light, contrast, vibrance and saturation, film, mixer, curves, color wheels. In black and white the mixer comes before the
   film, and decides how bright each color gets.
 - **Close up you see the pixels that will be saved.** Only the part on the screen is drawn from the whole original, with the same code and the same
   sharpening as the saved photo (`showCloseUp` in `Redo.kt`). While a slider moves, a smaller copy stands in for it.
