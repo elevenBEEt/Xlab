@@ -1,5 +1,8 @@
 # What was measured, and how well
 
+Most of this is from when Xlab merged several frames for each photo. The numbers stay as they were measured. What they say about noise and
+smoothing holds for merged photos, and has to be measured again for a photo from one frame.
+
 ## Sensor noise (`noiseFor` in `Raw.kt`)
 
 Script: `tools/measure_noise.py`. Input: the test files of ten HDR and Night photos from this phone, ISO 50 to 6400. They are

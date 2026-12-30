@@ -1,3 +1,6 @@
+> **Old.** Kept to show how Xlab began. Since 30 December 2026 it has another aim: a normal camera app with full control and a deep editor. See
+> [README.md](../../../README.md) and [CLAUDE.md](../../../CLAUDE.md).
+
 ## Part 1: Design
 
 ### Context
