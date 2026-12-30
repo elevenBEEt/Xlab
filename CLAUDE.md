@@ -3,11 +3,28 @@
 A camera app for one phone, a Redmi Note 13 Pro 4G. It is not published. What it does is in [README.md](README.md), what was measured
 is in [docs/measurements.md](docs/measurements.md). The rules that must not move are in [docs/INVARIANTS.md](docs/INVARIANTS.md).
 
+## What Xlab is
+
+A normal camera app with full control, RAW files, and a deep editor. Roja decided this on 30 December 2026. Before, it merged several RAW
+frames into one photo and gave that a film look. New work follows the new aim:
+
+- **Taking a photo:** one frame, and the person decides as much as they like. The camera adds no film.
+- **The photo:** looks good without editing and leaves room for it. Keep detail in bright and dark places, add no strong contrast or color.
+- **Editing:** goes deep. Films are presets there and nothing more.
+- **HDR, Night and merging:** still in the app, but no new work on them. They go last, in their own pull request, and only when Roja says so after
+  trying photos from one frame in the dark. Until then they must keep working. Fixing something that loses or breaks a photo is always fine.
+- **Developing stays:** it will make a photo from one RAW frame. Everything in `Develop.kt` and the files beside it is still needed.
+- **The interface stays** as it is, with small improvements. A new design was planned and dropped.
+
+What is planned and not there yet is in the README under "Where it is going". Move it up from there once it is in the app.
+
 ## Who does what
 
 - **Roja** owns the app, decides, and tests on the phone. No session has a camera, so nothing counts as working until they tried it.
 - **Senja** is the session that develops: finds the cause, plans, writes, tests, and sends the app.
 - **Jeli** is the session that reviews every pull request and merges it. Nobody merges their own.
+- **Rodri** is the session that leads the change to the new aim: keeps the plan and the order, settles clashes, and writes no app code. Roja's own word
+  always counts more.
 
 A session that is asked to develop here is Senja, unless Roja says otherwise.
 
@@ -42,8 +59,10 @@ stay plain.
 1. Speed and quality together. No photo gets slower or worse because of a new feature.
 2. The phone must not get hotter. Heat never blocks a photo or makes it smaller.
 3. Whoever is in the picture comes first.
-4. Keep detail, even if some grain stays. Warm light stays warm, black stays black.
+4. Keep detail, even if some grain stays, and more so with one frame. Warm light stays warm, black stays black.
 5. The glow a lens spreads around a lamp is taken out in the lamp's own color, weak or strong, when dark things lie in that glow. A pale ceiling with dark only far from the lamp still keeps its dark-ring guard. Kotlin in `Develop.kt` (and the helpers split from it: `Exposure.kt`, `Tone.kt`, `DenoiseDevelop.kt`, `FaceProtect.kt`) and C++ in `xlab.cpp` have to stay twins.
+
+### As long as HDR and Night are in the app
 
 Night photos: `claude/night-blacks` (`41d2cf4`) averaged dark brightness over 18x18 pixels. On current `main` that calmed drawn black
 cloth from 9.3 to 4.5 levels of grain, and also cut 24-pixel folds from 0.85 to 0.75 and 2-pixel hairs from 0.78 to 0.65. It is not in
@@ -62,6 +81,8 @@ golden, olive, tan, brown and deep. A cream wall is low both in red minus blue a
 by that second count. Golden and olive skin are kept by red minus blue. `FaceProtect.kt` (`skinBesideLamp`) and `xlab.cpp` use both, and only when a small
 lamp was recognised. A beige, peach or tan wall can look like skin and keep more color. `main` is 0.58; several fixes can share one
 version bump.
+
+### Developing
 
 Develop is split by job, same package `com.xlab.core.raw`. `Develop.kt` keeps `DevelopParams`, `Spot`, `develop(...)`, and the stateful
 classes `Strip`, `ToneGrid`, `Haze`, `Exposure`, `Person` and `Range`. Pure helpers live in `Exposure.kt` (`autoFor`, `dimFor`,

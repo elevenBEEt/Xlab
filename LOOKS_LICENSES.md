@@ -1,5 +1,7 @@
 # Looks
 
+The films and presets of the editor, and everything else that was borrowed.
+
 **Fuji** (Provia, Velvia, Astia, Classic Chrome, Reala Ace, Classic Neg, Nostalgic Neg, Pro Neg Hi, Pro Neg Std,
 Eterna, Bleach Bypass): the `.table` files are adapted from
 [abpy/FujifilmCameraProfiles](https://github.com/abpy/FujifilmCameraProfiles), licensed
