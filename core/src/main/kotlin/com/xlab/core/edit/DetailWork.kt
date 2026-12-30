@@ -22,8 +22,8 @@ const val FULL_LONG = 4000f
 private const val STRIP = 64
 
 /** The numbers both twins work with. Their order is that of [NativeImage.detail]. */
-class DetailParams(
-    val noise: Float = 0f, val noiseDetail: Float = 0.5f, val colorNoise: Float = 0f, val colorSmooth: Float = 0.5f,
+data class DetailParams(
+    val noise: Float = 0f, val noiseDetail: Float = 0.5f, val noiseContrast: Float = 0f, val colorNoise: Float = 0f, val colorDetail: Float = 0.5f, val colorSmooth: Float = 0.5f,
     val sharpen: Float = 0f, val radius: Float = 1f, val fine: Float = 0.25f, val masking: Float = 0f,
     val texture: Float = 0f, val clarity: Float = 0f, val haze: Float = 0f,
     /** The edges that are sharpened in white on black, instead of the picture. */
@@ -31,7 +31,7 @@ class DetailParams(
 ) {
     val nothing get() = noise == 0f && colorNoise == 0f && sharpen == 0f && texture == 0f && clarity == 0f && haze == 0f && !showMasking
 
-    fun numbers(size: Float) = floatArrayOf(noise, noiseDetail, colorNoise, colorSmooth, sharpen, radius * size, fine, masking, texture, size, clarity, haze, if (showMasking) 1f else 0f)
+    fun numbers(size: Float) = floatArrayOf(noise, noiseDetail, colorNoise, colorSmooth, sharpen, radius * size, fine, masking, texture, size, clarity, haze, if (showMasking) 1f else 0f, noiseContrast, colorDetail)
 }
 
 /** A field of numbers with [margin] more on each side than is needed. */
@@ -148,8 +148,8 @@ fun detailed(
             u.v[j * w + i] = red - light
             b.v[j * w + i] = blue - light
         }
-        if (p.noise > 0f) calmed(y, 3, size) { octave, level -> 0.028f * p.noise * 0.6f.pow(octave) * (if (level == 0) 1.3f - 0.8f * p.noiseDetail else 1.15f - 0.4f * p.noiseDetail) }
-        if (p.colorNoise > 0f) for (c in listOf(u, b)) calmed(c, 4, size) { octave, _ -> 0.07f * p.colorNoise * (0.5f + 0.4f * p.colorSmooth).pow(octave) }
+        if (p.noise > 0f) calmed(y, 3, size) { octave, level -> 0.028f * p.noise * 0.6f.pow(octave) * (if (level == 0) 1.3f - 0.8f * p.noiseDetail else 1.05f - 0.5f * p.noiseContrast) }
+        if (p.colorNoise > 0f) for (c in listOf(u, b)) calmed(c, 4, size) { octave, level -> 0.07f * p.colorNoise * (0.5f + 0.4f * p.colorSmooth).pow(octave) * (if (level == 0) 1.3f - 0.6f * p.colorDetail else 1f) }
         val tmp = Field(w, h)
         val near = Field(w, h)
         if (p.sharpen > 0f || p.showMasking) blurred(y, near, tmp, maxOf(0.3f, radius))

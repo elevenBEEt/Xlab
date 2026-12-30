@@ -3650,7 +3650,7 @@ static inline float grainAt(int x, int y, float each, int seed) {
 struct Render {
     const int32_t* src;
     int srcW, srcH, tableSize, frameX, frameY, frameW, frameH;
-    float amount, cell, vignette, grain;
+    float amount, cell, vignette, grain, rough;
     int seed;
     const float* table;  // must have one number to spare at its end
     bool same;           // the untouched original has nothing to look up
@@ -3787,7 +3787,9 @@ struct Render {
             const float strength = GRAIN * grain * 255, each = 1 / cell;
             for (int x = 0; x < n; x++) {
                 const float v = 0.2126f * R[x] + 0.7152f * G[x] + 0.0722f * B[x];
-                add[x] += grainAt(x, row, each, seed + 1) * strength * std::sqrt(max(0.f, 4 * v * (1 - v)));
+                float speck = grainAt(x, row, each, seed + 1);
+                if (rough != 0) speck = speck * (1 - 0.5f * rough) + 0.9f * rough * grainAt(x, row, each / 2.7f, seed + 7);
+                add[x] += speck * strength * std::sqrt(max(0.f, 4 * v * (1 - v)));
             }
         }
         for (int x = 0; x < n; x++) {
@@ -4496,7 +4498,7 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_com_xlab_core_NativeImage_lightFor
 }
 
 static void drawRows(JNIEnv* env, const int32_t* source, jint srcW, jint srcH, jfloatArray table, jint tableSize, jint frameX, jint frameY, jint frameW, jint frameH,
-    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
+    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jfloat rough, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
     jint from, jint until, jintArray target) {
     const int numbers = env->GetArrayLength(table);
     Work lut(numbers + 1);
@@ -4505,7 +4507,7 @@ static void drawRows(JNIEnv* env, const int32_t* source, jint srcW, jint srcH, j
     FloatArg li(env, light);
     Pinned o(env, target, true);
     if (!source || !o.p) return;
-    const Render r{source, srcW, srcH, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, lut.data(), Render::isPlain(lut.data(), tableSize), li.p, lightW, lightH, lightCell};
+    const Render r{source, srcW, srcH, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, rough, seed, lut.data(), Render::isPlain(lut.data(), tableSize), li.p, lightW, lightH, lightCell};
     Render::Lines lines(r);
     for (int row = from; row < until; row++) {
         r.row(row, lines, &rows[0], &rows[frameW], &rows[(size_t)2 * frameW]);
@@ -4517,11 +4519,11 @@ static void drawRows(JNIEnv* env, const int32_t* source, jint srcW, jint srcH, j
 
 extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_renderRows(
     JNIEnv* env, jclass, jintArray source, jint srcW, jint srcH, jfloatArray table, jint tableSize, jint frameX, jint frameY, jint frameW, jint frameH,
-    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
+    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jfloat rough, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
     jint from, jint until, jintArray target) {
     try {
         Pinned s(env, source);
-        drawRows(env, (const int32_t*)s.p, srcW, srcH, table, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, light, lightW, lightH, lightCell, from, until, target);
+        drawRows(env, (const int32_t*)s.p, srcW, srcH, table, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, rough, seed, light, lightW, lightH, lightCell, from, until, target);
     } catch (...) {
         raise(env);
     }
@@ -4530,25 +4532,25 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_renderRows(
 /** As renderRows(), with the packed picture already off the Java heap. */
 extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_renderRowsDirect(
     JNIEnv* env, jclass, jobject source, jint srcW, jint srcH, jfloatArray table, jint tableSize, jint frameX, jint frameY, jint frameW, jint frameH,
-    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
+    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jfloat rough, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
     jint from, jint until, jintArray target) {
     try {
         auto* s = (const int32_t*)direct(env, source, (jlong)srcW * srcH * 4, "The picture to draw is too small");
-        drawRows(env, s, srcW, srcH, table, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, light, lightW, lightH, lightCell, from, until, target);
+        drawRows(env, s, srcW, srcH, table, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, rough, seed, light, lightW, lightH, lightCell, from, until, target);
     } catch (...) {
         raise(env);
     }
 }
 
 static jbyteArray jpegOf(JNIEnv* env, const int32_t* source, jint srcW, jint srcH, jfloatArray table, jint tableSize, jint frameX, jint frameY, jint frameW, jint frameH,
-    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
+    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jfloat rough, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
     jint border, jint borderLevel, jint quality) {
     PoolUser user;
     const int numbers = env->GetArrayLength(table);
     Work lut(numbers + 1);
     env->GetFloatArrayRegion(table, 0, numbers, lut.data());
     FloatArg li(env, light);
-    const Render r{source, srcW, srcH, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, lut.data(), Render::isPlain(lut.data(), tableSize), li.p, lightW, lightH, lightCell, border, borderLevel};
+    const Render r{source, srcW, srcH, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, rough, seed, lut.data(), Render::isPlain(lut.data(), tableSize), li.p, lightW, lightH, lightCell, border, borderLevel};
     std::vector<uint8_t> header;
     const auto parts = Jpeg::encode(r, quality, header);
     size_t total = header.size();
@@ -4569,11 +4571,11 @@ static jbyteArray jpegOf(JNIEnv* env, const int32_t* source, jint srcW, jint src
 /** The finished JPEG file, without any notes about the photo. */
 extern "C" JNIEXPORT jbyteArray JNICALL Java_com_xlab_core_NativeImage_encode(
     JNIEnv* env, jclass, jintArray source, jint srcW, jint srcH, jfloatArray table, jint tableSize, jint frameX, jint frameY, jint frameW, jint frameH,
-    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
+    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jfloat rough, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
     jint border, jint borderLevel, jint quality) {
     try {
         IntArg s(env, source);
-        return jpegOf(env, s.p, srcW, srcH, table, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, light, lightW, lightH, lightCell, border, borderLevel, quality);
+        return jpegOf(env, s.p, srcW, srcH, table, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, rough, seed, light, lightW, lightH, lightCell, border, borderLevel, quality);
     } catch (...) {
         raise(env);
         return nullptr;
@@ -4583,11 +4585,11 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_com_xlab_core_NativeImage_encode(
 /** As encode(), with the packed picture already off the Java heap. */
 extern "C" JNIEXPORT jbyteArray JNICALL Java_com_xlab_core_NativeImage_encodeDirect(
     JNIEnv* env, jclass, jobject source, jint srcW, jint srcH, jfloatArray table, jint tableSize, jint frameX, jint frameY, jint frameW, jint frameH,
-    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
+    jfloat amount, jfloat cell, jfloat vignette, jfloat grain, jfloat rough, jint seed, jfloatArray light, jint lightW, jint lightH, jint lightCell,
     jint border, jint borderLevel, jint quality) {
     try {
         auto* s = (const int32_t*)direct(env, source, (jlong)srcW * srcH * 4, "The picture to write is too small");
-        return jpegOf(env, s, srcW, srcH, table, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, seed, light, lightW, lightH, lightCell, border, borderLevel, quality);
+        return jpegOf(env, s, srcW, srcH, table, tableSize, frameX, frameY, frameW, frameH, amount, cell, vignette, grain, rough, seed, light, lightW, lightH, lightCell, border, borderLevel, quality);
     } catch (...) {
         raise(env);
         return nullptr;
@@ -4626,6 +4628,142 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_slant(
                     auto level = [](V4 c) { return (int32_t)(clamp(c[0] + c[1] + c[2] + c[3], 0, 1023) + 0.5f); };
                     out.p[(size_t)y * width + x] = level(R) << 20 | level(G) << 10 | level(B);
                 }
+            }
+        });
+    } catch (...) {
+        raise(env);
+    }
+}
+
+/** Blur as a lens makes it, as blurred() in LensBlur.kt. */
+extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_lensBlur(
+    JNIEnv* env, jclass, jintArray source, jint width, jint height, jfloatArray near, jint nearW, jint nearH, jfloat most, jint shape, jfloat lights, jfloatArray ways, jintArray target) {
+    typedef float V4 __attribute__((vector_size(16)));
+    try {
+        PoolUser user;
+        FloatArg nearA(env, near), wayA(env, ways);
+        IntArg in(env, source), out(env, target, true);
+        const int32_t* p = in.p;
+        const int count = env->GetArrayLength(ways) / 3;
+        struct Level { int w, h; std::vector<V4> v; };
+        std::vector<Level> levels(4);
+        for (int l = 0; l < 4; l++) {
+            const int pw = l ? levels[l - 1].w : width, ph = l ? levels[l - 1].h : height;
+            levels[l].w = max(1, pw / 2), levels[l].h = max(1, ph / 2);
+            levels[l].v.resize((size_t)levels[l].w * levels[l].h);
+            Level& a = levels[l];
+            parallel(a.h, 16, [&](int from, int until) {
+                for (int y = from; y < until; y++) for (int x = 0; x < a.w; x++) {
+                    V4 sum = {0, 0, 0, 0};
+                    for (int k = 0; k < 4; k++) {
+                        const int sx = min(2 * x + k % 2, pw - 1), sy = min(2 * y + k / 2, ph - 1);
+                        if (l) { sum += levels[l - 1].v[(size_t)sy * pw + sx]; continue; }
+                        const int32_t c = p[(size_t)sy * pw + sx];
+                        const float r = (c >> 20 & 1023) / 1023.f, g = (c >> 10 & 1023) / 1023.f, b = (c & 1023) / 1023.f;
+                        const float t = clamp((max(r, max(g, b)) - 0.7f) / 0.3f, 0, 1), f = 1 + 14 * lights * t * t * t;
+                        sum += V4{r * r * f, g * g * f, b * b * f, f};
+                    }
+                    a.v[(size_t)y * a.w + x] = sum * 0.25f;
+                }
+            });
+        }
+        auto away = [&](float x, float y) {
+            const float fx = clamp(x * nearW / width - 0.5f, 0, nearW - 1), fy = clamp(y * nearH / height - 0.5f, 0, nearH - 1);
+            const int x0 = (int)fx, y0 = (int)fy, x1 = min(x0 + 1, nearW - 1), y1 = min(y0 + 1, nearH - 1);
+            const float *n = nearA.p, a = fx - x0;
+            const float t = n[y0 * nearW + x0] + (n[y0 * nearW + x1] - n[y0 * nearW + x0]) * a, l = n[y1 * nearW + x0] + (n[y1 * nearW + x1] - n[y1 * nearW + x0]) * a;
+            return t + (l - t) * (fy - y0);
+        };
+        const float apart = 1.77f / std::sqrt((float)count), half = max(width, height) / 2.f;
+        const int bw = levels[0].w, bh = levels[0].h;
+        std::vector<V4> soft((size_t)bw * bh);
+        parallel(bh, 8, [&](int from, int until) {
+            for (int y = from; y < until; y++) for (int x = 0; x < bw; x++) {
+                const float cx = 2 * x + 1, cy = 2 * y + 1, own = away(cx, cy), r = own * most;
+                V4& o = soft[(size_t)y * bw + x];
+                if (r < 0.6f) { o = levels[0].v[(size_t)y * bw + x]; continue; }
+                const float step = r * apart;
+                const int l = step < 3 ? 0 : step < 6 ? 1 : step < 12 ? 2 : 3;
+                const Level& a = levels[l];
+                const float size = (float)(2 << l), ex = (cx - width / 2.f) / half, ey = (cy - height / 2.f) / half;
+                V4 sum = {0, 0, 0, 0};
+                float all = 0;
+                for (int k = 0; k < count; k++) {
+                    const float ux = wayA.p[3 * k], uy = wayA.p[3 * k + 1];
+                    float w = wayA.p[3 * k + 2];
+                    if (shape == 4) { const float qx = ux + 0.8f * ex, qy = uy + 0.8f * ey; if (qx * qx + qy * qy > 1) continue; }
+                    const float sx = cx + ux * r, sy = cy + uy * r;
+                    const float d = std::sqrt(ux * ux + uy * uy) * r, reach = away(sx, sy) * most;
+                    if (reach < r) w *= clamp((reach - d) / (0.15f * r) + 1, 0.f, 1.f);
+                    if (w <= 0) continue;
+                    const float fx = clamp(sx / size - 0.5f, 0, a.w - 1), fy = clamp(sy / size - 0.5f, 0, a.h - 1);
+                    const int x0 = (int)fx, y0 = (int)fy, x1 = min(x0 + 1, a.w - 1), y1 = min(y0 + 1, a.h - 1);
+                    const V4 *t = &a.v[(size_t)y0 * a.w], *b = &a.v[(size_t)y1 * a.w];
+                    const float ax = fx - x0, ay = fy - y0;
+                    const V4 top = t[x0] + (t[x1] - t[x0]) * ax, low = b[x0] + (b[x1] - b[x0]) * ax;
+                    sum += (top + (low - top) * ay) * w;
+                    all += w;
+                }
+                o = all > 0 ? sum / all : levels[0].v[(size_t)y * bw + x];
+            }
+        });
+        parallel(height, 16, [&](int from, int until) {
+            for (int y = from; y < until; y++) for (int x = 0; x < width; x++) {
+                const size_t i = (size_t)y * width + x;
+                const float t = clamp((away(x + 0.5f, y + 0.5f) * most - 0.6f) / 1.4f, 0, 1), much = t * t * (3 - 2 * t);
+                if (much <= 0) { out.p[i] = p[i]; continue; }
+                const float fx = clamp((x + 0.5f) / 2 - 0.5f, 0, bw - 1), fy = clamp((y + 0.5f) / 2 - 0.5f, 0, bh - 1);
+                const int x0 = (int)fx, y0 = (int)fy, x1 = min(x0 + 1, bw - 1), y1 = min(y0 + 1, bh - 1);
+                const V4 *a = &soft[(size_t)y0 * bw], *b = &soft[(size_t)y1 * bw];
+                const V4 top = a[x0] + (a[x1] - a[x0]) * (fx - x0), low = b[x0] + (b[x1] - b[x0]) * (fx - x0), c = top + (low - top) * (fy - y0);
+                auto mix = [&](int shift, float light) {
+                    const float old = (p[i] >> shift & 1023) / 1023.f;
+                    return (int32_t)(clamp(old + (std::sqrt(max(0.f, light / c[3])) - old) * much, 0, 1) * 1023 + 0.5f);
+                };
+                out.p[i] = mix(20, c[0]) << 20 | mix(10, c[1]) << 10 | mix(0, c[2]);
+            }
+        });
+    } catch (...) {
+        raise(env);
+    }
+}
+
+/** Perspective, scale and bent edges, as turned() with a Warp in Turn.kt. */
+extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_warp(
+    JNIEnv* env, jclass, jintArray source, jint srcW, jint srcH, jfloatArray matrix, jfloat bend, jint fill, jintArray target, jint width, jint height) {
+    typedef float V4 __attribute__((vector_size(16)));
+    typedef int32_t I4 __attribute__((vector_size(16)));
+    try {
+        PoolUser user;
+        FloatArg ma(env, matrix);
+        IntArg in(env, source), out(env, target, true);
+        const int32_t* p = in.p;
+        const float* m = ma.p;
+        const float half = max(srcW, srcH) / 2.f;
+        auto weights = [](float t) { return V4{((-0.5f * t + 1) * t - 0.5f) * t, (1.5f * t - 2.5f) * t * t + 1, ((-1.5f * t + 2) * t + 0.5f) * t, (0.5f * t - 0.5f) * t * t}; };
+        parallel(height, 16, [&](int from, int until) {
+            for (int y = from; y < until; y++) for (int x = 0; x < width; x++) {
+                const float u = (x + 0.5f - width / 2.f) / half, v = (y + 0.5f - height / 2.f) / half;
+                const float q = 1 / max(m[6] * u + m[7] * v + m[8], 0.05f), a = (m[0] * u + m[1] * v + m[2]) * q, b = (m[3] * u + m[4] * v + m[5]) * q, d = 1 + bend * (a * a + b * b);
+                float sx = a * d * half + srcW / 2.f - 0.5f, sy = b * d * half + srcH / 2.f - 0.5f;
+                if (!fill && !(sx >= -0.5f && sy >= -0.5f && sx <= srcW - 0.5f && sy <= srcH - 0.5f)) { out.p[(size_t)y * width + x] = 0; continue; }
+                sx = clamp(sx, -1, srcW), sy = clamp(sy, -1, srcH);
+                const int x0 = (int)std::floor(sx), y0 = (int)std::floor(sy);
+                const V4 wx = weights(sx - x0), wy = weights(sy - y0);
+                V4 R = {0, 0, 0, 0}, G = R, B = R;
+                const bool inside = x0 >= 1 && x0 + 2 < srcW;
+                for (int j = 0; j < 4; j++) {
+                    const int32_t* line = p + (size_t)min(max(y0 - 1 + j, 0), srcH - 1) * srcW;
+                    I4 c;
+                    if (inside) memcpy(&c, line + x0 - 1, sizeof c);
+                    else for (int i = 0; i < 4; i++) c[i] = line[min(max(x0 - 1 + i, 0), srcW - 1)];
+                    R += __builtin_convertvector(c >> 20 & 1023, V4) * wy[j];
+                    G += __builtin_convertvector(c >> 10 & 1023, V4) * wy[j];
+                    B += __builtin_convertvector(c & 1023, V4) * wy[j];
+                }
+                R *= wx, G *= wx, B *= wx;
+                auto level = [](V4 c) { return (int32_t)(clamp(c[0] + c[1] + c[2] + c[3], 0, 1023) + 0.5f); };
+                out.p[(size_t)y * width + x] = level(R) << 20 | level(G) << 10 | level(B);
             }
         });
     } catch (...) {
@@ -4743,7 +4881,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_detail(
         FloatArg n(env, numbers), sl(env, slope), le(env, level), vs(env, veilSlope), vl(env, veilLevel);
         IntArg in(env, source), out(env, target, true);
         const float noise = n.p[0], noiseDetail = n.p[1], colorNoise = n.p[2], colorSmooth = n.p[3], sharpen = n.p[4], radius = max(0.3f, n.p[5]), fineness = n.p[6],
-                    masking = n.p[7], texture = n.p[8], size = n.p[9], clarity = n.p[10], haze = n.p[11];
+                    masking = n.p[7], texture = n.p[8], size = n.p[9], clarity = n.p[10], haze = n.p[11], noiseContrast = n.p[13], colorDetail = n.p[14];
         const bool show = n.p[12] > 0, sharp = sharpen > 0 || show;
         const float fineSize = max(0.3f, size), coarseSize = max(0.6f, 4 * size);
         int reach = 0;
@@ -4763,8 +4901,8 @@ extern "C" JNIEXPORT void JNICALL Java_com_xlab_core_NativeImage_detail(
                     y.v[k] = L, u.v[k] = R - L, b.v[k] = B - L;
                 }
             }
-            if (noise > 0) calmed(y, 3, size, [&](float octave, int l) { return 0.028f * noise * std::pow(0.6f, octave) * (l == 0 ? 1.3f - 0.8f * noiseDetail : 1.15f - 0.4f * noiseDetail); });
-            if (colorNoise > 0) for (Field* c : {&u, &b}) calmed(*c, 4, size, [&](float octave, int) { return 0.07f * colorNoise * std::pow(0.5f + 0.4f * colorSmooth, octave); });
+            if (noise > 0) calmed(y, 3, size, [&](float octave, int l) { return 0.028f * noise * std::pow(0.6f, octave) * (l == 0 ? 1.3f - 0.8f * noiseDetail : 1.05f - 0.5f * noiseContrast); });
+            if (colorNoise > 0) for (Field* c : {&u, &b}) calmed(*c, 4, size, [&](float octave, int l) { return 0.07f * colorNoise * std::pow(0.5f + 0.4f * colorSmooth, octave) * (l == 0 ? 1.3f - 0.6f * colorDetail : 1.f); });
             Field tmp(w, h), near(sharp ? w : 1, sharp ? h : 1), fine(texture != 0 ? w : 1, texture != 0 ? h : 1), coarse(fine.w, fine.h);
             if (sharp) blurred(y, near, tmp, radius);
             if (texture != 0) blurred(y, fine, tmp, fineSize), blurred(y, coarse, tmp, coarseSize);

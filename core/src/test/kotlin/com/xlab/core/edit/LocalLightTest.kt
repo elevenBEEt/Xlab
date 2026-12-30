@@ -111,14 +111,14 @@ class LocalLightTest {
         val copy = PackedImage(p.width, p.height, p.data.copyOf())
         assertSame(copy, locallyLit(copy, both, into = copy))
         assertArrayEquals(made.data, copy.data)
-        val kept = LitCopy(p)
-        assertSame(p, kept.of(Adjust()))
-        assertArrayEquals(made.data, kept.of(both).data)
+        val kept = Worked(p)
+        assertSame(p, kept.of(PhotoEdit(adjust = Adjust())))
+        assertArrayEquals(made.data, kept.of(PhotoEdit(adjust = both)).data)
         // other sliders ask for nothing new
-        assertSame(kept.of(both), kept.of(both.copy(whites = 1f, saturation = 1f)))
+        assertSame(kept.of(PhotoEdit(adjust = both)), kept.of(PhotoEdit(adjust = both.copy(whites = 1f, saturation = 1f))))
         // each of the three on its own, one after the other
-        for (next in listOf(both.copy(exposure = 1f), both, both.copy(shadows = 0.4f), both.copy(highlights = -0.3f, shadows = 0.4f))) assertArrayEquals("$next", locallyLit(p, next).data, kept.of(next).data)
-        assertArrayEquals(made.data, kept.of(both).data)
+        for (next in listOf(both.copy(exposure = 1f), both, both.copy(shadows = 0.4f), both.copy(highlights = -0.3f, shadows = 0.4f))) assertArrayEquals("$next", locallyLit(p, next).data, kept.of(PhotoEdit(adjust = next)).data)
+        assertArrayEquals(made.data, kept.of(PhotoEdit(adjust = both)).data)
     }
 
     /** The preview is smaller than what is saved, and has to promise the same. */

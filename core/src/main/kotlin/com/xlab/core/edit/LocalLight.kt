@@ -55,7 +55,7 @@ private fun cells(src: PackedImage, cell: Int, w: Int, h: Int, start: Int, take:
     return out
 }
 
-private fun brightest(v: Int) = maxOf(v ushr 20, v shr 10 and 1023, v and 1023)
+internal fun brightest(v: Int) = maxOf(v ushr 20, v shr 10 and 1023, v and 1023)
 private fun darkest(v: Int) = minOf(v ushr 20, v shr 10 and 1023, v and 1023)
 
 /** Follows [target] smoothly, but changes where [light] has an edge. */
@@ -156,23 +156,4 @@ fun locallyLit(
         }
     }
     return out
-}
-
-/** Remembers how one [picture] was lit last, as most sliders leave that alone. Not for two threads at once. */
-class LitCopy(val picture: PackedImage) {
-    private val around by lazy { surroundingsOf(picture) }
-    private var asked: List<Float>? = null
-    private var made: PackedImage? = null
-
-    /** What this gives is only good until it is asked for the next. */
-    fun of(a: Adjust): PackedImage {
-        if (a.highlights == 0f && a.shadows == 0f) return picture
-        val now = listOf(a.highlights, a.shadows, a.exposure)
-        made?.let { if (now == asked) return it }
-        asked = null
-        return locallyLit(picture, a, around, made ?: PackedImage(picture.width, picture.height)).also {
-            made = it
-            asked = now
-        }
-    }
 }

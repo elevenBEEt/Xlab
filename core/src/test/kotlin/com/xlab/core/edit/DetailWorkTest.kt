@@ -32,7 +32,7 @@ class DetailWorkTest {
     private val some = listOf(
         DetailParams(noise = 0.7f), DetailParams(colorNoise = 1f, colorSmooth = 0.9f), DetailParams(sharpen = 0.8f, radius = 2.2f, fine = 0.6f, masking = 0.5f),
         DetailParams(texture = 0.8f, clarity = -0.6f), DetailParams(texture = -1f, clarity = 1f, haze = 0.7f), DetailParams(haze = -0.8f), DetailParams(masking = 0.4f, showMasking = true),
-        DetailParams(0.3f, 0.2f, 0.4f, 0.1f, 1f, 3f, 1f, 0.2f, 0.5f, 0.5f, 0.5f),
+        DetailParams(0.3f, 0.2f, 0.7f, 0.4f, 0.9f, 0.1f, 1f, 3f, 1f, 0.2f, 0.5f, 0.5f, 0.5f),
     )
 
     @Test fun nativeMatches() {

@@ -9,8 +9,10 @@ import com.xlab.core.look.hueOf
 import com.xlab.core.look.lookPaint
 import com.xlab.core.look.luma
 import com.xlab.core.parallelChunks
+import com.xlab.core.raw.PackedImage
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.log2
 import kotlin.math.pow
 
 /** A color of the mixer and where it is on the color wheel, in degrees. */
@@ -117,6 +119,38 @@ private fun saturate(p: FloatArray, by: Float) {
     fit(p)
 }
 
+/** A curve by its regions. Each is a soft bump over its own part and into the ones beside it. */
+fun regionCurve(r: Regions): (Float) -> Float {
+    fun bump(x: Float, from: Float, middle: Float, to: Float): Float {
+        val t = if (x < middle) (x - from) / (middle - from) else (to - x) / (to - middle)
+        return if (t <= 0f) 0f else 0.5f - 0.5f * cos(Math.PI.toFloat() * t)
+    }
+    fun raw(x: Float): Float {
+        val dark = maxOf(0f, 1f - x / r.middle)
+        val bright = maxOf(0f, 1f - (1f - x) / (1f - r.middle))
+        val a = (r.low + r.middle) / 2f
+        val b = (r.middle + r.high) / 2f
+        return x + r.shadows * (if (r.shadows > 0f) 1.9f else 0.95f) * x * dark * dark + r.highlights * (if (r.highlights < 0f) 1.9f else 0.95f) * (1f - x) * bright * bright +
+            r.darks * 0.45f * minOf(a, r.high - a) * bump(x, 0f, a, r.high) + r.lights * 0.45f * minOf(1f - b, b - r.low) * bump(x, r.low, b, 1f)
+    }
+    // two regions pulled against each other must never turn the picture inside out
+    val y = FloatArray(257)
+    for (i in 1..256) y[i] = maxOf(y[i - 1], raw(i / 256f))
+    val top = y[256]
+    return { v -> (v.coerceIn(0f, 1f) * 256f).let { at -> val i = minOf(at.toInt(), 255); (y[i] + (y[i + 1] - y[i]) * (at - i)) / top } }
+}
+
+/** How much a place as bright as [l] belongs to the shadows, the middle and the highlights. Together always one. */
+internal fun gradingShares(l: Float, g: Grading): FloatArray {
+    val x = l.coerceIn(0f, 1f).pow(2f.pow(-g.balance))
+    val reach = 0.1f + 0.3f * g.blending
+    fun rise(middle: Float) = ((x - middle + reach) / (2 * reach)).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+    val dark = 1f - rise(0.35f)
+    val bright = rise(0.65f)
+    val sum = maxOf(1f, dark + bright)
+    return floatArrayOf(dark / sum, maxOf(0f, 1f - dark - bright), bright / sum)
+}
+
 /** Does what an edit does to colors. It keeps notes while it works, so each thread needs one of its own. */
 class EditColor(edit: PhotoEdit, films: Films) {
     private val a = edit.adjust
@@ -141,12 +175,32 @@ class EditColor(edit: PhotoEdit, films: Films) {
     private val all = line(a.curves.all)
     private val single = listOf(line(a.curves.red), line(a.curves.green), line(a.curves.blue))
     private val plain = FloatArray(3)
+    private val regions = if (a.regions.straight) null else Line(regionCurve(a.regions))
+    private val grades = if (a.grading.nothing) null else a.grading.let { listOf(it.shadows, it.middle, it.highlights, it.all) }
+    /** The pure color of each wheel, without any light of its own. */
+    private val tints = grades?.map { g -> FloatArray(3).also { turned(it, g.hue, 0f, 1f); val l = luma(it); for (c in 0..2) it[c] -= l } }
 
     fun paint(p: FloatArray) {
         toMixer(p)
         if (!mixFirst) mix(p)
+        if (regions != null) bendAlike(p, regions)
         if (all != null) bendAlike(p, all)
         for (c in 0..2) single[c]?.let { p[c] = it(p[c]) }
+        if (grades != null) grade(p)
+    }
+
+    private fun grade(p: FloatArray) {
+        val l = luma(p)
+        val shares = gradingShares(l, a.grading)
+        // black stays black and white stays white
+        val much = minOf(1f, 6f * l, 6f * (1f - l))
+        for (k in 0..3) {
+            val g = grades!![k]
+            val w = if (k == 3) 1f else shares[k]
+            if (g.light != 0f && l > 0f) (w * g.light).let { by -> for (c in 0..2) p[c] *= if (by > 0f) (1f + 0.9f * by) / (1f + 0.9f * by * l) else 1f + 0.55f * by }
+            if (g.saturation > 0f) for (c in 0..2) p[c] += 0.32f * g.saturation * w * much * tints!![k][c]
+        }
+        fit(p)
     }
 
     /** All that comes before the mixer, and the film. */
@@ -154,6 +208,7 @@ class EditColor(edit: PhotoEdit, films: Films) {
         lit(p)
         if (a.vibrance != 0f) vibrate(p)
         if (a.saturation != 0f) saturate(p, 1f + a.saturation)
+        if (a.hue != 0f) turnAll(p)
         if (mixFirst) mix(p)
         if (film == null || strength < 1f) {
             p.copyInto(plain)
@@ -180,7 +235,28 @@ class EditColor(edit: PhotoEdit, films: Films) {
         saturate(p, 1f + 0.9f * a.vibrance * pale * (1f - 0.65f * skin))
     }
 
+    private fun turnAll(p: FloatArray) {
+        val high = maxOf(p[0], p[1], p[2])
+        val low = minOf(p[0], p[1], p[2])
+        if (high - low < 1e-5f) return
+        val before = luma(p)
+        turned(p, hueOf(p, high, high - low) + 180f * a.hue, low, high - low)
+        val gone = before - luma(p)
+        for (c in 0..2) p[c] += gone
+        fit(p)
+    }
+
+    private fun toGrey(p: FloatArray) {
+        val high = maxOf(p[0], p[1], p[2])
+        val chroma = high - minOf(p[0], p[1], p[2])
+        val much = colorful(high, chroma)
+        val l = luma(p)
+        val by = if (much <= 0f) 0f else hueOf(p, high, chroma).let { hue -> families.indices.sumOf { (share(it, hue) * a.greys[it]).toDouble() }.toFloat() * much }
+        p.fill((if (by > 0f) l * (1f + 1.6f * by) / (1f + 1.6f * by * l) else l * (1f + 0.75f * by)).coerceIn(0f, 1f))
+    }
+
     private fun mix(p: FloatArray) {
+        if (a.grey) return toGrey(p)
         if (!mixes) return
         val high = maxOf(p[0], p[1], p[2])
         val low = minOf(p[0], p[1], p[2])
@@ -225,6 +301,60 @@ class EditColor(edit: PhotoEdit, films: Films) {
         val hue = hueOf(p, high, chroma)
         return families.indices.maxBy { share(it, hue) }
     }
+}
+
+/** Warmth and tint that make a color of the original grey. It undoes [tinted] exactly, so the place that was touched really is grey. */
+fun balanceFor(r: Float, g: Float, b: Float): Pair<Float, Float> {
+    fun log(v: Float) = linear(v.coerceIn(0.004f, 0.996f)).let { log2(it / (1f - it)) }
+    val warmth = ((log(b) - log(r)) / 1.3f).coerceIn(-1f, 1f)
+    // where warmth comes to its end, green goes between the other two
+    val tint = (log(g) - (log(r) + 0.55f * warmth + log(b) - 0.75f * warmth) / 2f) / 0.55f
+    return warmth to tint.coerceIn(-1f, 1f)
+}
+
+/** Warmth and tint for the light of a photo. Only part of the way, as a yellow lamp should stay a yellow lamp. */
+fun autoBalance(src: PackedImage): Pair<Float, Float> {
+    val sum = DoubleArray(3)
+    val step = maxOf(1, src.data.size / 40_000)
+    for (i in src.data.indices step step) {
+        val v = src.data[i]
+        // what is lost to white or black says nothing about the light
+        if (brightest(v) > 1000 || brightest(v) < 40) continue
+        // the brighter ones count more: that is where the light is
+        for (c in 0..2) sum[c] += linear((v shr (20 - 10 * c) and 1023) / 1023f).toDouble().pow(4)
+    }
+    if (sum.min() <= 0.0) return 0f to 0f
+    val n = sum.max()
+    fun mean(c: Int) = display((0.4 * (sum[c] / n).pow(0.25)).toFloat())
+    val (warmth, tint) = balanceFor(mean(0), mean(1), mean(2))
+    fun step(v: Float) = Math.round(v * 60f) / 100f
+    return step(warmth) to step(tint)
+}
+
+/** Exposure, whites, blacks and the lights and shadows between, from how bright the photo is. Its colors stay as they are. */
+fun autoLight(src: PackedImage, a: Adjust): Adjust {
+    val counts = IntArray(256)
+    val step = maxOf(1, src.data.size / 60_000)
+    for (i in src.data.indices step step) counts[brightest(src.data[i]) shr 2]++
+    val all = counts.sum()
+    fun below(part: Float): Float {
+        var left = part * all
+        for (i in 0..255) { left -= counts[i]; if (left <= 0f) return i / 255f }
+        return 1f
+    }
+    val middle = below(0.5f).coerceAtLeast(0.02f)
+    // a night stays a night: only part of the way to an even picture
+    val aim = 0.5f * middle + 0.5f * 0.46f
+    val stops = log2(linear(aim) / linear(middle)).coerceIn(-1.5f, 1.5f)
+    val bright = exposed(stops)
+    val low = bright(below(0.005f))
+    val high = bright(below(0.995f))
+    fun step(v: Float, most: Float) = Math.round(v.coerceIn(-most, most) * 100f) / 100f
+    return a.copy(
+        exposure = step(stops, 1.5f), contrast = 0.08f,
+        whites = step((0.97f - high) * 1.5f, 0.4f).coerceAtLeast(0f), blacks = step((0.02f - low) * 3f, 0.4f).coerceAtMost(0f),
+        highlights = step(-1.6f * (bright(below(0.95f)) - 0.75f), 0.5f).coerceAtMost(0f), shadows = step(1.2f * (0.22f - bright(below(0.15f))), 0.35f).coerceAtLeast(0f),
+    )
 }
 
 /** How sure the hue of a color is, from 0 for grey: in noise and near black it means nothing. */

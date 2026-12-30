@@ -44,14 +44,14 @@ object NativeImage {
 
     @JvmStatic external fun renderRows(
         source: IntArray, srcW: Int, srcH: Int, table: FloatArray, tableSize: Int, frameX: Int, frameY: Int, frameW: Int, frameH: Int,
-        amount: Float, cell: Float, vignette: Float, grain: Float, seed: Int, light: FloatArray?, lightW: Int, lightH: Int, cellSize: Int,
+        amount: Float, cell: Float, vignette: Float, grain: Float, rough: Float, seed: Int, light: FloatArray?, lightW: Int, lightH: Int, cellSize: Int,
         from: Int, until: Int, target: IntArray,
     )
 
     /** As [renderRows], with the packed picture already in a direct buffer. */
     @JvmStatic external fun renderRowsDirect(
         source: ByteBuffer, srcW: Int, srcH: Int, table: FloatArray, tableSize: Int, frameX: Int, frameY: Int, frameW: Int, frameH: Int,
-        amount: Float, cell: Float, vignette: Float, grain: Float, seed: Int, light: FloatArray?, lightW: Int, lightH: Int, cellSize: Int,
+        amount: Float, cell: Float, vignette: Float, grain: Float, rough: Float, seed: Int, light: FloatArray?, lightW: Int, lightH: Int, cellSize: Int,
         from: Int, until: Int, target: IntArray,
     )
 
@@ -71,19 +71,27 @@ object NativeImage {
     /** Applies the look and writes the JPEG file in one go. */
     @JvmStatic external fun encode(
         source: IntArray, srcW: Int, srcH: Int, table: FloatArray, tableSize: Int, frameX: Int, frameY: Int, frameW: Int, frameH: Int,
-        amount: Float, cell: Float, vignette: Float, grain: Float, seed: Int, light: FloatArray?, lightW: Int, lightH: Int, cellSize: Int,
+        amount: Float, cell: Float, vignette: Float, grain: Float, rough: Float, seed: Int, light: FloatArray?, lightW: Int, lightH: Int, cellSize: Int,
         border: Int, borderLevel: Int, quality: Int,
     ): ByteArray
 
     /** As [encode], with the packed picture already in a direct buffer. */
     @JvmStatic external fun encodeDirect(
         source: ByteBuffer, srcW: Int, srcH: Int, table: FloatArray, tableSize: Int, frameX: Int, frameY: Int, frameW: Int, frameH: Int,
-        amount: Float, cell: Float, vignette: Float, grain: Float, seed: Int, light: FloatArray?, lightW: Int, lightH: Int, cellSize: Int,
+        amount: Float, cell: Float, vignette: Float, grain: Float, rough: Float, seed: Int, light: FloatArray?, lightW: Int, lightH: Int, cellSize: Int,
         border: Int, borderLevel: Int, quality: Int,
     ): ByteArray
 
     /** Fills [target] with the middle of a picture turned clockwise by the angle with this cosine and sine. */
     @JvmStatic external fun slant(source: IntArray, srcW: Int, srcH: Int, cosine: Float, sine: Float, target: IntArray, width: Int, height: Int)
+
+    /** One step of [com.xlab.core.edit.blurred]. [near] says how much each place is out of focus, on a grid of its own. */
+    @JvmStatic external fun lensBlur(
+        source: IntArray, width: Int, height: Int, near: FloatArray, nearW: Int, nearH: Int, most: Float, shape: Int, lights: Float, ways: FloatArray, target: IntArray,
+    )
+
+    /** As [com.xlab.core.render.turned] with a [com.xlab.core.render.Warp]. */
+    @JvmStatic external fun warp(source: IntArray, srcW: Int, srcH: Int, matrix: FloatArray, bend: Float, fill: Int, target: IntArray, width: Int, height: Int)
 
     /** Noise, sharpness, texture, clarity and haze, as [com.xlab.core.edit.detailed]. [target] must not be [source]. */
     @JvmStatic external fun detail(
