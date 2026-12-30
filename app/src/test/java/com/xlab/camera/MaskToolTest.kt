@@ -56,7 +56,7 @@ class MaskToolTest : EditorOnScreen() {
 
     @Test fun aMaskIsMadeShapedAndChangesOnlyItsPart() {
         show()
-        tool("Masking")
+        tool("Masks")
         rule.onNodeWithText("Tap the plus to add one", substring = true).assertIsDisplayed()
         // nothing to change yet
         rule.onNodeWithText("Light").assertIsNotEnabled()
@@ -72,8 +72,8 @@ class MaskToolTest : EditorOnScreen() {
         assertEquals(Adjust(), edit.adjust)
         picture("mask-light")
         // a swipe over the photo belongs to the mask as well
-        on { go(at(0.3f, 0.5f), at(0.6f, 0.5f)) }
-        assertTrue("${mask.adjust.exposure}", mask.adjust.exposure > -1f)
+        on { go(at(0.3f, 0.5f), at(0.4f, 0.5f)) }
+        assertTrue("${mask.adjust.exposure}", mask.adjust.exposure > -1.45f && mask.adjust.exposure < 0f)
         assertEquals(Adjust(), edit.adjust)
         section("Color")
         slide("Hue", 0.5f)
@@ -82,12 +82,12 @@ class MaskToolTest : EditorOnScreen() {
         assertTrue(there("Color is changed") && there("Light is changed") && !there("Detail is changed"))
         button("Done").performClick()
         rule.waitForIdle()
-        assertTrue(there("Masking is changed"))
+        assertTrue(there("Masks is changed"))
     }
 
     @Test fun theHandlesOfARadial() {
         show()
-        tool("Masking")
+        tool("Masks")
         add("Radial")
         val v = mask.pieces[0].v
         assertEquals(0.5f, v[0], 0.001f)
@@ -116,7 +116,7 @@ class MaskToolTest : EditorOnScreen() {
 
     @Test fun aLinearAndItsStepsForTalkBack() {
         show(PhotoEdit(cut = Edit(quarter = 1)))
-        tool("Masking")
+        tool("Masks")
         add("Linear")
         picture("mask-linear")
         // it goes from top to bottom on the screen, also when the photo was turned
@@ -134,7 +134,7 @@ class MaskToolTest : EditorOnScreen() {
 
     @Test fun aBrushPaintsErasesAndItsNumbersAreDragged() {
         show()
-        tool("Masking")
+        tool("Masks")
         add("Brush")
         fun strokes() = mask.pieces[0].strokes
         on { go(at(0.3f, 0.4f), at(0.7f, 0.4f)) }
@@ -166,9 +166,21 @@ class MaskToolTest : EditorOnScreen() {
         assertEquals(3, strokes().size)
     }
 
+    /** The notes of a photo hold only so much. A stroke that would never be saved is not taken, and it says why. */
+    @Test fun aPhotoFullOfStrokesTakesNoMore() {
+        val points = List(1_500) { com.xlab.core.edit.Spot((it % 50) / 50f, (it / 50) / 30f) }
+        val many = List(12) { com.xlab.core.edit.Stroke(points, 0.005f) }
+        show(PhotoEdit(masks = listOf(Mask("Full", listOf(Piece(PieceKind.BRUSH, strokes = many))))))
+        tool("Masks")
+        press("Full")
+        on { go(at(0.3f, 0.4f), at(0.7f, 0.4f)) }
+        assertEquals(12, mask.pieces[0].strokes.size)
+        rule.onNodeWithText("no room for more brush strokes", substring = true).assertIsDisplayed()
+    }
+
     @Test fun brightnessAndColorAreTapped() {
         show()
-        tool("Masking")
+        tool("Masks")
         add("Brightness")
         on { click(at(0.5f, 0.1f)) }
         val v = mask.pieces[0].v
@@ -188,7 +200,7 @@ class MaskToolTest : EditorOnScreen() {
 
     @Test fun partsAreAddedTakenAwayInvertedAndDeleted() {
         show()
-        tool("Masking")
+        tool("Masks")
         add("Linear")
         part("Take away from it", "Radial")
         part("Keep only where both are", "Brightness")
@@ -216,7 +228,7 @@ class MaskToolTest : EditorOnScreen() {
 
     @Test fun theMenuOfAMask() {
         show(PhotoEdit(masks = listOf(Mask("Sky", listOf(Piece(PieceKind.LINEAR, listOf(0.5f, 0.2f, 0.5f, 0.6f))), Adjust(exposure = -1f)))))
-        tool("Masking")
+        tool("Masks")
         press("Sky")
         fun names() = edit.masks.map { it.name }
         more("Duplicate and invert")
@@ -237,7 +249,7 @@ class MaskToolTest : EditorOnScreen() {
         section("Light")
         slide("Amount", 0.4f)
         assertEquals(0.4f, mask.amount, 0f)
-        rule.onNodeWithText("Reset").performScrollTo().performClick()
+        tap("Reset")
         rule.waitForIdle()
         // the amount is no slider of the light
         assertEquals(0f, mask.adjust.exposure, 0f)
@@ -247,7 +259,7 @@ class MaskToolTest : EditorOnScreen() {
     @Test fun theCrossLeavesTheMasksAsTheyWere() {
         val one = PhotoEdit(masks = listOf(Mask("Sky", listOf(Piece(PieceKind.LINEAR, listOf(0.5f, 0.2f, 0.5f, 0.6f))), Adjust(exposure = -1f))))
         show(one)
-        tool("Masking")
+        tool("Masks")
         add("Radial")
         button("Leave it as it was").performClick()
         rule.waitForIdle()
@@ -255,7 +267,7 @@ class MaskToolTest : EditorOnScreen() {
         undo()
         assertEquals(2, edit.masks.size)
         // a step back can take away the mask that is open
-        tool("Masking")
+        tool("Masks")
         press("Mask 1")
         section("Light")
         undo()
@@ -274,7 +286,7 @@ class MaskToolTest : EditorOnScreen() {
             return ((v shr 16 and 255) - (v and 255)) / 255f
         }
         show()
-        tool("Masking")
+        tool("Masks")
         val plain = red()
         add("Radial")
         assertTrue("it changes nothing yet, so it is shown", red() > plain + 0.15f)
@@ -288,6 +300,8 @@ class MaskToolTest : EditorOnScreen() {
         rule.waitForIdle()
         assertTrue(red() > plain + 0.15f)
         photo.performTouchInput { up() }
+        rule.waitForIdle()
+        assertTrue("it stays for a moment", red() > plain + 0.15f)
         rule.mainClock.advanceTimeBy(1_500)
         assertEquals(plain, red(), 0.03f)
         more("Always show it in red")
@@ -299,7 +313,7 @@ class MaskToolTest : EditorOnScreen() {
 
     private fun fits(name: String) {
         show()
-        tool("Masking")
+        tool("Masks")
         add("Brush")
         for (n in listOf("Size", "Feather", "Flow", "Eraser", "Invert this part", "Delete this part", "New mask", "Mask 1", "Add or take away", "More about Mask 1")) button(n).performScrollTo().assertIsDisplayed()
         for (n in listOf("Leave it as it was", "Done")) button(n).assertIsDisplayed()

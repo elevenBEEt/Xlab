@@ -87,8 +87,8 @@ import com.xlab.core.edit.effectSliders
 import com.xlab.core.edit.hueSlider
 import com.xlab.core.edit.lightSliders
 import com.xlab.core.edit.maskPicture
-import com.xlab.core.edit.onPhoto
 import com.xlab.core.edit.maskSliders
+import com.xlab.core.edit.onPhoto
 import com.xlab.core.edit.textWithin
 import com.xlab.core.edit.thinned
 import com.xlab.core.raw.PackedImage
@@ -173,7 +173,7 @@ internal fun MaskPanel(edit: PhotoEdit, t: EditTools, act: EditActions, adjust: 
 /** The masks at the right edge of the photo: a plus, a small picture of each, and under the chosen one what it is made of. */
 @Composable
 internal fun MaskStrip(edit: PhotoEdit, t: EditTools, touch: Touching, act: EditActions, modifier: Modifier = Modifier) = Column(
-    modifier.padding(end = 8.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(alpha = 0.6f)).verticalScroll(rememberScrollState()).padding(4.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally,
+    modifier.padding(end = 8.dp).clip(RoundedCornerShape(16.dp)).background(Raised.copy(alpha = 0.8f)).verticalScroll(rememberScrollState()).padding(4.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally,
 ) {
     val choose = { i: Int?, piece: Int ->
         t.leave()
@@ -285,7 +285,7 @@ internal fun PartStrip(edit: PhotoEdit, t: EditTools, act: EditActions, modifier
     val p = m.pieces.getOrNull(k) ?: return
     fun put(to: Piece) = edit.withMask(t.mask, m.withPiece(k, to))
     fun value(i: Int, v: Float) = act.change(put(p.copy(v = p.v.mapIndexed { n, old -> if (n == i) v else old })), "piece.$i")
-    Column(modifier.padding(start = 8.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(alpha = 0.6f)).verticalScroll(rememberScrollState()).padding(4.dp), Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally) {
+    Column(modifier.padding(start = 8.dp).clip(RoundedCornerShape(16.dp)).background(Raised.copy(alpha = 0.8f)).verticalScroll(rememberScrollState()).padding(4.dp), Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally) {
         when (p.kind) {
             PieceKind.BRUSH -> {
                 EdgeDial("Size", t.size, 0.005f..0.25f, 0.06f, t, 400f) { t.size = it }

@@ -342,6 +342,34 @@ class EditPageTest {
         assertEquals(1, app.photos().size)
     }
 
+    /** A mask lies where it was put, in the copy as well as when that is opened again. */
+    @Test fun aMaskIsSavedAndCanBeChangedAgain() {
+        shoot("Photo")
+        val before = colorOf(app.photos().single().uri, 0.1f) to colorOf(app.photos().single().uri, 0.9f)
+        open()
+        rule.openTool("Masks")
+        rule.onNodeWithContentDescription("New mask").performClick()
+        rule.onNodeWithText("Linear").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Light").performClick()
+        rule.waitForIdle()
+        slide("Exposure", -2f)
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Done").performClick()
+        rule.waitForIdle()
+        save(2)
+        val copy = app.photos().maxBy { it.uri.lastPathSegment!!.toLong() }.uri
+        assertTrue("${colorOf(copy, 0.1f)} ${before.first}", colorOf(copy, 0.1f)[2] < before.first[2] - 60)
+        for ((a, b) in colorOf(copy, 0.9f).zip(before.second)) assertEquals(b.toFloat(), a.toFloat(), 4f)
+        edit()
+        rule.openTool("Masks")
+        rule.onNodeWithContentDescription("Mask 1").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Light").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("-2.00").assertIsDisplayed()
+    }
+
     /** Swiping back asks as well, whatever was changed since the page opened, and asks nothing once it was all taken back. */
     @Test fun theBackGestureKnowsWhatWasChanged() {
         shoot("Photo")

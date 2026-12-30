@@ -167,7 +167,7 @@ class EditActions(
 }
 
 /** What there is to do with a photo, in the row at the very bottom. */
-internal val tools = listOf("Presets" to Glyph.FILM, "Crop" to Glyph.CROP, "Edit" to Glyph.EDIT, "Masking" to Glyph.MASKING)
+internal val tools = listOf("Presets" to Glyph.FILM, "Crop" to Glyph.CROP, "Edit" to Glyph.EDIT, "Masks" to Glyph.MASKING)
 
 /** The parts of Edit, in the row above it. */
 internal val sections = listOf("Light" to Glyph.LIGHT, "Color" to Glyph.COLOR, "Effects" to Glyph.EFFECTS, "Detail" to Glyph.DETAIL, "Extras" to Glyph.EXTRAS)
@@ -232,7 +232,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
     val tab = if (main != "Edit") main else if (folded) "" else section
     val pages = pagesOf(tab)
     val page = pages.getOrNull(t.pages[tab] ?: 0) ?: pages.firstOrNull()
-    val masking = main == "Masking"
+    val masking = main == "Masks"
     val mask = t.maskOf(edit).takeIf { masking }
     // it can be gone after a step back, and its sliders with it
     if (masking && mask == null) t.maskSection = ""
@@ -298,7 +298,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().then(height)) {
                 when (tab) {
                     "Presets" -> PresetPanel(ui, t, act)
-                    "Masking" -> MaskPanel(edit, t, act, adjust)
+                    "Masks" -> MaskPanel(edit, t, act, adjust)
                     "Crop" -> CropPanel(edit, ui.taken.cut.shape, t, source, act)
                     "Light" -> LightPanel({ go { section = it } }, edit, t, source, act, adjust)
                     "Color" -> ColorPanel({ go { section = it } }, edit, t, source, act, adjust)
@@ -344,11 +344,11 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
         if (main == "Crop") Task("Crop", edit.cut, { edit.copy(cut = it) }, ui.working, act) { go { main = "" } }
-        else if (masking) Task("Masking", edit.masks, { edit.copy(masks = it) }, ui.working, act) { go { main = "" } }
+        else if (masking) Task("Masks", edit.masks, { edit.copy(masks = it) }, ui.working, act) { go { main = "" } }
         else ButtonRow(tools.size) { each ->
             for ((name, glyph) in tools) {
                 val on = main == name
-                val changed = if (name == "Edit") used.any { k -> sections.any { it.first == k } } else if (name == "Masking") edit.masks.isNotEmpty() else name in used
+                val changed = if (name == "Edit") used.any { k -> sections.any { it.first == k } } else if (name == "Masks") edit.masks.isNotEmpty() else name in used
                 // with a tool open the words make room for it
                 ToolButton(name, glyph, each.folding(on) { go { if (it) main = "" } }, on, changed, !ui.working, words = main.isEmpty()) { if (on && back != null) back.go() else go { main = if (on) "" else name; folded = false } }
             }

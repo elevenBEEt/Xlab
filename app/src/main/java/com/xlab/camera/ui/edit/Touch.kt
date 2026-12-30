@@ -138,7 +138,7 @@ class Touching(val edit: PhotoEdit, val act: EditActions, val t: EditTools, val 
         "Color" -> colorTouch()
         "Mixer" -> mixerTouch()
         "Crop" -> cropTouch()
-        "Masking" -> maskTouch()
+        "Masks" -> maskTouch()
         else -> null
     }
 
