@@ -37,6 +37,8 @@ import com.xlab.core.render.Frame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -114,6 +116,22 @@ class EditPageTest {
         save(3)
         val back = app.photos().first { it.uri != first.uri && it.uri != copy.uri }
         colorOf(back.uri, 0.8f).zip(before).forEach { (a, b) -> assertEquals("$before", b.toFloat(), a.toFloat(), 2f) }
+    }
+
+    @Test fun shadowsAreSavedAsShown() {
+        shoot("Photo")
+        val first = app.photos().single()
+        open()
+        rule.onNodeWithText("Light").performClick()
+        slide("Shadows", 1f)
+        val before = colorOf(first.uri, 0.8f)
+        val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
+        fun shown() = photo.captureToImage().asAndroidBitmap().let { b -> b.getPixel(b.width / 2, (b.height * 0.75f).toInt()).let { listOf(it shr 16 and 255, it shr 8 and 255, it and 255) } }
+        rule.waitUntil(20_000) { shown()[1] > before[1] * 1.2f }
+        val seen = shown()
+        save(2)
+        val saved = colorOf(app.photos().first { it.uri != first.uri }.uri, 0.75f)
+        saved.zip(seen).forEach { (a, b) -> assertEquals("saved $saved, shown $seen, before $before", b.toFloat(), a.toFloat(), 3f) }
     }
 
     @Test fun nothingIsLostWithoutAQuestion() {

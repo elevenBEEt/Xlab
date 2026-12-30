@@ -82,7 +82,7 @@ class EditColorTest {
     @Test fun lightNeverTurnsOver() {
         val r = Random(3)
         val ends = listOf(-1f, 0f, 1f)
-        val corners = ends.flatMap { c -> ends.flatMap { h -> ends.flatMap { s -> ends.flatMap { w -> ends.map { b -> Adjust(0f, c, h, s, w, b) } } } } }
+        val corners = ends.flatMap { c -> ends.flatMap { w -> ends.map { b -> Adjust(contrast = c, whites = w, blacks = b) } } }
         for (a in corners + List(300) { wild(r) }) {
             val color = EditColor(PhotoEdit(adjust = a), Films(null, null))
             var last = -1f
@@ -96,12 +96,6 @@ class EditColorTest {
 
     @Test fun eachLightSliderWorksWhereItSays() {
         fun change(a: Adjust, v: Float) = after(a, v, v, v)[0] - v
-        assertTrue(change(Adjust(shadows = 1f), 0.25f) > 0.1f)
-        assertTrue(change(Adjust(shadows = -1f), 0.25f) < -0.05f)
-        assertTrue(abs(change(Adjust(shadows = 1f), 0.85f)) < 0.02f)
-        assertTrue(change(Adjust(highlights = -1f), 0.75f) < -0.05f)
-        assertTrue(change(Adjust(highlights = 1f), 0.75f) > 0.05f)
-        assertTrue(abs(change(Adjust(highlights = -1f), 0.15f)) < 0.02f)
         assertTrue(change(Adjust(blacks = -1f), 0.08f) < -0.03f && abs(change(Adjust(blacks = -1f), 0.5f)) < 0.02f)
         assertTrue(change(Adjust(whites = 1f), 0.92f) > 0.03f && abs(change(Adjust(whites = 1f), 0.5f)) < 0.02f)
         assertTrue(change(Adjust(contrast = 1f), 0.2f) < -0.05f && change(Adjust(contrast = 1f), 0.8f) > 0.05f)
@@ -114,19 +108,6 @@ class EditColorTest {
             val a = wild(r).let { it.copy(exposure = it.exposure * 0.3f) }
             val p = after(a, *skin)
             if (p.max() - p.min() > 0.03f) assertEquals("$a", hue(skin), hue(p), 0.5f)
-        }
-    }
-
-    @Test fun liftedShadowsKeepTheirColor() {
-        // how colorful it is for how bright it is, as the eye sees it
-        fun color(p: FloatArray) = (p.max() - p.min()) / p.max()
-        for (p in listOf(floatArrayOf(0.3f, 0.12f, 0.1f), floatArrayOf(0.12f, 0.25f, 0.1f), floatArrayOf(0.1f, 0.15f, 0.3f))) {
-            val lifted = after(Adjust(shadows = 1f), *p)
-            assertTrue("${lifted.toList()}", color(lifted) > 0.85f * color(p))
-        }
-        for (p in listOf(floatArrayOf(0.85f, 0.6f, 0.5f), floatArrayOf(0.5f, 0.65f, 0.85f))) {
-            val held = after(Adjust(highlights = -1f), *p)
-            assertTrue("${held.toList()}", color(held) > 0.85f * color(p))
         }
     }
 

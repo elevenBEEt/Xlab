@@ -38,12 +38,12 @@ import com.xlab.core.edit.EDIT_TABLE
 import com.xlab.core.edit.EditColor
 import com.xlab.core.edit.Films
 import com.xlab.core.edit.History
+import com.xlab.core.edit.LitCopy
 import com.xlab.core.edit.PhotoEdit
 import com.xlab.core.edit.bakeEdit
 import com.xlab.core.edit.histogram
 import com.xlab.core.look.LUT_SIZE
 import com.xlab.core.look.Look
-import com.xlab.core.raw.PackedImage
 import com.xlab.core.render.Edit
 import com.xlab.core.render.Extras
 import com.xlab.core.render.colorAt
@@ -159,8 +159,8 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
     // its name says the film of the copy, not of the photo it was made from
     var copied by remember(photo) { mutableStateOf(false) }
     var history by remember(photo) { mutableStateOf(History(fresh)) }
-    var picture by remember { mutableStateOf<PackedImage?>(null) }
-    var rough by remember { mutableStateOf<PackedImage?>(null) }
+    var picture by remember { mutableStateOf<LitCopy?>(null) }
+    var rough by remember { mutableStateOf<LitCopy?>(null) }
     var shown by remember { mutableStateOf<Bitmap?>(null) }
     var before by remember { mutableStateOf<Bitmap?>(null) }
     var comparing by remember { mutableStateOf(false) }
@@ -189,14 +189,14 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
         }
         withContext(Dispatchers.IO) { runCatching { context.loadOriginal(original, 1800) } }
             .onSuccess {
-                rough = withContext(Dispatchers.Default) { it.half() }
-                picture = it
+                rough = withContext(Dispatchers.Default) { LitCopy(it.half()) }
+                picture = LitCopy(it)
             }
             .onFailure {
                 Diagnostics.log("Could not open an original", it)
                 problem = "This photo could not be opened"
             }
-        val whole = picture ?: return@LaunchedEffect
+        val whole = picture?.picture ?: return@LaunchedEffect
         small = withContext(Dispatchers.Default) {
             val w = 96
             val h = 128
@@ -210,11 +210,11 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
         val from = small ?: return@LaunchedEffect
         samples = withContext(Dispatchers.Default) {
             val all = listOf("" to PhotoEdit()) + looks.map { it.id to PhotoEdit(it.id) } + mine.map { it.id to it.edit }
-            all.associate { (id, e) -> id to lookSample(from, bakeEdit(e, films(e), 17), e.finish(filmOf(e))) }
+            all.associate { (id, e) -> id to lookSample(litSample(from, e.adjust), bakeEdit(e, films(e), 17), e.finish(filmOf(e))) }
         }
     }
-    suspend fun draw(from: PackedImage, e: PhotoEdit, size: Int) = withContext(Dispatchers.Default) {
-        oneAtATime.withLock { showEdited(from, filmOf(e), bakeEdit(e, films(e), size), e, taken) }
+    suspend fun draw(from: LitCopy, e: PhotoEdit, size: Int) = withContext(Dispatchers.Default) {
+        oneAtATime.withLock { showEdited(from.of(e.adjust), filmOf(e), bakeEdit(e, films(e), size), e, taken) }
     }
     // a small copy follows the finger, and the clear one comes once it rests
     val quick by rememberUpdatedState<suspend () -> Unit> {
@@ -265,7 +265,7 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
                 rough?.let { from ->
                     scope.launch {
                         val e = history.now
-                        withContext(Dispatchers.Default) { EditColor(e, films(e)).familyOf(colorAt(from, e.cut, at.x, at.y)) }?.let {
+                        withContext(Dispatchers.Default) { EditColor(e, films(e)).familyOf(colorAt(from.picture, e.cut, at.x, at.y)) }?.let {
                             family = it
                             touched = at
                         }
@@ -273,7 +273,7 @@ private fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>, 
                 }
             },
             move = { dx, dy, factor ->
-                picture?.let { p ->
+                picture?.picture?.let { p ->
                     val e = history.now
                     val (w, h) = turnedSize(p.width, p.height, e.cut.quarter, e.cut.angle)
                     history = history.put(e.copy(cut = e.cut.moved(dx, dy, factor, w, h)), "move")
