@@ -6,7 +6,7 @@ import com.xlab.core.edit.lightSliders
 import com.xlab.core.edit.Mix
 import com.xlab.core.edit.History
 import com.xlab.core.edit.PhotoEdit
-import com.xlab.camera.ui.EditUi
+import com.xlab.camera.ui.edit.EditUi
 import com.xlab.camera.save.Preset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.asImageBitmap
@@ -76,8 +76,8 @@ import com.xlab.camera.ui.CameraScreen
 import com.xlab.camera.ui.CameraUi
 import com.xlab.camera.ui.TestingHud
 import com.xlab.core.face.Area
-import com.xlab.camera.ui.EditActions
-import com.xlab.camera.ui.EditPhoto
+import com.xlab.camera.ui.edit.EditActions
+import com.xlab.camera.ui.edit.EditPhoto
 import com.xlab.camera.ui.HeatWarning
 import com.xlab.camera.ui.LocalTables
 import com.xlab.camera.ui.LookActions
