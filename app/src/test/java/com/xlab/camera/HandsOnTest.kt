@@ -124,7 +124,7 @@ class HandsOnTest : EditorOnScreen() {
 
     /** Zoomed in, the marks are made from what is seen there, at once and in the right place. */
     @Test fun lostLightFollowsTheFingerCloseUp() {
-        source = com.xlab.core.raw.PackedImage(600, 450, IntArray(270_000) { (if (it % 600 < 300) 1f else 0f).let { v -> com.xlab.core.raw.PackedImage.pack(v, v, v) } })
+        source = com.xlab.core.raw.PackedImage(600, 450, IntArray(270_000) { (if (it % 600 < 270) 1f else 0f).let { v -> com.xlab.core.raw.PackedImage.pack(v, v, v) } })
         closeOnly = true
         show()
         tool("Light")
@@ -137,12 +137,12 @@ class HandsOnTest : EditorOnScreen() {
         val exposure = rule.onNodeWithContentDescription("Exposure")
         exposure.performTouchInput { down(center) }
         rule.mainClock.advanceTimeBy(500)
-        // white on the left and black on the right, half each
-        rule.waitUntil(5_000) { Thread.sleep(30); rule.waitForIdle(); red() in 400..500 && blue() in 400..500 }
+        // white on the left and black on the right. The middle third is seen, so a third of that is white
+        rule.waitUntil(5_000) { Thread.sleep(30); rule.waitForIdle(); red() in 270..360 && blue() in 540..630 }
         picture("clipping-close")
         exposure.performTouchInput { repeat(12) { moveBy(Offset(-width * 0.03f, 0f)) } }
         assertTrue("${edit.adjust}", edit.adjust.exposure < -2f)
-        rule.waitUntil(5_000) { Thread.sleep(30); rule.waitForIdle(); red() == 0 && blue() in 400..500 }
+        rule.waitUntil(5_000) { Thread.sleep(30); rule.waitForIdle(); red() == 0 && blue() in 540..630 }
         exposure.performTouchInput { up() }
     }
 
