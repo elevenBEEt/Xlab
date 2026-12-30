@@ -41,7 +41,7 @@ What it aims for:
 | **RAW** | A 12 MP DNG for a RAW editor, with a normal photo beside it. Xlab cannot open the DNG itself yet | 1 |
 | **HDR** | Bright sky and dark shadows in one picture | 3 to 8, you choose |
 | **Night** | Dark places, when you can hold still for a moment | 4 to 15, you choose |
-| **Manual** | Your own shutter time, ISO, light and focus | Several, or one when the shutter time is long |
+| **Manual** | Your own shutter time, ISO, light and focus | Several, or one when you choose it or the shutter time is long |
 
 - **A deep editor.** The camera saves a natural picture and keeps a clean original. Edit starts from exactly that: light, color, curves,
   eight colors one by one, films, warm, cool and black and white presets, cut and extras. Every step can be undone, holding the photo
@@ -92,7 +92,7 @@ pass. A kept original is a second JPEG of the same picture, cut to 4:3, written 
 <br>
 
 - **HDR and Manual** use one short frame, which keeps the highlights, and two or more long ones, which keep the shadows clean
-  (`BracketPlan.kt`, `Merge.kt`). Manual takes a single frame when the shutter time is long.
+  (`BracketPlan.kt`, `Merge.kt`). Manual takes a single frame when the shutter time is long, or when Frames is set to One.
 - **HDR** also takes one frame that is two stops darker than the short one. It takes the short one's place only when that is too bright
   for the sensor in more than half a percent of the picture and the darker one saves a good part of it, or a third of a percent of the
   picture (`needsDarker` in `BracketPlan.kt`). Otherwise it is dropped before any work is done.

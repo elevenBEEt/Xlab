@@ -140,7 +140,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
     private suspend fun ordinary(recipe: Recipe, kind: String, facts: MutableMap<String, Any?>) {
         val m = meter()
         // in the dark two more frames are needed to stay clean
-        val frames = photoFrames(m.iso)
+        val frames = if (recipe.manual.oneFrame) 1 else photoFrames(m.iso)
         bracket(recipe, m, frames, 2f, PHOTO_TONE, kind, facts)
     }
 
