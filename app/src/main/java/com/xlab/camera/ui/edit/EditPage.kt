@@ -35,6 +35,7 @@ import com.xlab.camera.ui.Quiet
 import com.xlab.camera.ui.Raised
 import com.xlab.camera.ui.TextAction
 import com.xlab.camera.ui.correction
+import com.xlab.camera.ui.hiddenLooks
 import com.xlab.camera.ui.litSample
 import com.xlab.camera.ui.lookSample
 import com.xlab.camera.ui.visibleLooks
@@ -234,7 +235,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     EditPhoto(
         EditUi(
             before ?: shown, edit, visibleLooks(looks, settings, edit.film), samples, mine, history.canUndo, history.canRedo, bars, family, touched, before != null, problem, working,
-            if (before != null) beforeClose else close, rough, busy,
+            if (before != null) beforeClose else close, rough, settings.favourites().toSet(), busy,
         ),
         EditActions(
             ::leave,
@@ -268,8 +269,12 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
             },
             // close to the whole photo, the picture on the screen is as sharp as the screen
             closer = { part = it?.takeIf { p -> (p.right - p.left) * (p.bottom - p.top) < 0.55f } },
-            keepPreset = { name -> model.app.presets.add(name, history.now) },
+            keepPreset = { name, shares, group -> model.app.presets.add(name, history.now, shares, group) },
             deletePreset = { model.app.presets.delete(it.id) },
+            changePreset = { model.app.presets.change(it) },
+            swapPresets = { a, b -> model.app.presets.swap(a.id, b.id) },
+            favouriteFilm = { id, on -> model.favourite(id, on) },
+            hideFilm = { id -> model.set(Keys.HIDDEN_LOOKS, (settings.hiddenLooks() + id).joinToString(",")) },
             save = {
                 working = true
                 problem = null

@@ -218,6 +218,19 @@ class EditPageTest {
         assertEquals(1, app.photos().count { it.name.endsWith("_Edited.jpg") })
     }
 
+    @Test fun hidingAFilmKeepsOthersHidden() {
+        shoot("Photo")
+        val model = open()
+        val films = model.looks.value.filter { it.group.isEmpty() }
+        model.set(com.xlab.core.settings.Keys.HIDDEN_LOOKS, films[3].id)
+        rule.onNodeWithText("Presets").performScrollTo().performClick()
+        rule.onNodeWithText(films[0].name).performScrollTo().performClick()
+        rule.onNodeWithContentDescription("More about ${films[0].name}").performScrollTo().performClick()
+        rule.onNodeWithText("Hide").performClick()
+        rule.waitForIdle()
+        assertEquals(setOf(films[0].id, films[3].id), model.settings.value.text(com.xlab.core.settings.Keys.HIDDEN_LOOKS).split(",").toSet())
+    }
+
     @Test fun aPresetOfMyOwnShowsItsShadowsInItsTile() {
         shoot("Photo")
         val before = colorOf(app.photos().single().uri, 0.8f)

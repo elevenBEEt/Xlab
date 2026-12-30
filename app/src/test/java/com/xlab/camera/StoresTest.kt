@@ -107,6 +107,54 @@ class StoresTest {
         assertEquals(forExif(text), ExifInterface(file).getAttribute(ExifInterface.TAG_USER_COMMENT))
     }
 
+    @Test fun aPresetKeptByAnOlderVersionStaysAndCanBeChanged() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<App>()
+        java.io.File(app.filesDir, "presets").mkdirs()
+        // these two lines are all that version 0.58 wrote
+        java.io.File(app.filesDir, "presets/1700000000000.preset").writeText("Beach day\nXlab edit 1;film=gold;strength=0.5;shadows=0.4")
+        val store = com.xlab.camera.save.PresetStore(app)
+        val edit = com.xlab.core.edit.PhotoEdit("gold", 0.5f, com.xlab.core.edit.Adjust(shadows = 0.4f))
+        val p = store.presets.value.single()
+        assertEquals("Beach day" to edit, p.name to p.edit)
+        assertEquals(com.xlab.core.edit.Share.colors, p.shares)
+        store.change(p.copy(favourite = true))
+        assertEquals(p.copy(favourite = true), com.xlab.camera.save.PresetStore(app).presets.value.single())
+        store.deleteAll()
+    }
+
+    @Test fun anyGroupCanBeNamed() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<App>()
+        val store = com.xlab.camera.save.PresetStore(app)
+        val group = "Sun; sea=100% & hidden=true"
+        store.add("One", com.xlab.core.edit.PhotoEdit("gold"), setOf(com.xlab.core.edit.Share.FILM), group)
+        val p = com.xlab.camera.save.PresetStore(app).presets.value.single()
+        assertEquals(group to false, p.group to p.hidden)
+        assertEquals(setOf(com.xlab.core.edit.Share.FILM), p.shares)
+        store.deleteAll()
+    }
+
+    @Test fun presetsStayInTheOrderTheyWereMovedTo() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<App>()
+        val store = com.xlab.camera.save.PresetStore(app)
+        for (n in listOf("One", "Two", "Three")) store.add(n, com.xlab.core.edit.PhotoEdit("gold"))
+        fun names() = com.xlab.camera.save.PresetStore(app).presets.value.map { it.name }
+        assertEquals(listOf("One", "Two", "Three"), names())
+        val (one, two, three) = store.presets.value
+        store.swap(three.id, two.id)
+        assertEquals(listOf("One", "Three", "Two"), names())
+        store.swap(one.id, "gone")
+        assertEquals(listOf("One", "Three", "Two"), names())
+        // hidden ones stay hidden, and the one between stays between
+        store.change(three.copy(hidden = true, order = store.presets.value[1].order))
+        store.swap(one.id, two.id)
+        assertEquals(listOf("Two", "Three", "One"), names())
+        assertEquals(listOf(false, true, false), com.xlab.camera.save.PresetStore(app).presets.value.map { it.hidden })
+        store.swap(one.id, two.id)
+        store.add("Four", com.xlab.core.edit.PhotoEdit("gold"))
+        assertEquals(listOf("One", "Three", "Two", "Four"), names())
+        store.deleteAll()
+    }
+
     @Test fun aPresetKeepsColorsAndNothingOfThePhotoItWasMadeOn() {
         val edit = com.xlab.core.edit.PhotoEdit("gold", 0.5f, com.xlab.core.edit.Adjust(shadows = 0.4f), com.xlab.core.render.Edit(quarter = 1), com.xlab.core.render.Extras(border = "white"))
         val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<App>()

@@ -31,6 +31,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import com.xlab.camera.save.Preset
 import com.xlab.camera.save.showEdited
 import com.xlab.camera.ui.XlabTheme
 import com.xlab.camera.ui.edit.EditActions
@@ -73,6 +74,7 @@ abstract class EditorOnScreen {
     /** The app needs a moment to find a color. Then it waits here until [answer] is called. */
     var slowly = false
     var answer: (() -> Unit)? = null
+    var mine by mutableStateOf(emptyList<Preset>())
     var family by mutableIntStateOf(0)
     /** How far the photo was moved in its frame. */
     var framed = 0f
@@ -98,10 +100,12 @@ abstract class EditorOnScreen {
                         val picture = remember(if (closeOnly) Unit else edit) { showEdited(worked.of(edit), null, bakeEdit(edit, Films(null, null), 17), edit, 1L) }
                         val close = if (!closeOnly) null else part?.let { remember(edit, it) { showCloseUp(worked.of(edit), null, bakeEdit(edit, Films(null, null), 17), edit, 1L, 0f, it) } }
                         EditPhoto(
-                            EditUi(picture, edit, films, comparing = comparing, close = close, canUndo = history.canUndo, family = family, source = small),
+                            EditUi(picture, edit, films, mine = mine, comparing = comparing, close = close, canUndo = history.canUndo, family = family, source = small),
                             EditActions(
                                 change = { e, key -> history = history.put(e, key) }, done = { history = history.settled() }, undo = { history = history.undo() }, move = { dx, _, _ -> framed += dx }, closer = { part = it },
                                 family = { family = it }, compare = { comparing = it },
+                                keepPreset = { n, s, g -> mine = mine + Preset("p${mine.size}", n, edit, s, g) }, changePreset = { p -> mine = mine.map { if (it.id == p.id) p else it } },
+                                swapPresets = { p, q -> mine = mine.map { if (it.id == p.id) q else if (it.id == q.id) p else it } }, deletePreset = { mine = mine - it },
                                 pick = { at, picked ->
                                     val tell = { EditColor(history.now, Films(null, null)).familyOf(colorAt(source, history.now.cut, at.x, at.y)).let { if (it != null) family = it; picked(it) } }
                                     if (slowly) answer = tell else tell()
