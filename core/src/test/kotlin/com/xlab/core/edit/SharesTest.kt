@@ -44,6 +44,28 @@ class SharesTest {
         assertEquals(a, a.scaled(1f))
     }
 
+    @Test fun aBlackAndWhiteFilmStaysSoHoweverStrong() {
+        val film = com.xlab.core.look.Look("mono", "Mono", contrast = 0.3f, mono = listOf(0.5f, 0.4f, 0.1f))
+        fun paint(strength: Float, r: Float, g: Float, b: Float) = floatArrayOf(r, g, b).also { EditColor(PhotoEdit("mono", strength), Films(null, film)).paint(it) }
+        for (s in listOf(1f, 1.001f, 1.5f, 2f)) for (c in listOf(Triple(0.75f, 0.55f, 0.45f), Triple(0.2f, 0.4f, 0.9f), Triple(0f, 1f, 0f))) {
+            val p = paint(s, c.first, c.second, c.third)
+            assertTrue("$s $c ${p.toList()}", p.max() - p.min() < 0.004f)
+        }
+        // no jump past 100, and its light goes on
+        val at = listOf(1f, 1.001f, 2f).map { paint(it, 0.75f, 0.55f, 0.45f)[1] }
+        assertEquals(at[0], at[1], 0.002f)
+        assertTrue("$at", kotlin.math.abs(at[2] - at[0]) > 0.004f)
+    }
+
+    @Test fun anAmountOfNothingIsNoChangeAndNoFilmHasNoStrength() {
+        val grey = PhotoEdit(strength = 0.5f, adjust = Adjust(grey = true, greys = List(8) { 0.4f }))
+        assertEquals(PhotoEdit(), PhotoEdit().withPreset(grey, Share.colors, 0f))
+        val half = PhotoEdit().withPreset(grey, Share.colors, 0.5f)
+        assertTrue(half.adjust.grey)
+        assertEquals(List(8) { 0.2f }, half.adjust.greys)
+        assertEquals(1f, half.strength, 0f)
+    }
+
     @Test fun aFilmCanBeTwiceAsStrong() {
         val film = com.xlab.core.look.Look("warm", "Warm", saturation = 1.3f)
         fun paint(strength: Float, r: Float, g: Float, b: Float) = floatArrayOf(r, g, b).also { EditColor(PhotoEdit("warm", strength), Films(null, film)).paint(it) }

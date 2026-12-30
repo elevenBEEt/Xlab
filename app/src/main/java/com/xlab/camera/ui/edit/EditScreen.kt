@@ -117,8 +117,8 @@ class EditActions(
     val keepPreset: (name: String, shares: Set<Share>, group: String) -> Unit = { _, _, _ -> },
     val deletePreset: (Preset) -> Unit = {},
     val changePreset: (Preset) -> Unit = {},
-    /** To the left with -1, to the right with 1. */
-    val movePreset: (Preset, Int) -> Unit = { _, _ -> },
+    /** They change places. */
+    val swapPresets: (Preset, Preset) -> Unit = { _, _ -> },
     val favouriteFilm: (String, Boolean) -> Unit = { _, _ -> },
     val hideFilm: (String) -> Unit = {},
     val save: () -> Unit = {},

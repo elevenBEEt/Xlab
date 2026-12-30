@@ -164,7 +164,7 @@ internal fun gradingLight(g: Grading): (Float) -> Float {
 }
 
 /** Does what an edit does to colors. It keeps notes while it works, so each thread needs one of its own. */
-class EditColor(edit: PhotoEdit, films: Films) {
+class EditColor(edit: PhotoEdit, private val films: Films) {
     private val a = edit.adjust
     private val warm = if (a.temperature == 0f && a.tint == 0f) null else {
         val r = 2f.pow(0.55f * a.temperature + 0.2f * a.tint)
@@ -227,6 +227,8 @@ class EditColor(edit: PhotoEdit, films: Films) {
             developed?.invoke(plain)
         }
         if (film != null) film.invoke(p) else plain.copyInto(p)
+        // past the grey of a black and white film would come the opposite color, so there only its light and tint go on
+        if (strength > 1f) films.film?.mono?.takeIf { it.isNotEmpty() }?.let { m -> plain.fill((plain[0] * m[0] + plain[1] * m[1] + plain[2] * m[2]).coerceIn(0f, 1f)) }
         if (film != null && strength != 1f) for (c in 0..2) p[c] = plain[c] + (p[c] - plain[c]) * strength
         // more of a film than there is can go past what can be shown
         if (film != null && strength > 1f) fit(p)

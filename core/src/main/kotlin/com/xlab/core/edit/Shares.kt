@@ -50,6 +50,7 @@ fun Adjust.scaled(by: Float): Adjust {
     return strengths.values.fold(this) { a, s -> s.set(a, (s.get(this) * by).coerceIn(s.range) + 0f) }.copy(
         curves = Curves(curves.all.more(), curves.red.more(), curves.green.more(), curves.blue.more()),
         mixer = mixer.map { Mix(it.hue.more(), it.saturation.more(), it.lightness.more()) },
+        grey = grey && by > 0f,
         greys = greys.map { it.more() },
         grading = grading.copy(shadows = grading.shadows.more(), middle = grading.middle.more(), highlights = grading.highlights.more(), all = grading.all.more()),
     )
@@ -57,4 +58,4 @@ fun Adjust.scaled(by: Float): Adjust {
 
 /** A preset laid over this photo, from not at all to twice as strong as it was kept. */
 fun PhotoEdit.withPreset(preset: PhotoEdit, shares: Set<Share>, amount: Float): PhotoEdit =
-    taking(preset.copy(strength = (preset.strength * amount).coerceIn(0f, 2f), adjust = preset.adjust.scaled(amount)), shares intersect Share.colors)
+    taking(preset.copy(strength = if (preset.film.isEmpty()) 1f else (preset.strength * amount).coerceIn(0f, 2f), adjust = preset.adjust.scaled(amount)), shares intersect Share.colors)

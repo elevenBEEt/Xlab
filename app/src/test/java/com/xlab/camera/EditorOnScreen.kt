@@ -105,7 +105,7 @@ abstract class EditorOnScreen {
                                 change = { e, key -> history = history.put(e, key) }, done = { history = history.settled() }, undo = { history = history.undo() }, move = { dx, _, _ -> framed += dx }, closer = { part = it },
                                 family = { family = it }, compare = { comparing = it },
                                 keepPreset = { n, s, g -> mine = mine + Preset("p${mine.size}", n, edit, s, g) }, changePreset = { p -> mine = mine.map { if (it.id == p.id) p else it } },
-                                movePreset = { p, by -> val at = mine.indexOf(p); if (at + by in mine.indices) mine = mine.toMutableList().apply { add(at + by, removeAt(at)) } }, deletePreset = { mine = mine - it },
+                                swapPresets = { p, q -> mine = mine.map { if (it.id == p.id) q else if (it.id == q.id) p else it } }, deletePreset = { mine = mine - it },
                                 pick = { at, picked ->
                                     val tell = { EditColor(history.now, Films(null, null)).familyOf(colorAt(source, history.now.cut, at.x, at.y)).let { if (it != null) family = it; picked(it) } }
                                     if (slowly) answer = tell else tell()
