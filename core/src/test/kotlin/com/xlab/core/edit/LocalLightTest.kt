@@ -116,7 +116,8 @@ class LocalLightTest {
         assertArrayEquals(made.data, kept.of(both).data)
         // other sliders ask for nothing new
         assertSame(kept.of(both), kept.of(both.copy(whites = 1f, saturation = 1f)))
-        assertArrayEquals(locallyLit(p, both.copy(exposure = 1f)).data, kept.of(both.copy(exposure = 1f)).data)
+        // each of the three on its own, one after the other
+        for (next in listOf(both.copy(exposure = 1f), both, both.copy(shadows = 0.4f), both.copy(highlights = -0.3f, shadows = 0.4f))) assertArrayEquals("$next", locallyLit(p, next).data, kept.of(next).data)
         assertArrayEquals(made.data, kept.of(both).data)
     }
 

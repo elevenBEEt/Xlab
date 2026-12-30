@@ -46,6 +46,9 @@ import com.xlab.core.render.Edit
 import com.xlab.core.render.Extras
 import com.xlab.core.render.Part
 import com.xlab.core.render.turned
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performScrollTo
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -171,6 +174,22 @@ class EditPageTest {
         rule.waitForIdle()
         save(2)
         assertEquals(1, app.photos().count { it.name.endsWith("_Edited.jpg") })
+    }
+
+    @Test fun aPresetOfMyOwnShowsItsShadowsInItsTile() {
+        shoot("Photo")
+        val before = colorOf(app.photos().single().uri, 0.8f)
+        open()
+        rule.onNodeWithText("Light").performClick()
+        slide("Shadows", 1f)
+        rule.onNodeWithText("Presets").performClick()
+        rule.onNodeWithText("+ Save").performScrollTo().performClick()
+        rule.onNode(hasSetTextAction()).performTextInput("Soft")
+        rule.onNodeWithText("Save").performClick()
+        // brown is below in this photo, and in the picture above the name
+        fun tile() = rule.onNodeWithText("Soft").captureToImage().asAndroidBitmap().let { b -> b.getPixel(b.width / 2, (50 * rule.density.density).toInt()).let { listOf(it shr 16 and 255, it shr 8 and 255, it and 255) } }
+        rule.waitUntil(20_000) { tile().let { it[0] > it[2] } }
+        assertTrue("${tile()} $before", tile()[1] > before[1] * 1.2f)
     }
 
     @Test fun nothingIsLostWithoutAQuestion() {
