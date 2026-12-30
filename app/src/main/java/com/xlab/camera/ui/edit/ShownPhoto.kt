@@ -39,6 +39,7 @@ import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
@@ -90,7 +91,13 @@ private fun IntSize.middle() = Offset(width / 2f, height / 2f)
 private fun IntSize.fitted(shape: Float) = if (width > height * shape) Size(height * shape, height.toFloat()) else Size(width.toFloat(), width / shape)
 
 /** What lies over the photo while a finger rests on a slider: the edges that are sharpened, or the light that is lost. */
-internal class Cover(val picture: Bitmap, val onBlack: Boolean = false)
+internal class Cover(val picture: Bitmap, val onBlack: Boolean = false, val part: Part = Part(0f, 0f, 1f, 1f))
+
+/** Draws a [bitmap] that is this [part] of the photo. In its own size, as whole pixels of the screen would be a step too coarse close up. */
+private fun DrawScope.lay(bitmap: Bitmap, part: Part) = withTransform({
+    translate(part.left * size.width, part.top * size.height)
+    scale((part.right - part.left) * size.width / bitmap.width, (part.bottom - part.top) * size.height / bitmap.height, Offset.Zero)
+}) { drawImage(bitmap.asImageBitmap(), filterQuality = FilterQuality.Medium, dstSize = IntSize(bitmap.width, bitmap.height)) }
 
 @Composable
 internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cover: Cover?, tool: PhotoTool?, sliders: Map<String, Slider>, adjust: (Adjust, String) -> Unit) {
@@ -159,42 +166,46 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
                     var swipe: Slider? = null
                     var at = 0f
                     var way = Offset.Zero
-                    do {
-                        val event = awaitPointerEvent()
-                        val several = event.changes.count { it.pressed } > 1
-                        val pan = event.calculatePan()
-                        way += pan
-                        // a finger that rests to compare is never quite still
-                        if (several || way.getDistance() > viewConfiguration.touchSlop && closer.scale > 1f && !comparing) moving = true
-                        if (!moving && !comparing && sliders.isNotEmpty() && (swipe != null || way.getDistance() > 1.5f * viewConfiguration.touchSlop)) {
-                            val there = sliders.filterValues { it.needed(edit.adjust) }.keys.toList()
-                            val key = t.active[tab]?.takeIf { it in there } ?: there.first()
-                            if (swipe == null) {
-                                if (abs(way.x) >= abs(way.y)) {
-                                    swipe = sliders.getValue(key)
-                                    at = swipe.get(edit.adjust)
-                                    swiping = true
-                                    t.active[tab] = key
-                                } else if (abs(way.y) > 34.dp.toPx()) {
-                                    // up and down goes to another slider
-                                    t.active[tab] = there[(there.indexOf(key) + if (way.y > 0) 1 else -1).coerceIn(there.indices)]
-                                    swiping = true
-                                    way = Offset.Zero
+                    try {
+                        do {
+                            val event = awaitPointerEvent()
+                            val several = event.changes.count { it.pressed } > 1
+                            val pan = event.calculatePan()
+                            way += pan
+                            // a finger that rests to compare is never quite still
+                            if (several || way.getDistance() > viewConfiguration.touchSlop && closer.scale > 1f && !comparing) moving = true
+                            if (!moving && !comparing && sliders.isNotEmpty() && (swipe != null || way.getDistance() > 1.5f * viewConfiguration.touchSlop)) {
+                                val there = sliders.filterValues { it.needed(edit.adjust) }.keys.toList()
+                                val key = t.active[tab]?.takeIf { it in there } ?: there.first()
+                                if (swipe == null) {
+                                    if (abs(way.x) >= abs(way.y)) {
+                                        swipe = sliders.getValue(key)
+                                        at = swipe.get(edit.adjust)
+                                        swiping = true
+                                        t.active[tab] = key
+                                    } else if (abs(way.y) > 34.dp.toPx()) {
+                                        // up and down goes to another slider
+                                        t.active[tab] = there[(there.indexOf(key) + if (way.y > 0) 1 else -1).coerceIn(there.indices)]
+                                        swiping = true
+                                        way = Offset.Zero
+                                    }
+                                } else {
+                                    val span = swipe.range.endInclusive - swipe.range.start
+                                    at = (at + pan.x / size.width * span * 0.7f).coerceIn(swipe.range)
+                                    change(swipe.set(edit.adjust, if (abs(at - swipe.usual) < span * 0.01f) swipe.usual else at), key)
                                 }
-                            } else {
-                                val span = swipe.range.endInclusive - swipe.range.start
-                                at = (at + pan.x / size.width * span * 0.7f).coerceIn(swipe.range)
-                                change(swipe.set(edit.adjust, if (abs(at - swipe.usual) < span * 0.01f) swipe.usual else at), key)
+                                event.changes.forEach { if (it.positionChanged()) it.consume() }
                             }
-                            event.changes.forEach { if (it.positionChanged()) it.consume() }
-                        }
-                        if (moving && event.changes.none { it.isConsumed }) {
-                            closer = closer.moved(pan, event.calculateZoom(), event.calculateCentroid(useCurrent = false).takeIf { it.isSpecified }?.minus(size.middle()) ?: Offset.Zero, size.fitted(shape), size.toSize())
-                            event.changes.forEach { if (it.positionChanged()) it.consume() }
-                        }
-                    } while (event.changes.any { it.pressed })
-                    if (swiping) does.done()
-                    swiping = false
+                            if (moving && event.changes.none { it.isConsumed }) {
+                                closer = closer.moved(pan, event.calculateZoom(), event.calculateCentroid(useCurrent = false).takeIf { it.isSpecified }?.minus(size.middle()) ?: Offset.Zero, size.fitted(shape), size.toSize())
+                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    } finally {
+                        // also when another tool is opened meanwhile
+                        if (swiping) does.done()
+                        swiping = false
+                    }
                 }
             }
             .pointerInput(cutting, touches, picking) {
@@ -229,17 +240,10 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
                 picture.asImageBitmap(), "The photo as it will be saved",
                 Modifier.fillMaxSize().graphicsLayer { scaleX = closer.scale; scaleY = closer.scale; translationX = closer.offset.x; translationY = closer.offset.y }.drawWithContent {
                     drawContent()
-                    if (closer.scale > 1f) ui.close?.let {
-                        val from = Offset(it.part.left * size.width, it.part.top * size.height)
-                        // drawn in its own place, as whole pixels of the screen would be a step too coarse here
-                        withTransform({
-                            translate(from.x, from.y)
-                            scale((it.part.right - it.part.left) * size.width / it.bitmap.width, (it.part.bottom - it.part.top) * size.height / it.bitmap.height, Offset.Zero)
-                        }) { drawImage(it.bitmap.asImageBitmap(), filterQuality = FilterQuality.Medium, dstSize = IntSize(it.bitmap.width, it.bitmap.height)) }
-                    }
+                    if (closer.scale > 1f) ui.close?.let { lay(it.bitmap, it.part) }
                     cover?.let {
                         if (it.onBlack) drawRect(Color.Black)
-                        drawImage(it.picture.asImageBitmap(), dstSize = IntSize(size.width.toInt() + 1, size.height.toInt() + 1))
+                        lay(it.picture, it.part)
                     }
                     if (cutting) for (k in 1..2) {
                         val line = Color.White.copy(alpha = 0.5f)

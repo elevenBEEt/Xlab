@@ -1,5 +1,6 @@
 package com.xlab.camera.save
 
+import kotlin.math.sqrt
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
@@ -63,22 +64,33 @@ private fun cutOut(picture: PackedImage, edit: PhotoEdit, keep: Boolean): Pair<P
     return (if (keep && whole === picture) vignetted(whole, frame, edit.adjust) else vignetted(whole, frame, edit.adjust, whole)) to frame
 }
 
-/** Red where the light of the [shown] photo is lost to white, and blue where it is lost to black. A border is meant to be so. */
+/**
+ * Red where the light of the [shown] photo is lost to white, and blue where it is lost to black. A border is meant to be so.
+ * Of a large picture several pixels become one, which is marked when any of them is lost.
+ */
 fun lostLight(shown: Bitmap, edit: PhotoEdit): Bitmap {
     val w = shown.width
     val h = shown.height
-    val pixels = IntArray(w * h)
-    shown.getPixels(pixels, 0, w, 0, 0, w, h)
     // a border of 4 % of the shorter side of what is inside
     val border = if (edit.extras.border == "none") 0 else ceil(minOf(w, h) * 0.04f / 1.08f).toInt() + 1
-    for (i in pixels.indices) {
-        val v = pixels[i]
-        val most = maxOf(v shr 16 and 255, v shr 8 and 255, v and 255)
-        val inside = i % w in border until w - border && i / w in border until h - border
-        pixels[i] = if (!inside) 0 else if (most >= 254) 0xffff3b30.toInt() else if (most <= 1) 0xff3f8cff.toInt() else 0
+    val step = ceil(sqrt(w * h / MOST_MARKS)).toInt().coerceAtLeast(1)
+    val across = (w + step - 1) / step
+    val down = (h + step - 1) / step
+    val marks = IntArray(across * down)
+    val row = IntArray(w)
+    for (y in border until h - border) {
+        shown.getPixels(row, 0, w, 0, y, w, 1)
+        for (x in border until w - border) {
+            val v = row[x]
+            val most = maxOf(v shr 16 and 255, v shr 8 and 255, v and 255)
+            if (most >= 254) marks[y / step * across + x / step] = 0xffff3b30.toInt()
+            else if (most <= 1) marks[y / step * across + x / step] = 0xff3f8cff.toInt()
+        }
     }
-    return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+    return Bitmap.createBitmap(marks, across, down, Bitmap.Config.ARGB_8888)
 }
+
+private const val MOST_MARKS = 2_500_000f
 
 /** The edges that are sharpened, as they lie in the edited photo: white where they are, and clear elsewhere. */
 fun edgesOf(from: Worked, edit: PhotoEdit): Bitmap {
