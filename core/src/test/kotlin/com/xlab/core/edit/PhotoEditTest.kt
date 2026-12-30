@@ -146,6 +146,6 @@ class PhotoEditTest {
         val line = "Xlab edit 1;shape=free;x=0.4;y=0.55;wide=0.5;high=0.75"
         assertEquals(line, e.toText())
         assertEquals(e, parsePhotoEdit(line))
-        assertEquals(1f / 6, parsePhotoEdit("Xlab edit 1;shape=free;wide=0;high=7")!!.cut.wide, 0f)
+        assertEquals(Edit.LEAST, parsePhotoEdit("Xlab edit 1;shape=free;wide=0;high=7")!!.cut.wide, 0f)
     }
 }

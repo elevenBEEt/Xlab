@@ -46,8 +46,8 @@ data class Edit(
     fun frame(width: Int, height: Int): Frame {
         val most = most(width, height)
         val z = zoom.coerceIn(1f, MOST_ZOOM)
-        val w = (if (free) wide * width else most.width / z).toInt() and 1.inv()
-        val h = (if (free) high * height else most.height / z).toInt() and 1.inv()
+        val w = ((if (free) wide * width else most.width / z).toInt() and 1.inv()).coerceAtLeast(2)
+        val h = ((if (free) high * height else most.height / z).toInt() and 1.inv()).coerceAtLeast(2)
         return Frame((x * width - w / 2f).toInt().coerceIn(0, width - w), (y * height - h / 2f).toInt().coerceIn(0, height - h), w, h)
     }
 
@@ -90,10 +90,13 @@ data class Edit(
         val b = box(width, height)
         val least = 1f / MOST_ZOOM
         if (free || right == 0 || down == 0) {
-            val left = if (right < 0) px.coerceIn(0f, maxOf(0f, b.right - least)) else b.left
-            val top = if (down < 0) py.coerceIn(0f, maxOf(0f, b.bottom - least)) else b.top
-            val end = if (right > 0) px.coerceIn(minOf(1f, b.left + least), 1f) else b.right
-            val bottom = if (down > 0) py.coerceIn(minOf(1f, b.top + least), 1f) else b.bottom
+            // closest in, another shape than that of the photo is narrower than a sixth of it already
+            val across = minOf(least, b.width)
+            val along = minOf(least, b.height)
+            val left = if (right < 0) px.coerceIn(0f, maxOf(0f, b.right - across)) else b.left
+            val top = if (down < 0) py.coerceIn(0f, maxOf(0f, b.bottom - along)) else b.top
+            val end = if (right > 0) px.coerceIn(minOf(1f, b.left + across), 1f) else b.right
+            val bottom = if (down > 0) py.coerceIn(minOf(1f, b.top + along), 1f) else b.bottom
             return copy(shape = "free", zoom = 1f, x = (left + end) / 2, y = (top + bottom) / 2, wide = end - left, high = bottom - top)
         }
         val most = most(width, height)
@@ -110,7 +113,12 @@ data class Edit(
     /** One more quarter turn clockwise. The frame stays around the same things. */
     fun quarterTurned() = copy(quarter = (quarter + 1) % 4, x = 1f - y, y = x, wide = high, high = wide)
 
-    companion object { const val MOST_ZOOM = 6f }
+    companion object {
+        const val MOST_ZOOM = 6f
+
+        /** The narrowest free frame that is read again: less than any shape has at [MOST_ZOOM], also in a very long photo. */
+        const val LEAST = 0.001f
+    }
 }
 
 /** A frame in parts of the picture it lies in. */

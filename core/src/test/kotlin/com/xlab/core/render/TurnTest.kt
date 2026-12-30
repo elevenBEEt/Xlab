@@ -1,9 +1,13 @@
 package com.xlab.core.render
 
+import com.xlab.core.edit.PhotoEdit
+import com.xlab.core.edit.parsePhotoEdit
+import com.xlab.core.edit.shapes
 import com.xlab.core.raw.PackedImage
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.random.Random
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -133,6 +137,32 @@ class TurnTest {
             assertTrue("$b", b.left > 0.0999f && b.right < 0.5001f && b.top > 0.3499f && b.bottom < 0.8501f)
             assertTrue("one of them reaches the edge", b.width > 0.3999f || b.height > 0.4999f)
         }
+    }
+
+    /** Closest in, a square is narrower than a sixth of a wide photo. */
+    @Test fun aTightFrameIsReadAsItWasSavedAndDoesNotJump() {
+        val r = Random(8)
+        for ((w, h) in listOf(4000 to 3000, 3000 to 4000, 8000 to 900)) repeat(400) {
+            var cut = Edit(shape = "1:1", zoom = 6f)
+            repeat(6) {
+                val before = cut.box(w, h)
+                cut = when (r.nextInt(4)) {
+                    0 -> cut.shaped(shapes[r.nextInt(shapes.size)].first, w, h)
+                    1 -> cut.placed(r.nextFloat(), r.nextFloat(), w, h)
+                    2 -> cut.pulled(1, 0, before.right, before.y, w, h).also { near(before, it.box(w, h)) }
+                    else -> cut.pulled(r.nextInt(3) - 1, r.nextInt(3) - 1, r.nextFloat(), r.nextFloat(), w, h)
+                }
+                val again = parsePhotoEdit(PhotoEdit(cut = cut).toText())!!.cut
+                assertEquals("$w x $h", cut, again)
+                assertEquals(cut.frame(w, h), again.frame(w, h))
+            }
+        }
+        val narrow = Edit(shape = "1:1", zoom = 6f).shaped("free", 4000, 3000)
+        assertEquals(0.125f, narrow.wide, 1e-4f)
+        assertEquals("no smaller than it is", 0.125f, narrow.pulled(1, 0, 0f, 0.5f, 4000, 3000).wide, 1e-4f)
+        // a line someone changed never leaves nothing at all
+        val least = parsePhotoEdit("Xlab edit 1;shape=free;wide=0.0;high=-3")!!.cut.frame(40, 32)
+        assertTrue("$least", least.width >= 2 && least.height >= 2)
     }
 
     /** What is in the frame before a quarter turn is in it afterwards. */
