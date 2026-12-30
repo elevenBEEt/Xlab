@@ -114,5 +114,12 @@ class WarpTest {
         }
     }
 
+    /** A stair rail or a road beside many level lines does not tilt the photo. */
+    @Test fun oneLineOfSomethingElseDoesNotPullTheOthersAlong() {
+        fun line(y: Float, degrees: Double) = Guide(Spot(0.2f, y), Spot(0.8f, y + (0.6 * 800 * kotlin.math.tan(Math.toRadians(degrees)) / 600).toFloat()), false)
+        val cut = straightened(Edit(), List(6) { line(0.1f + 0.1f * it, 3.0) } + line(0.5f, 20.0), Upright.LEVEL, 800, 600)
+        assertEquals(-3f, cut.angle, 0.3f)
+    }
+
     @Test fun nothingToFindIsNoGuide() = assertEquals(0, guidesIn(PackedImage(300, 200, IntArray(60_000) { PackedImage.pack(0.5f, 0.5f, 0.5f) })).size)
 }

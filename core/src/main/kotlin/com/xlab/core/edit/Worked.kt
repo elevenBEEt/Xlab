@@ -21,7 +21,7 @@ class Worked(val picture: PackedImage, private val fillings: Fillings = Fillings
     private val steps = List(4) { Step() }
     private var around: Pair<PackedImage, Surroundings>? = null
 
-    /** What step [k] makes of [src], or what it made of it before. */
+    /** What step [k] makes, or what it made before. [asked] has to hold everything it depends on, also of the steps before it. */
     private fun step(k: Int, asked: Any, make: (into: PackedImage) -> Unit): PackedImage {
         val s = steps[k]
         s.made?.let { if (s.asked == asked) return it }
@@ -29,8 +29,6 @@ class Worked(val picture: PackedImage, private val fillings: Fillings = Fillings
         return (s.made ?: PackedImage(picture.width, picture.height).also { s.made = it }).also {
             make(it)
             s.asked = asked
-            // what came later was made from the old one
-            for (later in k + 1..3) steps[later].asked = null
         }
     }
 
