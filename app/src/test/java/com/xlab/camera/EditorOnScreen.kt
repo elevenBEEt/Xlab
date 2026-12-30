@@ -81,6 +81,8 @@ abstract class EditorOnScreen {
     var family by mutableIntStateOf(0)
     /** All of the photo is shown, as while it is cut. */
     var whole by mutableStateOf(false)
+    /** The app needs a moment to draw all of the photo. Then it stays cut until [whole] is set. */
+    var wholeLater = false
     var opened by mutableStateOf(PhotoEdit())
     var histogram by mutableStateOf(false)
     var copied by mutableStateOf<Set<Share>?>(null)
@@ -118,7 +120,7 @@ abstract class EditorOnScreen {
                         EditPhoto(
                             EditUi(picture, edit, films, undoes = history.previous?.stepTo(edit), redoes = history.next?.let(edit::stepTo), canRedo = history.canRedo, opened = opened, taken = taken, working = working, showsHistogram = histogram, histogram = bars.firstOrNull().orEmpty(), channels = bars.drop(1), canPaste = copied != null, mine = mine, comparing = comparing, close = close, canUndo = history.canUndo, family = family, source = small, whole = whole),
                             EditActions(
-                                change = { e, key -> history = history.put(e, key) }, done = { history = history.settled() }, undo = { history = history.undo() }, redo = { history = history.redo() }, whole = { whole = it }, closer = { part = it },
+                                change = { e, key -> history = history.put(e, key) }, done = { history = history.settled() }, undo = { history = history.undo() }, redo = { history = history.redo() }, whole = { if (!wholeLater) whole = it }, closer = { part = it },
                                 family = { family = it }, compare = { comparing = it }, copy = { copied = it }, histogram = { histogram = it }, paste = { pasted++ },
                                 keepPreset = { n, s, g -> mine = mine + Preset("p${mine.size}", n, edit, s, g) }, changePreset = { p -> mine = mine.map { if (it.id == p.id) p else it } },
                                 swapPresets = { p, q -> mine = mine.map { if (it.id == p.id) q else if (it.id == q.id) p else it } }, deletePreset = { mine = mine - it },
