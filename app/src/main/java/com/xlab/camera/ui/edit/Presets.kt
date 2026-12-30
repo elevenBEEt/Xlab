@@ -21,14 +21,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.input.InputTransformation
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.maxLength
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +39,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xlab.camera.ui.Accent
@@ -97,23 +92,11 @@ fun PresetPanel(ui: EditUi, act: EditActions) {
             if (mine != null) TextAction("Delete ${mine.name}", Modifier.padding(horizontal = 14.dp), glyph = Glyph.DELETE, tone = Color.Transparent) { act.deletePreset(mine) }
         } else if (film != null) AdjustRow("Strength", edit.strength, 0f..1f, "${Math.round(edit.strength * 100)}", 1f, act.done) { act.change(edit.copy(strength = it), "strength") }
     }
-    if (naming) NamePreset({ naming = false }) {
+    if (naming) TypeDialog("Name your preset", "", KeyboardType.Text, "Save", { naming = false }) {
         act.keepPreset(it)
         naming = false
         group = "Mine"
     }
-}
-
-@Composable
-private fun NamePreset(close: () -> Unit, keep: (String) -> Unit) {
-    val name = rememberTextFieldState()
-    AlertDialog(
-        onDismissRequest = close, containerColor = Raised,
-        title = { Text("Name your preset") },
-        text = { OutlinedTextField(name, Modifier.fillMaxWidth(), label = { Text("Name") }, inputTransformation = InputTransformation.maxLength(30), lineLimits = TextFieldLineLimits.SingleLine, shape = RoundedCornerShape(16.dp)) },
-        confirmButton = { TextAction("Save", enabled = name.text.isNotBlank()) { keep(name.text.toString()) } },
-        dismissButton = { TextAction("Cancel", tone = Color.Transparent, onClick = close) },
-    )
 }
 
 @Composable

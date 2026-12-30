@@ -63,7 +63,7 @@ fun GradingPanel(adjust: Adjust, chosen: Int, choose: (Int) -> Unit, change: (Ad
     fun set(to: Shade, what: String) = change(adjust.copy(grading = w.set(g, to)), "wheel.$chosen.$what")
     val sliders = @Composable {
         AdjustRow("Luminance", s.light, -1f..1f, hundred(s.light), onDone = done, above = true, track = listOf(Color.Black, Color.White)) { set(s.copy(light = it), "light") }
-        AdjustRow("Hue", s.hue, 0f..360f, "${Math.round(s.hue)}°", onDone = done, above = true, track = List(7) { Color.hsv(it * 60f % 360f, 0.7f, 0.9f) }) { set(s.copy(hue = it), "color") }
+        AdjustRow("Hue", s.hue, 0f..360f, "${Math.round(s.hue)}°", onDone = done, above = true, unit = 1f, track = List(7) { Color.hsv(it * 60f % 360f, 0.7f, 0.9f) }) { set(s.copy(hue = it), "color") }
         AdjustRow("Saturation", s.saturation, 0f..1f, "${Math.round(s.saturation * 100)}", onDone = done, above = true) { set(s.copy(saturation = it), "color") }
     }
     if (lettersAreLarge()) {

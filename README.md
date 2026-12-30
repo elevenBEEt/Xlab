@@ -60,6 +60,8 @@ What it aims for:
 - **Everything in one place.** Light, color, curves by points or by regions, eight colors one by one, color wheels, black and white with a mix
   of its own, sharpness, noise, texture and haze, cut and perspective.
 - **A quick start.** Auto for light and for color, or pick something grey in the photo to set the color of the light.
+- **Quick hands.** Swipe over the photo to move a slider, or tap its number to type one. Resting on Exposure, Whites or Blacks marks where
+  light is lost.
 - **Presets.** 18 films, 12 more presets, and your own.
 - **Extras.** Red glow around lamps, light leaks, a border and a printed date. Each of them can be left off.
 - **Nothing is lost.** Every step can be undone, holding the photo shows it as it was, and two fingers bring you closer to it. Each result is a

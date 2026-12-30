@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import com.xlab.camera.save.CloseUp
 import com.xlab.camera.save.Preset
 import com.xlab.camera.save.edgesOf
+import com.xlab.camera.save.lostLight
 import com.xlab.camera.ui.Accent
 import com.xlab.camera.ui.Bright
 import com.xlab.camera.ui.Glyph
@@ -52,9 +53,12 @@ import com.xlab.camera.ui.TextAction
 import com.xlab.camera.ui.Tool
 import com.xlab.core.edit.Adjust
 import com.xlab.core.edit.PhotoEdit
+import com.xlab.core.edit.Slider
 import com.xlab.core.edit.Worked
+import com.xlab.core.edit.colorSliders
 import com.xlab.core.edit.effectSliders
 import com.xlab.core.edit.grainSliders
+import com.xlab.core.edit.lightSliders
 import com.xlab.core.edit.noiseSliders
 import com.xlab.core.edit.sharpSliders
 import com.xlab.core.edit.vignetteSliders
@@ -124,20 +128,50 @@ internal val tools = listOf(
     "Crop" to Glyph.CROP, "Extras" to Glyph.EXTRAS,
 )
 
+/** The sliders a swipe over the photo can move. */
+private fun slidersOf(tool: String): Map<String, Slider> = when (tool) {
+    "Light" -> lightSliders
+    "Color" -> colorSliders
+    "Effects" -> effectSliders + vignetteSliders + grainSliders
+    "Detail" -> sharpSliders + noiseSliders
+    else -> emptyMap()
+}
+
+/** What a finger that rests on a slider asks to see. */
+@Composable
+private fun coverFor(ui: EditUi, t: EditTools): Cover? {
+    val held = t.held.takeIf { !ui.comparing }
+    val edit = ui.edit
+    // the edges come from the original, lost light from the picture as it is shown
+    val edges = held == "sharpMasking"
+    val made by produceState<Pair<String, Cover>?>(null, held, if (edges) listOf(edit.adjust.detail, edit.cut, edit.extras.border, ui.source) else ui.close ?: ui.picture) {
+        val from = ui.source
+        val shown = ui.picture
+        val close = ui.close
+        value = if (held == null || from == null || shown == null) null else withContext(Dispatchers.Default) {
+            held to when {
+                edges -> Cover(edgesOf(from, edit), true)
+                // only this one follows the finger close up. It never has a border in it
+                close != null -> Cover(lostLight(close.bitmap, PhotoEdit()), part = close.part)
+                else -> Cover(lostLight(shown, edit))
+            }
+        }
+    }
+    return made?.takeIf { it.first == held }?.second
+}
+
 /** Makes a new photo from the original of another one. */
 @Composable
 fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
     var tab by rememberSaveable { mutableStateOf("Presets") }
     var channel by rememberSaveable { mutableStateOf("All") }
     val t = remember { EditTools() }
-    // a finger rests on Masking
-    var held by remember { mutableStateOf(false) }
     val edit = ui.edit
-    val edges by produceState<Bitmap?>(null, held && tab == "Detail" && !ui.comparing, edit.adjust.detail, edit.cut, edit.extras.border, ui.source) {
-        val from = ui.source
-        value = if (!held || tab != "Detail" || ui.comparing || from == null) null else withContext(Dispatchers.Default) { edgesOf(from, edit) }
+    val cover = coverFor(ui, t)
+    fun adjust(to: Adjust, key: String) {
+        if (key in slidersOf(tab)) t.active[tab] = key
+        act.change(edit.copy(adjust = to), key)
     }
-    fun adjust(to: Adjust, key: String) = act.change(edit.copy(adjust = to), key)
     val ready = !ui.working && ui.picture != null
     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         TextAction("Cancel", enabled = !ui.working, tone = Color.Transparent, onClick = act.cancel)
@@ -151,7 +185,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
     val source = ui.source?.picture
     val tool = if (ui.working || ui.picture == null || source == null) null else remember(edit, act, source) { Touching(edit, act, t, source) }.forTab(tab)
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp), Alignment.Center) {
-        if (ui.picture != null) Shown(ui, tab, act, edges, tool) else Text(ui.problem ?: "Opening the photo", color = Quiet)
+        if (ui.picture != null) Shown(ui, tab, act, t, cover, tool, if (ui.working) emptyMap() else slidersOf(tab), ::adjust) else Text(ui.problem ?: "Opening the photo", color = Quiet)
         if (ui.picture != null && tab == "Curve") CurveOverPhoto(edit.adjust, channel, ui.histogram, ui.comparing, act.compare, ::adjust, act.done)
         else if (tool != null) CompareButton(ui.comparing, act.compare, Modifier.align(Alignment.BottomEnd))
         if (ui.busy && ui.picture != null) CircularProgressIndicator(Modifier.align(Alignment.TopEnd).padding(12.dp).size(24.dp).semantics { contentDescription = "Working on the photo" }, color = Bright, strokeWidth = 2.5.dp)
@@ -162,13 +196,13 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().then(if (tab == "Curve") Modifier.padding(bottom = 6.dp) else Modifier.height(250.dp)).padding(top = if (tab == "Curve") 6.dp else 10.dp)) {
             when (tab) {
                 "Presets" -> PresetPanel(ui, act)
-                "Light" -> LightPanel(edit, source, act, ::adjust)
+                "Light" -> LightPanel(edit, t, source, act, ::adjust)
                 "Color" -> ColorPanel(edit, t, source, act, ::adjust)
                 "Curve" -> CurvePanel(edit.adjust, channel, { channel = it }, ::adjust, act.done)
                 "Mixer" -> MixerPanel(edit.adjust, ui.family, act.family, t.dragMix, { t.dragMix = it }, t.mixPart, { t.mixPart = it }, ::adjust, act.done)
                 "Grading" -> GradingPanel(edit.adjust, t.wheel, { t.wheel = it }, ::adjust, act.done)
-                "Effects" -> SlidersPanel(effectSliders + vignetteSliders + grainSliders, edit.adjust, ::adjust, act.done)
-                "Detail" -> SlidersPanel(sharpSliders + noiseSliders, edit.adjust, ::adjust, act.done, "sharpMasking" to { held = it }) {
+                "Effects" -> SlidersPanel(slidersOf(tab), edit.adjust, ::adjust, act.done)
+                "Detail" -> SlidersPanel(slidersOf(tab), edit.adjust, ::adjust, act.done, setOf("sharpMasking"), { t.held = it }) {
                     if (edit.adjust.sharpness > 0f) Hint("Hold Masking to see in white what is sharpened.")
                 }
                 "Crop" -> CropPanel(edit, t, source, act)
@@ -180,7 +214,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
             for ((name, glyph) in tools) {
                 val on = name == tab
                 Column(
-                    Modifier.widthIn(min = 66.dp).clip(RoundedCornerShape(14.dp)).selectable(on, enabled = !ui.working, role = Role.Tab) { t.leave(); tab = name }.padding(horizontal = 6.dp),
+                    Modifier.widthIn(min = 66.dp).clip(RoundedCornerShape(14.dp)).selectable(on, enabled = !ui.working, role = Role.Tab) { t.leave(); act.done(); tab = name }.padding(horizontal = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Tool(glyph, name, color = if (on) Bright else Quiet)

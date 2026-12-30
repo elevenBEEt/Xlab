@@ -2,6 +2,7 @@ package com.xlab.camera.ui.edit
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
@@ -24,6 +25,11 @@ class EditTools {
     var crop by mutableStateOf(CropTouch.FRAME)
     var guides by mutableStateOf(emptyList<Guide>())
 
+    /** The slider of each tool that a swipe over the photo moves. */
+    val active = mutableStateMapOf<String, String>()
+    /** The slider a finger rests on. */
+    var held by mutableStateOf<String?>(null)
+
     /** The next tap says what is grey. */
     var pickGrey by mutableStateOf(false)
     var dragMix by mutableStateOf(false)
@@ -42,6 +48,7 @@ class EditTools {
         path = emptyList()
         grab = null
         pickGrey = false
+        held = null
         crop = CropTouch.FRAME
     }
 }
