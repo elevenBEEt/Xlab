@@ -248,7 +248,16 @@ class MaskToolTest : EditorOnScreen() {
         }
         assertEquals(v, mask.pieces[0].v)
         assertEquals(n, steps)
-        on { down(at(0.5f, 0.5f)); moveBy(Offset(3f, 2f)); up() }
+        // also when the screen is drawn again in between, as it is when the red is ready
+        on { down(at(0.5f, 0.5f)) }
+        on { moveBy(Offset(3f, 2f)) }
+        on { up() }
+        assertEquals(v to n, mask.pieces[0].v to steps)
+        // and the same for the two fingers
+        on { down(0, at(0.5f, 0.5f)); for (k in 1..8) moveBy(0, Offset(-9f, 0f)) }
+        assertTrue(v != mask.pieces[0].v)
+        on { down(1, at(0.6f, 0.5f)); for (k in 1..5) { moveBy(0, Offset(-10f, 0f)); moveBy(1, Offset(10f, 0f)) } }
+        on { up(0); up(1) }
         assertEquals(v to n, mask.pieces[0].v to steps)
     }
 

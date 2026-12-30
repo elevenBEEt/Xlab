@@ -510,22 +510,20 @@ private fun Touching.shaped(v: List<Float>, round: Boolean, set: (List<Float>) -
         val a = Math.toRadians(15.0)
         listOf(0, 2).flatMap { i -> val x = v[i] * w - cx; val y = v[i + 1] * h - cy; listOf(((cx + x * cos(a) - y * sin(a)) / w).toFloat(), ((cy + x * sin(a) + y * cos(a)) / h).toFloat()) }
     }
-    var rest = 0f
     fun over() { t.grab = null; t.finger = false; act.done() }
     fun step(name: String, to: () -> List<Float>) = name to { act.done(); set(to()); act.done() }
     return PhotoTool(
         { at, zoom, near ->
+            // 8 of the 30 dp that a finger can be off. One that only rests moves nothing. The tool is made anew with each picture, the grip is not
             val (what, place) = handles(zoom).minBy { view(it.second).away(at, shape) }
             // anywhere else on the photo takes hold of the whole shape
-            t.grab = Grab(if (view(place).away(at, shape) > near) "all" else what, at, v)
-            // 8 of the 30 dp that a finger can be off. One that only rests, or is the first of two, moves nothing
-            rest = near * 8 / 30
+            t.grab = Grab(if (view(place).away(at, shape) > near) "all" else what, at, v, rest = near * 8 / 30)
             t.finger = true
             true
         },
         { at ->
             t.grab?.let { g ->
-                if (g.at.away(at, shape) < rest && v == g.v) return@let
+                if (g.at.away(at, shape) < g.rest && v == g.v) return@let
                 val from = original(g.at)
                 val to = original(at)
                 val dx = to.x - from.x

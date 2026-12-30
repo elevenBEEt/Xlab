@@ -106,7 +106,7 @@ class EditTools {
     }
 }
 
-class Grab(val what: String, val at: Offset, val v: List<Float> = emptyList(), val number: Int = 0)
+class Grab(val what: String, val at: Offset, val v: List<Float> = emptyList(), val number: Int = 0, /** How far a finger may shake before it moves something. */ val rest: Float = 0f)
 
 /**
  * What one finger on the photo does while a tool is open. Places are parts of the shown photo from 0 to 1. Two fingers still look closer.
