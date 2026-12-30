@@ -662,7 +662,7 @@ class ScreensTest {
             EditUi(picture, edit, looks, samples, mine, history.canUndo, history.canRedo, bars, family, touched, comparing, working = working),
             EditActions(
                 change = { e, key -> history = history.put(e, key) }, done = { history = history.settled() }, undo = { history = history.undo() }, redo = { history = history.redo() },
-                compare = { comparing = it }, family = { family = it }, pick = { touched = it; family = 1 }, move = { dx, _, _ -> moved += dx }, closer = { part = it },
+                compare = { comparing = it }, family = { family = it }, pick = { at, picked -> touched = at; family = 1; picked(1) }, move = { dx, _, _ -> moved += dx }, closer = { part = it },
                 keepPreset = { mine = mine + Preset("p${mine.size}", it, PhotoEdit().withColorsOf(edit)) }, deletePreset = { mine = mine - it },
             ),
         )

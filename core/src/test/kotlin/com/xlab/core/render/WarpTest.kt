@@ -152,5 +152,18 @@ class WarpTest {
         for (how in Upright.entries) straightened(framed, listOf(Guide(Spot(0.1f, 0.5f), Spot(0.9f, 0.55f), false)), how, 800, 600).let { assertEquals("$how", framed, it.straight()) }
     }
 
+    /** Framing goes by parts of the picture, so it goes as far as the finger only while its shape is that of the original. */
+    @Test fun theShapeStaysWhateverIsBent() {
+        val r = kotlin.random.Random(9)
+        repeat(300) {
+            fun v() = r.nextFloat() * 1.6f - 0.8f
+            val cut = Edit(quarter = r.nextInt(4), angle = 10 * v(), vertical = v(), horizontal = v(), distortion = v(), aspect = v(), scale = 1f + 0.4f * v(), shiftX = 0.4f * v(), shiftY = 0.4f * v(), fill = r.nextBoolean())
+            val (w, h) = turnedSize(4080, 3072, cut)
+            val shape = if (cut.quarter % 2 == 0) 4080 / 3072f else 3072 / 4080f
+            // sizes are even numbers, so a small picture can be off by a little
+            assertEquals("$cut", shape, w / h.toFloat(), shape * (2f / w + 2f / h) + 1e-4f)
+        }
+    }
+
     @Test fun nothingToFindIsNoGuide() = assertEquals(0, guidesIn(PackedImage(300, 200, IntArray(60_000) { PackedImage.pack(0.5f, 0.5f, 0.5f) })).size)
 }

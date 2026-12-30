@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -33,6 +34,7 @@ import com.xlab.camera.ui.XlabTheme
 import com.xlab.camera.ui.edit.EditActions
 import com.xlab.camera.ui.edit.EditPhoto
 import com.xlab.camera.ui.edit.EditUi
+import com.xlab.core.edit.EditColor
 import com.xlab.core.edit.Films
 import com.xlab.core.edit.History
 import com.xlab.core.edit.PhotoEdit
@@ -40,6 +42,7 @@ import com.xlab.core.edit.Worked
 import com.xlab.core.edit.bakeEdit
 import com.xlab.core.raw.PackedImage
 import com.xlab.core.render.Part
+import com.xlab.core.render.colorAt
 import java.io.File
 import kotlin.math.hypot
 import kotlin.math.sin
@@ -65,6 +68,10 @@ abstract class EditorOnScreen {
     var history by mutableStateOf(History(PhotoEdit()))
     val edit get() = history.now
     val steps get() = generateSequence(history) { if (it.canUndo) it.undo() else null }.count() - 1
+    /** The app needs a moment to find a color. Then it waits here until [answer] is called. */
+    var slowly = false
+    var answer: (() -> Unit)? = null
+    var family by mutableIntStateOf(0)
     /** How far the photo was moved in its frame. */
     var framed = 0f
 
@@ -83,9 +90,14 @@ abstract class EditorOnScreen {
                         val edit = history.now
                         val picture = remember(edit) { showEdited(worked.of(edit), null, bakeEdit(edit, Films(null, null), 17), edit, 1L) }
                         EditPhoto(
-                            EditUi(picture, edit, emptyList(), canUndo = history.canUndo, source = small),
+                            EditUi(picture, edit, emptyList(), canUndo = history.canUndo, family = family, source = small),
                             EditActions(
                                 change = { e, key -> history = history.put(e, key) }, done = { history = history.settled() }, undo = { history = history.undo() }, move = { dx, _, _ -> framed += dx }, closer = { part = it },
+                                family = { family = it },
+                                pick = { at, picked ->
+                                    val tell = { EditColor(history.now, Films(null, null)).familyOf(colorAt(source, history.now.cut, at.x, at.y)).let { if (it != null) family = it; picked(it) } }
+                                    if (slowly) answer = tell else tell()
+                                },
                             ),
                         )
                     }

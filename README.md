@@ -57,7 +57,8 @@ What it aims for:
 
 **Edit it**
 
-- **Everything in one place.** Light, color, curves, eight colors one by one, sharpness, noise, texture and haze, cut and perspective.
+- **Everything in one place.** Light, color, curves, eight colors one by one, color wheels, black and white with a mix of its own,
+  sharpness, noise, texture and haze, cut and perspective.
 - **Presets.** 18 films, 12 more presets, and your own.
 - **Extras.** Red glow around lamps, light leaks, a border and a printed date. Each of them can be left off.
 - **Nothing is lost.** Every step can be undone, holding the photo shows it as it was, and two fingers bring you closer to it. Each result is a
@@ -82,7 +83,7 @@ control and a deep editor. This part is a plan, not what the app does today:
 
 - **One frame for each photo.** Manual can already do that, when Frames is set to One. Later every photo is made that way, and you choose who
   makes the picture: the camera chip, or Xlab from the RAW frame.
-- **The rest of the editor,** which comes in one part after the other: color wheels, masks, healing and removing, and blur like a lens.
+- **The rest of the editor,** which comes in one part after the other: masks, healing and removing, and blur like a lens.
 - **More control** in the screens there are now: exact color temperature, separate locks, helpers for focus and highlights, bursts and brackets.
 - **Edit any photo on the phone,** also from other apps, and DNG files after that. Today the editor opens Xlab's own photos.
 - **No second file.** The photo itself is what the editor starts from, without a clean original beside it. Originals that are there stay.
