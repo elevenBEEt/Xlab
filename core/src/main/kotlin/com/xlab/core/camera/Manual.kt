@@ -13,6 +13,8 @@ data class Manual(
     val whiteBalance: Int? = null,
     /** In diopters, one over the distance in meters: 0 is far away. */
     val focus: Float? = null,
+    /** One sensor frame, and nothing merged. */
+    val oneFrame: Boolean = false,
 ) {
     /** The photo is then exactly as bright as this makes it. */
     val fixesBrightness get() = exposureNs != null || iso != null
@@ -52,7 +54,7 @@ fun planManual(m: Manual, meteredNs: Long, meteredIso: Int, limits: Limits): Lis
         iso != null -> limits.fit(metered / iso, iso)
         else -> limits.fit(meteredNs.toDouble(), meteredIso.toDouble())
     }
-    if (main.exposureNs > LONGEST_IN_A_BURST) return listOf(main)
+    if (m.oneFrame || main.exposureNs > LONGEST_IN_A_BURST) return listOf(main)
     // lower ISO first, so that movement looks the same in every frame
     val low = maxOf(main.iso / DARKER, limits.minIso.toDouble())
     val dark = limits.fit(main.light / DARKER / low, low)

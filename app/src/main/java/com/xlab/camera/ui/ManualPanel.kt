@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -24,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.xlab.core.camera.Limits
 import com.xlab.core.camera.Manual
@@ -59,7 +61,7 @@ fun focusText(diopters: Float, reach: ManualReach): String = when {
 
 private fun <T : Number> nearestTo(steps: List<T>, value: Double) = steps.indices.minBy { abs(ln(steps[it].toDouble() / value)) }
 
-/** Four things to set by hand. Tapping one opens its slider, and Auto gives it back to the camera. */
+/** What can be set by hand. Tapping one opens its slider or its choices, and Auto gives it back to the camera. */
 @Composable
 fun ManualPanel(m: Manual, reach: ManualReach, onChange: (Manual) -> Unit) {
     var open by rememberSaveable { mutableStateOf<String?>(null) }
@@ -86,9 +88,15 @@ fun ManualPanel(m: Manual, reach: ManualReach, onChange: (Manual) -> Unit) {
                 ChoicePill("Auto", m.focus == null) { onChange(m.copy(focus = null)) }
             }
         }
-        Row(soft.fillMaxWidth()) {
+        if (open == "Frames") Row(soft.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(6.dp), Arrangement.spacedBy(6.dp)) {
+            ChoicePill("Auto", !m.oneFrame) { onChange(m.copy(oneFrame = false)) }
+            ChoicePill("One frame", m.oneFrame) { onChange(m.copy(oneFrame = true)) }
+        }
+        // the largest letters need more room than five columns have
+        val wide = LocalDensity.current.fontScale > 1.3f
+        Row(if (wide) soft.fillMaxWidth().horizontalScroll(rememberScrollState()) else soft.fillMaxWidth()) {
             @Composable fun part(name: String, value: String?) = Column(
-                Modifier.weight(1f).selectable(open == name, role = Role.Tab) { open = if (open == name) null else name }.heightIn(min = 50.dp).padding(vertical = 7.dp),
+                (if (wide) Modifier.widthIn(min = 72.dp).padding(horizontal = 8.dp) else Modifier.weight(1f)).selectable(open == name, role = Role.Tab) { open = if (open == name) null else name }.heightIn(min = 50.dp).padding(vertical = 7.dp),
                 Arrangement.Center, Alignment.CenterHorizontally,
             ) {
                 Text(name, style = MaterialTheme.typography.labelMedium, color = if (open == name) Bright else Quiet)
@@ -98,6 +106,7 @@ fun ManualPanel(m: Manual, reach: ManualReach, onChange: (Manual) -> Unit) {
             part("ISO", m.iso?.toString())
             part("Light", balances.find { it.first == m.whiteBalance }?.second)
             if (reach.nearest > 0f) part("Focus", m.focus?.let { focusText(it, reach) })
+            part("Frames", if (m.oneFrame) "One" else null)
         }
     }
 }

@@ -120,6 +120,22 @@ class DevelopTest {
         assertTrue(step(on) > step(off) * 0.9)
     }
 
+    /** Manual can take a single frame. It has more grain than several, and must neither get brighter nor lose its edges for that. */
+    @Test fun oneFrameHasMoreGrainButTheSameLightAndEdges() {
+        // in the dark: half of it is nearly black
+        val seen = listOf(1, 5, 10).associateWith { n ->
+            val frames = List(n) { raw(256, 128, 40L + it) { x, _ -> if (x < 128) 0.01f else 0.06f } }
+            develop(mergeBurst(frames, meta(), reference = 0), meta(), DevelopParams(4f, 0.35f, 0.6f, 0.3f))
+        }
+        fun light(p: PackedImage, x: Int) = (20 until 108).map { p.rgb(x, it)[1] }.average()
+        for ((n, p) in seen) println("$n frames: grain in the dark ${grain(p, 20, 108) * 255}, beside it ${grain(p, 148, 236) * 255} of 255, edge ${light(p, 132) - light(p, 123)}, light ${light(p, 60)} and ${light(p, 200)}")
+        val one = seen.getValue(1)
+        val five = seen.getValue(5)
+        assertTrue(grain(one, 148, 236) in grain(five, 148, 236)..4f * grain(five, 148, 236))
+        for (x in listOf(60, 200)) assertEquals(light(five, x), light(one, x), 0.03)
+        assertTrue(light(one, 132) - light(one, 123) > 0.85 * (light(five, 132) - light(five, 123)))
+    }
+
     @Test fun localToneLiftsShadowsKeepsHighlightDetailAndHasNoHalo() {
         // the black strip below shows that the dark half is no haze
         val b = BayerImage(512, 256, FloatArray(512 * 256) { if (it / 512 >= 244) 0.0001f else if (it % 512 < 256) 0.01f else 0.8f })

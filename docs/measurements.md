@@ -1115,3 +1115,18 @@ grey they lie on (`LocalLightTest.bothAtTheirEndsKeepTheFoldsInCloth`). How much
 In the table it was about 30 % at 0.5, worked out from its formula. An even wall gets the same light as before, as long as Exposure is at 0.
 Beside a hard edge from 0.15 to 0.85 the light is off by at most 4 levels of 255. A copy of half the size differs from the full photo by 0.11 levels on
 average. A photo of 12 MP takes 135 ms on the computer. Not measured on the phone.
+
+## One frame in Manual
+
+Manual can take a single sensor frame, to compare with Night and with the phone's own picture. It is as bright as the camera measured and has no
+darker frame beside it, so what the sensor cannot hold stays white. Drawn dark halves of 0.01 and 0.06, developed with the same settings
+(`DevelopTest.oneFrameHasMoreGrainButTheSameLightAndEdges`), grain in levels of 255:
+
+| Frames, all alike | In the dark | Beside it |
+|---|---|---|
+| 1 | 5.0 | 3.8 |
+| 5 | 2.3 | 1.6 |
+| 10 | 2.5 | 1.1 |
+
+Developing needed no change: it already works out the noise from how many frames there were. Brightness differs by at most 2 levels, and the
+edge between the halves is as strong. Not tried on the phone.

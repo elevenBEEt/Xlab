@@ -339,11 +339,35 @@ class ScreensTest {
         rule.onNodeWithText("25 cm").assertIsDisplayed()
         rule.onNodeWithText("1 s").assertIsDisplayed()
         picture("camera-manual")
-        rule.onNodeWithText("Auto").performClick()
+        // the first belongs to the open slider, the other is what the camera decides about the frames
+        rule.onAllNodesWithText("Auto")[0].performClick()
         assertEquals(null, manual.focus)
+        rule.onNodeWithText("Frames").performClick()
+        rule.onNodeWithText("One frame").performClick()
+        assertEquals(true, manual.oneFrame)
+        rule.onNodeWithText("One").assertIsDisplayed()
+        picture("camera-one-frame")
+        rule.onAllNodesWithText("Auto")[0].performClick()
+        assertEquals(false, manual.oneFrame)
         assertEquals("Far", focusText(0f, ManualReach()))
         assertEquals("40 % near", focusText(4f, ManualReach(knowsDistance = false)))
     }
+
+    private fun manualFits(name: String, large: Boolean) {
+        show(name) { CameraScreen(CameraUi(Settings(), mode = "manual", manual = Manual(exposureNs = 125_000L, iso = 6400, whiteBalance = 4, focus = 4f, oneFrame = true)), CameraActions(), scene) }
+        for (part in listOf("Shutter", "ISO", "Light", "Focus", "Frames")) {
+            val node = rule.onNodeWithText(part)
+            if (large) node.performScrollTo()
+            val text = node.assertIsDisplayed().getBoundsInRoot()
+            assertTrue("$part $text", text.left >= 0.dp && text.right <= rule.onRoot().getBoundsInRoot().right)
+        }
+        rule.onNodeWithText("Frames").performClick()
+        rule.onNodeWithText("One frame").performScrollTo().assertIsDisplayed()
+        picture(name)
+    }
+
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 1f) fun manualFitsASmallScreen() = manualFits("manual-small", large = false)
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 2f) fun manualFitsTheLargestText() = manualFits("manual-largest", large = true)
 
     @Test fun deniedCameraExplainsAndRetries() {
         var again = 0

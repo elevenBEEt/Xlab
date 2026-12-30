@@ -1,6 +1,7 @@
 package com.xlab.core.camera
 
 import com.xlab.core.night.Shot
+import com.xlab.core.night.planBracket
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -21,6 +22,25 @@ class ManualTest {
     @Test fun longExposuresAreOneFrame() {
         assertEquals(3, plan(125_000_000, 100).size)
         assertEquals(listOf(Shot(250_000_000, 100)), plan(250_000_000, 100))
+    }
+
+    @Test fun oneFrameIsTheChosenOneAndNoOther() {
+        for ((ns, iso) in listOf(1_000_000L to 400, 20_000_000L to 1600, null to 100, 250_000_000L to 100)) {
+            val one = planManual(Manual(ns, iso, oneFrame = true), 10_000_000L, 400, limits)
+            assertEquals(listOf(plan(ns, iso).last()), one)
+        }
+        assertFalse(Manual(oneFrame = true).fixesBrightness)
+    }
+
+    /** With nothing set by hand it is one of the frames of the other photos, but never brighter than the camera measured. */
+    @Test fun oneFrameByItselfIsAsBrightAsMeasured() {
+        for (longest in listOf(null, 16_000_000L)) {
+            fun plan(ns: Long, iso: Int, frames: Int) = planBracket(ns, iso, 50, 6400, 100_000L, frames, 2f, longest = longest)
+            for ((ns, iso) in listOf(10_000_000L to 400, 33_000_000L to 1600, 66_000_000L to 3200, 66_000_000L to 6400)) assertEquals("$ns $iso", plan(ns, iso, 5).last(), plan(ns, iso, 1).single())
+            // the others would be brighter here, and the darker one beside them keeps the highlights
+            assertTrue(plan(2_000_000, 50, 5).last().light > 1.5 * 2_000_000 * 50)
+            assertEquals(Shot(2_000_000, 50), plan(2_000_000, 50, 1).single())
+        }
     }
 
     @Test fun whatIsLeftOnAutoFollowsTheMeter() {

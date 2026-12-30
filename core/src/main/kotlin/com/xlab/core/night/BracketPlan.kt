@@ -40,6 +40,7 @@ fun shutterForPeople(light: Double, maxIso: Int): Long? = listOf(PEOPLE_NS, USUA
  * One short frame that keeps the highlights, then longer ones for the rest of the picture. This sensor loses its shadows
  * to readout noise, not to a lack of light, so one well filled frame is worth more there than many dark ones.
  *
+ * @param frames one means a single frame as bright as metered, without a short one
  * @param stops how much darker than metered the short frame is
  * @param spare comes first and is this many stops darker still, for when the short one is not dark enough, see [needsDarker].
  * Left out when the sensor cannot expose that little
@@ -61,6 +62,8 @@ fun planBracket(
         longest == null && isDim(metered) -> if (still) STILL_NS else DIM_NS
         else -> maxOf(meteredNs, minOf(2 * meteredNs, FREEZES_NS)).coerceIn(minExposureNs, longest ?: USUAL_NS)
     })
+    // alone it has no darker frame beside it to keep the highlights, so it is never brighter than metered
+    if (frames == 1) return listOf(if (long.light > 1.02 * metered) shot(metered, meteredNs) else long)
     // too dark for a frame that is much darker, so it does more good as one of the others
     if (short.light > 0.6 * long.light) return List(frames) { long }
     return listOf(darker).filter { it.light < 0.6 * short.light } + short + List(frames - 1) { long }
