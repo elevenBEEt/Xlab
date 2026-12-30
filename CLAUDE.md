@@ -121,7 +121,7 @@ merged frame weights and the shading map.
   sliders are only shown while their main one is not at zero (`needed` in `Dial`). A touch on the photo that belongs to a tool is a `PhotoTool`
   (`Touch.kt`), and what each tool does with it stands beside its panel. Auto (`Auto.kt`) leaves a night a night: dark with
   lamps in it gets at most 0.4 stops. A finger on a slider can ask for a
-  picture over the photo (`Cover`): sharpened edges, or lost light. `Warp.kt` (perspective, C++ twin `warp`) works before the frame is cut. Zoom in Edit (`Closer` in `EditScreen.kt`) changes only
+  picture over the photo (`Cover`): sharpened edges, or lost light. `Warp.kt` (perspective, C++ twin `warp`) works before the frame is cut. Zoom in Edit (`Closer` in `ShownPhoto.kt`) changes only
   the view. `showCloseUp` draws the visible rows from the full original with `renderPhoto(rows = ...)`, so anything new in the photo has to go through it too. `PhotoEdit.toText` is kept inside saved copies, so
   old lines must stay readable. With nothing changed, a photo looks exactly as it was saved: the camera chip's picture untouched, all
   others with Neutral. The file name tells them apart: only `Photo_Normal` is the chip's own (`wasDeveloped` in `PhotoNames.kt`). A photo
