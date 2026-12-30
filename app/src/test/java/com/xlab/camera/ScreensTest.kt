@@ -65,6 +65,8 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import androidx.test.core.app.ApplicationProvider
 import com.xlab.camera.save.Photo
 import com.xlab.camera.camera.ShortFrame
@@ -749,6 +751,56 @@ class ScreensTest {
         // off the field takes the point away
         rule.onNodeWithText("All").performClick()
         field("all").performTouchInput { down(Offset(width * (0.04f + 0.92f * bent.first), height * (0.96f - 0.92f * bent.second))); moveTo(Offset(width * 0.4f, -height * 0.3f)); up() }
+        assertEquals(PhotoEdit(), e.edit)
+    }
+
+    private fun theCurveIsLarge(share: Float) {
+        val e = Editing(PhotoEdit(), looks, tone(3))
+        show("edit-curve-large") { e.Show() }
+        rule.onNodeWithText("Light").performClick()
+        val before = thePhoto.getBoundsInRoot()
+        rule.onNodeWithText("Curve").performClick()
+        val field = rule.onNode(hasContentDescription("Curve of all", substring = true)).getBoundsInRoot()
+        val whole = rule.onRoot().getBoundsInRoot()
+        assertTrue("${field.width} of ${whole.width}", field.width > whole.width * share)
+        assertEquals(field.width.value, field.height.value, 1f)
+        // it lies on the photo, which has more room now
+        val photo = thePhoto.getBoundsInRoot()
+        assertTrue("$photo was $before", photo.height > before.height)
+        assertTrue("$field on $photo", field.top < photo.bottom && field.bottom > photo.top)
+        // nothing covers the curve, and all beside it can be reached
+        val compare = rule.onNodeWithText("Compare").assertIsDisplayed().getBoundsInRoot()
+        assertTrue("$compare below $field", compare.top >= field.bottom)
+        rule.onNodeWithText("Reset").assertIsDisplayed()
+        for (name in listOf("Red", "Green", "Blue", "All")) rule.onNodeWithText(name).performScrollTo().performClick().assertIsSelected()
+    }
+
+    @Test fun theCurveIsAlmostAsWideAsTheScreen() = theCurveIsLarge(0.85f)
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 1f) fun theCurveIsLargeOnASmallScreen() = theCurveIsLarge(0.85f)
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 2f) fun theCurveIsLargeWithTheLargestText() = theCurveIsLarge(0.8f)
+
+    @Test fun holdingCompareTakesTheCurveOffThePhoto() {
+        val e = Editing(PhotoEdit(), looks, tone(3))
+        show("edit-curve-compare") { e.Show() }
+        rule.onNodeWithText("Curve").performClick()
+        val field = hasContentDescription("Curve of all", substring = true)
+        rule.onNodeWithText("Compare").performTouchInput { down(center) }
+        rule.waitForIdle()
+        assertTrue(e.comparing)
+        rule.onNode(field).assertDoesNotExist()
+        rule.onNodeWithText("As it was").assertIsDisplayed()
+        rule.onNodeWithText("Compare").performTouchInput { up() }
+        rule.waitForIdle()
+        assertTrue(!e.comparing)
+        rule.onNode(field).assertIsDisplayed()
+        // another finger picks another tool while this one still holds
+        rule.onNodeWithText("Compare").performTouchInput { down(center) }
+        rule.waitForIdle()
+        rule.onNodeWithText("Light").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+        assertTrue(!e.comparing)
+        rule.onNode(field).assertDoesNotExist()
+        rule.onNodeWithText("Compare").assertDoesNotExist()
         assertEquals(PhotoEdit(), e.edit)
     }
 
