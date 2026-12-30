@@ -147,15 +147,23 @@ private fun slidersOf(tool: String): Map<String, Slider> = when (tool) {
 
 /** What a finger that rests on a slider asks to see. */
 @Composable
-private fun coverFor(ui: EditUi, tab: String, t: EditTools): Cover? {
+private fun coverFor(ui: EditUi, t: EditTools): Cover? {
     val held = t.held.takeIf { !ui.comparing }
     val edit = ui.edit
     // the edges come from the original, lost light from the picture as it is shown
     val edges = held == "sharpMasking"
-    val made by produceState<Pair<String, Cover>?>(null, held, if (edges) listOf(edit.adjust.detail, edit.cut, edit.extras.border, ui.source) else ui.picture) {
+    val made by produceState<Pair<String, Cover>?>(null, held, if (edges) listOf(edit.adjust.detail, edit.cut, edit.extras.border, ui.source) else ui.close ?: ui.picture) {
         val from = ui.source
         val shown = ui.picture
-        value = if (held == null || from == null || shown == null) null else withContext(Dispatchers.Default) { held to if (edges) Cover(edgesOf(from, edit), true) else Cover(lostLight(shown, edit)) }
+        val close = ui.close
+        value = if (held == null || from == null || shown == null) null else withContext(Dispatchers.Default) {
+            held to when {
+                edges -> Cover(edgesOf(from, edit), true)
+                // only this one follows the finger close up. It never has a border in it
+                close != null -> Cover(lostLight(close.bitmap, PhotoEdit()), part = close.part)
+                else -> Cover(lostLight(shown, edit))
+            }
+        }
     }
     return made?.takeIf { it.first == held }?.second
 }
@@ -167,7 +175,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
     var channel by rememberSaveable { mutableStateOf("All") }
     val t = remember { EditTools() }
     val edit = ui.edit
-    val cover = coverFor(ui, tab, t)
+    val cover = coverFor(ui, t)
     fun adjust(to: Adjust, key: String) {
         if (key in slidersOf(tab)) t.active[tab] = key
         act.change(edit.copy(adjust = to), key)
@@ -214,7 +222,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
             for ((name, glyph) in tools) {
                 val on = name == tab
                 Column(
-                    Modifier.widthIn(min = 66.dp).clip(RoundedCornerShape(14.dp)).selectable(on, enabled = !ui.working, role = Role.Tab) { t.leave(); tab = name }.padding(horizontal = 6.dp),
+                    Modifier.widthIn(min = 66.dp).clip(RoundedCornerShape(14.dp)).selectable(on, enabled = !ui.working, role = Role.Tab) { t.leave(); act.done(); tab = name }.padding(horizontal = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Tool(glyph, name, color = if (on) Bright else Quiet)

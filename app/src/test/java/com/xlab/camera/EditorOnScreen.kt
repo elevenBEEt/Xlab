@@ -1,5 +1,7 @@
 package com.xlab.camera
 
+import com.xlab.core.look.Look
+import com.xlab.camera.save.showCloseUp
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -76,9 +78,14 @@ abstract class EditorOnScreen {
     var family by mutableIntStateOf(0)
     /** How far the photo was moved in its frame. */
     var framed = 0f
+    var comparing by mutableStateOf(false)
 
     /** The part of the photo that is looked at closely, or null for all of it. */
-    var part: Part? = null
+    var part by mutableStateOf<Part?>(null)
+    /** Close up only the close picture follows a finger, as in the app. */
+    var closeOnly = false
+    /** Films to choose from. */
+    var films = emptyList<Look>()
 
     fun show(start: PhotoEdit = PhotoEdit()) {
         history = History(start)
@@ -90,12 +97,13 @@ abstract class EditorOnScreen {
                 Surface(Modifier.fillMaxSize()) {
                     Box(Modifier.padding(top = 38.dp, bottom = 16.dp)) {
                         val edit = history.now
-                        val picture = remember(edit) { showEdited(worked.of(edit), null, bakeEdit(edit, Films(null, null), 17), edit, 1L) }
+                        val picture = remember(if (closeOnly) Unit else edit) { showEdited(worked.of(edit), null, bakeEdit(edit, Films(null, null), 17), edit, 1L) }
+                        val close = if (!closeOnly) null else part?.let { remember(edit, it) { showCloseUp(worked.of(edit), null, bakeEdit(edit, Films(null, null), 17), edit, 1L, 0f, it) } }
                         EditPhoto(
-                            EditUi(picture, edit, emptyList(), mine = mine, canUndo = history.canUndo, family = family, source = small),
+                            EditUi(picture, edit, films, mine = mine, comparing = comparing, close = close, canUndo = history.canUndo, family = family, source = small),
                             EditActions(
                                 change = { e, key -> history = history.put(e, key) }, done = { history = history.settled() }, undo = { history = history.undo() }, move = { dx, _, _ -> framed += dx }, closer = { part = it },
-                                family = { family = it },
+                                family = { family = it }, compare = { comparing = it },
                                 keepPreset = { n, s, g -> mine = mine + Preset("p${mine.size}", n, edit, s, g) }, changePreset = { p -> mine = mine.map { if (it.id == p.id) p else it } },
                                 movePreset = { p, by -> val at = mine.indexOf(p); if (at + by in mine.indices) mine = mine.toMutableList().apply { add(at + by, removeAt(at)) } }, deletePreset = { mine = mine - it },
                                 pick = { at, picked ->

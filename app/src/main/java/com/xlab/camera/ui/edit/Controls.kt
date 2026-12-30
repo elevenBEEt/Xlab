@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -39,6 +40,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -152,7 +155,7 @@ fun AdjustRow(
     if (above || lettersAreLarge()) Column(whole.padding(top = 2.dp)) {
         Row(Modifier.fillMaxWidth().then(if (above) Modifier.offset(y = 5.dp) else Modifier), verticalAlignment = Alignment.CenterVertically) {
             label(Modifier.weight(1f))
-            number(Modifier)
+            number(Modifier.widthIn(min = 56.dp))
         }
         line(Modifier.fillMaxWidth())
     } else {
@@ -163,10 +166,11 @@ fun AdjustRow(
             number(Modifier.width((44 * scale).dp))
         }
     }
-    if (typing) TypeDialog(name, String.format(Locale.US, if (unit == 100f) "%.0f" else "%.2f", value * unit), KeyboardType.Text, "Set", { typing = false }) { text ->
+    val rounded = String.format(Locale.US, if (unit == 100f) "%.0f" else "%.2f", value * unit)
+    if (typing) TypeDialog(name, rounded, KeyboardType.Text, "Set", { typing = false }) { text ->
         typing = false
-        // what is no number changes nothing
-        text.trim().replace(',', '.').toFloatOrNull()?.takeIf { it.isFinite() }?.let {
+        // what is no number changes nothing, and neither does the one that was there, as it is rounded
+        if (text != rounded) text.trim().replace(',', '.').toFloatOrNull()?.takeIf { it.isFinite() }?.let {
             done()
             change((it / unit).coerceIn(range.start, range.endInclusive))
             done()
@@ -178,13 +182,17 @@ fun AdjustRow(
 @Composable
 internal fun TypeDialog(title: String, start: String, keys: KeyboardType, action: String, close: () -> Unit, use: (String) -> Unit) {
     val text = rememberTextFieldState(start)
-    LaunchedEffect(Unit) { text.edit { selection = TextRange(0, length) } }
+    val cursor = remember { FocusRequester() }
     AlertDialog(
         onDismissRequest = close, containerColor = Raised,
         title = { Text(title) },
         text = {
+            LaunchedEffect(Unit) {
+                text.edit { selection = TextRange(0, length) }
+                cursor.requestFocus()
+            }
             OutlinedTextField(
-                text, Modifier.fillMaxWidth(), inputTransformation = InputTransformation.maxLength(30), lineLimits = TextFieldLineLimits.SingleLine,
+                text, Modifier.fillMaxWidth().focusRequester(cursor), inputTransformation = InputTransformation.maxLength(30), lineLimits = TextFieldLineLimits.SingleLine,
                 keyboardOptions = KeyboardOptions(keyboardType = keys), shape = RoundedCornerShape(16.dp),
             )
         },
