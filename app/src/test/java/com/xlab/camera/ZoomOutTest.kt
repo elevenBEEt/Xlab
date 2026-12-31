@@ -136,7 +136,8 @@ class ZoomOutTest : EditorOnScreen() {
         rule.waitForIdle()
         pinch(0.5f)
         val was = close()
-        twice(seen(0.4f, 0.4f))
+        // the screen is drawn in between, as it is on a phone
+        repeat(2) { root { advanceEventTime(60); down(seen(0.4f, 0.4f)); advanceEventTime(30); up() } }
         assertEquals(2, edit.masks[0].pieces[0].strokes.size)
         assertEquals(was, close(), 0f)
     }
