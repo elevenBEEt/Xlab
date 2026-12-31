@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isFinite
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -492,6 +493,8 @@ private fun Touching.brush(finish: (points: List<Spot>, size: Float) -> Unit): P
     }
 }
 
+private const val FARTHEST = 20f
+
 private fun Offset.away(b: Offset, shape: Float) = hypot(x - b.x, (y - b.y) / shape)
 
 /** Handles of a gradient or an ellipse. */
@@ -525,10 +528,13 @@ private fun Touching.shaped(v: List<Float>, round: Boolean, set: (List<Float>) -
         { at, zoom, near ->
             // 8 of the 30 dp that a finger can be off. One that only rests moves nothing. The tool is made anew with each picture, the grip is not
             val (what, place) = handles(zoom).minBy { view(it.second).away(at, shape) }
-            // anywhere else on the photo takes hold of the whole shape
-            t.grab = Grab(if (view(place).away(at, shape) > near) "all" else what, at, v, rest = near * 8 / 30)
-            t.finger = true
-            true
+            val far = view(place).away(at, shape) > near
+            // anywhere else on the photo takes hold of the whole shape, and beside the photo nothing does by accident
+            if (far && (at.x !in 0f..1f || at.y !in 0f..1f)) false else {
+                t.grab = Grab(if (far) "all" else what, at, v, rest = near * 8 / 30)
+                t.finger = true
+                true
+            }
         },
         { at ->
             t.grab?.let { g ->
@@ -563,6 +569,9 @@ private fun Touching.shaped(v: List<Float>, round: Boolean, set: (List<Float>) -
             step("Move it left") { moved(-0.05f, 0f) }, step("Move it right") { moved(0.05f, 0f) }, step("Move it up") { moved(0f, -0.05f) }, step("Move it down") { moved(0f, 0.05f) },
             step("Make it larger") { larger(1.2f) }, step("Make it smaller") { larger(1 / 1.2f) }, step("Turn it") { turned() },
         ),
+        // A strong perspective can put a place nowhere, or endlessly far away. How far is that is told in the size of the whole photo, as
+        // on a small part of it an honest one lies many parts away
+        holds = { zoom -> handles(zoom).map { view(it.second) }.filter { it.isFinite && it.away(Offset(0.5f, 0.5f), shape) * minOf(1f, shape) < FARTHEST * placing.scale } },
     ) { seen ->
         fun at(s: Spot) = seen.at(view(s))
         val dots = handles(seen.zoom)
