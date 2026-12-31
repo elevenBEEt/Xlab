@@ -1,5 +1,9 @@
 package com.xlab.camera
 
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.unit.dp
 import com.xlab.core.edit.Adjust
 import com.xlab.core.edit.PhotoEdit
@@ -56,4 +60,23 @@ class PhotoRoomTest : EditorOnScreen() {
 
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onNodeWithContentDescriptionTop(name: String) =
         onNode(androidx.compose.ui.test.hasContentDescription(name)).fetchSemanticsNode().positionInRoot.y / density.density
+
+    /** On a white sky the buttons are clear, and the sky between them is as white as it is saved. */
+    @Test fun theButtonsAreClearOnAWhiteSky() {
+        source = PackedImage(450, 600, IntArray(270_000) { PackedImage.pack(1f, 1f, 1f) })
+        show(PhotoEdit(adjust = Adjust(contrast = 0.01f)))
+        rule.runOnIdle { history = history.put(edit.copy(adjust = Adjust()), "back").settled() }
+        tool("Light")
+        picture("white")
+        val b = rule.onRoot().captureToImage().asAndroidBitmap()
+        val scale = rule.density.density
+        fun green(x: Float, y: Float) = b.getPixel(x.toInt(), y.toInt()) shr 8 and 255
+        for (name in listOf("Close the editor", "Undo", "More", "Save copy")) {
+            val c = rule.onNodeWithContentDescription(name).fetchSemanticsNode().boundsInRoot.center
+            // beside the drawing, but still on the round
+            for (dx in listOf(-16f, 16f)) assertTrue("$name ${green(c.x + dx * scale, c.y)}", green(c.x + dx * scale, c.y) < 140)
+        }
+        val y = rule.onNodeWithContentDescription("More").fetchSemanticsNode().boundsInRoot.center.y
+        for (at in listOf(150f to y, 150f to 30f * scale, 180f to y, 180f to y + 40f * scale)) assertTrue("$at", green(at.first * scale, at.second) > 250)
+    }
 }

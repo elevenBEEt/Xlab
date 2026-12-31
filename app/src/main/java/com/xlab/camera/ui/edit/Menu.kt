@@ -36,7 +36,7 @@ import com.xlab.core.edit.changed
 internal fun EditMenu(ui: EditUi, act: EditActions, ready: Boolean, here: List<Pair<String, () -> Unit>>) {
     val edit = ui.edit
     var copying by remember { mutableStateOf(false) }
-    if (!ready) Spacer(Modifier.width(48.dp)) else MoreMenu("More", buildList {
+    if (!ready) Spacer(Modifier.width(48.dp)) else MoreMenu("More", modifier = Modifier.onPhoto(), items = buildList {
         addAll(here)
         add("Copy settings" to { copying = true })
         if (ui.canPaste) add("Paste settings" to { act.done(); act.paste() })

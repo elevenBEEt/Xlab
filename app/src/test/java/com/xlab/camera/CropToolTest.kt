@@ -1,5 +1,6 @@
 package com.xlab.camera
 
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.center
 import androidx.compose.runtime.getValue
@@ -337,5 +338,37 @@ class CropToolTest : EditorOnScreen() {
         rule.mainClock.advanceTimeBy(1_000)
         rule.waitForIdle()
         assertEquals(0f, edit.cut.angle, 0f)
+    }
+
+    /** Lines from before a reset must not count with the next one. */
+    @Test fun resetForgetsTheGuides() {
+        show()
+        tool("Perspective")
+        tap("Guided")
+        drag(0.3f to 0.2f, 0.32f to 0.5f, 0.34f to 0.8f)
+        drag(0.7f to 0.2f, 0.68f to 0.5f, 0.66f to 0.8f)
+        assertTrue("${edit.cut}", edit.cut != Edit())
+        tap("Reset")
+        rule.waitForIdle()
+        assertEquals(Edit(), edit.cut)
+        drag(0.3f to 0.2f, 0.32f to 0.5f, 0.34f to 0.8f)
+        assertEquals("one line says nothing yet", Edit(), edit.cut)
+    }
+
+    /** How wide and high the small drawing of 16:9 is, above its word. */
+    private fun drawnShape(): Pair<Int, Int> {
+        show()
+        tool("Crop")
+        val b = reach(rule.onNodeWithText("16:9")).captureToImage().asAndroidBitmap()
+        val high = with(rule.density) { 36.dp.toPx() }.toInt()
+        val on = (0 until high).flatMap { y -> (0 until b.width).filter { x -> b.getPixel(x, y) and 255 > 110 }.map { it to y } }
+        return on.maxOf { it.first } - on.minOf { it.first } to on.maxOf { it.second } - on.minOf { it.second }
+    }
+
+    @Test fun theShapesOfALyingPhotoLie() = drawnShape().let { (wide, high) -> assertTrue("$wide $high", wide > high * 1.5f) }
+
+    @Test fun theShapesOfAnUprightPhotoStand() {
+        source = PackedImage(450, 600, IntArray(270_000))
+        drawnShape().let { (wide, high) -> assertTrue("$wide $high", high > wide * 1.5f) }
     }
 }

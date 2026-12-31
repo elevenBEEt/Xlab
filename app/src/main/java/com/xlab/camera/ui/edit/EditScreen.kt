@@ -4,7 +4,6 @@ import com.xlab.core.edit.Grading
 import com.xlab.camera.ui.Raised
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.WindowInsets
 import android.graphics.Bitmap
@@ -369,8 +368,6 @@ fun EditPhoto(ui: EditUi, act: EditActions, above: Dp = with(LocalDensity.curren
         }
     }
     }
-    // keeps the buttons clear on a bright sky
-    if (!below) Box(Modifier.fillMaxWidth().upBy(above).height(above + TOP + 20.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent))))
     // what can be done with the open tool, before what can be done with all of it
     val here = buildList {
         fun reset(to: PhotoEdit, also: () -> Unit = {}) { if (to != edit) add("Reset" to { also(); act.once(to) }) }
@@ -386,20 +383,23 @@ fun EditPhoto(ui: EditUi, act: EditActions, above: Dp = with(LocalDensity.curren
         }
     }
     Row(Modifier.fillMaxWidth().height(TOP).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        GlyphAction(Glyph.BACK, "Close the editor", enabled = !ui.working, onClick = act.cancel)
+        GlyphAction(Glyph.BACK, "Close the editor", Modifier.onPhoto(), enabled = !ui.working, onClick = act.cancel)
         Spacer(Modifier.weight(1f))
         // both or none, so the one does not move away under a finger that taps the other quickly
-        if (ui.canUndo || ui.canRedo) GlyphAction(Glyph.UNDO, "Undo", enabled = ready && ui.canUndo, onClick = { step(ui.undoes, "undone", act.undo) })
-        if (ui.canUndo || ui.canRedo) GlyphAction(Glyph.REDO, "Redo", enabled = ready && ui.canRedo, onClick = { step(ui.redoes, "redone", act.redo) })
+        if (ui.canUndo || ui.canRedo) GlyphAction(Glyph.UNDO, "Undo", Modifier.onPhoto(), enabled = ready && ui.canUndo, onClick = { step(ui.undoes, "undone", act.undo) })
+        if (ui.canUndo || ui.canRedo) GlyphAction(Glyph.REDO, "Redo", Modifier.onPhoto(), enabled = ready && ui.canRedo, onClick = { step(ui.redoes, "redone", act.redo) })
         EditMenu(ui, act, ready, here)
         // the photo it is made from stays as it is
-        if (ui.working) Box(Modifier.size(48.dp), Alignment.Center) { CircularProgressIndicator(Modifier.size(22.dp).semantics { contentDescription = "Saving" }, color = Bright, strokeWidth = 2.dp) }
-        else GlyphAction(Glyph.SAVE, "Save copy", enabled = ready, onClick = act.save)
+        if (ui.working) Box(Modifier.size(48.dp).onPhoto(), Alignment.Center) { CircularProgressIndicator(Modifier.size(22.dp).semantics { contentDescription = "Saving" }, color = Bright, strokeWidth = 2.dp) }
+        else GlyphAction(Glyph.SAVE, "Save copy", Modifier.onPhoto(), enabled = ready, onClick = act.save)
     }
 }
 
 /** The buttons at the top. */
 private val TOP = 52.dp
+
+/** A dark round behind a button, so it is clear on a bright sky. A shade over all of the top would make the sky darker than it is saved. */
+internal fun Modifier.onPhoto() = drawBehind { drawCircle(Color.Black.copy(alpha = 0.58f), 19.dp.toPx()) }
 
 /** Goes on above its place, by [by]. */
 private fun Modifier.upBy(by: Dp) = layout { what, room ->
