@@ -143,7 +143,7 @@ class EditPageTest {
             }
             // here nothing is drawn but for a picture, and without one the timer would wait for ever
             rule.mainClock.autoAdvance = false
-            fun frame() { rule.mainClock.advanceTimeByFrame(); Thread.sleep(10); rule.onRoot().captureToImage() }
+            fun frame() { rule.mainClock.advanceTimeByFrame(); Thread.sleep(10); rule.onRoot().captureToImage().asAndroidBitmap().recycle() }
             repeat(12) { rule.onNodeWithContentDescription("Exposure").performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(width * 0.02f, 0f)) }; frame() }
             repeat(40) { frame() }
             rule.onNodeWithContentDescription("Exposure").performTouchInput { up() }

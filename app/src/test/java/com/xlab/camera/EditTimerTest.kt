@@ -1,6 +1,7 @@
 package com.xlab.camera
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -152,7 +153,7 @@ class EditTimerTest : EditorOnScreen() {
         rule.waitForIdle()
         // here nothing is drawn but for a picture, and without one the timer would wait for ever
         rule.mainClock.autoAdvance = false
-        fun frame() { rule.mainClock.advanceTimeByFrame(); rule.onRoot().captureToImage() }
+        fun frame() { rule.mainClock.advanceTimeByFrame(); rule.onRoot().captureToImage().asAndroidBitmap().recycle() }
         // the red is made beside the screen, and takes as long as the computer needs
         fun rest() { for (k in 1..500) if (timer!!.pending) { Thread.sleep(10); frame() } }
         fun wait(until: Int) { for (k in 1..500) if (told.size < until) frame() }
