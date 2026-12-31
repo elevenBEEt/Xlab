@@ -122,6 +122,40 @@ class EditTimerTest : EditorOnScreen() {
         assertTrue(told[0], "a frame 10.0 / 30.0 / 30.0, over 16.7: 10 % of 10" in told[0] && "did not come" in told[0])
     }
 
+    /** While a finger moves only numbers are put aside. The one note comes after it, and never from where the screen is drawn. */
+    @Test fun nothingIsWrittenWhileAFingerMoves() {
+        var asked = 0
+        val timer = EditTimer({ 0 }, { asked++; "" }, told::add)
+        timer.touched(0, true)
+        for (k in 1..500) {
+            val edit = Any()
+            timer.touched(k * 8_000_000L, true)
+            timer.changed(edit, "exposure")
+            timer.made(Layer.PHOTO, edit, edit)
+            timer.drew(Layer.PHOTO, edit)
+            timer.drew(Layer.HANDLES, edit)
+            timer.frame(k * 8_000_000L + 9_000_000)
+            timer.cleared(edit)
+        }
+        assertEquals(0 to 0, asked to told.size)
+        timer.touched(4_000_000_000, false)
+        timer.rested()
+        assertEquals(1 to 1, asked to told.size)
+        // the real one leaves the file to another thread
+        fun entries() = Diagnostics.read().split("Editor speed, ").size
+        val was = entries()
+        val real = editTimerFor(Settings().with(Keys.TEST_MODE, "true")) { "" }!!
+        synchronized(Diagnostics) {
+            // while the log is held here, another thread has to wait for it
+            real.touched(0, true)
+            real.changed(Any(), "exposure")
+            real.finish()
+            assertTrue(Thread.getAllStackTraces().keys.any { it.name == "editor speed" })
+        }
+        Thread.getAllStackTraces().keys.filter { it.name == "editor speed" }.forEach { it.join() }
+        assertEquals(was + 1, entries())
+    }
+
     /** Without Test mode there is no timer, and so no time is read. */
     @Test fun itIsOnlyThereInTestMode() {
         assertNull(editTimerFor(Settings().with(Keys.TEST_MODE, "false")) { "" })

@@ -28,6 +28,7 @@ import com.xlab.core.settings.Settings
 import java.util.IdentityHashMap
 import kotlinx.coroutines.delay
 import java.util.Locale
+import kotlin.concurrent.thread
 
 /** What follows a finger, each at its own pace. */
 enum class Layer(val label: String) { PHOTO("photo"), RED("red"), HANDLES("handles") }
@@ -206,8 +207,13 @@ class EditTimer(val now: () -> Long, private val about: () -> String, private va
 }
 
 /** A timer only in Test mode, and null without it. */
-internal fun editTimerFor(settings: Settings, write: (String) -> Unit = { Diagnostics.log(it) }, about: () -> String): EditTimer? =
+internal fun editTimerFor(settings: Settings, write: (String) -> Unit = ::logBeside, about: () -> String): EditTimer? =
     if (settings.on(Keys.TEST_MODE)) EditTimer(System::nanoTime, about, write) else null
+
+/** The log is a file, and the next touch can come at any moment. So it is not written where the screen is drawn. */
+private fun logBeside(text: String) {
+    thread(name = "editor speed", priority = Thread.MIN_PRIORITY) { Diagnostics.log(text) }
+}
 
 /** What it was measured on. */
 internal fun Context.phone(): String {

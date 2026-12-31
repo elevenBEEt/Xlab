@@ -136,7 +136,11 @@ class EditPageTest {
     /** In Test mode a drag leaves one entry in the log, with every step it took. Without it there is none. */
     @Test fun testModeSaysHowFastTheEditorFollows() {
         shoot("Photo")
-        fun entries() = Diagnostics.read().split("Editor speed, ").drop(1)
+        fun entries(): List<String> {
+            // written beside the screen
+            Thread.getAllStackTraces().keys.filter { it.name == "editor speed" }.forEach { it.join() }
+            return Diagnostics.read().split("Editor speed, ").drop(1)
+        }
         fun pull() {
             rule.onNodeWithContentDescription("Exposure").performTouchInput {
                 down(center)
