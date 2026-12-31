@@ -46,4 +46,21 @@ class ShutterLookTest {
             assertEquals(pressed, if (pressed == "photo") "normal" else "neutral", model.lookFor(pressed))
         }
     }
+
+    @Test fun nothingStartsWhileAPhotoIsStillTaken() {
+        val model = CameraModel(ApplicationProvider.getApplicationContext<App>())
+        model.set(com.xlab.core.settings.Keys.SOUND, "false")
+        model.timer.value = "3"
+        val cues = mutableListOf<com.xlab.camera.ui.Cue>()
+        fun press() { model.shutter({ 0 }) { cues += it }; shadowOf(Looper.getMainLooper()).idle() }
+        model.busy.value = true
+        press()
+        assertEquals(0 to 0, model.countdown.value to cues.size)
+        model.busy.value = false
+        press()
+        assertEquals(3 to 1, model.countdown.value to cues.size)
+        // and a second press takes it back
+        press()
+        assertEquals(0, model.countdown.value)
+    }
 }

@@ -28,7 +28,9 @@ import com.xlab.core.camera.Compared
 import com.xlab.core.camera.FAR
 import com.xlab.core.camera.FocusWait
 import com.xlab.core.camera.compare
+import com.xlab.core.camera.extraWaitMs
 import com.xlab.core.camera.mayBeFar
+import com.xlab.core.camera.mayLookFar
 import com.xlab.core.camera.Limits
 import com.xlab.core.camera.drainAvailable
 import com.xlab.core.camera.keptTimes
@@ -516,7 +518,7 @@ class CameraController(context: Context) {
      * Returns what was done, or null.
      */
     suspend fun lookFar(light: Double, face: Area?): String? = lock.withLock {
-        if (focusAt != null || faceAt != null || held != null || manual?.focus != null || !hasRoomFor(2)) return null
+        if (!mayLookFar(focusAt != null, faceAt != null, held != null, manual?.focus != null, hasRoomFor(2))) return null
         val r = lastResult ?: return null
         val near = r.get(CaptureResult.LENS_FOCUS_DISTANCE)
         if (near == null || !canMoveLens || !mayBeFar(near, light, face ?: liveFace(r))) return null
@@ -525,18 +527,18 @@ class CameraController(context: Context) {
         var seen: Compared? = null
         var why = "the time was up"
         try {
-            seen = withTimeoutOrNull(2_500) {
-                farWhenSharper(near, ::keepLens, { captureRaw(shot, last = false) }) { a, b ->
-                    fun Captured.frame() = ImageRaw(checkNotNull(raw.firstOrNull()) { "a frame is missing" }.image)
-                    withContext(Dispatchers.Default) { compare(a.frame(), b.frame(), rawMeta(characteristics, a.results.first())) }
+            seen = foundOrLeft({ leaveFace() }) {
+                withTimeoutOrNull(2_500) {
+                    farWhenSharper(near, ::keepLens, { captureRaw(shot, last = false) }) { a, b ->
+                        fun Captured.frame() = ImageRaw(checkNotNull(raw.firstOrNull()) { "a frame is missing" }.image)
+                        withContext(Dispatchers.Default) { compare(a.frame(), b.frame(), rawMeta(characteristics, a.results.first())) }
+                    }
                 }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             why = e.message ?: e.toString()
-        } finally {
-            if (seen == null) leaveFace()
         }
         if (seen == null) withTimeoutOrNull(700) { awaitFocus() } else {
             // a photo that is never taken must not leave the lens where it is
@@ -650,7 +652,7 @@ class CameraController(context: Context) {
 
     /** [last] tells that these are the photo itself, after which the lens is free again. */
     private suspend fun captureRaw(shots: List<Shot>, last: Boolean = true): Captured =
-        capture(shots.size, wantYuv = false, wantRaw = true, extraMs = shots.sumOf { it.exposureNs } / 500_000, last = last) { i ->
+        capture(shots.size, wantYuv = false, wantRaw = true, extraMs = extraWaitMs(shots.map { it.exposureNs }), last = last) { i ->
             val (exposureNs, iso) = shots[i]
             applyControls(this, allowFlash = false)
             quickly(characteristics).forEach { (key, mode) -> set(key, mode) }

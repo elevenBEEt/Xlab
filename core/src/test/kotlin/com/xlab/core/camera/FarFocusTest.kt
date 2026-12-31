@@ -143,4 +143,14 @@ class FarFocusTest {
         val small = ArrayRaw(64, 64, ShortArray(64 * 64))
         assertEquals(Compared(0, 0, 0, 0, false), compare(small, raw(yard(6), 1), meta))
     }
+
+    @Test fun aPlaceSomeoneChoseIsLeftAlone() {
+        assertTrue(mayLookFar(tapped = false, onFace = false, held = false, byHand = false, room = true))
+        for (k in 0..4) org.junit.Assert.assertFalse("$k", mayLookFar(k == 0, k == 1, k == 2, k == 3, k != 4))
+    }
+
+    @Test fun longFramesGetTwiceTheirTime() {
+        org.junit.Assert.assertEquals(0L, extraWaitMs(emptyList()))
+        org.junit.Assert.assertEquals(1_000L, extraWaitMs(listOf(250_000_000, 250_000_000)))
+    }
 }

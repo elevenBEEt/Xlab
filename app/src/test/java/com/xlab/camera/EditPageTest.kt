@@ -459,6 +459,29 @@ class EditPageTest {
         }
     }
 
+    /** The clear picture comes a quarter of a second after the last change. Until then a small copy has to show what the finger does. */
+    @Test fun thePhotoFollowsTheFinger() {
+        shoot("Photo")
+        open()
+        rule.openTool("Light")
+        val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
+        fun light() = photo.captureToImage().asAndroidBitmap().let { it.getPixel(it.width / 2, it.height * 3 / 4) shr 8 and 255 }
+        val before = light()
+        rule.mainClock.autoAdvance = false
+        slide("Exposure", 2f)
+        val start = rule.mainClock.currentTime
+        var now = before
+        repeat(10) {
+            if (now > before * 1.3f) return@repeat
+            Thread.sleep(150)
+            rule.mainClock.advanceTimeByFrame()
+            now = light()
+        }
+        assertTrue("$before $now", now > before * 1.3f)
+        assertTrue("before the clear one can be there", rule.mainClock.currentTime - start < 240)
+        rule.mainClock.autoAdvance = true
+    }
+
     @Test fun comparingKeepsTheCut() {
         shoot("Photo")
         open()

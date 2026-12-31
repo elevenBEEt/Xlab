@@ -406,6 +406,27 @@ class DevelopTest {
         }
     }
 
+    /** A lamp and a window so small that it is only half sure to be one. Kotlin and C++ have to be equally sure. */
+    @Test fun aSmallWindowBesideALampIsTheSameInBothWays() {
+        fun lamp(x: Int, y: Int) = minOf(hypot(x - 512f, y - 220f), hypot(x - 512f, y - 380f))
+        for (tall in listOf(79, 102)) {
+            val drawn = BayerImage(1024, 768, FloatArray(1024 * 768) {
+                val x = it % 1024
+                val y = it / 1024
+                val there = when {
+                    lamp(x, y) < 24f -> 8f
+                    x in 20 until 120 && y in 100 until 100 + tall -> 4f
+                    x in 472 until 552 && y in 260 until 340 || y > 720 -> 0.002f
+                    y > 480 -> 0.02f
+                    else -> 0.06f + 2.5f * exp(-(lamp(x, y) / 130f).pow(4))
+                }
+                (there + 0.1f * exp(-lamp(x, y) / 110f)) / 8f
+            })
+            val (a, b) = listOf(false, true).map { develop(MergedRaw(drawn, 30f), quiet(), DevelopParams(8f, 0.35f, 0f, dim = -1f, auto = 0.5f, asked = 1f), it).rgb(60, 600)[1] * 255 }
+            assertEquals("$tall", a, b, 1f)
+        }
+    }
+
     /** A window and a lamp together: whether the haze comes from the lamp is a guess that a slightly lighter wall can turn. The room must not change with it. */
     @Test fun aLampBesideAWindowDoesNotMakeTheRoomJump() {
         class Room(val share: Float, val window: Float, val glow: Float, val wide: Float, val lampX: Int, val lampY: Int, val radius: Float, val wall: Float, val floor: Int, val dark: Float, val dim: Float, val ring: Int = 2)
