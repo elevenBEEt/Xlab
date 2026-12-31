@@ -25,13 +25,38 @@ import androidx.compose.ui.platform.LocalContext
 import com.xlab.camera.Diagnostics
 import com.xlab.core.settings.Keys
 import com.xlab.core.settings.Settings
-import java.util.IdentityHashMap
 import kotlinx.coroutines.delay
+import java.lang.ref.ReferenceQueue
+import java.lang.ref.WeakReference
 import java.util.Locale
 import kotlin.concurrent.thread
 
 /** What follows a finger, each at its own pace. */
 enum class Layer(val label: String) { PHOTO("photo"), RED("red"), HANDLES("handles") }
+
+/**
+ * Which change each edit and each picture of a drag belongs to. It never keeps one of them in the memory: a drag makes hundreds of
+ * pictures, each of a few MB.
+ */
+private class Numbers {
+    private class Key(of: Any, gone: ReferenceQueue<Any>?) : WeakReference<Any>(of, gone) {
+        private val hash = System.identityHashCode(of)
+        override fun hashCode() = hash
+        // the same object, whatever is in it. One that is gone is only the same as itself
+        override fun equals(other: Any?) = this === other || other is Key && get().let { it != null && it === other.get() }
+    }
+
+    private val all = HashMap<Key, Int>()
+    private val gone = ReferenceQueue<Any>()
+
+    operator fun get(of: Any): Int? = all[Key(of, null)]
+    operator fun contains(of: Any) = get(of) != null
+    operator fun set(of: Any, number: Int) {
+        while (true) all.remove(gone.poll() ?: break)
+        all[Key(of, gone)] = number
+    }
+    fun clear() = all.clear()
+}
 
 /**
  * How far the screen is behind the finger while something is dragged in the editor. There is one only in Test mode, so without it
@@ -71,7 +96,7 @@ class EditTimer(val now: () -> Long, private val about: () -> String, private va
     private var key = ""
     private var masks = 0
     private val times = ArrayList<Long>()
-    private val numbers = IdentityHashMap<Any, Int>()
+    private val numbers = Numbers()
     private var layers = Layer.entries.associateWith { Follows() }
     private val parts = LinkedHashMap<String, ArrayList<Long>>()
     private val frames = LinkedHashMap<String, ArrayList<Long>>()
@@ -212,7 +237,7 @@ internal fun editTimerFor(settings: Settings, write: (String) -> Unit = ::logBes
 
 /** The log is a file, and the next touch can come at any moment. So it is not written where the screen is drawn. */
 private fun logBeside(text: String) {
-    thread(name = "editor speed", priority = Thread.MIN_PRIORITY) { Diagnostics.log(text) }
+    thread(name = "editor speed", priority = Thread.MIN_PRIORITY) { Diagnostics.speed(text) }
 }
 
 /** What it was measured on. */

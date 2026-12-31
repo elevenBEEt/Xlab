@@ -142,8 +142,7 @@ class EditTimerTest : EditorOnScreen() {
         timer.rested()
         assertEquals(1 to 1, asked to told.size)
         // the real one leaves the file to another thread
-        fun entries() = Diagnostics.read().split("Editor speed, ").size
-        val was = entries()
+        val was = Diagnostics.readSpeeds().size
         val real = editTimerFor(Settings().with(Keys.TEST_MODE, "true")) { "" }!!
         synchronized(Diagnostics) {
             // while the log is held here, another thread has to wait for it
@@ -153,7 +152,50 @@ class EditTimerTest : EditorOnScreen() {
             assertTrue(Thread.getAllStackTraces().keys.any { it.name == "editor speed" })
         }
         Thread.getAllStackTraces().keys.filter { it.name == "editor speed" }.forEach { it.join() }
-        assertEquals(was + 1, entries())
+        assertEquals(was + 1, Diagnostics.readSpeeds().size)
+    }
+
+    /** They have a place of their own, so that they never push out what went wrong. */
+    @Test fun onlyTheLastDragsAreKeptAndNothingElseIsLost() {
+        Diagnostics.log("a photo was lost")
+        for (k in 1..90) Diagnostics.speed("Editor speed, drag $k\n" + "  a line\n".repeat(80).trimEnd())
+        val kept = Diagnostics.readSpeeds()
+        assertEquals((71..90).toList(), kept.map { it.substringAfter("drag ").substringBefore("\n").toInt() })
+        assertTrue(kept.all { it.lines().size == 81 })
+        assertTrue("a photo was lost" in Diagnostics.read() && "Editor speed" !in Diagnostics.read())
+        val all = Diagnostics.readAll()
+        assertTrue("a photo was lost" in all && "drag 71\n" in all && "drag 90\n" in all && "drag 70\n" !in all)
+    }
+
+    /** A long drag makes hundreds of pictures. Those that are no longer shown are let go of while it goes on. */
+    @Test fun noPictureStaysInTheMemory() {
+        val timer = EditTimer({ 0 }, { "" }, told::add)
+        val pictures = ArrayList<java.lang.ref.WeakReference<Any>>()
+        val edits = ArrayList<java.lang.ref.WeakReference<Any>>()
+        timer.touched(0, true)
+        fun step(k: Int) {
+            val edit = Any()
+            val asked = Any()
+            val photo = ByteArray(100_000)
+            val red = ByteArray(100_000)
+            timer.touched(k * 66_000_000L, true)
+            timer.changed(edit, "piece", 1)
+            timer.wanted(Layer.RED, asked, edit)
+            timer.made(Layer.PHOTO, photo, edit)
+            timer.made(Layer.RED, red, asked)
+            timer.drew(Layer.PHOTO, photo)
+            timer.drew(Layer.RED, red)
+            timer.frame(k * 66_000_000L)
+            edits += java.lang.ref.WeakReference(edit)
+            pictures += java.lang.ref.WeakReference(photo as Any)
+            pictures += java.lang.ref.WeakReference(red as Any)
+        }
+        for (k in 1..300) step(k)
+        for (k in 1..20) if (pictures.count { it.get() != null } > 2) { System.gc(); Thread.sleep(50) }
+        assertTrue("${pictures.count { it.get() != null }} of 600", pictures.count { it.get() != null } <= 2)
+        assertTrue(edits.count { it.get() != null } <= 1)
+        timer.finish()
+        assertTrue(told[0], "300 changes" in told[0] && "300 pictures" in told[0])
     }
 
     /** Without Test mode there is no timer, and so no time is read. */

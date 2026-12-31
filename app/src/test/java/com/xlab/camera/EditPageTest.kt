@@ -139,7 +139,7 @@ class EditPageTest {
         fun entries(): List<String> {
             // written beside the screen
             Thread.getAllStackTraces().keys.filter { it.name == "editor speed" }.forEach { it.join() }
-            return Diagnostics.read().split("Editor speed, ").drop(1)
+            return Diagnostics.readSpeeds()
         }
         fun pull() {
             rule.onNodeWithContentDescription("Exposure").performTouchInput {

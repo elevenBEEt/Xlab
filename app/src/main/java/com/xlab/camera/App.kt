@@ -27,9 +27,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 /** A log kept on the phone, so problems can be shared from a device we cannot see. */
 object Diagnostics {
     private var file: File? = null
+    /** Apart from the rest, as every drag in the editor leaves one, and they would soon push everything else out. */
+    private var speeds: File? = null
 
     fun init(context: Context) {
         file = File(context.filesDir, "diagnostics.log")
+        speeds = File(context.filesDir, "speed.log")
     }
 
     @Synchronized
@@ -41,6 +44,21 @@ object Diagnostics {
             target.writeText(appendTrimmed(if (target.exists()) target.readText() else "", line, 60_000))
         }
     }
+
+    /** Keeps how fast the last [SPEEDS] drags in the editor were. */
+    @Synchronized
+    fun speed(message: String) {
+        Log.i("Xlab", message)
+        val target = speeds ?: return
+        runCatching { target.writeText((readSpeeds() + "${LocalDateTime.now()} $message").takeLast(SPEEDS).joinToString("\n\n")) }
+    }
+
+    fun readSpeeds(): List<String> = speeds?.takeIf { it.exists() }?.readText()?.split("\n\n").orEmpty()
+
+    /** All there is, for whoever is sent it. */
+    fun readAll(): String = (listOf(read().trimEnd()) + readSpeeds()).filter { it.isNotEmpty() }.joinToString("\n\n")
+
+    private const val SPEEDS = 20
 
     fun read(): String = file?.takeIf { it.exists() }?.readText().orEmpty()
 }
