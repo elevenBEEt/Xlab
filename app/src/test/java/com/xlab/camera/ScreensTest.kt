@@ -759,13 +759,13 @@ class ScreensTest {
         rule.mainClock.advanceTimeBy(1_000)
         // on the knob, which moved with the finger, and on the name. Beside the knob it would be two small steps
         val at = e.edit.adjust.shadows
-        shadows.performTouchInput { val from = (18 + 82).dp.toPx() + 9.dp.toPx(); val to = width - (18 + 44 + 9).dp.toPx(); doubleClick(Offset(from + (at + 1f) / 2f * (to - from), height / 2f)) }
+        shadows.performTouchInput { val from = 22.dp.toPx(); doubleClick(Offset(from + (at + 1f) / 2f * (width - 2 * from), height * 0.7f)) }
         rule.mainClock.advanceTimeBy(1_000)
         rule.waitForIdle()
         assertEquals(0f, e.edit.adjust.shadows, 0f)
         rule.onNodeWithContentDescription("Undo").performClick()
         assertEquals(at, e.edit.adjust.shadows, 0f)
-        shadows.performTouchInput { doubleClick(Offset(30.dp.toPx(), height / 2f)) }
+        shadows.performTouchInput { doubleClick(Offset(30.dp.toPx(), height * 0.15f)) }
         rule.mainClock.advanceTimeBy(1_000)
         rule.waitForIdle()
         assertEquals(0f, e.edit.adjust.shadows, 0f)
@@ -1104,7 +1104,7 @@ class ScreensTest {
             // whatever leads to a tool is large enough for a thumb
             val buttons = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
             for (k in rule.onAllNodes(buttons).fetchSemanticsNodes().indices) rule.onAllNodes(buttons)[k].assertHeightIsAtLeast(48.dp)
-            rule.onNode(hasText(part) or hasContentDescription(part), useUnmergedTree = true).assertIsDisplayed()
+            rule.onNode(if (tool == "Crop") hasContentDescription(part) else hasText(part), useUnmergedTree = true).assertIsDisplayed()
             picture("$name-$tool")
         }
         thePhoto.assertIsDisplayed()
