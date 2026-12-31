@@ -101,6 +101,9 @@ private data class Closer(val scale: Float = 1f, val offset: Offset = Offset.Zer
     /** A place of the area, from the middle, as parts of the photo's width and height. */
     fun place(at: Offset, photo: Size) = ((at - offset) / scale).let { Offset(it.x / photo.width + 0.5f, it.y / photo.height + 0.5f) }
 
+    /** The same on the screen, whatever the last digits say. */
+    fun like(other: Closer) = abs(scale - other.scale) < 0.0001f && (offset - other.offset).getDistance() < 0.5f
+
     fun part(photo: Size, area: Size): Part? {
         if (scale <= 1f) return null
         val from = place(Offset(-area.width / 2, -area.height / 2), photo)
@@ -193,7 +196,7 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
         // the room for the photo comes a moment later than the tool. Who has looked elsewhere since stays there
         val again = shaping == shaped
         shaped = shaping
-        if (closer.scale > 1f || again && closer != opened) return@LaunchedEffect
+        if (closer.scale > 1f || again && !closer.like(opened)) return@LaunchedEffect
         opened = far()?.shown(area.fitted(shape, rim), area.toSize()) ?: Closer()
         closer = opened
     }
