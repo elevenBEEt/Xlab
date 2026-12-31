@@ -238,4 +238,14 @@ class ColorToolsTest : EditorOnScreen() {
         rule.waitForIdle()
         assertEquals(0f to 0f, edit.adjust.temperature to edit.adjust.tint)
     }
+
+    @Test fun autoColorIsWhatWasWorkedOut() {
+        show()
+        tool("Color")
+        tap("Auto color")
+        rule.waitForIdle()
+        val (warmth, tint) = com.xlab.core.edit.autoBalance(source)
+        assertTrue("$warmth $tint", kotlin.math.abs(warmth - tint) > 0.02f)
+        assertEquals(warmth to tint, edit.adjust.temperature to edit.adjust.tint)
+    }
 }

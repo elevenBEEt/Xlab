@@ -327,4 +327,37 @@ class LayoutTest : EditorOnScreen() {
         assertEquals(place, rule.onNodeWithContentDescription("Undo").getBoundsInRoot())
         assertTrue(there("Redo"))
     }
+
+    /** Behind the three dots, and only when there is something to set back. It takes back its own tool and nothing else. */
+    @Test fun resetIsForTheOpenToolOnly() {
+        val all = Adjust(
+            exposure = 0.5f, temperature = 0.3f, texture = 0.2f, sharpness = 0.4f, mixer = Adjust().mixer.mapIndexed { i, m -> if (i == 0) m.copy(hue = 0.2f) else m },
+            grading = com.xlab.core.edit.Grading(all = com.xlab.core.edit.Shade(100f, 0.4f)), curves = com.xlab.core.edit.Curves(all = listOf(0f to 0.1f, 1f to 1f)),
+        )
+        val start = PhotoEdit("gold", adjust = all, cut = Edit(angle = 3f))
+        show(start)
+        fun offered(): Boolean {
+            rule.onNodeWithContentDescription("More").performClick()
+            rule.waitForIdle()
+            return rule.onAllNodes(hasText("Reset")).fetchSemanticsNodes().isNotEmpty()
+        }
+        val left = mapOf(
+            "Light" to start.copy(adjust = all.copy(exposure = 0f)), "Color" to start.copy(adjust = all.copy(temperature = 0f)), "Effects" to start.copy(adjust = all.copy(texture = 0f)),
+            "Detail" to start.copy(adjust = all.copy(sharpness = Adjust().sharpness)), "Mixer" to start.copy(adjust = all.copy(mixer = Adjust().mixer)), "Grading" to start.copy(adjust = all.copy(grading = Adjust().grading)),
+            "Curve" to start.copy(adjust = all.copy(curves = Adjust().curves)), "Crop" to start.copy(cut = Edit()), "Presets" to PhotoEdit(cut = start.cut),
+        )
+        for ((name, to) in left) {
+            change(start)
+            tool(name)
+            assertTrue(name, offered())
+            rule.onNodeWithText("Reset").performClick()
+            rule.waitForIdle()
+            assertEquals(name, to, edit)
+            assertTrue("$name has nothing left to set back", !offered())
+            rule.onNodeWithText("Copy settings").performClick()
+            rule.waitForIdle()
+            rule.onNodeWithText("Cancel").performClick()
+            rule.waitForIdle()
+        }
+    }
 }
