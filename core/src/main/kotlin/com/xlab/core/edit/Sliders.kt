@@ -97,7 +97,7 @@ val hueSlider = linkedMapOf("hue" to Slider("Hue", each, { it.hue }) { a, v -> a
 internal val sliders = lightSliders + colorSliders + effectSliders + vignetteSliders + grainSliders + sharpSliders + noiseSliders + regionSliders + splits + gradingSliders + hueSlider
 
 /** The shapes a photo can be cut to. */
-val shapes = listOf("full" to "Original", "1:1" to "1:1", "4:3" to "4:3", "3:2" to "3:2", "16:9" to "16:9", "5:4" to "5:4", "7:5" to "7:5")
+val shapes = listOf("free" to "Free", "full" to "Original", "1:1" to "1:1", "4:3" to "4:3", "3:2" to "3:2", "16:9" to "16:9", "5:4" to "5:4", "7:5" to "7:5")
 
 val geometrySliders = linkedMapOf(
     "vertical" to Dial<Edit>("Vertical", each, { it.vertical }) { c, v -> c.copy(vertical = v) },

@@ -124,6 +124,8 @@ data class EditUi(
     val redoes: String? = null,
     /** It takes longer than usual to draw what was changed. */
     val busy: Boolean = false,
+    /** [picture] is all of the photo, as [EditActions.whole] asked for. */
+    val whole: Boolean = false,
 ) {
     /** What someone did to the photo. The camera already gave it a shape, a border or a date, and those are no change. */
     val changed: Set<Share> get() = edit.changed(PhotoEdit(neutral = edit.neutral, cut = taken.cut, extras = taken.extras))
@@ -140,8 +142,8 @@ class EditActions(
     val family: (Int) -> Unit = {},
     /** Picks the color at a place of the picture, as parts of its width and height, and says which of the mixer it is. Null for grey. */
     val pick: (Offset, picked: (Int?) -> Unit) -> Unit = { _, _ -> },
-    /** Fingers moved over the picture, as parts of its width and height, and spread by a factor. */
-    val move: (dx: Float, dy: Float, factor: Float) -> Unit = { _, _, _ -> },
+    /** All of the photo is needed, or only what is kept of it. */
+    val whole: (Boolean) -> Unit = {},
     /** Which part of the picture fills the screen, or null for all of it. */
     val closer: (Part?) -> Unit = {},
     val keepPreset: (name: String, shares: Set<Share>, group: String) -> Unit = { _, _, _ -> },
@@ -272,13 +274,16 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
         TextAction(if (ui.working) "Saving" else if (LocalDensity.current.fontScale > 1.5f) "Save" else "Save copy", enabled = ready, tone = Color.Transparent, onClick = act.save)
     }
     val source = ui.source?.picture
-    val touch = if (ui.working || ui.picture == null || source == null) null else remember(edit, act, source) { Touching(edit, act, t, source) }
-    val tool = touch?.forTab(tab)
+    val touch = if (ui.working || ui.picture == null || source == null) null else remember(edit, act, source, ui.whole) { Touching(edit, act, t, source, ui.whole) }
+    val cutting = tab == "Crop"
+    LaunchedEffect(cutting) { act.whole(cutting) }
+    // a moment passes until the photo is there as this tool needs it
+    val tool = touch?.takeIf { ui.whole == cutting }?.forTab(tab)
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp), Alignment.Center) {
         if (ui.picture != null) Shown(ui, tab, act, t, cover, tool, if (ui.working) emptyMap() else sliders, mask?.adjust ?: edit.adjust, said?.first, adjust) else Text(ui.problem ?: "Opening the photo", color = Quiet)
         if (ui.picture != null && tab == "Curve") CurveOverPhoto(edit.adjust, channel, ui.histogram, ui.comparing, act.compare, adjust, act.done)
         // nothing lies over the photo but the mask itself. Its sliders have holding the photo to compare
-        else if (tool != null && !masking) CompareButton(ui.comparing, act.compare, Modifier.align(Alignment.BottomEnd))
+        else if (tool != null && !masking && !cutting) CompareButton(ui.comparing, act.compare, Modifier.align(Alignment.BottomEnd))
         if (ui.picture != null && ui.showsHistogram && tab != "Curve" && !ui.comparing && !(masking && t.maskSection == SHAPE)) Histogram(ui.histogram, ui.channels, Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 6.dp))
         if (ui.busy && ui.picture != null) CircularProgressIndicator(Modifier.align(Alignment.TopEnd).padding(12.dp).size(24.dp).semantics { contentDescription = "Working on the photo" }, color = Bright, strokeWidth = 2.5.dp)
     }

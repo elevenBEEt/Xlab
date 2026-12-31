@@ -74,11 +74,15 @@ class LayoutTest : EditorOnScreen() {
         show()
         tool("Presets")
         val at = photo.getBoundsInRoot()
-        for (name in listOf("Light", "Color", "Mixer", "Grading", "Vignette", "Noise", "Extras", "Crop")) {
+        for (name in listOf("Light", "Color", "Mixer", "Grading", "Vignette", "Noise", "Extras")) {
             tool(name)
             val now = photo.getBoundsInRoot()
             assertTrue("$name $now was $at", listOf(now.left - at.left, now.top - at.top, now.bottom - at.bottom).all { it in (-1.5).dp..1.5.dp })
         }
+        // a little smaller around the same middle, so a finger finds the corners
+        tool("Crop")
+        val now = photo.getBoundsInRoot()
+        assertTrue("$now was $at", (now.top + now.bottom - at.top - at.bottom) / 2 in (-1.5).dp..1.5.dp && now.top - at.top in 8.dp..20.dp && now.left >= 23.dp)
     }
 
     @Test fun aCropIsKeptOrLeftAsIfNothingWasTried() {
@@ -282,9 +286,9 @@ class LayoutTest : EditorOnScreen() {
         tool("Shape")
         rule.waitForIdle()
         // the finger moves the frame again, and draws nothing
-        on { down(center); repeat(8) { moveBy(Offset(width * 0.03f, width * 0.01f)) }; up() }
+        on { down(centerRight); repeat(8) { moveBy(Offset(-width * 0.03f, width * 0.01f)) }; up() }
         assertEquals(0f, edit.cut.angle, 0f)
-        assertTrue("$framed", framed > 0f)
+        assertEquals(0.76f, edit.cut.wide, 0.01f)
     }
 
     @Test fun nothingMovesWhileThePhotoIsSaved() {
