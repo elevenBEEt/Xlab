@@ -25,9 +25,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.xlab.camera.ui.Bright
-import com.xlab.camera.ui.ChoicePill
 import com.xlab.camera.ui.Quiet
-import com.xlab.camera.ui.TextAction
 import com.xlab.core.edit.Adjust
 import com.xlab.core.edit.Grading
 import com.xlab.core.edit.Shade
@@ -51,26 +49,22 @@ fun GradingPanel(adjust: Adjust, chosen: Int, choose: (Int) -> Unit, change: (Ad
     val g = adjust.grading
     PanelRow {
         wheels.forEachIndexed { k, w ->
-            Box {
-                ChoicePill(w.name, k == chosen) { choose(k) }
-                if (!w.get(g).nothing) ChangedDot("${w.name} is changed", Modifier.align(Alignment.TopEnd))
-            }
+            WordTab(w.name, k == chosen, !w.get(g).nothing) { choose(k) }
         }
-        TextAction("Reset", enabled = g != Grading()) { done(); change(adjust.copy(grading = Grading()), "wheels.reset"); done() }
     }
     val w = wheels[chosen]
     val s = w.get(g)
     fun set(to: Shade, what: String) = change(adjust.copy(grading = w.set(g, to)), "wheel.$chosen.$what")
     val sliders = @Composable {
-        AdjustRow("Luminance", s.light, -1f..1f, hundred(s.light), onDone = done, above = true, track = listOf(Color.Black, Color.White)) { set(s.copy(light = it), "light") }
-        AdjustRow("Hue", s.hue, 0f..360f, "${Math.round(s.hue)}°", onDone = done, above = true, unit = 1f, track = List(7) { Color.hsv(it * 60f % 360f, 0.7f, 0.9f) }) { set(s.copy(hue = it), "color") }
-        AdjustRow("Saturation", s.saturation, 0f..1f, "${Math.round(s.saturation * 100)}", onDone = done, above = true) { set(s.copy(saturation = it), "color") }
+        AdjustRow("Luminance", s.light, -1f..1f, hundred(s.light), onDone = done, track = listOf(Color.Black, Color.White)) { set(s.copy(light = it), "light") }
+        AdjustRow("Hue", s.hue, 0f..360f, "${Math.round(s.hue)}°", onDone = done, unit = 1f, track = List(7) { Color.hsv(it * 60f % 360f, 0.7f, 0.9f) }) { set(s.copy(hue = it), "color") }
+        AdjustRow("Saturation", s.saturation, 0f..1f, "${Math.round(s.saturation * 100)}", onDone = done) { set(s.copy(saturation = it), "color") }
     }
     if (lettersAreLarge()) {
         Box(Modifier.fillMaxWidth().padding(8.dp), Alignment.Center) { ColorWheel(w.name, s, { set(it, "color") }, done) }
         sliders()
     } else Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.padding(start = 16.dp)) { ColorWheel(w.name, s, { set(it, "color") }, done) }
+        Box(Modifier.padding(start = 20.dp)) { ColorWheel(w.name, s, { set(it, "color") }, done) }
         Column(Modifier.weight(1f)) { sliders() }
     }
     Dials(gradingSliders, adjust, change, done)

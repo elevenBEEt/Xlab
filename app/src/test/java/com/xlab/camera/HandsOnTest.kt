@@ -39,7 +39,7 @@ class HandsOnTest : EditorOnScreen() {
         show()
         tool("Light")
         fun type(slider: String, text: String) {
-            rule.onNodeWithContentDescription(slider).performScrollTo().performTouchInput { click(centerRight.copy(x = width - 60f)) }
+            rule.onNodeWithContentDescription(slider).performScrollTo().performTouchInput { click(topRight + Offset(-60f, 40f)) }
             rule.waitForIdle()
             rule.onNode(hasSetTextAction()).performTextReplacement(text)
             rule.onNodeWithText("Set").performClick()
@@ -128,7 +128,7 @@ class HandsOnTest : EditorOnScreen() {
         closeOnly = true
         show()
         tool("Light")
-        fun marks() = photo.captureToImage().asAndroidBitmap().let { b -> List(900) { i -> b.getPixel(b.width * (i % 30) / 30, b.height * (i / 30) / 30) } }
+        fun marks() = photo.captureToImage().asAndroidBitmap().let { b -> List(900) { i -> b.getPixel(b.width * (i % 30) / 30, b.height * (12 + i / 30) / 60) } }
         fun red() = marks().count { (it shr 16 and 255) > 200 && (it shr 8 and 255) < 90 }
         fun blue() = marks().count { (it and 255) > 200 && (it shr 16 and 255) < 90 }
         rule.runOnIdle { photo.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.CustomActions].first { it.label == "Look closer" }.action() }
@@ -162,7 +162,7 @@ class HandsOnTest : EditorOnScreen() {
         show()
         tool("Light")
         fun taps(slider: String, n: Int, right: Boolean, apart: Long) = repeat(n) {
-            rule.onNodeWithContentDescription(slider).performTouchInput { click(Offset(width * if (right) 0.78f else 0.32f, height * if (height > 60.dp.toPx()) 0.75f else 0.5f)) }
+            rule.onNodeWithContentDescription(slider).also { if (slider != "Straighten") it.performScrollTo() }.performTouchInput { click(Offset(width * if (right) 0.78f else 0.32f, height * if (height > 60.dp.toPx()) 0.75f else 0.5f)) }
             rule.mainClock.advanceTimeBy(apart)
             rule.waitForIdle()
         }
@@ -261,7 +261,7 @@ class HandsOnTest : EditorOnScreen() {
     @Test fun theDialogIsReadyToTypeAndKeepsWhatWasThere() {
         show(PhotoEdit(adjust = com.xlab.core.edit.Adjust(exposure = 0.374f)))
         tool("Light")
-        rule.onNodeWithContentDescription("Exposure").performTouchInput { click(centerRight.copy(x = width - 60f)) }
+        rule.onNodeWithContentDescription("Exposure").performTouchInput { click(topRight + Offset(-60f, 40f)) }
         rule.waitForIdle()
         rule.onNode(hasSetTextAction()).assertIsFocused()
         rule.onNodeWithText("Set").performClick()

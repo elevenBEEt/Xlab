@@ -704,7 +704,7 @@ class ScreensTest {
         e.source = com.xlab.core.edit.Worked(com.xlab.core.raw.PackedImage(400, 300, IntArray(120_000)))
         rule.waitForIdle()
         rule.onNodeWithText("1:1").performClick()
-        rule.onNodeWithText("Turn").performClick()
+        rule.onNodeWithContentDescription("Turn").performClick()
         slide("Straighten", -3f)
         assertEquals("1:1" to 1, e.edit.cut.shape to e.edit.cut.quarter)
         assertEquals(-3f, e.edit.cut.angle, 0.1f)
@@ -726,21 +726,23 @@ class ScreensTest {
         val e = Editing(PhotoEdit(), looks, tone(3))
         show("edit-slider") { e.Show() }
         rule.openTool("Light")
-        val shadows = rule.onNodeWithContentDescription("Shadows")
+        val shadows = rule.onNodeWithContentDescription("Shadows").performScrollTo()
         // a tap beside the knob is a small step, and one on the knob or the name is none
-        fun tapAt(x: Float) { shadows.performTouchInput { click(centerRight.copy(x = width * x)) }; rule.mainClock.advanceTimeBy(1_000); rule.waitForIdle() }
+        fun tapAt(x: Float) { shadows.performTouchInput { click(Offset(width * x, height * 0.7f)) }; rule.mainClock.advanceTimeBy(1_000); rule.waitForIdle() }
         tapAt(0.75f)
         assertEquals(0.01f, e.edit.adjust.shadows, 1e-5f)
         repeat(2) { tapAt(0.3f) }
         assertEquals(-0.01f, e.edit.adjust.shadows, 1e-5f)
-        tapAt(0.54f)
-        tapAt(0.05f)
+        tapAt(0.53f)
+        shadows.performTouchInput { click(Offset(width * 0.08f, height * 0.15f)) }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
         assertEquals(-0.01f, e.edit.adjust.shadows, 1e-5f)
         repeat(3) { rule.onNodeWithContentDescription("Undo").performClick() }
         assertEquals(0f, e.edit.adjust.shadows, 0f)
         rule.onNodeWithContentDescription("Undo").assertIsNotEnabled()
         // a finger that only rested there to see something is no tap
-        shadows.performTouchInput { down(centerRight.copy(x = width * 0.75f)); advanceEventTime(900) }
+        shadows.performTouchInput { down(Offset(width * 0.75f, height * 0.7f)); advanceEventTime(900) }
         rule.mainClock.advanceTimeBy(900)
         shadows.performTouchInput { up() }
         rule.mainClock.advanceTimeBy(1_000)
@@ -757,13 +759,13 @@ class ScreensTest {
         rule.mainClock.advanceTimeBy(1_000)
         // on the knob, which moved with the finger, and on the name. Beside the knob it would be two small steps
         val at = e.edit.adjust.shadows
-        shadows.performTouchInput { val from = (18 + 82).dp.toPx() + 9.dp.toPx(); val to = width - (18 + 44 + 9).dp.toPx(); doubleClick(Offset(from + (at + 1f) / 2f * (to - from), height / 2f)) }
+        shadows.performTouchInput { val from = 22.dp.toPx(); doubleClick(Offset(from + (at + 1f) / 2f * (width - 2 * from), height * 0.7f)) }
         rule.mainClock.advanceTimeBy(1_000)
         rule.waitForIdle()
         assertEquals(0f, e.edit.adjust.shadows, 0f)
         rule.onNodeWithContentDescription("Undo").performClick()
         assertEquals(at, e.edit.adjust.shadows, 0f)
-        shadows.performTouchInput { doubleClick(Offset(30.dp.toPx(), height / 2f)) }
+        shadows.performTouchInput { doubleClick(Offset(30.dp.toPx(), height * 0.15f)) }
         rule.mainClock.advanceTimeBy(1_000)
         rule.waitForIdle()
         assertEquals(0f, e.edit.adjust.shadows, 0f)
@@ -806,7 +808,7 @@ class ScreensTest {
         rule.onNodeWithText("Blue").performClick()
         field("blue").performTouchInput { down(Offset(width * 0.95f, height * 0.05f)); moveBy(Offset(0f, height * 0.2f)); up() }
         assertTrue("${e.edit.adjust.curves.blue}", e.edit.adjust.curves.blue.last().second < 0.9f)
-        rule.onNodeWithText("Reset").performClick()
+        reset()
         assertEquals(emptyList<Any>(), e.edit.adjust.curves.blue)
         // off the field takes the point away
         rule.onNodeWithText("All").performClick()
@@ -970,7 +972,7 @@ class ScreensTest {
             val point = e.edit.adjust.curves.all.single { it.first > 0f && it.first < 1f }
             assertEquals("$h", 0.6f, point.first, 0.01f)
             assertEquals("$h", 0.9f, point.second, 0.01f)
-            rule.onNodeWithText("Reset").performClick()
+            reset()
         }
     }
 
@@ -987,7 +989,7 @@ class ScreensTest {
         rule.onNodeWithContentDescription("Red is changed").assertIsDisplayed()
         rule.onNodeWithContentDescription("Blue is changed").assertIsDisplayed()
         rule.onNodeWithContentDescription("Green is changed").assertDoesNotExist()
-        rule.onNodeWithText("Reset").performClick()
+        reset()
         assertEquals(com.xlab.core.edit.Curves(red = red), e.edit.adjust.curves)
         rule.onNodeWithContentDescription("Blue is changed").assertDoesNotExist()
         rule.onNodeWithContentDescription("Red is changed").assertIsDisplayed()
@@ -1010,9 +1012,8 @@ class ScreensTest {
         // nothing covers the curve, and all beside it can be reached
         val compare = rule.onNodeWithText("Compare").assertIsDisplayed().getBoundsInRoot()
         assertTrue("$compare below $field", compare.top >= field.bottom)
-        val bar = rule.onNodeWithContentDescription("Undo").getBoundsInRoot()
+        val bar = rule.onNodeWithContentDescription("More").getBoundsInRoot()
         assertTrue("$field below $bar", field.top >= bar.bottom)
-        rule.onNodeWithText("Reset").assertIsDisplayed()
         for (name in listOf("Red", "Green", "Blue", "All")) rule.onNodeWithText(name).performScrollTo().performClick().assertIsSelected()
     }
 
@@ -1081,7 +1082,7 @@ class ScreensTest {
         rule.onNodeWithText("Save").performClick()
         rule.onNodeWithText("Beach").assertIsDisplayed()
         picture("edit-mine")
-        rule.onNodeWithText("Reset").performScrollTo().performClick()
+        reset()
         assertEquals(PhotoEdit(cut = Edit(shape = "1:1")), e.edit)
         rule.onNodeWithText("Beach").performClick()
         assertEquals("warm-honey" to "1:1", e.edit.film to e.edit.cut.shape)
@@ -1096,14 +1097,14 @@ class ScreensTest {
     private fun everyTool(name: String) {
         val e = Editing(PhotoEdit("gold"), looks, tone(3))
         show(name) { e.Show() }
-        rule.onNodeWithText(if (name == "edit-largest") "Save" else "Save copy").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Save copy").assertIsDisplayed()
         val parts = listOf("Light" to "Exposure", "Color" to "Warmth", "Curve" to "Green", "Mixer" to "Hue", "Effects" to "Texture", "Detail" to "Sharpening", "Crop" to "Straighten", "Extras" to "Border", "Presets" to "Gold")
         for ((tool, part) in parts) {
             rule.openTool(tool)
             // whatever leads to a tool is large enough for a thumb
             val buttons = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
             for (k in rule.onAllNodes(buttons).fetchSemanticsNodes().indices) rule.onAllNodes(buttons)[k].assertHeightIsAtLeast(48.dp)
-            rule.onNodeWithText(part, useUnmergedTree = true).assertIsDisplayed()
+            rule.onNode(if (tool == "Crop") hasContentDescription(part) else hasText(part), useUnmergedTree = true).assertIsDisplayed()
             picture("$name-$tool")
         }
         thePhoto.assertIsDisplayed()
@@ -1149,7 +1150,7 @@ class ScreensTest {
         show("readme-camera") {
             when (page) {
                 "camera" -> CameraScreen(CameraUi(Settings(), thumbnail = several[3], tilt = { 0f }), CameraActions(), live)
-                "edit" -> EditPhoto(EditUi(inGold, PhotoEdit("gold", 0.8f), looks, films, canUndo = true), EditActions())
+                "edit" -> EditPhoto(EditUi(inGold, PhotoEdit("gold", 0.8f), looks, films, canUndo = true), EditActions(), 38.dp)
                 "photos" -> PhotoGrid(roll, 0, pictures, {}, {})
                 else -> SettingsScreen(Settings(), looks, SettingsActions())
             }
@@ -1205,5 +1206,12 @@ class ScreensTest {
     @Test fun deletingSaysWhatStays() {
         assertTrue("original" in com.xlab.camera.ui.deletes(foreign = false, one = true))
         for (one in listOf(true, false)) com.xlab.camera.ui.deletes(foreign = true, one = one).let { assertTrue(it, "stays" in it && "original" !in it) }
+    }
+
+    /** Behind the three dots, for the tool that is open. */
+    private fun reset() {
+        rule.onNodeWithContentDescription("More").performClick()
+        rule.onNodeWithText("Reset").performClick()
+        rule.waitForIdle()
     }
 }

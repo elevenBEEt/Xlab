@@ -79,10 +79,10 @@ class LayoutTest : EditorOnScreen() {
             val now = photo.getBoundsInRoot()
             assertTrue("$name $now was $at", listOf(now.left - at.left, now.top - at.top, now.bottom - at.bottom).all { it in (-1.5).dp..1.5.dp })
         }
-        // a little smaller around the same middle, so a finger finds the corners
+        // below the buttons at the top and a little smaller, so a finger finds the corners
         tool("Crop")
         val now = photo.getBoundsInRoot()
-        assertTrue("$now was $at", (now.top + now.bottom - at.top - at.bottom) / 2 in (-1.5).dp..1.5.dp && now.top - at.top in 8.dp..20.dp && now.left >= 23.dp)
+        assertTrue("$now was $at", now.top >= 38.dp + 52.dp && now.left >= 23.dp && now.right - now.left > (at.right - at.left) * 0.8f)
     }
 
     @Test fun aCropIsKeptOrLeftAsIfNothingWasTried() {
@@ -210,8 +210,9 @@ class LayoutTest : EditorOnScreen() {
 
     @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 2f) fun theTopFitsTheLargestText() {
         show(PhotoEdit(adjust = Adjust(contrast = 0.3f)))
-        for (name in listOf("Close the editor", "Undo", "Redo", "More")) rule.onNodeWithContentDescription(name).assertIsDisplayed()
-        assertTrue(rule.onNodeWithText("Save").getBoundsInRoot().right <= 360.dp)
+        change(PhotoEdit())
+        for (name in listOf("Close the editor", "Undo", "Redo", "More", "Save copy")) rule.onNodeWithContentDescription(name).assertIsDisplayed()
+        assertTrue(rule.onNodeWithContentDescription("Save copy").getBoundsInRoot().right <= 360.dp)
         rule.onNodeWithContentDescription("More").performClick()
         for (name in listOf("Copy settings", "Show histogram")) rule.onNodeWithText(name).assertIsDisplayed()
         picture("menu-largest")
@@ -313,5 +314,50 @@ class LayoutTest : EditorOnScreen() {
         // the whole wheel, not half of it
         tool("Grading")
         rule.onNodeWithContentDescription("Shadows color wheel").let { w -> assertTrue("${w.getBoundsInRoot()}", w.getBoundsInRoot().let { it.bottom - it.top > 90.dp }) }
+    }
+
+    /** Who taps Undo quickly must not hit Redo, which comes with the first step back. */
+    @Test fun undoStaysUnderTheFinger() {
+        show()
+        assertTrue(!there("Undo") && !there("Redo"))
+        change(PhotoEdit(adjust = Adjust(contrast = 0.3f)))
+        val place = rule.onNodeWithContentDescription("Undo").getBoundsInRoot()
+        rule.onNodeWithContentDescription("Undo").performClick()
+        rule.waitForIdle()
+        assertEquals(place, rule.onNodeWithContentDescription("Undo").getBoundsInRoot())
+        assertTrue(there("Redo"))
+    }
+
+    /** Behind the three dots, and only when there is something to set back. It takes back its own tool and nothing else. */
+    @Test fun resetIsForTheOpenToolOnly() {
+        val all = Adjust(
+            exposure = 0.5f, temperature = 0.3f, texture = 0.2f, sharpness = 0.4f, mixer = Adjust().mixer.mapIndexed { i, m -> if (i == 0) m.copy(hue = 0.2f) else m },
+            grading = com.xlab.core.edit.Grading(all = com.xlab.core.edit.Shade(100f, 0.4f)), curves = com.xlab.core.edit.Curves(all = listOf(0f to 0.1f, 1f to 1f)),
+        )
+        val start = PhotoEdit("gold", adjust = all, cut = Edit(angle = 3f))
+        show(start)
+        fun offered(): Boolean {
+            rule.onNodeWithContentDescription("More").performClick()
+            rule.waitForIdle()
+            return rule.onAllNodes(hasText("Reset")).fetchSemanticsNodes().isNotEmpty()
+        }
+        val left = mapOf(
+            "Light" to start.copy(adjust = all.copy(exposure = 0f)), "Color" to start.copy(adjust = all.copy(temperature = 0f)), "Effects" to start.copy(adjust = all.copy(texture = 0f)),
+            "Detail" to start.copy(adjust = all.copy(sharpness = Adjust().sharpness)), "Mixer" to start.copy(adjust = all.copy(mixer = Adjust().mixer)), "Grading" to start.copy(adjust = all.copy(grading = Adjust().grading)),
+            "Curve" to start.copy(adjust = all.copy(curves = Adjust().curves)), "Crop" to start.copy(cut = Edit()), "Presets" to PhotoEdit(cut = start.cut),
+        )
+        for ((name, to) in left) {
+            change(start)
+            tool(name)
+            assertTrue(name, offered())
+            rule.onNodeWithText("Reset").performClick()
+            rule.waitForIdle()
+            assertEquals(name, to, edit)
+            assertTrue("$name has nothing left to set back", !offered())
+            rule.onNodeWithText("Copy settings").performClick()
+            rule.waitForIdle()
+            rule.onNodeWithText("Cancel").performClick()
+            rule.waitForIdle()
+        }
     }
 }

@@ -24,12 +24,12 @@ import com.xlab.core.settings.Keys
 @Composable
 internal fun ExtrasPanel(extras: Extras, glows: Boolean, change: (Extras) -> Unit, glow: (Extras) -> Unit, done: () -> Unit) = Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
     @Composable
-    fun Line(name: String, content: @Composable () -> Unit) = if (LocalDensity.current.fontScale > 1.5f) Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp), Arrangement.spacedBy(4.dp)) {
-        Text(name, style = MaterialTheme.typography.bodyLarge)
+    fun Line(name: String, content: @Composable () -> Unit) = if (LocalDensity.current.fontScale > 1.5f) Column(Modifier.fillMaxWidth().padding(horizontal = EDGE), Arrangement.spacedBy(4.dp)) {
+        Text(name, style = MaterialTheme.typography.bodyMedium)
         // the largest letters need more room than there is
         Box(Modifier.horizontalScroll(rememberScrollState())) { content() }
-    } else Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        Text(name, style = MaterialTheme.typography.bodyLarge)
+    } else Row(Modifier.fillMaxWidth().padding(horizontal = EDGE), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Text(name, style = MaterialTheme.typography.bodyMedium)
         content()
     }
     Line("Border") { Segments(optionsOf(Keys.BORDER), extras.border) { change(extras.copy(border = it)) } }

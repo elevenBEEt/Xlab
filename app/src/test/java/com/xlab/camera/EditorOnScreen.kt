@@ -25,6 +25,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -133,6 +134,7 @@ abstract class EditorOnScreen {
                                     if (slowly) answer = tell else tell()
                                 },
                             ),
+                            38.dp,
                         )
                     }
                 }
@@ -149,7 +151,23 @@ abstract class EditorOnScreen {
 
     fun tool(name: String) = rule.openTool(name)
     /** A button or choice in the panel, never one of the tools with the same name. */
-    fun tap(name: String) = reach(rule.onNode(hasText(name) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab).not())).performClick()
+    fun tap(name: String) {
+        val button = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab).not()
+        fun there(what: SemanticsMatcher) = rule.onAllNodes(what).fetchSemanticsNodes().isNotEmpty()
+        // some are behind the three dots, or behind the white balance
+        for (behind in listOf(null, if (name in listOf("As shot", "Auto color", "Pick grey")) "White balance" else "More")) {
+            if (behind != null) {
+                if (!there(hasContentDescription(behind))) continue
+                rule.onNodeWithContentDescription(behind).performClick()
+                rule.waitForIdle()
+            }
+            for (what in listOf(hasText(name), hasContentDescription(name))) if (there(what and button)) {
+                reach(rule.onNode(what and button)).performClick()
+                return
+            }
+        }
+        error("$name is nowhere")
+    }
 
     /** Scrolls a row to it and the panel around that row, as a hand would. */
     fun reach(node: SemanticsNodeInteraction): SemanticsNodeInteraction {

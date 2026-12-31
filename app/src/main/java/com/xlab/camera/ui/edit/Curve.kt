@@ -85,29 +85,8 @@ fun CurvePanel(adjust: Adjust, chosen: String, choose: (String) -> Unit, change:
     Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         LocalWayBack.current?.let { GlyphAction(Glyph.BACK, "Back to ${it.to}", onClick = it.go) }
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
-            @Composable
-            fun Choice(name: String, color: Color?, changed: Boolean) {
-                val on = name == chosen
-                Box {
-                    Row(
-                        Modifier.clip(CircleShape).background(if (on) Bright else Raised).selectable(on, role = Role.RadioButton) { choose(name) }
-                            .heightIn(min = 40.dp).padding(horizontal = 11.dp),
-                        Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
-                    ) {
-                        if (color != null) Box(Modifier.size(9.dp).clip(CircleShape).background(color))
-                        Text(name, style = MaterialTheme.typography.labelLarge, color = if (on) Ink else Bright, maxLines = 1)
-                    }
-                    // so a bent color is not forgotten behind another one
-                    if (changed) ChangedDot("$name is changed", Modifier.align(Alignment.TopEnd))
-                }
-            }
-            for (c in channels) Choice(c.name, c.color.takeIf { c.name != "All" }, c.get(curves).isNotEmpty())
-            Choice(REGIONS, null, adjust.regions != Regions())
-        }
-        val channel = channels.find { it.name == chosen }
-        TextAction("Reset", enabled = if (channel == null) adjust.regions != Regions() else channel.get(curves).isNotEmpty(), tone = Color.Transparent) {
-            change(if (channel == null) adjust.copy(regions = Regions()) else adjust.copy(curves = channel.set(curves, emptyList())), "curve.reset")
-            done()
+            for (c in channels) WordTab(c.name, c.name == chosen, c.get(curves).isNotEmpty(), c.color.takeIf { c.name != "All" }) { choose(c.name) }
+            WordTab(REGIONS, chosen == REGIONS, adjust.regions != Regions()) { choose(REGIONS) }
         }
     }
     if (chosen == REGIONS) Column(Modifier.heightIn(max = 176.dp).verticalScroll(rememberScrollState())) { Dials(regionSliders, adjust, change, done) }
@@ -115,10 +94,13 @@ fun CurvePanel(adjust: Adjust, chosen: String, choose: (String) -> Unit, change:
 
 internal const val REGIONS = "Regions"
 
+/** The [chosen] curve straight again. The same as before when it already is. */
+internal fun Adjust.withoutCurve(chosen: String): Adjust = channels.find { it.name == chosen }.let { if (it == null) copy(regions = Regions()) else copy(curves = it.set(curves, emptyList())) }
+
 /** A small blue mark: something here is not as it came. */
 @Composable
 internal fun ChangedDot(description: String, modifier: Modifier = Modifier) =
-    Box(modifier.semantics { contentDescription = description }.size(9.dp).clip(CircleShape).background(PanelSurface).padding(1.5.dp).clip(CircleShape).background(Accent))
+    Box(modifier.semantics { contentDescription = description }.size(5.dp).clip(CircleShape).background(Accent))
 
 /** The curve on top of the photo, as large as there is room for, and a button that takes it away to compare. */
 @Composable

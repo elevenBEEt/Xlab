@@ -1,5 +1,11 @@
 package com.xlab.camera.ui.edit
 
+import com.xlab.core.edit.Grading
+import com.xlab.camera.ui.Raised
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.WindowInsets
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -20,7 +26,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -59,7 +65,6 @@ import com.xlab.camera.ui.GlyphIcon
 import com.xlab.camera.ui.Hairline
 import com.xlab.camera.ui.PanelSurface
 import com.xlab.camera.ui.Quiet
-import com.xlab.camera.ui.TextAction
 import com.xlab.camera.ui.Tool
 import com.xlab.camera.ui.Track
 import com.xlab.core.edit.Adjust
@@ -222,9 +227,12 @@ private fun coverFor(ui: EditUi, t: EditTools): Cover? {
     return made?.takeIf { it.first == held }?.second
 }
 
-/** Makes a new photo from the original of another one. */
+/**
+ * Makes a new photo from the original of another one. The photo is as large as it can be: it runs over the whole width and up to the top of
+ * the screen, also where the phone shows its clock, which is [above] this.
+ */
 @Composable
-fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize().timed(ui.timer, ui.edit)) {
+fun EditPhoto(ui: EditUi, act: EditActions, above: Dp = with(LocalDensity.current) { WindowInsets.safeDrawing.getTop(this).toDp() }) = Box(Modifier.fillMaxSize().timed(ui.timer, ui.edit)) {
     ui.timer?.let { FramesFor(it) }
     // which of the tools is open, or none, so the photo has all the room
     var main by rememberSaveable { mutableStateOf("") }
@@ -267,36 +275,33 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize().time
         does()
         said = name?.let { "$it $word" to (said?.second ?: 0) + 1 }
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        GlyphAction(Glyph.BACK, "Close the editor", enabled = !ui.working, onClick = act.cancel)
-        Spacer(Modifier.weight(1f))
-        GlyphAction(Glyph.UNDO, "Undo", enabled = ready && ui.canUndo, onClick = { step(ui.undoes, "undone", act.undo) })
-        GlyphAction(Glyph.REDO, "Redo", enabled = ready && ui.canRedo, onClick = { step(ui.redoes, "redone", act.redo) })
-        EditMenu(ui, act, ready)
-        // the photo it is made from stays as it is
-        TextAction(if (ui.working) "Saving" else if (LocalDensity.current.fontScale > 1.5f) "Save" else "Save copy", enabled = ready, tone = Color.Transparent, onClick = act.save)
-    }
     val source = ui.source?.picture
     val touch = if (ui.working || ui.picture == null || source == null) null else remember(edit, act, source, ui.whole) { Touching(edit, act, t, source, ui.whole) }
     val cutting = tab == "Crop"
     LaunchedEffect(cutting) { act.whole(cutting) }
     // a moment passes until the photo is there as this tool needs it
     val tool = touch?.takeIf { ui.whole == cutting }?.forTab(tab)
-    Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp).then(if (tab == "Curve") Modifier.pinchesThrough(t) else Modifier), Alignment.Center) {
-        if (ui.picture != null) Shown(ui, tab, act, t, cover, tool, if (ui.working) emptyMap() else sliders, mask?.adjust ?: edit.adjust, said?.first, adjust) else Text(ui.problem ?: "Opening the photo", color = Quiet)
-        if (ui.picture != null && tab == "Curve") CurveOverPhoto(edit.adjust, channel, ui.histogram, ui.comparing, act.compare, adjust, act.done)
-        // nothing lies over the photo but the mask itself. Its sliders have holding the photo to compare
-        else if (tool != null && !masking && !cutting) CompareButton(ui.comparing, act.compare, Modifier.align(Alignment.BottomEnd))
-        if (ui.picture != null && ui.showsHistogram && tab != "Curve" && !ui.comparing && !(masking && t.maskSection == SHAPE)) Histogram(ui.histogram, ui.channels, Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 6.dp))
-        if (ui.busy && ui.picture != null) CircularProgressIndicator(Modifier.align(Alignment.TopEnd).padding(12.dp).size(24.dp).semantics { contentDescription = "Working on the photo" }, color = Bright, strokeWidth = 2.5.dp)
-    }
-    if (ui.problem != null && ui.picture != null) Text(ui.problem, Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center)
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)).background(PanelSurface)) {
+    // What a finger holds on to must not lie under the buttons at the top. Everywhere else the photo goes on behind them
+    val below = cutting || masking || tab == "Curve"
+    // nothing may lie on them
+    val top = if (below) 0.dp else above + TOP
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).fillMaxWidth().then(if (below) Modifier.padding(top = TOP) else Modifier.upBy(above)).then(if (tab == "Curve") Modifier.pinchesThrough(t) else Modifier), Alignment.Center) {
+            if (ui.picture != null) Shown(ui, tab, act, t, cover, tool, if (ui.working) emptyMap() else sliders, mask?.adjust ?: edit.adjust, said?.first, top, adjust) else Text(ui.problem ?: "Opening the photo", color = Quiet)
+            if (ui.picture != null && tab == "Curve") CurveOverPhoto(edit.adjust, channel, ui.histogram, ui.comparing, act.compare, adjust, act.done)
+            // nothing lies over the photo but the mask itself. Its sliders have holding the photo to compare
+            else if (tool != null && !masking && !cutting) CompareButton(ui.comparing, act.compare, Modifier.align(Alignment.BottomEnd).padding(bottom = 6.dp))
+            if (ui.picture != null && ui.showsHistogram && tab != "Curve" && !ui.comparing && !(masking && t.maskSection == SHAPE)) Histogram(ui.histogram, ui.channels, Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = top + 6.dp))
+            if (ui.busy && ui.picture != null) CircularProgressIndicator(Modifier.align(Alignment.TopEnd).padding(top = top).padding(12.dp).size(24.dp).semantics { contentDescription = "Working on the photo" }, color = Bright, strokeWidth = 2.5.dp)
+        }
+        if (ui.problem != null && ui.picture != null) Text(ui.problem, Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center)
+    // With nothing open only a small bar floats there. A panel goes on to the end of the screen, behind what the phone draws there
+    Column((if (main.isEmpty()) Modifier.padding(start = 22.dp, end = 22.dp, top = 10.dp, bottom = 10.dp).clip(RoundedCornerShape(12.dp)) else Modifier.drawBehind { drawRect(PanelSurface, size = size.copy(height = size.height + 80.dp.toPx())) }).fillMaxWidth().background(PanelSurface)) {
         // what was opened from a part of Edit has its own way back, and takes the room of the row. So the photo stays where it is
         val withRow = masking || main == "Edit" && tab !in inside
         val row = 46.dp + with(LocalDensity.current) { 17.sp.toDp() }
         // the curve needs no more than a row, as it lies on the photo
-        val height = if (tab == "Curve") Modifier.padding(top = 6.dp, bottom = 6.dp) else Modifier.height(if (masking) MASK_PANEL else PANEL + if (withRow) 0.dp else row + 1.dp).padding(top = 10.dp)
+        val height = if (tab == "Curve") Modifier.padding(top = 6.dp, bottom = 6.dp) else Modifier.height(if (masking) MASK_PANEL else PANEL + if (withRow || cutting) 0.dp else row + 1.dp).padding(top = 6.dp)
         val back = inside[tab]?.let { from -> WayBack(from) { go { section = from } } }
         // the arrow scrolls away with a long panel, so the back button and the button of Edit lead there too
         BackHandler(enabled = back != null && !ui.working) { back?.go?.invoke() }
@@ -308,7 +313,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize().time
                     "Presets" -> PresetPanel(ui, t, act)
                     "Masks" -> if (t.maskSection == SHAPE) ShapePanel(edit, t, act, choice) else MaskPanel(edit, t, act, adjust)
                     "Crop" -> CropPanel(edit, ui.taken.cut.shape, t, source, act)
-                    "Light" -> LightPanel({ go { section = it } }, edit, t, source, act, adjust)
+                    "Light" -> LightPanel({ go { section = it } }, edit, t, act, adjust)
                     "Color" -> ColorPanel({ go { section = it } }, edit, t, source, act, adjust)
                     "Curve" -> CurvePanel(edit.adjust, channel, { channel = it }, adjust, act.done)
                     "Mixer" -> MixerPanel(edit.adjust, ui.family, act.family, t.dragMix, { t.dragMix = it }, t.mixPart, { t.mixPart = it }, adjust, act.done)
@@ -350,7 +355,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize().time
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
+        if (main.isNotEmpty()) Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
         if (main == "Crop") Task("Crop", edit.cut, { edit.copy(cut = it) }, ui.working, act) { go { main = "" } }
         else if (masking) Task("Masks", edit.masks, { edit.copy(masks = it) }, ui.working, act) { go { main = "" } }
         else ButtonRow(tools.size) { each ->
@@ -362,10 +367,49 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize().time
             }
         }
     }
+    }
+    // what can be done with the open tool, before what can be done with all of it
+    val here = buildList {
+        fun reset(to: PhotoEdit, also: () -> Unit = {}) { if (to != edit) add("Reset" to { also(); act.once(to) }) }
+        val a = edit.adjust
+        if (tab == "Light" && source != null) add("Auto light" to { act.once(edit.copy(adjust = autoLight(source, a))) })
+        when (tab) {
+            "Presets" -> reset(edit.withColorsOf(PhotoEdit())) { t.laid = null }
+            "Crop" -> reset(edit.copy(cut = edit.cut.plain(ui.taken.cut.shape))) { t.guides = emptyList() }
+            "Curve" -> reset(edit.copy(adjust = a.withoutCurve(channel)))
+            "Mixer" -> reset(edit.copy(adjust = a.copy(mixer = Adjust().mixer, greys = Adjust().greys)))
+            "Grading" -> reset(edit.copy(adjust = a.copy(grading = Grading())))
+            "Light", "Color", "Effects", "Detail" -> reset(edit.copy(adjust = a.without(sliders)))
+        }
+    }
+    Row(Modifier.fillMaxWidth().height(TOP).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        GlyphAction(Glyph.BACK, "Close the editor", Modifier.onPhoto(), enabled = !ui.working, onClick = act.cancel)
+        Spacer(Modifier.weight(1f))
+        // both or none, so the one does not move away under a finger that taps the other quickly
+        if (ui.canUndo || ui.canRedo) GlyphAction(Glyph.UNDO, "Undo", Modifier.onPhoto(), enabled = ready && ui.canUndo, onClick = { step(ui.undoes, "undone", act.undo) })
+        if (ui.canUndo || ui.canRedo) GlyphAction(Glyph.REDO, "Redo", Modifier.onPhoto(), enabled = ready && ui.canRedo, onClick = { step(ui.redoes, "redone", act.redo) })
+        EditMenu(ui, act, ready, here)
+        // the photo it is made from stays as it is
+        if (ui.working) Box(Modifier.size(48.dp).onPhoto(), Alignment.Center) { CircularProgressIndicator(Modifier.size(22.dp).semantics { contentDescription = "Saving" }, color = Bright, strokeWidth = 2.dp) }
+        else GlyphAction(Glyph.SAVE, "Save copy", Modifier.onPhoto(), enabled = ready, onClick = act.save)
+    }
 }
 
-/** How high the sliders of Edit are. */
-private val PANEL = 206.dp
+/** The buttons at the top. */
+private val TOP = 52.dp
+
+/** A dark round behind a button, so it is clear on a bright sky. A shade over all of the top would make the sky darker than it is saved. */
+internal fun Modifier.onPhoto() = drawBehind { drawCircle(Color.Black.copy(alpha = 0.58f), 19.dp.toPx()) }
+
+/** Goes on above its place, by [by]. */
+private fun Modifier.upBy(by: Dp) = layout { what, room ->
+    val up = by.roundToPx()
+    val it = what.measure(if (room.hasFixedHeight) room.copy(minHeight = room.minHeight + up, maxHeight = room.maxHeight + up) else room)
+    layout(it.width, if (room.hasFixedHeight) room.maxHeight else it.height) { it.place(0, -up) }
+}
+
+/** How high the sliders of Edit are: a row of buttons and two sliders. More of it would be taken from the photo. */
+private val PANEL = 190.dp
 
 /** Lower, as the row of masks is above it. */
 private val MASK_PANEL = 178.dp
@@ -383,18 +427,17 @@ private fun ButtonRow(count: Int, buttons: @Composable (Modifier) -> Unit) = Box
 /** Opens a tool, and has a dot when something was changed with it. */
 @Composable
 private fun ToolButton(name: String, glyph: Glyph, modifier: Modifier, on: Boolean, changed: Boolean, enabled: Boolean, role: Role = Role.Tab, words: Boolean = true, click: () -> Unit) = Box(
-    modifier.clip(RoundedCornerShape(14.dp)).then(if (role == Role.Tab) Modifier.selectable(on, enabled = enabled, role = role, onClick = click) else Modifier.clickable(enabled = enabled, role = role, onClick = click))
+    modifier.clip(RoundedCornerShape(10.dp)).then(if (role == Role.Tab) Modifier.selectable(on, enabled = enabled, role = role, onClick = click) else Modifier.clickable(enabled = enabled, role = role, onClick = click))
         .then(if (words) Modifier else Modifier.semantics { contentDescription = name }),
     Alignment.Center,
 ) {
-    Box(contentAlignment = Alignment.TopCenter) {
-        val color = if (!enabled) Track else if (on) Bright else Quiet
-        if (words) Tool(glyph, name, Modifier.padding(horizontal = 4.dp), color)
-        else Box(Modifier.padding(vertical = 5.dp).size(56.dp, 40.dp).clip(RoundedCornerShape(12.dp)).background(if (on) Accent else Color.Transparent), Alignment.Center) { GlyphIcon(glyph, Modifier.size(22.dp), color) }
-        // the open one shows itself what was changed, and blue on blue is not seen
-        if (changed && (words || !on)) ChangedDot("$name is changed", Modifier.padding(start = 28.dp, top = 6.dp))
-        if (words && on) Box(Modifier.matchParentSize(), Alignment.BottomCenter) { Box(Modifier.size(26.dp, 2.dp).clip(CircleShape).background(Accent)) }
-    }
+    val color = if (!enabled) Track else if (on) Bright else Quiet
+    if (words) {
+        if (on) Box(Modifier.matchParentSize().padding(horizontal = 3.dp, vertical = 4.dp).clip(RoundedCornerShape(8.dp)).background(Raised))
+        Tool(glyph, name, Modifier.padding(horizontal = 4.dp), color)
+    } else Box(Modifier.padding(vertical = 5.dp).size(46.dp, 42.dp).clip(RoundedCornerShape(9.dp)).background(if (on) Accent else Color.Transparent), Alignment.Center) { GlyphIcon(glyph, Modifier.size(22.dp), color) }
+    // the open tool shows itself what was changed
+    if (changed && (words || !on)) Box(Modifier.matchParentSize().padding(bottom = if (words) 1.dp else 3.dp), Alignment.BottomCenter) { ChangedDot("$name is changed") }
 }
 
 /** Cutting and masking are tasks of their own: what was done is kept, or left as if nothing had been tried. */

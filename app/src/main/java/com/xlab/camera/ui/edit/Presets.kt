@@ -1,5 +1,8 @@
 package com.xlab.camera.ui.edit
 
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -118,10 +121,9 @@ internal fun PresetPanel(ui: EditUi, t: EditTools, act: EditActions) {
         act.change(to, "preset.${p.id}")
     }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-        PanelRow {
-            for (g in groups) ChoicePill(g, g == group) { group = g }
-            TextAction("+ Save", enabled = !untouched && !kept) { naming = true }
-            TextAction("Reset", enabled = !untouched) { t.laid = null; act.once(edit.withColorsOf(PhotoEdit())) }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 10.dp, end = EDGE), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+            for (g in groups) WordTab(g, g == group) { group = g }
+            PanelButton("+ Save", enabled = !untouched && !kept) { naming = true }
         }
         fun tile(p: Preset) = Tile(p.id, p.name, "", null, p.id == mine?.id) { act.done(); lay(p, 1f); act.done() }
         fun tile(l: Look) = Tile(l.id, l.name, l.brand, l, l.id == edit.film) { act.once(edit.copy(film = l.id, strength = 1f)) }
@@ -136,7 +138,7 @@ internal fun PresetPanel(ui: EditUi, t: EditTools, act: EditActions) {
         }
         if (tiles.isEmpty()) Text(
             "Change a photo until you like it, then tap Save. Its colors are kept here for your other photos.",
-            Modifier.padding(horizontal = 18.dp, vertical = 24.dp), color = Quiet, style = MaterialTheme.typography.bodyMedium,
+            Modifier.padding(horizontal = EDGE, vertical = 24.dp), color = Quiet, style = MaterialTheme.typography.bodyMedium,
         ) else TileStrip(group, tiles, ui.samples)
         val chosenFilm = tiles.any { it.chosen && it.look != null }
         if (mine != null && tiles.any { it.id == mine.id }) {
@@ -166,9 +168,9 @@ internal fun PresetPanel(ui: EditUi, t: EditTools, act: EditActions) {
             ), Modifier.padding(end = 6.dp))
         }
         // changed since it was put on: the preset can be brought up to date
-        if (group != "Film" && mine == null && last != null && !untouched) PanelRow { TextAction("Update ${last.name}") { act.changePreset(last.copy(edit = edit)); t.laid = null } }
+        if (group != "Film" && mine == null && last != null && !untouched) PanelRow { PanelButton("Update ${last.name}") { act.changePreset(last.copy(edit = edit)); t.laid = null } }
         val hidden = ui.mine.filter { it.hidden }
-        if (group == MINE && hidden.isNotEmpty()) PanelRow { TextAction("Show ${hidden.size} hidden") { hidden.forEach { act.changePreset(it.copy(hidden = false)) } } }
+        if (group == MINE && hidden.isNotEmpty()) PanelRow { PanelButton("Show ${hidden.size} hidden") { hidden.forEach { act.changePreset(it.copy(hidden = false)) } } }
     }
     if (naming) KeepDialog(edit, own, { naming = false }) { name, shares, to ->
         act.keepPreset(name, shares, to)
@@ -224,18 +226,16 @@ private fun TileStrip(group: String, tiles: List<Tile>, samples: Map<String, Bit
     val list = rememberLazyListState()
     val chosen = tiles.indexOfFirst { it.chosen }
     LaunchedEffect(group, chosen) { if (chosen >= 0) list.animateScrollToItem(maxOf(0, chosen - 1)) }
-    LazyRow(Modifier.fillMaxWidth().padding(top = 8.dp), list, contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyRow(Modifier.fillMaxWidth().padding(top = 4.dp), list, contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(tiles, key = { it.id }) { tile ->
-            Column(Modifier.width(92.dp).selectable(tile.chosen, role = Role.RadioButton, onClick = tile.choose)) {
-                Box(Modifier.fillMaxWidth().height(66.dp).border(2.dp, if (tile.chosen) Accent else Color.Transparent, RoundedCornerShape(10.dp)).padding(3.dp)) {
+            Column(Modifier.width(92.dp).semantics { if (tile.brand.isNotEmpty()) stateDescription = tile.brand }.selectable(tile.chosen, role = Role.RadioButton, onClick = tile.choose)) {
+                Box(Modifier.fillMaxWidth().height(100.dp).border(2.dp, if (tile.chosen) Accent else Color.Transparent, RoundedCornerShape(10.dp)).padding(3.dp)) {
                     val inside = Modifier.fillMaxSize().clip(RoundedCornerShape(7.dp))
                     val sample = samples[tile.id]
                     if (sample != null) Image(sample.asImageBitmap(), null, inside, contentScale = ContentScale.Crop)
                     else if (tile.look != null) PatchStrip(tile.look, inside) else Box(inside.background(Raised))
                 }
-                val text = Modifier.padding(start = 4.dp)
-                Text(tile.name, text, color = if (tile.chosen) Bright else Quiet, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(tile.brand, text, color = Quiet, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                Text(tile.name, Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 3.dp), textAlign = TextAlign.Center, color = if (tile.chosen) Bright else Quiet, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

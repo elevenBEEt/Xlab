@@ -1,5 +1,8 @@
 package com.xlab.camera
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.center
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
@@ -315,5 +318,57 @@ class CropToolTest : EditorOnScreen() {
         assertEquals("7:5", edit.cut.shape)
         for (name in listOf("Vertical", "Horizontal", "Distortion", "Aspect", "Scale", "Move X", "Move Y")) rule.onNodeWithContentDescription(name).performScrollTo().assertIsDisplayed()
         photo.assertIsDisplayed()
+    }
+
+    /** The ruler follows the finger, holds on to level, and a second finger has nothing to do with it. */
+    @Test fun theRulerFollowsTheFinger() {
+        show()
+        tool("Crop")
+        val ruler = rule.onNodeWithContentDescription("Straighten")
+        fun pull(degrees: Float) { ruler.performTouchInput { down(center); val by = degrees * 11f * density / 20; moveBy(Offset(kotlin.math.sign(by) * viewConfiguration.touchSlop, 0f)); repeat(20) { moveBy(Offset(by, 0f)) }; up() }; rule.waitForIdle() }
+        pull(4f)
+        assertEquals(4f, edit.cut.angle, 0.3f)
+        assertEquals(1, steps)
+        picture("ruler")
+        pull(-3.9f)
+        assertEquals("level again", 0f, edit.cut.angle, 0f)
+        pull(-30f)
+        assertEquals(-15f, edit.cut.angle, 0f)
+        ruler.performTouchInput { doubleClick(Offset(centerX, height * 0.7f)) }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        assertEquals(0f, edit.cut.angle, 0f)
+    }
+
+    /** Lines from before a reset must not count with the next one. */
+    @Test fun resetForgetsTheGuides() {
+        show()
+        tool("Perspective")
+        tap("Guided")
+        drag(0.3f to 0.2f, 0.32f to 0.5f, 0.34f to 0.8f)
+        drag(0.7f to 0.2f, 0.68f to 0.5f, 0.66f to 0.8f)
+        assertTrue("${edit.cut}", edit.cut != Edit())
+        tap("Reset")
+        rule.waitForIdle()
+        assertEquals(Edit(), edit.cut)
+        drag(0.3f to 0.2f, 0.32f to 0.5f, 0.34f to 0.8f)
+        assertEquals("one line says nothing yet", Edit(), edit.cut)
+    }
+
+    /** How wide and high the small drawing of 16:9 is, above its word. */
+    private fun drawnShape(): Pair<Int, Int> {
+        show()
+        tool("Crop")
+        val b = reach(rule.onNodeWithText("16:9")).captureToImage().asAndroidBitmap()
+        val high = with(rule.density) { 36.dp.toPx() }.toInt()
+        val on = (0 until high).flatMap { y -> (0 until b.width).filter { x -> b.getPixel(x, y) and 255 > 110 }.map { it to y } }
+        return on.maxOf { it.first } - on.minOf { it.first } to on.maxOf { it.second } - on.minOf { it.second }
+    }
+
+    @Test fun theShapesOfALyingPhotoLie() = drawnShape().let { (wide, high) -> assertTrue("$wide $high", wide > high * 1.5f) }
+
+    @Test fun theShapesOfAnUprightPhotoStand() {
+        source = PackedImage(450, 600, IntArray(270_000))
+        drawnShape().let { (wide, high) -> assertTrue("$wide $high", high > wide * 1.5f) }
     }
 }

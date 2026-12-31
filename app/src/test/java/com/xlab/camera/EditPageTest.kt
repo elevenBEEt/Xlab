@@ -104,7 +104,7 @@ class EditPageTest {
     private fun slide(name: String, to: Float) = rule.onNodeWithContentDescription(name).performSemanticsAction(SemanticsActions.SetProgress) { it(to) }
 
     private fun save(expect: Int) {
-        rule.onNodeWithText("Save copy").performClick()
+        rule.onNodeWithContentDescription("Save copy").performClick()
         rule.waitUntil(20_000) { app.photos().size == expect && rule.onAllNodesWithText("Edit").fetchSemanticsNodes().isNotEmpty() && rule.onAllNodesWithContentDescription("Close the editor").fetchSemanticsNodes().isEmpty() }
     }
 
@@ -126,7 +126,7 @@ class EditPageTest {
         edit()
         rule.openTool("Light")
         rule.onNodeWithText("+1.00").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Undo").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Undo").assertDoesNotExist()
         slide("Exposure", 0f)
         save(3)
         val back = app.photos().first { it.uri != first.uri && it.uri != copy.uri }
@@ -285,7 +285,7 @@ class EditPageTest {
         rule.onNode(hasSetTextAction()).performTextInput("Soft")
         rule.onNodeWithText("Save").performClick()
         // brown is below in this photo, and in the picture above the name
-        fun tile() = rule.onNodeWithText("Soft").captureToImage().asAndroidBitmap().let { b -> b.getPixel(b.width / 2, (50 * rule.density.density).toInt()).let { listOf(it shr 16 and 255, it shr 8 and 255, it and 255) } }
+        fun tile() = rule.onNodeWithText("Soft").captureToImage().asAndroidBitmap().let { b -> b.getPixel(b.width / 2, (84 * rule.density.density).toInt()).let { listOf(it shr 16 and 255, it shr 8 and 255, it and 255) } }
         rule.waitUntil(20_000) { tile().let { it[0] > it[2] } }
         assertTrue("${tile()} $before", tile()[1] > before[1] * 1.2f)
     }
@@ -573,7 +573,7 @@ class EditPageTest {
         shoot("Photo", w = 1530, h = 2040)
         open()
         rule.openTool("Crop")
-        if (turned) for (name in listOf("Turn", "1:1")) rule.onNodeWithText(name).performScrollTo().performClick()
+        if (turned) { rule.onNodeWithContentDescription("Turn").performClick(); rule.onNodeWithText("1:1").performScrollTo().performClick() }
         val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
         fun settle() { repeat(4) { Thread.sleep(60); rule.waitForIdle() } }
         fun touch(what: androidx.compose.ui.test.TouchInjectionScope.() -> Unit) { photo.performTouchInput(what); settle() }
@@ -631,7 +631,7 @@ class EditPageTest {
         shoot("Photo")
         open()
         app.pending.value = 1
-        rule.onNodeWithText("Save copy").performClick()
+        rule.onNodeWithContentDescription("Save copy").performClick()
         repeat(20) { Thread.sleep(50); rule.waitForIdle() }
         assertEquals(1, app.photos().size)
         app.pending.value = 0
@@ -688,9 +688,9 @@ class EditPageTest {
         val own = Uri.fromFile(file)
         assertEquals(2f, app.editOf(own)!!.adjust.exposure, 0f)
         choosing(own)
-        waitFor("Save copy")
+        rule.waitUntil(20_000) { rule.onAllNodesWithContentDescription("Save copy").fetchSemanticsNodes().isNotEmpty() }
         rule.waitUntil(20_000) { runCatching { rule.onNodeWithContentDescription("The photo as it will be saved").assertIsDisplayed() }.isSuccess }
-        rule.onNodeWithContentDescription("Undo").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Undo").assertDoesNotExist()
         rule.openTool("Light")
         slide("Contrast", 0.1f)
         slide("Contrast", 0f)
@@ -718,7 +718,7 @@ class EditPageTest {
         }
         app.settings.set(com.xlab.core.settings.Keys.SHARPEN, "1.0")
         choosing(Uri.fromFile(file))
-        waitFor("Save copy")
+        rule.waitUntil(20_000) { rule.onAllNodesWithContentDescription("Save copy").fetchSemanticsNodes().isNotEmpty() }
         val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
         rule.waitUntil(20_000) { runCatching { photo.assertIsDisplayed() }.isSuccess }
         rule.openTool("Light")
@@ -751,7 +751,7 @@ class EditPageTest {
         shoot("Photo")
         val file = java.io.File(app.filesDir, "other.png").apply { outputStream().use { Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) } }
         choosing(Uri.fromFile(file))
-        waitFor("Save copy")
+        rule.waitUntil(20_000) { rule.onAllNodesWithContentDescription("Save copy").fetchSemanticsNodes().isNotEmpty() }
         rule.waitUntil(20_000) { runCatching { rule.onNodeWithContentDescription("The photo as it will be saved").assertIsDisplayed() }.isSuccess }
         save(2)
         // it has a name once it is loaded
@@ -761,6 +761,6 @@ class EditPageTest {
     @Test fun choosingNoPhotoChangesNothing() {
         choosing(null)
         rule.onNodeWithText("Import").assertIsDisplayed()
-        rule.onNodeWithText("Save copy").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Save copy").assertDoesNotExist()
     }
 }
