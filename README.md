@@ -96,7 +96,6 @@ control and a deep editor. This part is a plan, not what the app does today:
 
 - **One frame for each photo.** Manual can already do that, when Frames is set to One. Later every photo is made that way, and you choose who
   makes the picture: the camera chip, or Xlab from the RAW frame.
-- **The rest of the editor,** which comes in one part after the other: healing and removing, and blur like a lens.
 - **More control** in the screens there are now: exact color temperature, separate locks, helpers for focus and highlights, bursts and brackets.
 - **Edit any photo on the phone,** also from other apps, and DNG files after that. Today the editor opens Xlab's own photos.
 - **No second file.** The photo itself is what the editor starts from, without a clean original beside it. Originals that are there stay.

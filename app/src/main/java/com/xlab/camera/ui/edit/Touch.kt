@@ -123,6 +123,8 @@ class PhotoTool(
     val steps: List<Pair<String, () -> Unit>> = emptyList(),
     /** It has something to hold on to at the very edge, where a finger lands beside the photo. */
     val beside: Boolean = false,
+    /** Every place it can be held at, for how close the photo is looked at. They can lie far outside of the photo, which becomes small enough to see them. */
+    val holds: ((zoom: Float) -> List<Offset>)? = null,
     /** On top of the photo. [Seen] turns places of the photo into places on the screen. */
     val draw: DrawScope.(Seen) -> Unit = {},
 )

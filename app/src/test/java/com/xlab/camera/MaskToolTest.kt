@@ -272,6 +272,176 @@ class MaskToolTest : EditorOnScreen() {
         assertEquals(v to n, mask.pieces[0].v to steps)
     }
 
+    /** Where a place of the photo lies on the screen, however small or close it is. */
+    private fun seen(x: Float, y: Float) = photo.fetchSemanticsNode().let { it.layoutInfo.coordinates.localToRoot(Offset(it.size.width * x, it.size.height * y)) }
+    /** The same for a place of the mask. */
+    private fun seen(p: com.xlab.core.edit.Spot) = com.xlab.core.render.Placing(edit.cut, source.width, source.height).fromOriginal(p).let { seen(it.x, it.y) }
+    /** How large the photo is, compared to how it fits. */
+    private fun close() = photo.fetchSemanticsNode().let { (seen(1f, 0f) - seen(0f, 0f)).getDistance() / it.size.width }
+    private fun root(does: TouchInjectionScope.() -> Unit) { rule.onRoot().performTouchInput(does); rule.waitForIdle() }
+    private fun pinch(by: Float) {
+        val c = seen(0.5f, 0.5f)
+        root { down(0, c - Offset(100f, 0f)); down(1, c + Offset(100f, 0f)); for (k in 1..20) { val r = 100f + (100f * by - 100f) * k / 20; moveTo(0, c - Offset(r, 0f)); moveTo(1, c + Offset(r, 0f)) }; up(0); up(1) }
+    }
+    private fun twice(at: Offset) { root { down(at); advanceEventTime(30); up(); advanceEventTime(80); down(at); advanceEventTime(30); up() } }
+    /** Where the photo may be seen: across the whole screen, between the bar above and the masks below. */
+    private fun assertSeen(what: String, at: Offset) {
+        val top = button("Undo").fetchSemanticsNode().boundsInRoot.bottom
+        val low = button("New mask").fetchSemanticsNode().boundsInRoot.top
+        val wide = rule.onRoot().fetchSemanticsNode().size.width
+        assertTrue("$what $at in $wide, $top..$low", at.x > 12 && at.x < wide - 12 && at.y > top + 12 && at.y < low - 12)
+    }
+    /** The places of an ellipse on the screen, its arrow last. The photo is 4 to 3. */
+    private fun knobs(): List<Offset> {
+        val v = mask.pieces[0].v
+        val quarter = edit.cut.quarter % 2
+        fun edge(deg: Float, r: Float) = Math.toRadians(deg.toDouble()).let { com.xlab.core.edit.Spot(v[0] + (kotlin.math.cos(it) * r).toFloat(), v[1] + (kotlin.math.sin(it) * r * source.width / source.height).toFloat()) }
+        assertEquals(0, quarter)
+        return listOf(edge(v[4], v[2]), edge(v[4] + 180, v[2]), edge(v[4] + 90, v[3]), edge(v[4] - 90, v[3]), edge(v[4] + 45, maxOf(v[2], v[3]) + 0.08f / close())).map { seen(it) }
+    }
+    private fun circle(vararg v: Float) = Mask("M", listOf(Piece(PieceKind.RADIAL, v.toList())), Adjust(contrast = 0.1f))
+
+    /** A mask can be much larger than the photo. Everything it is held at is seen as soon as it is opened, and can be pulled. */
+    @Test fun allOfALargeMaskIsSeenAndHeld() {
+        for (v in listOf(floatArrayOf(0.5f, 0.5f, 0.9f, 0.8f, 30f, 0.5f), floatArrayOf(1f, 0f, 1.2f, 0.4f, 200f, 0.5f), floatArrayOf(0f, 1f, 0.1f, 0.7f, 80f, 0.5f), floatArrayOf(2f, 2f, 2f, 2f, 0f, 0.5f), floatArrayOf(-1f, 0.5f, 0.05f, 0.05f, 0f, 0.5f))) {
+            if (v[0] == 0.5f) show(PhotoEdit(masks = listOf(circle(*v)))) else { rule.runOnIdle { history = com.xlab.core.edit.History(PhotoEdit(masks = listOf(circle(*v)))) }; rule.waitForIdle() }
+            if (v[0] == 0.5f) tool("Masks") else { tool("Edit"); tool("Masks") }
+            press("M")
+            assertTrue("${v.toList()} ${close()}", close() < 1f)
+            val all = knobs()
+            all.forEachIndexed { i, at -> assertSeen("${v.toList()} knob $i", at) }
+            assertSeen("middle", seen(com.xlab.core.edit.Spot(v[0], v[1])))
+            assertSeen("photo", seen(0f, 0f))
+            assertSeen("photo", seen(1f, 1f))
+            if (v[0] == 0.5f) picture("mask-far")
+            // the arrow turns it by a quarter
+            val middle = seen(com.xlab.core.edit.Spot(v[0], v[1]))
+            val from = all[4] - middle
+            val was = close()
+            root { go(all[4], middle + Offset(-from.y, from.x)) }
+            assertEquals("${v.toList()}", (v[4] + 90f) % 360f, mask.pieces[0].v[4], 4f)
+            assertEquals(v.toList().take(4), mask.pieces[0].v.take(4))
+            // it stays as it lies while it is changed
+            assertEquals(was, close(), 0f)
+            undo()
+            if (v[2] < 0.4f) continue
+            root { go(all[0], middle + (all[0] - middle) * 0.5f) }
+            assertEquals("${v.toList()}", v[2] / 2, mask.pieces[0].v[2], 0.05f)
+            undo()
+        }
+    }
+
+    @Test fun allOfALargeGradientIsSeenAndHeld() {
+        show(PhotoEdit(masks = listOf(Mask("M", listOf(Piece(PieceKind.LINEAR, listOf(-0.6f, 0.5f, 1.8f, 1.6f))), Adjust(contrast = 0.1f)))))
+        tool("Masks")
+        press("M")
+        val a = seen(com.xlab.core.edit.Spot(-0.6f, 0.5f))
+        val b = seen(com.xlab.core.edit.Spot(1.8f, 1.6f))
+        assertSeen("from", a)
+        assertSeen("to", b)
+        root { go(b, seen(0.5f, 0.9f)) }
+        assertEquals(listOf(-0.6f, 0.5f, 0.5f, 0.9f), mask.pieces[0].v.map { Math.round(it * 20) / 20f })
+    }
+
+    /** Turned, cut to a small part and tilted, the photo is still where it can be seen, and so are the handles. */
+    @Test fun aLargeMaskOnAPhotoThatWasCut() {
+        for ((i, cut) in listOf(Edit(quarter = 1, shape = "1:1"), Edit(quarter = 3, vertical = 0.6f), Edit(vertical = 1f, horizontal = 1f)).withIndex()) {
+            val start = PhotoEdit(cut = cut, masks = listOf(circle(0.4f, 0.6f, 0.9f, 0.7f, 0f, 0.5f)))
+            if (i == 0) show(start) else { rule.runOnIdle { history = com.xlab.core.edit.History(start) }; tool("Edit") }
+            tool("Masks")
+            press("M")
+            assertTrue("$cut ${close()}", close() in 0.02f..0.99f)
+            assertSeen("photo", seen(0f, 0f))
+            assertSeen("photo", seen(1f, 1f))
+            assertSeen("middle", seen(com.xlab.core.edit.Spot(0.4f, 0.6f)))
+            // straight tilts can put an edge behind whoever looks
+            if (i < 2) for (x in listOf(-0.5f, 1.3f)) assertSeen("$cut $x", seen(com.xlab.core.edit.Spot(x, 0.6f)))
+        }
+    }
+
+    @Test fun twoFingersMakeThePhotoSmallerAndTwoTapsBringItBack() {
+        show()
+        tool("Masks")
+        add("Circle")
+        val v = mask.pieces[0].v
+        val n = steps
+        val fits = seen(0f, 0f)
+        assertEquals(1f, close(), 0f)
+        pinch(0.4f)
+        assertEquals(0.4f, close(), 0.03f)
+        pinch(0.2f)
+        assertEquals(0.25f, close(), 0.01f)
+        rule.onNodeWithText("Tap twice for full size").assertIsDisplayed()
+        picture("mask-zoomed-out")
+        // beside the photo a finger holds the shape as well
+        val beside = seen(1.3f, 0.5f)
+        root { go(beside, beside + (seen(0.7f, 0.5f) - seen(0.5f, 0.5f))) }
+        assertEquals(0.7f, mask.pieces[0].v[0], 0.02f)
+        undo()
+        rule.mainClock.advanceTimeBy(3_500)
+        assertTrue(rule.onAllNodes(hasText("Tap twice for full size")).fetchSemanticsNodes().isEmpty())
+        twice(seen(0.5f, 0.5f))
+        assertEquals(1f, close(), 0f)
+        assertEquals(fits, seen(0f, 0f))
+        assertEquals(v to n, mask.pieces[0].v to steps)
+        // the same close up, and for TalkBack
+        pinch(2.5f)
+        assertTrue(close() > 2f)
+        twice(seen(0.5f, 0.5f))
+        assertEquals(1f, close(), 0f)
+        pinch(0.5f)
+        action("Show it in full size")
+        assertEquals(1f, close(), 0f)
+        // two slow ones are two touches
+        pinch(0.5f)
+        root { down(seen(0.5f, 0.5f)); up(); advanceEventTime(900); down(seen(0.5f, 0.5f)); up() }
+        assertTrue(close() < 0.6f)
+    }
+
+    /** At its usual size what lies outside can be reached with two fingers, and two taps show all of it again. */
+    @Test fun aLargeMaskIsFoundAgain() {
+        show(PhotoEdit(masks = listOf(circle(1.4f, 0.5f, 0.3f, 0.3f, 0f, 0.5f))))
+        tool("Masks")
+        press("M")
+        val all = close()
+        assertTrue(all < 1f)
+        twice(seen(0.5f, 0.5f))
+        assertEquals(1f, close(), 0f)
+        val c = seen(0.5f, 0.5f)
+        // one that can be moved to its handles, and no further than that
+        root { down(0, c); down(1, c + Offset(80f, 0f)); for (k in 1..60) { moveBy(0, Offset(-20f, 0f)); moveBy(1, Offset(-20f, 0f)) }; up(0); up(1) }
+        assertSeen("right edge", knobs()[0])
+        assertEquals(1f, close(), 0.01f)
+        twice(knobs()[0])
+        assertEquals(all, close(), 0.001f)
+    }
+
+    /** Only shaping needs it. With the brush and the sliders the photo is as large as it fits. */
+    @Test fun thePhotoIsLargeAgainForEverythingElse() {
+        show(PhotoEdit(masks = listOf(circle(0.5f, 0.5f, 1.5f, 1.5f, 0f, 0.5f), Mask("Small", listOf(Piece(PieceKind.RADIAL, listOf(0.5f, 0.5f, 0.2f, 0.2f, 0f, 0.5f)))), Mask("B", listOf(Piece(PieceKind.BRUSH))))))
+        tool("Masks")
+        press("M")
+        val all = close()
+        assertTrue(all < 1f)
+        section("Light")
+        assertEquals(1f, close(), 0f)
+        pinch(0.4f)
+        assertEquals(1f, close(), 0f)
+        shape()
+        assertEquals(all, close(), 0.001f)
+        press("Small")
+        assertEquals(1f, close(), 0f)
+        press("M")
+        assertEquals(all, close(), 0.001f)
+        press("B")
+        assertEquals(1f, close(), 0f)
+        pinch(0.4f)
+        assertEquals(1f, close(), 0f)
+        press("M")
+        tool("Crop")
+        assertEquals(1f, close(), 0f)
+    }
+
     @Test fun whatWouldNotFitIsNotDuplicated() {
         val points = List(1_500) { com.xlab.core.edit.Spot((it % 50) / 50f, (it / 50) / 30f) }
         show(PhotoEdit(masks = listOf(Mask("Full", listOf(Piece(PieceKind.BRUSH, strokes = List(6) { com.xlab.core.edit.Stroke(points, 0.005f) }))))))

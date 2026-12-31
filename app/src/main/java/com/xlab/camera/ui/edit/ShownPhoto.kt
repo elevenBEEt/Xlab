@@ -34,7 +34,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.isFinite
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -43,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
@@ -65,21 +68,33 @@ import kotlinx.coroutines.delay
 
 /** How the photo lies on the screen: [scale] times as large as it fits, and [offset] from the middle. */
 private data class Closer(val scale: Float = 1f, val offset: Offset = Offset.Zero) {
-    /** After fingers around [at], from the middle, moved by [pan] and spread by [factor]. What is between them stays there. */
-    fun moved(pan: Offset, factor: Float, at: Offset, photo: Size, area: Size): Closer {
-        val to = (scale * factor).coerceIn(1f, MOST_CLOSE)
-        val next = at + pan - (at - offset) * (to / scale)
-        // no further than the edges of the photo
-        val x = maxOf(0f, (photo.width * to - area.width) / 2)
-        val y = maxOf(0f, (photo.height * to - area.height) / 2)
-        return Closer(to, Offset(next.x.coerceIn(-x, x), next.y.coerceIn(-y, y)))
+    /**
+     * After fingers around [at], from the middle, moved by [pan] and spread by [factor]. What is between them stays there.
+     * With [far] the photo can become smaller, so what lies outside of it is seen.
+     */
+    fun moved(pan: Offset, factor: Float, at: Offset, photo: Size, area: Size, far: Far? = null): Closer {
+        // one that is smaller already, as the mask was larger before, does not jump
+        val least = if (far == null) 1f else minOf(LEAST_CLOSE, scale, far.fit(photo, area))
+        val to = (scale * factor).coerceIn(least, MOST_CLOSE)
+        return Closer(to, at + pan - (at - offset) * (to / scale)).held(photo, area, far)
+    }
+
+    /** No further than the edges of the photo, or than what lies [far] outside of it needs to be seen. */
+    fun held(photo: Size, area: Size, far: Far?): Closer {
+        val box = far?.box(photo, scale)
+        val rim = far?.rim ?: 0f
+        fun along(at: Float, photo: Float, area: Float, from: Float?, to: Float?): Float {
+            val x = maxOf(0f, (photo * scale - area) / 2)
+            return at.coerceIn(minOf(-x, area / 2 - rim - (to ?: 0f)), maxOf(x, rim - area / 2 - (from ?: 0f)))
+        }
+        return copy(offset = Offset(along(offset.x, photo.width, area.width, box?.left, box?.right), along(offset.y, photo.height, area.height, box?.top, box?.bottom)))
     }
 
     /** A place of the area, from the middle, as parts of the photo's width and height. */
     fun place(at: Offset, photo: Size) = ((at - offset) / scale).let { Offset(it.x / photo.width + 0.5f, it.y / photo.height + 0.5f) }
 
     fun part(photo: Size, area: Size): Part? {
-        if (scale == 1f) return null
+        if (scale <= 1f) return null
         val from = place(Offset(-area.width / 2, -area.height / 2), photo)
         val to = place(Offset(area.width / 2, area.height / 2), photo)
         return Part(from.x.coerceIn(0f, 1f), from.y.coerceIn(0f, 1f), to.x.coerceIn(0f, 1f), to.y.coerceIn(0f, 1f))
@@ -87,6 +102,36 @@ private data class Closer(val scale: Float = 1f, val offset: Offset = Offset.Zer
 }
 
 private const val MOST_CLOSE = 8f
+/** How small the photo can become while a mask is shaped. For a mask that needs more, it becomes smaller still. */
+private const val LEAST_CLOSE = 0.25f
+
+/** What a tool can be held at, which may lie outside of the photo. It is seen when it is [rim] away from the edge of the screen, and well enough at half of that. */
+private class Far(private val holds: (Float) -> List<Offset>, val rim: Float) {
+    // a strong perspective can put a place nowhere, or endlessly far away
+    private fun places(photo: Size, scale: Float) = holds(scale).filter { it.isFinite && abs(it.x) < 20f && abs(it.y) < 20f }.map { Offset((it.x - 0.5f) * photo.width, (it.y - 0.5f) * photo.height) * scale }
+
+    /** Around the photo and all of that, from the middle of the photo, when it is shown at [scale]. */
+    fun box(photo: Size, scale: Float): Rect {
+        val all = places(photo, scale)
+        val half = Offset(photo.width, photo.height) * (scale / 2)
+        return Rect(minOf(-half.x, all.minOfOrNull { it.x } ?: 0f), minOf(-half.y, all.minOfOrNull { it.y } ?: 0f), maxOf(half.x, all.maxOfOrNull { it.x } ?: 0f), maxOf(half.y, all.maxOfOrNull { it.y } ?: 0f))
+    }
+
+    /** How close the photo is when all of it is seen, and never closer than as it fits. */
+    fun fit(photo: Size, area: Size): Float {
+        var to = 1f
+        // some of them stay as far from the others on the screen, so it takes a few rounds
+        repeat(12) { box(photo, to).let { b -> to = minOf(1f, to * minOf((area.width - 2 * rim) / b.width, (area.height - 2 * rim) / b.height).coerceAtLeast(0.01f)) } }
+        return to
+    }
+
+    /** All of it, or the photo as always when nothing is hidden there. */
+    fun shown(photo: Size, area: Size): Closer {
+        if (places(photo, 1f).all { abs(it.x) <= (area.width - rim) / 2 && abs(it.y) <= (area.height - rim) / 2 }) return Closer()
+        val to = fit(photo, area)
+        return Closer(to, -box(photo, to).center).held(photo, area, this)
+    }
+}
 
 private fun IntSize.middle() = Offset(width / 2f, height / 2f)
 
@@ -129,10 +174,31 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
     }
     // the photo is another one while it is cut. After a line was drawn close up, the frame has to be seen again
     LaunchedEffect(ui.whole, t.crop) { closer = Closer() }
+    val edge = with(LocalDensity.current) { 32.dp.toPx() }
+    fun far() = now?.holds?.let { Far(it, edge) }
+    // a mask that reaches far outside is shown with everything it can be held at, as soon as it is opened
+    var opened by remember { mutableStateOf(Closer()) }
+    val shaping = if (tool?.holds == null) null else t.mask to t.piece
+    var shaped by remember { mutableStateOf<Pair<Int?, Int>?>(null) }
+    LaunchedEffect(shaping, area) {
+        if (area == IntSize.Zero) return@LaunchedEffect
+        // the room for the photo comes a moment later than the tool. Who has looked elsewhere since stays there
+        val again = shaping == shaped
+        shaped = shaping
+        if (closer.scale > 1f || again && closer != opened) return@LaunchedEffect
+        opened = far()?.shown(area.fitted(shape, rim), area.toSize()) ?: Closer()
+        closer = opened
+    }
+    var small by remember { mutableStateOf(false) }
+    LaunchedEffect(closer.scale < 1f) {
+        small = closer.scale < 1f
+        delay(3_000)
+        small = false
+    }
     LaunchedEffect(closer, area, shape, ui.working) {
         val photo = area.fitted(shape, rim)
         // the area can have become larger or smaller with another tool
-        val fits = if (area == IntSize.Zero) closer else closer.moved(Offset.Zero, 1f, Offset.Zero, photo, area.toSize())
+        val fits = if (area == IntSize.Zero) closer else closer.moved(Offset.Zero, 1f, Offset.Zero, photo, area.toSize(), far())
         closer = fits
         // saving needs the memory for itself
         does.closer(if (area == IntSize.Zero || ui.working) null else fits.part(photo, area.toSize()))
@@ -142,27 +208,41 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
             .pointerInput(touches, rim) {
                 if (!touches) return@pointerInput
                 // one finger is for the tool, two look closer
+                var tapped: PointerInputChange? = null
                 awaitEachGesture {
                     val down = awaitFirstDown()
+                    val second = tapped?.let { down.uptimeMillis - it.uptimeMillis < viewConfiguration.doubleTapTimeoutMillis && (down.position - it.position).getDistance() < 40.dp.toPx() } == true
+                    tapped = null
+                    var still = true
                     val photo = size.fitted(shape, rim)
                     val near = 30.dp.toPx() / (photo.width * closer.scale)
                     fun place(at: Offset) = closer.place(at - size.middle(), photo)
                     val from = place(down.position)
                     val off = if (now?.beside == true) near * maxOf(1f, shape) else 0.02f
-                    var mine = from.x in -off..1f + off && from.y in -off..1f + off && now?.down?.invoke(from, closer.scale, near) == true
+                    // what can lie outside of the photo is held there as well
+                    var mine = (now?.holds != null || from.x in -off..1f + off && from.y in -off..1f + off) && now?.down?.invoke(from, closer.scale, near) == true
                     var several = false
                     while (true) {
                         val event = awaitPointerEvent()
-                        if (event.changes.none { it.pressed }) break
+                        if (event.changes.none { it.pressed }) {
+                            if (still && !several && now?.holds != null) event.changes.firstOrNull { it.id == down.id }?.let { tapped = it }
+                            break
+                        }
                         if (event.changes.count { it.pressed } > 1) several = true
                         if (several) {
                             if (mine) now?.cancel?.invoke()
                             mine = false
-                            closer = closer.moved(event.calculatePan(), event.calculateZoom(), event.calculateCentroid(useCurrent = false).takeIf { it.isSpecified }?.minus(size.middle()) ?: Offset.Zero, photo, size.toSize())
+                            closer = closer.moved(event.calculatePan(), event.calculateZoom(), event.calculateCentroid(useCurrent = false).takeIf { it.isSpecified }?.minus(size.middle()) ?: Offset.Zero, photo, size.toSize(), far())
                         } else if (mine) event.changes.firstOrNull { it.id == down.id }?.let { if (it.positionChanged()) now?.move?.invoke(place(it.position)) }
                         event.changes.forEach { it.consume() }
+                        event.changes.firstOrNull { it.id == down.id }?.let { if ((it.position - down.position).getDistance() > viewConfiguration.touchSlop) still = false }
                     }
                     if (mine) now?.up?.invoke()
+                    // two taps lead back to the photo as it fits, or to all of a mask that reaches further
+                    if (second && tapped != null) {
+                        tapped = null
+                        closer = if (closer.scale != 1f) Closer() else far()?.shown(photo, size.toSize()) ?: closer
+                    }
                 }
             }
             .pointerInput(touches, rim, sliders.keys) {
@@ -246,8 +326,8 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
                     }
                 }.semantics {
                     customActions = listOf(CustomAccessibilityAction(if (ui.comparing) "Show it as it will be" else "Show it as it was") { does.compare(!ui.comparing); true }) +
-                        listOf(CustomAccessibilityAction(if (closer.scale > 1f) "Show all of it" else "Look closer") {
-                            closer = if (closer.scale > 1f) Closer() else closer.moved(Offset.Zero, 3f, Offset.Zero, area.fitted(shape, rim), area.toSize())
+                        listOf(CustomAccessibilityAction(if (closer.scale > 1f) "Show all of it" else if (closer.scale < 1f) "Show it in full size" else "Look closer") {
+                            closer = if (closer.scale != 1f) Closer() else closer.moved(Offset.Zero, 3f, Offset.Zero, area.fitted(shape, rim), area.toSize())
                             true
                         }) + tool?.steps.orEmpty().map { (name, does) -> CustomAccessibilityAction(name) { does(); true } }
                 },
@@ -260,7 +340,7 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
             "${moving.first}  ${moving.second}",
             Modifier.align(Alignment.TopCenter).padding(10.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 14.dp, vertical = 7.dp), style = MaterialTheme.typography.labelLarge.steady, maxLines = 1,
         )
-        val word = if (ui.comparing) "As it was" else said ?: if (hint && !touches && tab != "Curve" && closer.scale == 1f) "Hold to compare" else null
+        val word = if (ui.comparing) "As it was" else said ?: if (small) "Tap twice for full size" else if (hint && !touches && tab != "Curve" && closer.scale == 1f) "Hold to compare" else null
         if (word != null) Box(Modifier.padding(beside, above).aspectRatio(shape), if (tab == "Curve") Alignment.TopCenter else Alignment.BottomCenter) {
             Text(
                 // may be wider than a narrow photo

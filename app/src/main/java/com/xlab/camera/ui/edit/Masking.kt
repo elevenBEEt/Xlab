@@ -563,6 +563,7 @@ private fun Touching.shaped(v: List<Float>, round: Boolean, set: (List<Float>) -
             step("Move it left") { moved(-0.05f, 0f) }, step("Move it right") { moved(0.05f, 0f) }, step("Move it up") { moved(0f, -0.05f) }, step("Move it down") { moved(0f, 0.05f) },
             step("Make it larger") { larger(1.2f) }, step("Make it smaller") { larger(1 / 1.2f) }, step("Turn it") { turned() },
         ),
+        holds = { zoom -> handles(zoom).map { view(it.second) } },
     ) { seen ->
         fun at(s: Spot) = seen.at(view(s))
         val dots = handles(seen.zoom)
