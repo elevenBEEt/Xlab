@@ -160,6 +160,11 @@ class EditTimer(val now: () -> Long, private val about: () -> String, private va
         look()
     }
 
+    /** The time after the last touch is over, unless a finger came down again meanwhile. */
+    @Synchronized fun rested() {
+        if (!down) finish()
+    }
+
     /** Writes down what was dragged, also when the clear picture never came. */
     @Synchronized fun finish() {
         if (times.isNotEmpty()) write(text())
@@ -234,7 +239,7 @@ internal fun FramesFor(timer: EditTimer) {
     LaunchedEffect(timer, timer.pending) { while (timer.pending) withFrameNanos(timer::frame) }
     LaunchedEffect(timer, timer.ends) {
         delay(timer.ends ?: return@LaunchedEffect)
-        timer.finish()
+        timer.rested()
     }
     val window = LocalContext.current.window()
     DisposableEffect(timer, window) {

@@ -134,7 +134,12 @@ class EditTimerTest : EditorOnScreen() {
         assertNull(timer.ends)
         timer.touched(0, false)
         assertEquals(100L, timer.ends)
-        timer.finish()
+        // a finger that is back before that goes on
+        timer.touched(0, true)
+        timer.rested()
+        assertTrue(timer.running)
+        timer.touched(0, false)
+        timer.rested()
         timer.changed(Any(), "once")
         assertTrue(!timer.running && told.isEmpty())
     }
