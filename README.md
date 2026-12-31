@@ -74,7 +74,7 @@ What it aims for:
 - **Presets.** 18 films, 12 more presets, and your own. A preset of your own holds only the parts you choose, and an amount from
   0 to 200 says how strong it is. They can be renamed, grouped, moved, hidden and marked as favorites.
 - **Extras.** Red glow around lamps, light leaks, a border and a printed date. Each of them can be left off.
-- **Nothing is lost.** Every step can be undone, holding the photo shows it as it was, and two fingers bring you closer to it. Each result is a
+- **Nothing is lost.** Every step can be undone, holding the photo shows it as it was, and two fingers make it larger or smaller with every tool. Each result is a
   new photo, which can be opened again later with all its sliders where they were.
 
 ## The editor
