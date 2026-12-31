@@ -525,10 +525,13 @@ private fun Touching.shaped(v: List<Float>, round: Boolean, set: (List<Float>) -
         { at, zoom, near ->
             // 8 of the 30 dp that a finger can be off. One that only rests moves nothing. The tool is made anew with each picture, the grip is not
             val (what, place) = handles(zoom).minBy { view(it.second).away(at, shape) }
-            // anywhere else on the photo takes hold of the whole shape
-            t.grab = Grab(if (view(place).away(at, shape) > near) "all" else what, at, v, rest = near * 8 / 30)
-            t.finger = true
-            true
+            val far = view(place).away(at, shape) > near
+            // anywhere else on the photo takes hold of the whole shape, and beside the photo nothing does by accident
+            if (far && (at.x !in 0f..1f || at.y !in 0f..1f)) false else {
+                t.grab = Grab(if (far) "all" else what, at, v, rest = near * 8 / 30)
+                t.finger = true
+                true
+            }
         },
         { at ->
             t.grab?.let { g ->

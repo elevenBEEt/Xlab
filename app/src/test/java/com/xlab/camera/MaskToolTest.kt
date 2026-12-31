@@ -375,9 +375,10 @@ class MaskToolTest : EditorOnScreen() {
         assertEquals(0.25f, close(), 0.01f)
         rule.onNodeWithText("Tap twice for full size").assertIsDisplayed()
         picture("mask-zoomed-out")
-        // beside the photo a finger holds the shape as well
-        val beside = seen(1.3f, 0.5f)
-        root { go(beside, beside + (seen(0.7f, 0.5f) - seen(0.5f, 0.5f))) }
+        // beside the photo a finger far from every handle moves nothing, on it the whole shape
+        for ((x, y) in listOf(1.5f to 0.5f, -0.5f to 0.5f, 0.5f to 1.9f, 0.5f to -0.9f)) root { go(seen(x, y), seen(x, y) + Offset(60f, 60f)) }
+        assertEquals(v to n, mask.pieces[0].v to steps)
+        root { go(seen(0.05f, 0.05f), seen(0.25f, 0.05f)) }
         assertEquals(0.7f, mask.pieces[0].v[0], 0.02f)
         undo()
         rule.mainClock.advanceTimeBy(3_500)

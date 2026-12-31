@@ -230,7 +230,7 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
                     fun place(at: Offset) = closer.place(at - size.middle(), photo)
                     val from = place(down.position)
                     val off = if (now?.beside == true) near * maxOf(1f, shape) else 0.02f
-                    // what can lie outside of the photo is held there as well
+                    // a tool with something outside of the photo says itself whether it is held there
                     var mine = (now?.holds != null || from.x in -off..1f + off && from.y in -off..1f + off) && now?.down?.invoke(from, closer.scale, near) == true
                     var several = false
                     while (true) {
