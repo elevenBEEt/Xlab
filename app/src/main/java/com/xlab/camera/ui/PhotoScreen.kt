@@ -202,7 +202,7 @@ fun PhotoGrid(
     } else ScreenTitle("Photos", back) {
         // the largest letters leave no room for both
         if (photos.isNotEmpty() && !lettersAreLarge()) Text("${photos.size}", Modifier.padding(end = 12.dp), color = Quiet, style = MaterialTheme.typography.bodyLarge)
-        if (photos.isNotEmpty()) TextAction(if (lettersAreLarge()) "Open" else "Open a photo", onClick = pick)
+        if (photos.isNotEmpty()) TextAction("Import", onClick = pick)
     }
     if (saving > 0) Text(savingNote(saving), Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = Quiet, style = MaterialTheme.typography.bodyMedium)
     if (photos.isEmpty()) {
@@ -210,7 +210,7 @@ fun PhotoGrid(
             GlyphIcon(Glyph.GRID, Modifier.padding(bottom = 14.dp).size(40.dp), Track)
             Text("No photos yet", style = MaterialTheme.typography.titleLarge)
             Text("Photos you take with Xlab appear here. You can also edit any other photo on your phone.", Modifier.padding(top = 6.dp, bottom = 16.dp), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
-            TextAction("Open a photo", onClick = pick)
+            TextAction("Import", onClick = pick)
         }
         return@Column
     }

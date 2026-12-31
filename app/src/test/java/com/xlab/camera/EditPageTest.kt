@@ -632,11 +632,11 @@ class EditPageTest {
                 XlabTheme { val looks by model.looks.collectAsState(); val settings by model.settings.collectAsState(); PhotosPage(model, settings, looks) {} }
             }
         }
-        rule.waitUntil(20_000) { listOf("Open a photo", "Edit").any { rule.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } }
+        rule.waitUntil(20_000) { listOf("Import", "Edit").any { rule.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } }
         // with photos there, all of them are seen first
         if (app.photos().isNotEmpty()) rule.onNodeWithContentDescription("All photos").performClick()
-        waitFor("Open a photo")
-        rule.onNodeWithText("Open a photo").performClick()
+        waitFor("Import")
+        rule.onNodeWithText("Import").performClick()
         rule.waitForIdle()
     }
 
@@ -720,7 +720,7 @@ class EditPageTest {
 
     @Test fun choosingNoPhotoChangesNothing() {
         choosing(null)
-        rule.onNodeWithText("Open a photo").assertIsDisplayed()
+        rule.onNodeWithText("Import").assertIsDisplayed()
         rule.onNodeWithText("Save copy").assertDoesNotExist()
     }
 }
