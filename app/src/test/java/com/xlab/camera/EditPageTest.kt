@@ -390,6 +390,7 @@ class EditPageTest {
         val before = colorOf(app.photos().single().uri, 0.1f) to colorOf(app.photos().single().uri, 0.9f)
         open()
         rule.openTool("Masks")
+        rule.onNodeWithContentDescription("New mask").performClick()
         rule.onNodeWithText("Gradient").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Light").performClick()

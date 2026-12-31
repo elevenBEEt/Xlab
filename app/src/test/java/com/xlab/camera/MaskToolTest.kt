@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -43,18 +44,20 @@ import org.robolectric.annotation.Config
 class MaskToolTest : EditorOnScreen() {
     private fun there(name: String) = rule.onAllNodesWithContentDescription(name).fetchSemanticsNodes().isNotEmpty()
     private fun button(name: String) = rule.onNodeWithContentDescription(name)
-    private fun press(name: String) { button(name).performScrollTo().performClick(); rule.waitForIdle() }
+    private fun press(name: String) { shape(); reach(button(name)).performClick(); rule.waitForIdle() }
     private fun choose(name: String) { rule.onNode(hasText(name) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab).not()).performClick(); rule.waitForIdle() }
     private fun add(kind: String) { press("New mask"); pickKind(kind) }
     private fun word(name: String) = hasText(name) and SemanticsMatcher("no tab") { it.config.getOrNull(SemanticsProperties.Role) != Role.Tab }
-    private fun say(name: String) { rule.onNode(word(name)).performScrollTo().performClick(); rule.waitForIdle() }
-    private fun said(name: String) = rule.onAllNodes(word(name)).fetchSemanticsNodes().isNotEmpty()
-    private fun part(how: String, kind: String) { say(how); pickKind(kind) }
+    private fun say(name: String) = press(name)
+    private fun said(name: String) = there(name)
+    private fun part(how: String, kind: String) { press("Add or take away"); rule.onNodeWithText(how).performClick(); rule.waitForIdle(); pickKind(kind) }
     private fun only(kind: String) { more("Keep only where it is also"); pickKind(kind) }
-    private fun shape() = section("Shape")
-    // the parts are buttons with the same words, but not in the list that opened
-    private fun pickKind(kind: String) { rule.onNode(word(kind) and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.isPopup())).performScrollTo().performClick(); rule.waitForIdle() }
-    private fun more(what: String) { rule.onNode(hasContentDescription("More about", substring = true)).performClick(); rule.waitForIdle(); rule.onNodeWithText(what).performScrollTo().performClick(); rule.waitForIdle() }
+    /** Folds away what is open for the mask, so it can be shaped again. */
+    private fun shape() = maskParts.firstOrNull { n -> rule.onAllNodes(tab(n)).fetchSemanticsNodes().any { it.config.getOrNull(SemanticsProperties.Selected) == true } }?.let(::section) ?: Unit
+    private val maskParts = listOf("Light", "Color", "Effects", "Detail")
+    private fun tab(name: String) = hasText(name) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+    private fun pickKind(kind: String) { rule.onNode(word(kind)).performScrollTo().performClick(); rule.waitForIdle() }
+    private fun more(what: String) { reach(rule.onNode(hasContentDescription("More about", substring = true))).performClick(); rule.waitForIdle(); rule.onNodeWithText(what).performScrollTo().performClick(); rule.waitForIdle() }
     private fun section(name: String) { rule.onNode(hasText(name) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).performScrollTo().performClick(); rule.waitForIdle() }
     private fun action(name: String) = rule.runOnUiThread { photo.fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions)!!.first { it.label == name }.action() }.also { rule.waitForIdle() }
     private val mask get() = edit.masks.single()
@@ -65,7 +68,7 @@ class MaskToolTest : EditorOnScreen() {
     @Test fun aMaskIsMadeShapedAndChangesOnlyItsPart() {
         show()
         tool("Masks")
-        rule.onNodeWithText("What should it be", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Tap + to choose", substring = true).assertIsDisplayed()
         // nothing to change yet
         rule.onNodeWithText("Light").assertIsNotEnabled()
         add("Circle")
@@ -73,7 +76,7 @@ class MaskToolTest : EditorOnScreen() {
         assertEquals(1, steps)
         picture("mask-radial")
         section("Light")
-        assertTrue(!there("Soft edge"))
+        assertTrue(!there("Feather"))
         slide("Exposure", -1.5f)
         rule.waitForIdle()
         assertEquals(-1.5f, mask.adjust.exposure, 0f)
@@ -162,11 +165,12 @@ class MaskToolTest : EditorOnScreen() {
         // a circle on the photo shows how large it is, for as long as that is changed
         fun white(): Int { val b = rule.onRoot().captureToImage().asAndroidBitmap(); val r = photo.fetchSemanticsNode().boundsInRoot; return (r.top.toInt() until r.bottom.toInt()).count { y -> b.getPixel(r.center.x.toInt(), y).let { (it shr 16 and 255) > 235 && (it shr 8 and 255) > 235 && (it and 255) > 235 } } }
         val before = white()
-        button("Brush size").performTouchInput { down(center); repeat(6) { moveBy(Offset(width * 0.02f, 0f)) } }
+        press("Brush size")
+        button("Brush size slider").performTouchInput { down(center); repeat(6) { moveBy(Offset(0f, -height * 0.03f)) } }
         rule.waitForIdle()
         assertTrue(white() > before)
         picture("mask-brush")
-        button("Brush size").performTouchInput { up() }
+        button("Brush size slider").performTouchInput { up() }
         rule.waitForIdle()
         assertEquals(before, white())
         rule.waitForIdle()
@@ -177,7 +181,7 @@ class MaskToolTest : EditorOnScreen() {
         assertEquals(1, strokes().size)
         slide("Strength", 0.5f)
         more("Stay on one color")
-        say("Paint")
+        say("Erase")
         on { click(at(0.2f, 0.2f)) }
         assertTrue(strokes()[1].auto && !strokes()[1].erase && strokes()[1].flow == 0.5f)
         action("Paint the middle of the photo")
@@ -222,8 +226,9 @@ class MaskToolTest : EditorOnScreen() {
         rule.waitForIdle()
         assertEquals(listOf(0f, 1f, 0f), edit.masks.map { it.adjust.exposure })
         undo()
-        assertEquals("only its slider went back", listOf("B"), chosen())
         rule.onNodeWithText("Exposure").assertIsDisplayed()
+        shape()
+        assertEquals("only its slider went back", listOf("B"), chosen())
         press("C")
         more("Delete the mask")
         press("B")
@@ -235,7 +240,7 @@ class MaskToolTest : EditorOnScreen() {
         show()
         tool("Masks")
         add("Gradient")
-        part("Add", "Circle")
+        part("Add to it", "Circle")
         say("Gradient")
         say("Delete part")
         undo()
@@ -274,14 +279,15 @@ class MaskToolTest : EditorOnScreen() {
 
     /** The same for a place of the mask. */
     private fun seen(p: com.xlab.core.edit.Spot) = com.xlab.core.render.Placing(edit.cut, source.width, source.height).fromOriginal(p).let { seen(it.x, it.y) }
-    /** Where the photo may be seen: across the whole screen, between the bar above and the masks below. */
+    /** Where the photo may be seen: between the strips at the sides, the bar above and the buttons below. */
     private fun assertSeen(what: String, at: Offset) {
         val top = button("More").fetchSemanticsNode().boundsInRoot.bottom
-        val low = button("New mask").fetchSemanticsNode().boundsInRoot.top
+        val low = rule.onNode(tab("Light")).fetchSemanticsNode().boundsInRoot.top
         val wide = rule.onRoot().fetchSemanticsNode().size.width
         // room for a finger, and not where the phone takes a swipe for the way back
         val rim = 30 * rule.density.density
-        assertTrue("$what $at in $wide, $top..$low", at.x > rim && at.x < wide - rim && at.y > top + rim && at.y < low - rim)
+        val side = 58 * rule.density.density
+        assertTrue("$what $at in $wide, $top..$low", at.x > side && at.x < wide - side && at.y > top + rim && at.y < low - rim)
     }
     /** The places of an ellipse on the screen, its arrow last. The photo is 4 to 3. */
     private fun knobs(): List<Offset> {
@@ -491,7 +497,7 @@ class MaskToolTest : EditorOnScreen() {
         tool("Masks")
         assertEquals(all, close(), 0.001f)
         // with less room it is all of it again
-        below = 136.dp
+        below = 420.dp
         rule.waitForIdle()
         assertTrue("$all ${close()}", close() < all - 0.02f)
         knobs().forEachIndexed { i, at -> assertSeen("knob $i", at) }
@@ -519,7 +525,7 @@ class MaskToolTest : EditorOnScreen() {
         show()
         tool("Masks")
         add("Gradient")
-        part("Take away", "Circle")
+        part("Take away from it", "Circle")
         say("Gradient")
         say("Delete part")
         assertEquals(listOf(PieceKind.RADIAL to Join.ADD), mask.pieces.map { it.kind to it.join })
@@ -647,7 +653,7 @@ class MaskToolTest : EditorOnScreen() {
         show()
         tool("Masks")
         add("Gradient")
-        part("Take away", "Circle")
+        part("Take away from it", "Circle")
         only("Brightness")
         assertEquals(listOf(Join.ADD, Join.SUBTRACT, Join.INTERSECT), mask.pieces.map { it.join })
         picture("mask-parts")
@@ -660,8 +666,8 @@ class MaskToolTest : EditorOnScreen() {
         assertTrue(said("Gradient") && said("only in Brightness"))
         say("Gradient")
         say("Delete part")
-        // one part needs no list, and goes with its mask
-        assertTrue(!said("Brightness") && !said("Delete part"))
+        // the last one goes with its mask
+        assertTrue(said("Brightness") && !said("Gradient") && !said("Delete part"))
         assertEquals(listOf(Join.ADD), mask.pieces.map { it.join })
         say("Everything else")
         assertTrue(mask.inverted && !mask.pieces[0].inverted)
@@ -723,23 +729,80 @@ class MaskToolTest : EditorOnScreen() {
         assertTrue(!there("Exposure"))
     }
 
-    /** Nothing that can be touched lies over the photo, and it stays where it is, whatever is open for the mask. */
-    @Test fun thePhotoIsLeftFreeAndStaysInItsPlace() {
+    /** The strips stand at the sides and leave the middle free. The photo is as wide as the screen while a mask is shaped, and nearly while it changes something. */
+    @Test fun thePhotoIsLargeAndItsMiddleIsFree() {
+        val lying = source
+        source = com.xlab.core.raw.PackedImage(450, 600, IntArray(270_000) { i -> lying.data[(i % 450) * 600 + i / 450] })
         show()
         tool("Masks")
-        val place = photo.getBoundsInRoot()
+        fun wide() = (seen(1f, 0f) - seen(0f, 0f)).getDistance() / rule.density.density
         fun free(where: String) {
-            assertEquals(where, place, photo.getBoundsInRoot())
+            assertEquals(where, 393f, wide(), 1f)
             val r = photo.fetchSemanticsNode().boundsInRoot
-            val over = rule.onAllNodes(androidx.compose.ui.test.hasClickAction()).fetchSemanticsNodes().filter { it.boundsInRoot.overlaps(r) && it.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull() != "The photo as it will be saved" }
+            val side = 60 * rule.density.density
+            val middle = androidx.compose.ui.geometry.Rect(r.left + side, r.top, r.right - side, r.bottom)
+            val over = rule.onAllNodes(androidx.compose.ui.test.hasClickAction()).fetchSemanticsNodes().filter { it.boundsInRoot.overlaps(middle) && it.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull() != "The photo as it will be saved" }
             assertEquals(where, emptyList<Any>(), over.map { it.config })
         }
         free("no mask")
         for (kind in listOf("Brush", "Gradient", "Circle", "Brightness", "Color")) { add(kind); free(kind) }
-        part("Add", "Circle")
-        part("Take away", "Gradient")
+        part("Add to it", "Circle")
+        part("Take away from it", "Gradient")
         free("three parts")
-        for (name in listOf("Light", "Color", "Effects", "Detail", "Shape")) { section(name); free(name) }
+        picture("mask-strips")
+        for (name in maskParts) { section(name); assertEquals(name, 393f, wide(), 1f) }
+        picture("mask-strips-detail")
+    }
+
+    /** A number in the strip opens its slider, up is more, two taps set it back, and another tap on the number puts it away. */
+    @Test fun featherIsPulledUpwards() {
+        show()
+        tool("Masks")
+        add("Circle")
+        assertTrue(!there("Feather slider"))
+        press("Feather")
+        picture("mask-feather")
+        val n = steps
+        val slider = button("Feather slider")
+        slider.performTouchInput { down(center); repeat(5) { moveBy(Offset(0f, -height * 0.05f)) }; up() }
+        rule.waitForIdle()
+        assertTrue("${mask.pieces[0].v}", mask.pieces[0].v[5] in 0.65f..0.9f)
+        assertEquals(n + 1, steps)
+        rule.onNodeWithText("Feather ${Math.round(mask.pieces[0].v[5] * 100)}").assertIsDisplayed()
+        slider.performTouchInput { down(center); repeat(12) { moveBy(Offset(0f, height * 0.1f)) }; up() }
+        rule.waitForIdle()
+        assertEquals(0f, mask.pieces[0].v[5], 0f)
+        slider.performTouchInput { doubleClick() }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        assertEquals(0.5f, mask.pieces[0].v[5], 0f)
+        press("Feather")
+        assertTrue(!there("Feather slider"))
+        // a finger on a strip moves no mask
+        val v = mask.pieces[0].v
+        val b = button("Everything else").fetchSemanticsNode().boundsInRoot
+        root { down(Offset(b.right + 4f, b.bottom + 3f)); repeat(8) { moveBy(Offset(0f, -20f)) }; up() }
+        assertEquals(v, mask.pieces[0].v)
+    }
+
+    /** The way back leads from the sliders to the shape first, and takes away the list of kinds. */
+    @Test fun backLeadsToTheShapeFirst() {
+        show()
+        tool("Masks")
+        fun back() { rule.runOnUiThread { (rule as androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, *>).activity.let { it as androidx.activity.ComponentActivity }.onBackPressedDispatcher.onBackPressed() }; rule.waitForIdle() }
+        press("New mask")
+        picture("mask-kinds")
+        back()
+        assertEquals(PhotoEdit(), edit)
+        assertTrue(there("New mask") && rule.onAllNodes(word("Circle")).fetchSemanticsNodes().isEmpty())
+        add("Circle")
+        section("Light")
+        assertTrue(!there("New mask"))
+        back()
+        assertTrue(there("New mask") && there("Mask 1"))
+        back()
+        assertTrue(!there("New mask"))
+        assertEquals(1, edit.masks.size)
     }
 
     /** Red shows what is covered while a finger shapes it, and is gone once the photo is looked at. */
@@ -772,11 +835,13 @@ class MaskToolTest : EditorOnScreen() {
         rule.mainClock.advanceTimeBy(1_500)
         assertEquals(plain, red(), 0.03f)
         // a slider of the shape shows it as well, and so does a button
-        button("Soft edge").performTouchInput { down(center); repeat(4) { moveBy(Offset(width * 0.02f, 0f)) } }
+        press("Feather")
+        rule.mainClock.advanceTimeBy(1_500)
+        button("Feather slider").performTouchInput { down(center); repeat(4) { moveBy(Offset(0f, -height * 0.05f)) } }
         rule.waitForIdle()
         rule.mainClock.advanceTimeBy(1_500)
         assertTrue("as long as the finger is on it", red() > plain + 0.15f)
-        button("Soft edge").performTouchInput { up() }
+        button("Feather slider").performTouchInput { up() }
         rule.waitForIdle()
         rule.mainClock.advanceTimeBy(1_500)
         assertEquals(plain, red(), 0.03f)
@@ -795,13 +860,13 @@ class MaskToolTest : EditorOnScreen() {
         show()
         tool("Masks")
         add("Brush")
-        for (n in listOf("Brush size", "Soft edge", "Strength", "New mask", "Mask 1")) button(n).performScrollTo().assertIsDisplayed()
-        for (n in listOf("Paint", "Erase", "Add", "Take away", "Everything else")) rule.onNode(word(n)).performScrollTo().assertIsDisplayed()
-        button("More about Mask 1").assertIsDisplayed()
+        button("New mask").assertIsDisplayed()
+        for (n in listOf("Brush size", "Feather", "Strength", "Erase", "Everything else", "Delete Mask 1", "Mask 1", "Add or take away")) reach(button(n)).assertIsDisplayed()
+        reach(button("More about Mask 1")).assertIsDisplayed()
         for (n in listOf("Leave it as it was", "Done")) button(n).assertIsDisplayed()
         picture("mask-$name")
         section("Light")
-        for (n in listOf("Amount", "Exposure", "New mask", "Mask 1")) button(n).performScrollTo().assertIsDisplayed()
+        for (n in listOf("Amount", "Exposure")) reach(button(n)).assertIsDisplayed()
         picture("mask-$name-light")
         assertTrue(photo.getBoundsInRoot().let { it.bottom - it.top } > 80.dp)
     }

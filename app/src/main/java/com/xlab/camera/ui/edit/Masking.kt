@@ -327,7 +327,8 @@ internal fun BoxScope.MaskStrips(edit: PhotoEdit, t: EditTools, act: EditActions
     Words(edit, t, p, open)
 }
 
-private val STRIP = 58.dp
+/** How wide what lies at the sides of the photo is. */
+internal val STRIP = 58.dp
 
 /** Lies at a side of the photo, with [first] always in sight. It takes the touches there, so none of them moves the mask below it. */
 @Composable
