@@ -6,6 +6,9 @@ import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,6 +55,9 @@ fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, leave:
     val moved by model.app.filesMoved.collectAsStateWithLifecycle()
     val source = remember { PictureSource(context::thumbnailOf, context::openPicture) }
 
+    // Android shows its own list of photos and lets the app read only the one that was chosen
+    val choose = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) editing = Photo(uri, "", uri, foreign = true) }
+
     LaunchedEffect(saving, changes, moved) {
         list = withContext(Dispatchers.IO) { runCatching { context.photos() }.onFailure { Diagnostics.log("Could not list photos", it) }.getOrDefault(emptyList()) }
     }
@@ -69,12 +75,18 @@ fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, leave:
                 val fresh = withContext(Dispatchers.IO) { runCatching { context.photos() }.getOrDefault(all) }
                 list = fresh
                 at = fresh.indexOfFirst { it.uri == made }.coerceAtLeast(0)
+                if (edited.uri == edited.original) {
+                    // it was opened from the grid, and now there is a copy to look at
+                    viaGrid = true
+                    grid = false
+                }
                 editing = null
                 model.showLatest()
             }
         }
         grid || all.isEmpty() -> PhotoGrid(
             all, saving, source, leave,
+            pick = { choose.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
             open = {
                 at = it
                 viaGrid = true

@@ -98,7 +98,7 @@ val specs: List<Spec> = listOf(
 
     choice(Keys.PHONE_SHARPEN, "Processing", "Phone sharpening", "What the camera chip does to Normal photos before Xlab sees them. Off avoids crunchy leaves.", "off", "off" to "Off", "fast" to "Light", "hq" to "Strong"),
     choice(Keys.PHONE_NOISE, "Processing", "Phone noise reduction", "What the camera chip does to Normal photos.", "hq", "off" to "Off", "fast" to "Light", "hq" to "Best"),
-    slider(Keys.SHARPEN, "Processing", "Xlab sharpening", "Fine sharpening applied last, on every photo.", 0.25f, 0f, 1f),
+    slider(Keys.SHARPEN, "Processing", "Xlab sharpening", "Fine sharpening applied last, on every photo Xlab took.", 0.25f, 0f, 1f),
     slider(Keys.DENOISE, "Processing", "Xlab noise reduction", "For HDR, Night and Manual photos. Too much looks like plastic.", 0.6f, 0f, 1f),
     slider(Keys.RAW_CONTRAST, "Processing", "Xlab contrast", "Contrast before the film is applied, for HDR, Night and Manual photos.", 0.3f, 0f, 1f),
     toggle(Keys.FACES, "Processing", "Light faces well", "For HDR, Night and Manual. Finds faces and keeps them from coming out black or white. Only where they are, never who, and nothing leaves the phone.", true),

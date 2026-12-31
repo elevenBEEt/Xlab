@@ -21,6 +21,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
+import com.xlab.camera.save.saveAgain
+import com.xlab.camera.save.dateOf
 import com.xlab.camera.save.ShotMeta
 import com.xlab.camera.save.editOf
 import com.xlab.camera.save.jpegOf
@@ -612,5 +614,113 @@ class EditPageTest {
         repeat(4) { Thread.sleep(60); rule.waitForIdle() }
         photo.performTouchInput { up() }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("As it was").fetchSemanticsNodes().isEmpty() }
+    }
+
+    /** Stands in for Android's list of photos and always chooses [answer]. */
+    private class Chooser(val answer: Uri?) : androidx.activity.result.ActivityResultRegistryOwner {
+        override val activityResultRegistry = object : androidx.activity.result.ActivityResultRegistry() {
+            override fun <I, O> onLaunch(requestCode: Int, contract: androidx.activity.result.contract.ActivityResultContract<I, O>, input: I, options: androidx.core.app.ActivityOptionsCompat?) {
+                @Suppress("UNCHECKED_CAST") dispatchResult(requestCode, answer as O)
+            }
+        }
+    }
+
+    private fun choosing(answer: Uri?) {
+        val model = CameraModel(app)
+        rule.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.activity.compose.LocalActivityResultRegistryOwner provides Chooser(answer)) {
+                XlabTheme { val looks by model.looks.collectAsState(); val settings by model.settings.collectAsState(); PhotosPage(model, settings, looks) {} }
+            }
+        }
+        rule.waitUntil(20_000) { listOf("Import", "Edit").any { rule.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } }
+        // with photos there, all of them are seen first
+        if (app.photos().isNotEmpty()) rule.onNodeWithContentDescription("All photos").performClick()
+        waitFor("Import")
+        rule.onNodeWithText("Import").performClick()
+        rule.waitForIdle()
+    }
+
+    /** A copy of Xlab's that is chosen as a photo already has its edits in it, and must not get them twice. */
+    @Test fun anyPhotoIsOpenedAsItIsAndItsCopyCanBeChangedAgain() {
+        val file = java.io.File(app.filesDir, "holiday.png")
+        Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff406080.toInt()) }.let { b -> file.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        androidx.exifinterface.media.ExifInterface(file).apply { setAttribute(androidx.exifinterface.media.ExifInterface.TAG_USER_COMMENT, com.xlab.core.edit.PhotoEdit(adjust = com.xlab.core.edit.Adjust(exposure = 2f)).toText()); saveAttributes() }
+        val own = Uri.fromFile(file)
+        assertEquals(2f, app.editOf(own)!!.adjust.exposure, 0f)
+        choosing(own)
+        waitFor("Save copy")
+        rule.waitUntil(20_000) { runCatching { rule.onNodeWithContentDescription("The photo as it will be saved").assertIsDisplayed() }.isSuccess }
+        rule.onNodeWithContentDescription("Undo").assertIsNotEnabled()
+        rule.openTool("Light")
+        slide("Contrast", 0.1f)
+        slide("Contrast", 0f)
+        save(1)
+        val copy = app.photos().single()
+        assertTrue(copy.foreign && copy.original == own)
+        colorOf(copy.uri, 0.5f).zip(listOf(0x40, 0x60, 0x80)).forEach { (a, b) -> assertEquals(b.toFloat(), a.toFloat(), 3f) }
+        assertEquals("all of it is kept", 300 to 200, app.contentResolver.openInputStream(copy.uri)!!.use { BitmapFactory.decodeStream(it) }.let { it.width to it.height })
+        // the copy is on the screen now
+        edit()
+        rule.openTool("Light")
+        slide("Exposure", 1f)
+        save(2)
+        assertEquals(1f, app.editOf(app.photos().first { it.uri != copy.uri }.uri)!!.adjust.exposure, 0f)
+        // without the photo it came from, a copy says why it cannot be changed
+        file.delete()
+        rule.onNodeWithText("Edit").performClick()
+        waitFor("The photo this copy was made from is gone")
+    }
+
+    /** Something else made it, and sharpened it already. */
+    @Test fun aPhotoFromElsewhereIsNotSharpenedASecondTime() {
+        val file = java.io.File(app.filesDir, "stripes.png").apply {
+            outputStream().use { Bitmap.createBitmap(IntArray(600 * 800) { (if (it % 600 / 12 % 2 == 0) 90 else 160).let { v -> android.graphics.Color.rgb(v, v, v) } }, 600, 800, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        app.settings.set(com.xlab.core.settings.Keys.SHARPEN, "1.0")
+        choosing(Uri.fromFile(file))
+        waitFor("Save copy")
+        val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
+        rule.waitUntil(20_000) { runCatching { photo.assertIsDisplayed() }.isSuccess }
+        rule.openTool("Light")
+        rule.runOnIdle { photo.fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == "Look closer" }.action() }
+        // the clear one comes a moment later
+        repeat(20) { Thread.sleep(60); rule.mainClock.advanceTimeBy(100); rule.waitForIdle() }
+        photo.captureToImage().asAndroidBitmap().let { b -> List(b.width / 2) { b.getPixel(b.width / 4 + it, b.height / 2) and 255 } }.let { assertTrue("close up ${it.min()} ${it.max()}", it.min() >= 86 && it.max() <= 164) }
+        save(1)
+        val saved = app.contentResolver.openInputStream(app.photos().single().uri)!!.use { BitmapFactory.decodeStream(it) }
+        List(600) { saved.getPixel(it, 400) and 255 }.let { assertTrue("saved ${it.min()} ${it.max()}", it.min() >= 86 && it.max() <= 164) }
+    }
+
+    /** A screenshot has no date. What the screen writes on it has to be what is saved, and a later copy has that of the first. */
+    @Test fun aPhotoWithoutADateKeepsThatOfItsFirstCopy() {
+        val file = java.io.File(app.filesDir, "undated.png").apply { outputStream().use { Bitmap.createBitmap(300, 400, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        val own = Uri.fromFile(file)
+        fun date(uri: Uri) = app.contentResolver.openInputStream(uri)!!.use { androidx.exifinterface.media.ExifInterface(it).getAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL)!! }
+        val now = System.currentTimeMillis()
+        assertTrue(app.dateOf(own, null) in now..now + 60_000)
+        val first = app.saveAgain(own, null, CubeLut.identity(2), com.xlab.core.settings.Settings(), PhotoEdit(cut = Edit(shape = "full")), foreign = true, dated = 1_000_000_000_000)
+        assertTrue(date(first), date(first).startsWith("2001:09:0"))
+        open()
+        rule.openTool("Light")
+        slide("Exposure", 1f)
+        save(2)
+        assertEquals(date(first), date(app.photos().first { it.uri != first }.uri))
+    }
+
+    @Test fun aNewCopyIsShownAlsoWhenTheGridWasOpen() {
+        shoot("Photo")
+        val file = java.io.File(app.filesDir, "other.png").apply { outputStream().use { Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        choosing(Uri.fromFile(file))
+        waitFor("Save copy")
+        rule.waitUntil(20_000) { runCatching { rule.onNodeWithContentDescription("The photo as it will be saved").assertIsDisplayed() }.isSuccess }
+        save(2)
+        // it has a name once it is loaded
+        rule.waitUntil(20_000) { runCatching { rule.onNodeWithContentDescription("Photo 1 of 2").assertIsDisplayed() }.isSuccess }
+    }
+
+    @Test fun choosingNoPhotoChangesNothing() {
+        choosing(null)
+        rule.onNodeWithText("Import").assertIsDisplayed()
+        rule.onNodeWithText("Save copy").assertDoesNotExist()
     }
 }

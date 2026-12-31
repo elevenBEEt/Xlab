@@ -64,6 +64,8 @@ What it aims for:
   Exposure, Whites or Blacks marks where light is lost.
 - **Only a part of the photo.** A mask is painted with a brush, or is a gradient, a circle, everything of one brightness or everything of one
   color. Several of them can be added, taken away or crossed, and light, color, effects and detail then change only there. Red shows what is covered.
+- **Any photo.** "Import" in the album edits any picture on the phone. Android asks which one, and Xlab sees no other. It is only read, and
+  a copy is saved. Photos above 12 megapixels are opened smaller.
 - **Crop.** Pull the corners or sides of a frame and see in the dark what is cut off. Keep a shape such as 4:3, or make it free.
 - **Room for the photo.** Presets, crop, edit and masks lie at the bottom, and a second tap folds what is open away. Crop and masks are kept with a check mark or
   left as if you had tried nothing. A dot shows what you changed.

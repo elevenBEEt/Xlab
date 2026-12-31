@@ -60,10 +60,14 @@ data class ShotMeta(
     /** Photo, HDR or Night. */
     val kind: String = "Photo",
     /** What every file of one shot has in common. */
-    val shot: String = "XLAB_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date(timeMillis)),
+    val shot: String = shotAt(timeMillis),
+    val make: String? = Build.MANUFACTURER,
+    val model: String? = Build.MODEL,
 ) {
     val name: String get() = photoName(shot, kind, note)
 }
+
+internal fun shotAt(timeMillis: Long) = "XLAB_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date(timeMillis))
 
 /** Writes a file that only becomes visible once it is complete; removes it on failure. */
 private fun Context.publish(collection: Uri, folder: String, name: String, mime: String, write: (OutputStream) -> Unit): Uri {
@@ -190,8 +194,8 @@ fun Context.saveJpeg(jpeg: ByteArray, meta: ShotMeta, original: Boolean = false)
             setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, time)
             setAttribute(ExifInterface.TAG_ORIENTATION, exifOrientation(meta.rotation).toString())
             setAttribute(ExifInterface.TAG_COLOR_SPACE, ExifInterface.COLOR_SPACE_S_RGB.toString())
-            setAttribute(ExifInterface.TAG_MAKE, Build.MANUFACTURER)
-            setAttribute(ExifInterface.TAG_MODEL, Build.MODEL)
+            setAttribute(ExifInterface.TAG_MAKE, meta.make)
+            setAttribute(ExifInterface.TAG_MODEL, meta.model)
             setAttribute(ExifInterface.TAG_SOFTWARE, "Xlab")
             if (meta.note.isNotEmpty()) setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, meta.note)
             if (meta.details.isNotEmpty()) setAttribute(ExifInterface.TAG_USER_COMMENT, forExif(meta.details))

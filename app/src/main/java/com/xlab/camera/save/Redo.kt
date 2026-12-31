@@ -32,13 +32,24 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import kotlin.math.ceil
 
-/** Reads a kept original, already turned upright, no larger than [longSide]. */
-fun Context.loadOriginal(uri: Uri, longSide: Int = Int.MAX_VALUE): PackedImage {
+/** As many pixels as the camera's largest photo has. More were never tried, and a photo with 200 million of them would not fit into the memory. */
+private const val MOST_PIXELS = 4080 * 3060
+
+private const val SMALLEST = 32
+
+/** How much smaller a photo is opened, at most [longSide] long and never with more than [MOST_PIXELS]. */
+internal fun openedAt(width: Int, height: Int, longSide: Int = Int.MAX_VALUE): Float =
+    minOf(1f, longSide / maxOf(width, height).toFloat(), sqrt(MOST_PIXELS / (width.toFloat() * height)))
+
+/** Reads an original, already turned upright, no larger than [longSide]. [size] is told how large it really is. */
+fun Context.loadOriginal(uri: Uri, longSide: Int = Int.MAX_VALUE, size: (width: Int, height: Int) -> Unit = { _, _ -> }): PackedImage {
     val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, uri)) { decoder, info, _ ->
         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-        val scale = longSide.toFloat() / maxOf(info.size.width, info.size.height)
-        if (scale < 1f) decoder.setTargetSize((info.size.width * scale).toInt(), (info.size.height * scale).toInt())
+        size(info.size.width, info.size.height)
+        val scale = openedAt(info.size.width, info.size.height, longSide)
+        if (scale < 1f) decoder.setTargetSize(maxOf(1, (info.size.width * scale).toInt()), maxOf(1, (info.size.height * scale).toInt()))
     }
+    check(minOf(bitmap.width, bitmap.height) >= SMALLEST) { "it is too small" }
     val pixels = IntArray(bitmap.width * bitmap.height)
     bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
     return argbToPacked(bitmap.width, bitmap.height, pixels).also { bitmap.recycle() }
@@ -125,8 +136,8 @@ fun Context.editOf(photo: Uri): PhotoEdit? = runCatching {
     contentResolver.openInputStream(photo)?.use { ExifInterface(it).getAttribute(ExifInterface.TAG_USER_COMMENT) }?.let(::parsePhotoEdit)
 }.onFailure { Diagnostics.log("Could not read how a photo was edited", it) }.getOrNull()
 
-/** Saves a new photo from a kept original. [lut] has all the colors of the [edit], which is kept inside the photo so it can be changed again. */
-fun Context.saveAgain(uri: Uri, film: Look?, lut: CubeLut, settings: Settings, edit: PhotoEdit): Uri {
+/** Saves a new photo from an original. [lut] has all the colors of the [edit], which is kept inside the photo so it can be changed again. */
+fun Context.saveAgain(uri: Uri, film: Look?, lut: CubeLut, settings: Settings, edit: PhotoEdit, /** Someone's own photo, not one that Xlab took. */ foreign: Boolean = false, /** Its date as the editor showed it. */ dated: Long? = null): Uri {
     // better known now than when the copy opens without its changes
     val notes = checkNotNull(edit.textWithin(MOST_NOTES)) { "There are too many brush strokes in this photo" }
     val loaded = loadOriginal(uri)
@@ -135,10 +146,21 @@ fun Context.saveAgain(uri: Uri, film: Look?, lut: CubeLut, settings: Settings, e
     val middle = System.nanoTime()
     val (picture, frame) = cutOut(worked, edit, keep = false)
     Diagnostics.log("Editing: light, detail and masks in ${(middle - start) / 1_000_000} ms, turned and cut in ${(System.nanoTime() - middle) / 1_000_000} ms")
-    val name = contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
-    val taken = name?.let(::timeOf) ?: System.currentTimeMillis()
-    val plain = ShotMeta(taken, 0, note = film?.fullName ?: "Edited", details = notes)
-    // the same shot in the name links the copy to its original
-    val meta = if (name == null) plain else plain.copy(kind = kindOf(name), shot = shotOf(name) ?: plain.shot)
-    return saveJpeg(jpegOf(picture, lut, edit.finish(film), frame, settings.number(Keys.SHARPEN), taken.toInt(), settings.number(Keys.QUALITY).toInt(), edit.extras, taken), meta)
+    val note = film?.fullName ?: "Edited"
+    val meta = if (foreign) {
+        // its name is not to be trusted: one that looks like Xlab's belongs to a photo with an original of its own
+        val from = originOf(uri)
+        val now = System.currentTimeMillis()
+        val shot = sourcesOfCopies().entries.firstOrNull { it.value == uri }?.key ?: shotAt(now)
+        ShotMeta(dated ?: from.timeMillis ?: now, 0, note = note, details = notes, shot = shot, make = from.make, model = from.model)
+    } else {
+        val name = contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+        val plain = ShotMeta(name?.let(::timeOf) ?: System.currentTimeMillis(), 0, note = note, details = notes)
+        // the same shot in the name links the copy to its original
+        if (name == null) plain else plain.copy(kind = kindOf(name), shot = shotOf(name) ?: plain.shot)
+    }
+    val taken = meta.timeMillis
+    val made = saveJpeg(jpegOf(picture, lut, edit.finish(film), frame, settings.sharpenFor(foreign), taken.toInt(), settings.number(Keys.QUALITY).toInt(), edit.extras, taken), meta)
+    if (foreign) keepSource(meta.shot, uri)
+    return made
 }

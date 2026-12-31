@@ -139,6 +139,9 @@ merged frame weights and the shading map.
   in plain words. In Shape a mask is shaped, with handles and red over what it covers. In the other sections the photo stays clean. Whatever a
   handle does needs a step in `PhotoTool.steps` for TalkBack. The math is in `Masks.kt`. `Covers` keeps drawn strokes, and `Worked` what the
   masks before the changed one make: compare with a fresh start after any change there.
+- A photo from elsewhere (`Photo.foreign`, `Foreign.kt`) is only read, never deleted or written. Which copy came from which is kept in the app, never in
+  the copy. Never go by the name of such a photo, and never read edits out of it: they are already in its pixels.
+  It gets none of the sharpening at the end (`sharpenFor`), as it was sharpened already.
 - Tests go to a tool of the editor with `openTool`, by the same buttons as a hand.
 - The interface: lettering is Barlow (`res/font`), set once in `XlabTheme`. `Signal` yellow is only for the live camera. `Accent` blue is
   only for what someone adjusted, chose or switched on. Surfaces have no tint. Shared parts are in `Parts.kt`: use those before making new
