@@ -96,8 +96,16 @@ merged frame weights and the shading map.
 - One branch and one pull request for each change. `main` only changes through a reviewed one.
 - Senja and Jeli send each other a message with every pull request and every fix. Senja: what it is for, what was wrong, what might break
   and what was not checked. Jeli: which of those worries are real, and what else is missing.
-- Test first. Before a pull request: `./gradlew --offline --parallel --continue test lint :app:assembleRelease`
-  Local Gradle build caching is on (`org.gradle.caching=true` in `gradle.properties`). After `clean`, Gradle can reuse task outputs from the local cache.
+- Test first. While working, and before a pull request is opened or pushed again, Senja runs the tests that belong to the change:
+  `tools/related_tests.py`. It looks at the changed files, says what it runs and why, and runs everything where it is not sure: C++, shared files,
+  settings, what is written into files, Gradle, moved files, more than three rows at once. When code moves from one file to another, or you are not
+  sure yourself, use `--full`. `--show` runs nothing.
+- Jeli runs the full check once, right before the merge, on exactly what is merged: `./gradlew --offline --parallel --continue test lint :app:assembleRelease`
+  If `main` gets app code after that, it runs again. The app for Roja needs no new check when it is built from what Jeli tested.
+- The pull request says which tests ran, for example "Related tests (the editor), 0 failed. Full: not run". What only the full check finds gets its place in
+  the table of `tools/related_tests.py`. Three such finds within ten pull requests: Senja goes back to the full check until the table is repaired.
+- A new test class gets its place in that table in the same pull request, or the script stops. After a change there: `python3 tools/test_related_tests.py`
+- Local Gradle build caching is on (`org.gradle.caching=true` in `gradle.properties`). After `clean`, Gradle can reuse task outputs from the local cache.
   Set `ANDROID_HOME` to the Android SDK first. On a new machine the first build runs without `--offline`, to fetch the libraries.
 - Look `.table` files are a little-endian 16-bit size, then every color as 16-bit numbers. Loading in `CubeLut.parse` checks the size header (2..128) and the exact byte count, and fails fast with expected vs actual bytes. A valid table must still load with the same numbers.
 - Heavy math is in `core/src/main/cpp` with a twin in Kotlin, named in the first line of each file: `align.h`, `merge.h`, `tone.h`, `denoise.h`, `develop.h`,
