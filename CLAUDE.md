@@ -139,7 +139,9 @@ merged frame weights and the shading map.
   saved with a film before opens with that film.
 - The layout of the editor is in `EditScreen.kt`: `tools` is the row at the bottom, `sections` the row of Edit above it, `inside` what is opened
   from a part of Edit and has its own way back, `pagesOf` the pages of a part. The photo must not move from tool to tool, only the curve gives it
-  more room (`LayoutTest`). Crop and Masks are kept or left as a whole (`Task`).
+  more room (`LayoutTest`). It comes first: an upright one is as wide as the screen with every tool, and goes up behind the buttons and the clock
+  (`upBy`, `PhotoRoomTest`). So a panel is no higher than two sliders and a row of buttons (`PANEL`), and what is rarely needed, as Reset, is
+  behind the three dots (`here`). A slider has the whole width with its name above it. Use `PanelButton` and `WordTab` there, not filled pills. Crop and Masks are kept or left as a whole (`Task`).
   Crop shows all of the photo (`PhotoEdit.uncut`, asked for with `EditActions.whole`), a little smaller, and the frame lies on it (`framing` in
   `Crop.kt`, `Edit.pulled` in `Turn.kt`). So pulling the frame draws no new picture. A corner keeps a chosen shape, a side makes it "free".
   Never hand on a local function as `::name` where it holds the edit: Compose counts two of those as equal and keeps the old one. Use a lambda.

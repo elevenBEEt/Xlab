@@ -315,4 +315,16 @@ class LayoutTest : EditorOnScreen() {
         tool("Grading")
         rule.onNodeWithContentDescription("Shadows color wheel").let { w -> assertTrue("${w.getBoundsInRoot()}", w.getBoundsInRoot().let { it.bottom - it.top > 90.dp }) }
     }
+
+    /** Who taps Undo quickly must not hit Redo, which comes with the first step back. */
+    @Test fun undoStaysUnderTheFinger() {
+        show()
+        assertTrue(!there("Undo") && !there("Redo"))
+        change(PhotoEdit(adjust = Adjust(contrast = 0.3f)))
+        val place = rule.onNodeWithContentDescription("Undo").getBoundsInRoot()
+        rule.onNodeWithContentDescription("Undo").performClick()
+        rule.waitForIdle()
+        assertEquals(place, rule.onNodeWithContentDescription("Undo").getBoundsInRoot())
+        assertTrue(there("Redo"))
+    }
 }

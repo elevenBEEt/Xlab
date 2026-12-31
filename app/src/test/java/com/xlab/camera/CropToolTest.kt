@@ -1,5 +1,7 @@
 package com.xlab.camera
 
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.center
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
@@ -312,5 +314,25 @@ class CropToolTest : EditorOnScreen() {
         assertEquals("7:5", edit.cut.shape)
         for (name in listOf("Vertical", "Horizontal", "Distortion", "Aspect", "Scale", "Move X", "Move Y")) rule.onNodeWithContentDescription(name).performScrollTo().assertIsDisplayed()
         photo.assertIsDisplayed()
+    }
+
+    /** The ruler follows the finger, holds on to level, and a second finger has nothing to do with it. */
+    @Test fun theRulerFollowsTheFinger() {
+        show()
+        tool("Crop")
+        val ruler = rule.onNodeWithContentDescription("Straighten")
+        fun pull(degrees: Float) { ruler.performTouchInput { down(center); val by = degrees * 11f * density / 20; moveBy(Offset(kotlin.math.sign(by) * viewConfiguration.touchSlop, 0f)); repeat(20) { moveBy(Offset(by, 0f)) }; up() }; rule.waitForIdle() }
+        pull(4f)
+        assertEquals(4f, edit.cut.angle, 0.3f)
+        assertEquals(1, steps)
+        picture("ruler")
+        pull(-3.9f)
+        assertEquals("level again", 0f, edit.cut.angle, 0f)
+        pull(-30f)
+        assertEquals(-15f, edit.cut.angle, 0f)
+        ruler.performTouchInput { doubleClick(Offset(centerX, height * 0.7f)) }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        assertEquals(0f, edit.cut.angle, 0f)
     }
 }
