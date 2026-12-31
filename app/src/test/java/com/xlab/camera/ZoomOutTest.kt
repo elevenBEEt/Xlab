@@ -127,4 +127,36 @@ class ZoomOutTest : EditorOnScreen() {
         assertTrue("${close()}", close() < was - 0.1f)
         assertTrue(rule.onAllNodesWithContentDescription("Large").fetchSemanticsNodes().isNotEmpty())
     }
+
+    /** A brush paints with the first dab already, so two quick ones are two strokes and no size. */
+    @Test fun twoQuickDabsPaintAndDoNotZoom() {
+        show(PhotoEdit(masks = listOf(Mask("B", listOf(Piece(PieceKind.BRUSH))))))
+        tool("Masks")
+        rule.onNodeWithContentDescription("B").performClick()
+        rule.waitForIdle()
+        pinch(0.5f)
+        val was = close()
+        twice(seen(0.4f, 0.4f))
+        assertEquals(2, edit.masks[0].pieces[0].strokes.size)
+        assertEquals(was, close(), 0f)
+    }
+
+    /** Only from below does it snap. A photo someone looks at a little closer stays that close. */
+    @Test fun aLittleCloserStaysALittleCloser() {
+        show()
+        tool("Light")
+        pinch(1.2f)
+        assertTrue("${close()}", close() in 1.1f..1.3f)
+    }
+
+    @Test fun aChosenSizeStaysAfterTheShapeOfAMask() {
+        show(PhotoEdit(masks = listOf(Mask("Small", listOf(Piece(PieceKind.RADIAL, listOf(0.5f, 0.5f, 0.2f, 0.2f, 0f, 0.5f)))))))
+        tool("Masks")
+        rule.onNodeWithContentDescription("Small").performClick()
+        rule.waitForIdle()
+        pinch(0.5f)
+        val was = close()
+        tool("Light")
+        assertEquals(was, close(), 0.001f)
+    }
 }
