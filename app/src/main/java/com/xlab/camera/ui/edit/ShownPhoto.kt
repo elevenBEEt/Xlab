@@ -36,7 +36,6 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.isFinite
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -118,8 +117,7 @@ private const val LEAST_CLOSE = 0.25f
 
 /** What a tool can be held at, which may lie outside of the photo. It is seen when it is [rim] away from the edge of the screen, and well enough at half of that. */
 private class Far(private val holds: (Float) -> List<Offset>, val rim: Float) {
-    // a strong perspective can put a place nowhere, or endlessly far away
-    private fun places(photo: Size, scale: Float) = holds(scale).filter { it.isFinite && abs(it.x) < 20f && abs(it.y) < 20f }.map { Offset((it.x - 0.5f) * photo.width, (it.y - 0.5f) * photo.height) * scale }
+    private fun places(photo: Size, scale: Float) = holds(scale).map { Offset((it.x - 0.5f) * photo.width, (it.y - 0.5f) * photo.height) * scale }
 
     /** Around the photo and all of that, from the middle of the photo, when it is shown at [scale]. */
     fun box(photo: Size, scale: Float): Rect {

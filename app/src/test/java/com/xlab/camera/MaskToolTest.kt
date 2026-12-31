@@ -361,6 +361,19 @@ class MaskToolTest : EditorOnScreen() {
         }
     }
 
+    /** A small part of the photo is kept, so the same mask reaches many times as far. */
+    @Test fun aLargeMaskOnASmallPartOfThePhoto() {
+        val cuts = listOf(Edit(zoom = 6f, x = 0f, y = 1f), Edit(shape = "free", wide = 0.08f, high = 1f), Edit(shape = "free", wide = 1f, high = 0.08f))
+        for ((i, cut) in cuts.withIndex()) {
+            val start = PhotoEdit(cut = cut, masks = listOf(circle(2f, -1f, 2f, 1.5f, 0f, 0.5f)))
+            if (i == 0) show(start) else { rule.runOnIdle { history = com.xlab.core.edit.History(start) }; tool("Edit") }
+            tool("Masks")
+            press("M")
+            knobs().forEachIndexed { k, at -> assertSeen("$cut knob $k", at) }
+            assertSeen("$cut photo", seen(0.5f, 0.5f))
+        }
+    }
+
     @Test fun twoFingersMakeThePhotoSmallerAndTwoTapsBringItBack() {
         show()
         tool("Masks")
@@ -373,6 +386,8 @@ class MaskToolTest : EditorOnScreen() {
         assertEquals(0.4f, close(), 0.03f)
         pinch(0.2f)
         assertEquals(0.25f, close(), 0.01f)
+        // all of it is seen, so nothing sharper is asked for
+        assertEquals(null, part)
         rule.onNodeWithText("Tap twice for full size").assertIsDisplayed()
         picture("mask-zoomed-out")
         // beside the photo a finger far from every handle moves nothing, on it the whole shape
