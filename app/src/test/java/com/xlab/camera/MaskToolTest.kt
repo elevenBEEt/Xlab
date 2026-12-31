@@ -289,11 +289,13 @@ class MaskToolTest : EditorOnScreen() {
         val top = button("Undo").fetchSemanticsNode().boundsInRoot.bottom
         val low = button("New mask").fetchSemanticsNode().boundsInRoot.top
         val wide = rule.onRoot().fetchSemanticsNode().size.width
-        assertTrue("$what $at in $wide, $top..$low", at.x > 12 && at.x < wide - 12 && at.y > top + 12 && at.y < low - 12)
+        // room for a finger, and not where the phone takes a swipe for the way back
+        val rim = 30 * rule.density.density
+        assertTrue("$what $at in $wide, $top..$low", at.x > rim && at.x < wide - rim && at.y > top + rim && at.y < low - rim)
     }
     /** The places of an ellipse on the screen, its arrow last. The photo is 4 to 3. */
     private fun knobs(): List<Offset> {
-        val v = mask.pieces[0].v
+        val v = edit.masks.first().pieces[0].v
         val quarter = edit.cut.quarter % 2
         fun edge(deg: Float, r: Float) = Math.toRadians(deg.toDouble()).let { com.xlab.core.edit.Spot(v[0] + (kotlin.math.cos(it) * r).toFloat(), v[1] + (kotlin.math.sin(it) * r * source.width / source.height).toFloat()) }
         assertEquals(0, quarter)
@@ -396,6 +398,36 @@ class MaskToolTest : EditorOnScreen() {
         pinch(0.5f)
         root { down(seen(0.5f, 0.5f)); up(); advanceEventTime(900); down(seen(0.5f, 0.5f)); up() }
         assertTrue(close() < 0.6f)
+        // and neither two quick pulls nor two quick touches with two fingers are two taps
+        val small = close()
+        val c = seen(0.5f, 0.5f)
+        root { repeat(2) { down(c); moveBy(Offset(60f, 0f)); moveBy(Offset(-60f, 0f)); up(); advanceEventTime(60) } }
+        assertEquals(small, close(), 0f)
+        rule.mainClock.advanceTimeBy(1_000)
+        root { advanceEventTime(1_000); repeat(2) { down(0, c); down(1, c + Offset(90f, 0f)); up(1); up(0); advanceEventTime(60) } }
+        assertEquals(small, close(), 0.001f)
+    }
+
+    /** The largest there is needs more than any other, and two fingers get there as well. */
+    @Test fun twoFingersReachTheLargestMask() {
+        show(PhotoEdit(masks = listOf(circle(2f, 2f, 2f, 2f, 0f, 0.5f), circle(0.5f, 0.5f, 0.1f, 0.1f, 0f, 0.5f).copy(name = "Small"))))
+        tool("Masks")
+        press("M")
+        val all = close()
+        assertTrue("$all", all < 0.25f)
+        twice(seen(0.5f, 0.5f))
+        assertEquals(1f, close(), 0f)
+        pinch(0.3f)
+        pinch(0.3f)
+        assertEquals(all, close(), 0.001f)
+        knobs().forEachIndexed { i, at -> assertSeen("knob $i", at) }
+        // who looks closely at a place stays there with another mask
+        press("Small")
+        pinch(3f)
+        val near = close()
+        assertTrue(near > 2f)
+        press("M")
+        assertEquals(near, close(), 0f)
     }
 
     /** At its usual size what lies outside can be reached with two fingers, and two taps show all of it again. */
