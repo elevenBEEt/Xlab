@@ -421,6 +421,18 @@ class MaskToolTest : EditorOnScreen() {
         pinch(0.3f)
         assertEquals(all, close(), 0.001f)
         knobs().forEachIndexed { i, at -> assertSeen("knob $i", at) }
+        // and in the opposite corner
+        val first = history
+        rule.runOnIdle { history = com.xlab.core.edit.History(edit.copy(masks = listOf(circle(-1f, -1f, 2f, 2f, 0f, 0.5f), edit.masks[1]))) }
+        press("M")
+        twice(seen(0.5f, 0.5f))
+        if (close() < 1f) twice(seen(0.5f, 0.5f))
+        assertEquals(1f, close(), 0f)
+        pinch(0.3f)
+        pinch(0.3f)
+        knobs().forEachIndexed { i, at -> assertSeen("opposite knob $i", at) }
+        rule.runOnIdle { history = first }
+        press("M")
         // who looks closely at a place stays there with another mask
         press("Small")
         pinch(3f)
@@ -470,6 +482,12 @@ class MaskToolTest : EditorOnScreen() {
         pinch(0.4f)
         assertEquals(1f, close(), 0f)
         press("M")
+        // the room for the photo is another one, and comes a moment later
+        tool("Edit")
+        assertEquals(1f, close(), 0f)
+        tool("Masks")
+        assertEquals(all, close(), 0.001f)
+        assertEquals("M", edit.masks[0].name)
         tool("Crop")
         assertEquals(1f, close(), 0f)
     }
