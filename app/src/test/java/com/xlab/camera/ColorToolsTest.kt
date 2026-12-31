@@ -225,4 +225,17 @@ class ColorToolsTest : EditorOnScreen() {
         there("Blending", "Balance")
         photo.assertIsDisplayed()
     }
+
+    /** The light as it was takes back both of its sliders, whoever moved them. */
+    @Test fun asShotTakesBackWarmthAndTint() {
+        show()
+        tool("Color")
+        slide("Warmth", 0.3f)
+        slide("Tint", -0.4f)
+        rule.waitForIdle()
+        assertEquals(0.3f to -0.4f, edit.adjust.temperature to edit.adjust.tint)
+        tap("As shot")
+        rule.waitForIdle()
+        assertEquals(0f to 0f, edit.adjust.temperature to edit.adjust.tint)
+    }
 }
