@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -158,10 +159,16 @@ private fun CurveField(channel: Channel, points: Points, histogram: List<Float>,
                 // a new point starts on the line, so nothing jumps
                 val added = if (close) null else before.withPoint(place, curveThrough(before)(place))
                 val (start, k) = added ?: (before to near)
+                val asItWas = now
                 val at = start.shown()[k]
                 if (added != null) set(start)
                 while (true) {
                     val touch = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    // a second finger came, and both are for the photo
+                    if (touch.isConsumed) {
+                        set(asItWas)
+                        break
+                    }
                     if (!touch.pressed) break
                     val p = touch.position
                     val away = 28.dp.toPx()
@@ -205,8 +212,13 @@ private fun RegionField(regions: Regions, histogram: List<Float>, change: (Regio
                 val side = size.width - 2 * edge
                 val at = (down.position.x - edge) / side
                 val k = listOf(now.low, now.middle, now.high).let { s -> s.indices.minBy { abs(s[it] - at) }.takeIf { abs(s[it] - at) * side < 36.dp.toPx() } }
+                val asItWas = now
                 while (true) {
                     val touch = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    if (touch.isConsumed) {
+                        set(asItWas)
+                        break
+                    }
                     if (!touch.pressed) break
                     if (k != null) set(now.split(k, (touch.position.x - edge) / side))
                     touch.consume()
@@ -254,6 +266,27 @@ private fun DrawScope.curveLine(edge: Float, color: Color, curve: (Float) -> Flo
     // a dark edge keeps the line clear on a bright sky
     drawPath(line, Color.Black.copy(alpha = 0.4f), style = Stroke(5.5.dp.toPx(), cap = StrokeCap.Round))
     drawPath(line, color, style = Stroke(2.6.dp.toPx(), cap = StrokeCap.Round))
+}
+
+/** Two fingers anywhere on the photo are for its size, also where something lies over it. */
+internal fun Modifier.pinchesThrough(t: EditTools) = pointerInput(t) {
+    awaitPointerEventScope {
+        var several = false
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            val down = event.changes.count { it.pressed }
+            if (down > 1) {
+                several = true
+                t.pinch(event)
+            }
+            // until the last one is lifted nothing below sees them
+            if (several) event.changes.forEach { it.consume() }
+            if (down == 0) {
+                if (several) t.pinch(null)
+                several = false
+            }
+        }
+    }
 }
 
 /** Black starts at the left edge of the screen and white ends at the right one, where a swipe would otherwise leave the editor. */
