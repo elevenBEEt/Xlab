@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.unit.dp
 import com.xlab.camera.save.Preset
 import com.xlab.camera.ui.Bright
@@ -88,6 +89,9 @@ class EditTools {
 
     /** How the photo was cut before a finger took hold of the frame. */
     var framed: Edit? = null
+
+    /** Two fingers on something that lies over the photo, as the curve does, make the photo larger or smaller. Null once they are lifted. */
+    var pinch: (PointerEvent?) -> Unit = {}
 
     /** What a finger holds on to. */
     var grab: Grab? = null

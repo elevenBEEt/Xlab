@@ -272,18 +272,8 @@ class MaskToolTest : EditorOnScreen() {
         assertEquals(v to n, mask.pieces[0].v to steps)
     }
 
-    /** Where a place of the photo lies on the screen, however small or close it is. */
-    private fun seen(x: Float, y: Float) = photo.fetchSemanticsNode().let { it.layoutInfo.coordinates.localToRoot(Offset(it.size.width * x, it.size.height * y)) }
     /** The same for a place of the mask. */
     private fun seen(p: com.xlab.core.edit.Spot) = com.xlab.core.render.Placing(edit.cut, source.width, source.height).fromOriginal(p).let { seen(it.x, it.y) }
-    /** How large the photo is, compared to how it fits. */
-    private fun close() = photo.fetchSemanticsNode().let { (seen(1f, 0f) - seen(0f, 0f)).getDistance() / it.size.width }
-    private fun root(does: TouchInjectionScope.() -> Unit) { rule.onRoot().performTouchInput(does); rule.waitForIdle() }
-    private fun pinch(by: Float) {
-        val c = seen(0.5f, 0.5f)
-        root { down(0, c - Offset(100f, 0f)); down(1, c + Offset(100f, 0f)); for (k in 1..20) { val r = 100f + (100f * by - 100f) * k / 20; moveTo(0, c - Offset(r, 0f)); moveTo(1, c + Offset(r, 0f)) }; up(0); up(1) }
-    }
-    private fun twice(at: Offset) { root { down(at); advanceEventTime(30); up(); advanceEventTime(80); down(at); advanceEventTime(30); up() } }
     /** Where the photo may be seen: across the whole screen, between the bar above and the masks below. */
     private fun assertSeen(what: String, at: Offset) {
         val top = button("Undo").fetchSemanticsNode().boundsInRoot.bottom
@@ -451,6 +441,7 @@ class MaskToolTest : EditorOnScreen() {
         press("M")
         // who looks closely at a place stays there with another mask
         press("Small")
+        twice(seen(0.5f, 0.5f))
         pinch(3f)
         val near = close()
         assertTrue(near > 2f)
@@ -476,7 +467,7 @@ class MaskToolTest : EditorOnScreen() {
         assertEquals(all, close(), 0.001f)
     }
 
-    /** Only shaping needs it. With the brush and the sliders the photo is as large as it fits. */
+    /** A photo that became small for a large mask is as large as it fits again where nothing else is to be seen. */
     @Test fun thePhotoIsLargeAgainForEverythingElse() {
         show(PhotoEdit(masks = listOf(circle(0.5f, 0.5f, 1.5f, 1.5f, 0f, 0.5f), Mask("Small", listOf(Piece(PieceKind.RADIAL, listOf(0.5f, 0.5f, 0.2f, 0.2f, 0f, 0.5f)))), Mask("B", listOf(Piece(PieceKind.BRUSH))))))
         tool("Masks")
@@ -485,8 +476,6 @@ class MaskToolTest : EditorOnScreen() {
         assertTrue(all < 1f)
         section("Light")
         assertEquals(1f, close(), 0f)
-        pinch(0.4f)
-        assertEquals(1f, close(), 0f)
         shape()
         assertEquals(all, close(), 0.001f)
         press("Small")
@@ -494,8 +483,6 @@ class MaskToolTest : EditorOnScreen() {
         press("M")
         assertEquals(all, close(), 0.001f)
         press("B")
-        assertEquals(1f, close(), 0f)
-        pinch(0.4f)
         assertEquals(1f, close(), 0f)
         press("M")
         // the room for the photo is another one, and comes a moment later

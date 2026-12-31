@@ -282,7 +282,7 @@ fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize().time
     LaunchedEffect(cutting) { act.whole(cutting) }
     // a moment passes until the photo is there as this tool needs it
     val tool = touch?.takeIf { ui.whole == cutting }?.forTab(tab)
-    Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp), Alignment.Center) {
+    Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp).then(if (tab == "Curve") Modifier.pinchesThrough(t) else Modifier), Alignment.Center) {
         if (ui.picture != null) Shown(ui, tab, act, t, cover, tool, if (ui.working) emptyMap() else sliders, mask?.adjust ?: edit.adjust, said?.first, adjust) else Text(ui.problem ?: "Opening the photo", color = Quiet)
         if (ui.picture != null && tab == "Curve") CurveOverPhoto(edit.adjust, channel, ui.histogram, ui.comparing, act.compare, adjust, act.done)
         // nothing lies over the photo but the mask itself. Its sliders have holding the photo to compare

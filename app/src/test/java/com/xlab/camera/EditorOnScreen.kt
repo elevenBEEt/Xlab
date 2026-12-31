@@ -172,4 +172,15 @@ abstract class EditorOnScreen {
     fun on(does: TouchInjectionScope.() -> Unit) { photo.performTouchInput(does); rule.waitForIdle() }
     fun TouchInjectionScope.p(x: Float, y: Float) = Offset(width * x, height * y)
     fun drag(vararg at: Pair<Float, Float>) = on { down(p(at[0].first, at[0].second)); for ((x, y) in at.drop(1)) moveTo(p(x, y)); up() }
+
+    /** Where a place of the photo lies on the screen, however small or close it is. */
+    fun seen(x: Float, y: Float) = photo.fetchSemanticsNode().let { it.layoutInfo.coordinates.localToRoot(Offset(it.size.width * x, it.size.height * y)) }
+    /** How large the photo is, compared to how it fits. */
+    fun close() = photo.fetchSemanticsNode().let { (seen(1f, 0f) - seen(0f, 0f)).getDistance() / it.size.width }
+    fun root(does: TouchInjectionScope.() -> Unit) { rule.onRoot().performTouchInput(does); rule.waitForIdle() }
+    fun pinch(by: Float) {
+        val c = seen(0.5f, 0.5f)
+        root { down(0, c - Offset(100f, 0f)); down(1, c + Offset(100f, 0f)); for (k in 1..20) { val r = 100f + (100f * by - 100f) * k / 20; moveTo(0, c - Offset(r, 0f)); moveTo(1, c + Offset(r, 0f)) }; up(0); up(1) }
+    }
+    fun twice(at: Offset) { root { down(at); advanceEventTime(30); up(); advanceEventTime(80); down(at); advanceEventTime(30); up() } }
 }
