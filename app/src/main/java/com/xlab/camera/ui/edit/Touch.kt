@@ -1,5 +1,6 @@
 package com.xlab.camera.ui.edit
 
+import com.xlab.core.edit.Join
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -65,6 +66,10 @@ class EditTools {
 
     /** What is open for it, one of [maskSections]. */
     var maskSection by mutableStateOf(SHAPE)
+    /** The slider of the shape that stands beside the strip at the left. */
+    var knob by mutableStateOf<String?>(null)
+    /** What the next kind that is chosen from the list becomes: a new mask, or a part of the chosen one. */
+    var asks by mutableStateOf<Asks?>(null)
     /** The red stays, and does not only come while a finger shapes a mask. */
     var cover by mutableStateOf(false)
     /** A finger shapes a mask. */
@@ -108,8 +113,15 @@ class EditTools {
         finger = false
         sizing = false
         full = false
+        knob = null
+        asks = null
         crop = CropTouch.FRAME
     }
+}
+
+/** Where a kind of mask is asked for. [join] says what the new part does, and null makes a mask of its own. */
+enum class Asks(val title: String, val join: Join?) {
+    NEW("New mask", null), ADD("Add to it", Join.ADD), TAKE("Take away from it", Join.SUBTRACT), ONLY("Keep only where it is also", Join.INTERSECT)
 }
 
 class Grab(val what: String, val at: Offset, val v: List<Float> = emptyList(), val number: Int = 0, /** How far a finger may shake before it moves something. */ val rest: Float = 0f)
