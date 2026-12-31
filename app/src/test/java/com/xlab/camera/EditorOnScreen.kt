@@ -101,6 +101,8 @@ abstract class EditorOnScreen {
     var closeOnly = false
     /** What the phone keeps for itself below. */
     var below by mutableStateOf(16.dp)
+    /** Only in Test mode. */
+    var timer: com.xlab.camera.ui.edit.EditTimer? = null
     /** Films to choose from. */
     var films = emptyList<Look>()
 
@@ -120,9 +122,9 @@ abstract class EditorOnScreen {
                         val close = if (!closeOnly) null else part?.let { remember(seen, it) { showCloseUp(worked.of(seen), null, bakeEdit(seen, Films(null, null), 17), seen, 1L, 0f, it) } }
                         val bars = remember(picture, histogram) { if (histogram) histograms(IntArray(picture.width * picture.height).also { picture.getPixels(it, 0, picture.width, 0, 0, picture.width, picture.height) }) else emptyList() }
                         EditPhoto(
-                            EditUi(picture, edit, films, undoes = history.previous?.stepTo(edit), redoes = history.next?.let(edit::stepTo), canRedo = history.canRedo, opened = opened, taken = taken, working = working, showsHistogram = histogram, histogram = bars.firstOrNull().orEmpty(), channels = bars.drop(1), canPaste = copied != null, mine = mine, comparing = comparing, close = close, canUndo = history.canUndo, family = family, source = small, whole = whole),
+                            EditUi(picture, edit, films, undoes = history.previous?.stepTo(edit), redoes = history.next?.let(edit::stepTo), canRedo = history.canRedo, opened = opened, taken = taken, working = working, showsHistogram = histogram, histogram = bars.firstOrNull().orEmpty(), channels = bars.drop(1), canPaste = copied != null, mine = mine, comparing = comparing, close = close, canUndo = history.canUndo, family = family, source = small, whole = whole, timer = timer?.also { it.made(com.xlab.camera.ui.edit.Layer.PHOTO, picture, edit) }),
                             EditActions(
-                                change = { e, key -> history = history.put(e, key) }, done = { history = history.settled() }, undo = { history = history.undo() }, redo = { history = history.redo() }, whole = { if (!wholeLater) whole = it }, closer = { part = it },
+                                change = { e, key -> history = history.put(e, key); timer?.changed(history.now, key, history.now.masks.size) }, done = { history = history.settled() }, undo = { history = history.undo() }, redo = { history = history.redo() }, whole = { if (!wholeLater) whole = it }, closer = { part = it },
                                 family = { family = it }, compare = { comparing = it }, copy = { copied = it }, histogram = { histogram = it }, paste = { pasted++ },
                                 keepPreset = { n, s, g -> mine = mine + Preset("p${mine.size}", n, edit, s, g) }, changePreset = { p -> mine = mine.map { if (it.id == p.id) p else it } },
                                 swapPresets = { p, q -> mine = mine.map { if (it.id == p.id) q else if (it.id == q.id) p else it } }, deletePreset = { mine = mine - it },

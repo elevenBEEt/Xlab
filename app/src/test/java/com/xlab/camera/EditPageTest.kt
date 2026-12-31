@@ -42,6 +42,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onRoot
 import com.xlab.camera.save.bitmapOf
 import com.xlab.camera.save.showCloseUp
 import com.xlab.core.edit.PhotoEdit
@@ -67,6 +68,8 @@ class EditPageTest {
     @Before fun library() {
         Thread.getAllStackTraces().keys.filter { it.name == "hide old files" }.forEach { it.join() }
         Robolectric.setupContentProvider(FakeMedia::class.java, MediaStore.AUTHORITY)
+        // the timer of the editor waits for frames to be drawn, and here they are only for a picture
+        app.settings.set(com.xlab.core.settings.Keys.TEST_MODE, "false")
     }
 
     /** Blue above, brown below. */
@@ -128,6 +131,43 @@ class EditPageTest {
         save(3)
         val back = app.photos().first { it.uri != first.uri && it.uri != copy.uri }
         colorOf(back.uri, 0.8f).zip(before).forEach { (a, b) -> assertEquals("$before", b.toFloat(), a.toFloat(), 2f) }
+    }
+
+    /** In Test mode a drag leaves one entry in the log, with every step it took. Without it there is none. */
+    @Test fun testModeSaysHowFastTheEditorFollows() {
+        shoot("Photo")
+        fun entries(): List<String> {
+            // written beside the screen
+            Thread.getAllStackTraces().keys.filter { it.name == "editor speed" }.forEach { it.join() }
+            return Diagnostics.readSpeeds()
+        }
+        fun pull() {
+            rule.onNodeWithContentDescription("Exposure").performTouchInput {
+                down(center)
+            }
+            // here nothing is drawn but for a picture, and without one the timer would wait for ever
+            rule.mainClock.autoAdvance = false
+            fun frame() { rule.mainClock.advanceTimeByFrame(); Thread.sleep(10); rule.onRoot().captureToImage().asAndroidBitmap().recycle() }
+            repeat(12) { rule.onNodeWithContentDescription("Exposure").performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(width * 0.02f, 0f)) }; frame() }
+            repeat(40) { frame() }
+            rule.onNodeWithContentDescription("Exposure").performTouchInput { up() }
+            repeat(40) { frame() }
+            rule.mainClock.autoAdvance = true
+            rule.waitForIdle()
+        }
+        val model = open()
+        val was = entries().size
+        rule.openTool("Light")
+        pull()
+        assertEquals(was, entries().size)
+        model.set(com.xlab.core.settings.Keys.TEST_MODE, "true")
+        rule.waitUntil(5_000) { model.settings.value.on(com.xlab.core.settings.Keys.TEST_MODE) }
+        rule.waitForIdle()
+        pull()
+        assertEquals(was + 1, entries().size)
+        val said = entries().last()
+        for (part in listOf("exposure, 0 masks", "photo 120x160", "photo behind the finger", "handles behind the finger", "making: masks and detail ", "making: color table ", "making: drawing ", "making: histogram ")) assertTrue("$part in $said", part in said)
+        assertTrue(said, "red behind" !in said && ", 0 pictures" !in said && "did not come" !in said)
     }
 
     @Test fun shadowsAreSavedAsShown() {

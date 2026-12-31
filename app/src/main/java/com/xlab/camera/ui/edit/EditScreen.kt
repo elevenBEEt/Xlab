@@ -126,6 +126,8 @@ data class EditUi(
     val busy: Boolean = false,
     /** [picture] is all of the photo, as [EditActions.whole] asked for. */
     val whole: Boolean = false,
+    /** Only in Test mode. */
+    val timer: EditTimer? = null,
 ) {
     /** What someone did to the photo. The camera already gave it a shape, a border or a date, and those are no change. */
     val changed: Set<Share> get() = edit.changed(PhotoEdit(neutral = edit.neutral, cut = taken.cut, extras = taken.extras))
@@ -222,7 +224,8 @@ private fun coverFor(ui: EditUi, t: EditTools): Cover? {
 
 /** Makes a new photo from the original of another one. */
 @Composable
-fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize()) {
+fun EditPhoto(ui: EditUi, act: EditActions) = Column(Modifier.fillMaxSize().timed(ui.timer, ui.edit)) {
+    ui.timer?.let { FramesFor(it) }
     // which of the tools is open, or none, so the photo has all the room
     var main by rememberSaveable { mutableStateOf("") }
     var section by rememberSaveable { mutableStateOf("Light") }

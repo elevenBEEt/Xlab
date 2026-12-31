@@ -57,7 +57,9 @@ import com.xlab.core.edit.parsePhotoEdit
 import com.xlab.core.edit.stepTo
 import com.xlab.core.edit.taking
 import com.xlab.core.look.LUT_SIZE
+import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
+import com.xlab.core.raw.PackedImage
 import com.xlab.core.render.Edit
 import com.xlab.core.render.Extras
 import com.xlab.core.render.Part
@@ -184,10 +186,18 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     }
     // the dark corners of a film belong to the finished frame
     fun drawnFilm(s: Sight) = filmOf(s.edit)?.let { if (s.whole) it.copy(vignette = 0f) else it }
-    suspend fun draw(from: Worked, s: Sight, size: Int) = s.edit.let { e -> drawn { showEdited(from.of(e), drawnFilm(s), bakeEdit(e, films(e), size), e, taken) } }
+    val timer = remember(photo, settings.on(Keys.TEST_MODE)) { editTimerFor(settings) { "${context.phone()}, photo ${rough?.picture?.let { "${it.width}x${it.height}" }} while dragging" } }
+    /** The steps of a picture, each with its time. The clear one is larger, so it counts on its own. */
+    fun <T> made(from: Worked, e: PhotoEdit, size: Int, draw: (PackedImage, CubeLut) -> T): T {
+        val clearly = if (size == LUT_SIZE) "" else ", clear picture"
+        val worked = timer.part("masks and detail$clearly") { from.of(e) }
+        val table = timer.part("color table$clearly") { bakeEdit(e, films(e), size) }
+        return timer.part("drawing$clearly") { draw(worked, table) }
+    }
+    suspend fun draw(from: Worked, s: Sight, size: Int) = s.edit.let { e -> drawn { made(from, e, size) { worked, table -> showEdited(worked, drawnFilm(s), table, e, taken) } } }?.also { timer?.made(Layer.PHOTO, it, s.edit) }
     suspend fun drawClose(of: Part, s: Sight, size: Int) = (full ?: picture)?.let { from ->
         val e = s.edit
-        drawn { showCloseUp(from.of(e), drawnFilm(s), bakeEdit(e, films(e), size), e, taken, settings.sharpenFor(photo.foreign), of.wider(0.15f)) }
+        drawn { made(from, e, size) { worked, table -> showCloseUp(worked, drawnFilm(s), table, e, taken, settings.sharpenFor(photo.foreign), of.wider(0.15f)) } }?.also { timer?.made(Layer.PHOTO, it.bitmap, e) }
     }
     // what the clear pictures on the screen were made from: a small copy that was finished late must not replace them
     var clear by remember { mutableStateOf<Sight?>(null) }
@@ -201,7 +211,8 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
         if (near != null && from != null) {
             val s = history.now.seen(cutting)
             val e = s.edit
-            val made = drawn { showCloseUp(from.of(e), drawnFilm(s), bakeEdit(e, films(e), LUT_SIZE), e, taken, 0f, near.wider(0.15f)) } ?: return@rememberUpdatedState
+            val made = drawn { made(from, e, LUT_SIZE) { worked, table -> showCloseUp(worked, drawnFilm(s), table, e, taken, 0f, near.wider(0.15f)) } } ?: return@rememberUpdatedState
+            timer?.made(Layer.PHOTO, made.bitmap, e)
             // someone can have moved on meanwhile
             if (part == near && clearClose != near to s) close = made
         } else rough?.let { from ->
@@ -209,7 +220,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
             val made = draw(from, s, LUT_SIZE) ?: return@let
             if (clear != s) { shown = made; shownWhole = s.whole }
             // the clear picture has the same one, and leaves it to this
-            bars = withContext(Dispatchers.Default) { brightnessOf(made, colors) }
+            bars = withContext(Dispatchers.Default) { timer.part("histogram") { brightnessOf(made, colors) } }
         }
     }
     LaunchedEffect(Unit) { snapshotFlow { Triple(rough, history.now.seen(cutting), colors) }.conflate().collect { quick() } }
@@ -225,6 +236,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
             shown = made
             shownWhole = sight.whole
             clear = sight
+            if (part == null) timer?.cleared(sight.edit)
             if (part != null) bars = withContext(Dispatchers.Default) { brightnessOf(made, colors) }
         }
     }
@@ -244,7 +256,10 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
         if (near == null) close = null else {
             delay(250)
             close = drawClose(near, sight, EDIT_TABLE)
-            if (close != null) clearClose = near to sight
+            if (close != null) {
+                clearClose = near to sight
+                timer?.cleared(sight.edit)
+            }
         }
     }
     LaunchedEffect(comparing) {
@@ -270,11 +285,15 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
         EditUi(
             before ?: shown, edit, visibleLooks(looks, settings, edit.film), samples, mine, history.canUndo, history.canRedo, bars.firstOrNull().orEmpty(), family, touched, before != null, problem ?: large, working,
             if (before != null) beforeClose else close, rough, settings.favourites().toSet(),
-            bars.drop(1), before(edit).copy(cut = fresh.cut, extras = fresh.extras), start, kept != null, last != null, settings.on(Keys.EDIT_HISTOGRAM), history.previous?.stepTo(edit), history.next?.let(edit::stepTo), busy, shownWhole,
+            bars.drop(1), before(edit).copy(cut = fresh.cut, extras = fresh.extras), start, kept != null, last != null, settings.on(Keys.EDIT_HISTOGRAM), history.previous?.stepTo(edit), history.next?.let(edit::stepTo), busy, shownWhole, timer,
         ),
         EditActions(
             ::leave,
-            change = { to, key -> history = history.put(to, key) },
+            change = { to, key ->
+                history = history.put(to, key)
+                // while it is cut, only the frame follows
+                timer?.changed(history.now, key, history.now.masks.size, if (cutting) setOf(Layer.HANDLES) else setOf(Layer.PHOTO, Layer.HANDLES))
+            },
             done = { history = history.settled() },
             undo = { history = history.undo() },
             redo = { history = history.redo() },

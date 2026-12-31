@@ -409,13 +409,17 @@ internal fun maskCover(ui: EditUi, t: EditTools): Cover? {
     val asked by rememberUpdatedState(if (wanted) Asked(m, listOf(t.mask, ui.edit.masks.size), ui.edit.cut, ui.edit.extras) else null)
     var made by remember { mutableStateOf<Pair<Asked, Cover>?>(null) }
     val source = ui.source
+    val timer = ui.timer
+    // at once, as the red may be made before an effect would run
+    if (timer != null) remember(timer, asked) { asked?.also { timer.wanted(Layer.RED, it, ui.edit) } }
     val covers = remember(source) { Covers() }
     // one after the other, and only the newest, as a finger is faster than this
-    LaunchedEffect(source) {
+    LaunchedEffect(source, timer) {
         if (source == null) return@LaunchedEffect
         snapshotFlow { asked }.conflate().collect { a ->
             made = if (a == null) null else a to withContext(Dispatchers.Default) {
-                Cover(coverOf(maskPicture(a.mask, source.picture, covers), source.picture.width, source.picture.height, PhotoEdit(cut = a.cut, extras = a.extras), 0xff3b30, 0.5f))
+                val covered = timer.part("the red, what it covers") { maskPicture(a.mask, source.picture, covers) }
+                Cover(timer.part("the red, its picture") { coverOf(covered, source.picture.width, source.picture.height, PhotoEdit(cut = a.cut, extras = a.extras), 0xff3b30, 0.5f) }).also { timer?.made(Layer.RED, it, a) }
             }
         }
     }
