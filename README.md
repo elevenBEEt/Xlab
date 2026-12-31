@@ -63,7 +63,7 @@ What it aims for:
 - **Quick hands.** Swipe over the photo to move a slider, tap beside its knob for a small step, or tap its number to type one. Resting on
   Exposure, Whites or Blacks marks where light is lost.
 - **Only a part of the photo.** A mask is painted with a brush, or is a gradient, a circle, everything of one brightness or everything of one
-  color. Several of them can be added, taken away or crossed, and light, color, effects and detail then change only there. Red shows what is covered.
+  color. The list of masks and the slider for a soft edge float at the sides, so the photo stays large. Several of them can be added, taken away or crossed, and light, color, effects and detail then change only there. Red shows what is covered.
 - **Any photo.** "Import" in the album edits any picture on the phone. Android asks which one, and Xlab sees no other. It is only read, and
   a copy is saved. Photos above 12 megapixels are opened smaller.
 - **Crop.** Pull the corners or sides of a frame and see in the dark what is cut off. Keep a shape such as 4:3, or make it free.

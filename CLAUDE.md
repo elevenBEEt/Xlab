@@ -145,8 +145,9 @@ merged frame weights and the shading map.
   Crop shows all of the photo (`PhotoEdit.uncut`, asked for with `EditActions.whole`), a little smaller, and the frame lies on it (`framing` in
   `Crop.kt`, `Edit.pulled` in `Turn.kt`). So pulling the frame draws no new picture. A corner keeps a chosen shape, a side makes it "free".
   Never hand on a local function as `::name` where it holds the edit: Compose counts two of those as equal and keeps the old one. Use a lambda.
-- Masks (`Masking.kt`): nothing lies over the photo but the mask itself. Roja said no to bars there and to words like Feather, so say things
-  in plain words. In Shape a mask is shaped, with handles and red over what it covers. In the other sections the photo stays clean. Whatever a
+- Masks (`Masking.kt`): Roja asked for the list of masks and Feather beside the photo, so no panel takes its room (`MaskStrips`). That
+  replaces an earlier no. While a mask is shaped (`SHAPE`) there are handles and red over what it covers, the masks at the right and what the
+  chosen part can do at the left, where a number opens an upright slider. With Light, Color, Effects or Detail open the photo is clean. Whatever a
   handle does needs a step in `PhotoTool.steps` for TalkBack. The math is in `Masks.kt`. `Covers` keeps drawn strokes, and `Worked` what the
   masks before the changed one make: compare with a fresh start after any change there.
 - A photo from elsewhere (`Photo.foreign`, `Foreign.kt`) is only read, never deleted or written. Which copy came from which is kept in the app, never in

@@ -96,7 +96,7 @@ import kotlin.math.abs
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** The line of a slider, clear on the panel without asking for attention. */
-private val LINE = Color(0xFF6E6E6E)
+internal val LINE = Color(0xFF6E6E6E)
 
 /** How far sliders and what is above them stay away from the edge of the screen. */
 internal val EDGE = 22.dp

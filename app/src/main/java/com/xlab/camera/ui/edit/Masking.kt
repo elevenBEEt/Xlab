@@ -1,5 +1,25 @@
 package com.xlab.camera.ui.edit
 
+import com.xlab.camera.ui.steady
+import com.xlab.camera.ui.PanelSurface
+import com.xlab.camera.ui.GlyphAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.Canvas
+import androidx.activity.compose.BackHandler
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -112,11 +132,11 @@ import kotlinx.coroutines.withContext
 /** Leaves room for what sliders add to the notes later. */
 private const val MOST_STROKES = MOST_NOTES - 2_000
 
-/** Where a mask is, beside what it changes there. */
+/** Where a mask is, with nothing open below the photo. */
 internal const val SHAPE = "Shape"
 
-/** What can be opened for a mask. All but the first change the photo, as those of the whole photo do. */
-internal val maskSections = listOf(SHAPE to Glyph.MASKING, "Light" to Glyph.LIGHT, "Color" to Glyph.COLOR, "Effects" to Glyph.EFFECTS, "Detail" to Glyph.DETAIL)
+/** What can be opened for a mask. They change the photo as those of the whole photo do. */
+internal val maskSections = listOf("Light" to Glyph.LIGHT, "Color" to Glyph.COLOR, "Effects" to Glyph.EFFECTS, "Detail" to Glyph.DETAIL)
 
 internal fun maskSlidersOf(section: String): Map<String, Slider> = when (section) {
     "Light" -> lightSliders
@@ -129,7 +149,7 @@ internal fun maskSlidersOf(section: String): Map<String, Slider> = when (section
 /** Which of [maskSections] change something. */
 internal fun Mask.used(): Set<String> = maskSections.map { it.first }.filterTo(HashSet()) { adjust != adjust.without(it) }
 
-private fun Adjust.without(section: String) = without(maskSlidersOf(section)).let { if (section == "Color") it.copy(grading = Grading()) else it }
+internal fun Adjust.without(section: String) = without(maskSlidersOf(section)).let { if (section == "Color") it.copy(grading = Grading()) else it }
 
 /** The chosen mask, unless a step back took it away. */
 internal fun EditTools.maskOf(edit: PhotoEdit): Mask? = mask?.let { edit.masks.getOrNull(it) }
@@ -170,8 +190,6 @@ internal fun MaskPanel(edit: PhotoEdit, t: EditTools, act: EditActions, adjust: 
         AdjustRow("Tone", s.saturation, 0f..1f, "${Math.round(s.saturation * 100)}", onDone = act.done) { shade(s.copy(saturation = it)) }
         if (s.saturation > 0f) AdjustRow("Tone color", s.hue, 0f..360f, "${Math.round(s.hue)}°", onDone = act.done, unit = 1f, track = List(7) { Color.hsv(it * 60f % 360f, 0.7f, 0.9f) }) { shade(s.copy(hue = it)) }
     }
-    val plain = m.adjust.without(t.maskSection)
-    PanelRow { TextAction("Reset", enabled = m.adjust != plain) { act.once(edit.withMask(at, m.copy(adjust = plain))) } }
 }
 
 /** Changes which masks there are, and chooses the one it is about. What would never fit into the saved photo is not begun. */
@@ -191,6 +209,7 @@ internal class MaskChoice(private val edit: PhotoEdit, private val t: EditTools,
 
     fun add(i: Int, masks: List<Mask>, part: Int = 0) {
         t.maskSection = SHAPE
+        t.asks = null
         if (edit.copy(masks = masks).textWithin(MOST_STROKES) == null) t.full = true else put(i, masks, part)
     }
 
@@ -206,6 +225,8 @@ internal class MaskChoice(private val edit: PhotoEdit, private val t: EditTools,
         add(t.mask!!, edit.withMask(t.mask, m.copy(pieces = m.pieces + (touch ?: return).newPiece(kind, join))).masks, m.pieces.size)
     }
 
+    fun delete() = put(null, edit.masks.filterIndexed { i, _ -> i != t.mask })
+
     fun deletePart() {
         val m = t.maskOf(edit) ?: return
         val k = t.pieceOf(m)
@@ -215,90 +236,195 @@ internal class MaskChoice(private val edit: PhotoEdit, private val t: EditTools,
     }
 }
 
-/** All masks, each with a small picture and its name, and a button for a new one. */
-@Composable
-internal fun MaskRow(edit: PhotoEdit, t: EditTools, act: EditActions, choice: MaskChoice, source: PackedImage?) = Row(Modifier.fillMaxWidth().padding(top = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-    // the largest letters need the room for the photo, and the name is said in the menu as well
-    val names = !lettersAreLarge()
-    val slot = @Composable { name: String, on: Boolean, modifier: Modifier, inside: @Composable BoxScope.() -> Unit ->
-        Column(Modifier.clip(RoundedCornerShape(12.dp)).then(modifier).widthIn(min = 52.dp, max = 96.dp).semantics(mergeDescendants = true) { contentDescription = name }, horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(Raised).border(2.dp, if (on) Accent else Color.Transparent, RoundedCornerShape(12.dp)), Alignment.Center, content = inside)
-            if (names) Text(name, Modifier.padding(horizontal = 3.dp, vertical = 2.dp).clearAndSetSemantics {}, style = MaterialTheme.typography.labelSmall, color = if (on) Bright else Quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(6.dp)) {
-        KindMenu(choice::new) { open -> slot("New mask", false, Modifier.clickable(enabled = choice.ready, role = Role.Button, onClick = open)) { GlyphIcon(Glyph.PLUS, Modifier.size(20.dp), if (choice.ready) Bright else Track) } }
-        edit.masks.forEachIndexed { i, m ->
-            val on = i == t.mask
-            slot(m.name, on, Modifier.selectable(on, enabled = choice.ready, role = Role.RadioButton) { if (!on) choice.choose(i) }.semantics { if (!m.shown) stateDescription = "Hidden" }) {
-                if (source != null) MaskPreview(m, edit, source, Modifier.size(42.dp).clip(RoundedCornerShape(9.dp)).alpha(if (m.shown) 1f else 0.35f))
-                if (!m.shown) GlyphIcon(Glyph.CLOSE, Modifier.size(20.dp))
-            }
-        }
-    }
-    val m = t.maskOf(edit)
-    if (m != null && choice.ready) MaskMenu(t.mask!!, m, edit, t, act, choice)
+/** One number of the shape, and what it does. */
+private class Knob(val name: String, val short: String, val value: Float, val range: ClosedFloatingPointRange<Float>, val usual: Float, val set: (Float) -> Unit) {
+    val shown get() = "${Math.round((if (short == "Size") 4 else 1) * value * 100)}"
 }
 
-/** Where the chosen mask is: what it is made of in words, the sliders of the chosen part, and what else can be done with it. */
+/**
+ * What lies over the photo while a mask is shaped, so it can stay as large as it is. At the right are the masks: a button for a new one, the
+ * chosen one with its parts, and the others. At the left is what can be done with the chosen part. A number there opens an upright slider.
+ */
 @Composable
-internal fun ShapePanel(edit: PhotoEdit, t: EditTools, act: EditActions, choice: MaskChoice) = Column {
-    // above what scrolls, so it is seen
-    if (t.full) Hint("This photo has no room for more brush strokes or masks.")
-    Panel { ShapeControls(edit, t, act, choice) }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ShapeControls(edit: PhotoEdit, t: EditTools, act: EditActions, choice: MaskChoice) {
+internal fun BoxScope.MaskStrips(edit: PhotoEdit, t: EditTools, act: EditActions, choice: MaskChoice, source: PackedImage?) {
     val m = t.maskOf(edit)
     val k = m?.let(t::pieceOf) ?: 0
     val p = m?.pieces?.getOrNull(k)
-    val words = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
-    if (m == null || p == null) {
-        if (edit.masks.isNotEmpty()) Hint("Tap a mask to change it.") else {
-            Hint("A mask changes only a part of the photo. What should it be?")
-            FlowRow(words, Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                for (kind in PieceKind.entries) TextAction(kind.label, glyph = kind.glyph, enabled = choice.ready) { choice.new(kind) }
+    // the red is there for as long as one of these moves
+    val done = { t.finger = false; t.sizing = false; act.done() }
+    val knobs = if (m == null || p == null) emptyList() else {
+        fun put(to: Piece, key: String) { t.finger = true; act.change(edit.withMask(t.mask, m.withPiece(k, to)), key) }
+        fun value(i: Int, v: Float) = put(p.copy(v = p.v.mapIndexed { n, old -> if (n == i) v else old }), "piece.$i")
+        fun range(to: LightRange) = put(p.copy(v = to.numbers()), "piece.range")
+        when (p.kind) {
+            PieceKind.BRUSH -> listOf(
+                Knob("Brush size", "Size", t.size, 0.005f..0.25f, 0.06f) { t.sizing = true; t.size = it },
+                Knob("Feather", "Feather", t.feather, 0f..1f, 0.5f) { t.feather = it }, Knob("Strength", "Strength", t.flow, 0.05f..1f, 1f) { t.flow = it },
+            )
+            PieceKind.LINEAR -> emptyList()
+            PieceKind.RADIAL -> listOf(Knob("Feather", "Feather", p.v[5], 0f..1f, 0.5f) { value(5, it) })
+            PieceKind.LIGHT -> LightRange(p.v).let { r ->
+                listOf(
+                    Knob("Darkest", "Darkest", r.from, 0f..1f, 0.5f) { range(LightRange(it, maxOf(it, r.to), r.soft)) }, Knob("Brightest", "Brightest", r.to, 0f..1f, 1f) { range(LightRange(minOf(r.from, it), it, r.soft)) },
+                    Knob("Feather", "Feather", r.soft, 0.01f..0.5f, 0.12f) { range(r.copy(soft = it)) },
+                )
+            }
+            PieceKind.COLOR -> listOf(Knob("Spread", "Spread", p.v[0], 0f..1f, 0.35f) { value(0, it) })
+        }
+    }
+    val open = knobs.find { it.name == t.knob }
+    if (m != null && p != null) Strip(Modifier.align(Alignment.BottomStart), RoundedCornerShape(topEnd = 12.dp, bottomEnd = 12.dp)) {
+        for (n in knobs) {
+            val now by rememberUpdatedState(n)
+            StripButton(n.name, n.short, open === n, Modifier.selectable(open === n, role = Role.Button) { t.knob = if (open === n) null else n.name }.semantics {
+                stateDescription = n.shown
+                progressBarRangeInfo = ProgressBarRangeInfo(n.value, n.range)
+                setProgress { now.set(it.coerceIn(now.range)); done(); true }
+            }) { Text(n.shown, style = MaterialTheme.typography.bodyLarge.steady, color = if (n.value == n.usual) Bright else Accent, maxLines = 1) }
+        }
+        if (p.kind == PieceKind.BRUSH) StripButton("Erase", "Erase", t.erase, Modifier.toggleable(t.erase, role = Role.Switch) { t.erase = it }) { GlyphIcon(Glyph.ERASER, Modifier.size(20.dp)) }
+        StripButton("Everything else", "Invert", m.inverted, Modifier.toggleable(m.inverted, role = Role.Switch) { act.once(edit.withMask(t.mask, m.copy(inverted = it))) }) { GlyphIcon(Glyph.INVERT, Modifier.size(20.dp)) }
+        val parts = m.pieces.size > 1
+        StripButton(if (parts) "Delete part" else "Delete ${m.name}", "Delete", false, Modifier.clickable(role = Role.Button) { if (parts) choice.deletePart() else choice.delete() }) { GlyphIcon(Glyph.DELETE, Modifier.size(20.dp)) }
+    }
+    if (open != null) Upright(open, Modifier.align(Alignment.BottomStart).padding(start = STRIP + 8.dp, bottom = 8.dp), done)
+    Strip(Modifier.align(Alignment.BottomEnd), RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp), {
+        Box(Modifier.padding(horizontal = 5.dp, vertical = 2.dp).size(48.dp).clip(CircleShape).background(if (choice.ready) Accent else Raised).clickable(enabled = choice.ready, role = Role.Button) { t.asks = Asks.NEW }.semantics { contentDescription = "New mask" }, Alignment.Center) {
+            GlyphIcon(Glyph.PLUS, Modifier.size(22.dp), if (choice.ready) Bright else Track)
+        }
+    }) {
+        edit.masks.forEachIndexed { i, each ->
+            val on = i == t.mask
+            Column(if (on) Modifier.clip(RoundedCornerShape(10.dp)).background(Color.Black).padding(vertical = 4.dp) else Modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).selectable(on, enabled = choice.ready, role = Role.RadioButton) { if (!on) choice.choose(i) }.semantics { contentDescription = each.name; if (!each.shown) stateDescription = "Hidden" }
+                        .padding(2.dp).border(1.5.dp, if (on) Bright else Track, RoundedCornerShape(7.dp)),
+                    Alignment.Center,
+                ) {
+                    if (source != null) MaskPreview(each, edit, source, Modifier.fillMaxSize().padding(1.5.dp).clip(RoundedCornerShape(6.dp)).alpha(if (each.shown) 1f else 0.35f))
+                    if (!each.shown) GlyphIcon(Glyph.CLOSE, Modifier.size(20.dp))
+                }
+                if (on && choice.ready) {
+                    each.pieces.forEachIndexed { n, piece ->
+                        Box(Modifier.size(48.dp, 44.dp).selectable(n == k, role = Role.RadioButton) { choice.choose(i, n) }.semantics { contentDescription = piece.words(n) }, Alignment.Center) {
+                            Box(Modifier.size(38.dp).clip(RoundedCornerShape(7.dp)).background(Raised).border(2.dp, if (n == k) Accent else Color.Transparent, RoundedCornerShape(7.dp)), Alignment.Center) { GlyphIcon(piece.kind.glyph, Modifier.size(19.dp)) }
+                            // what takes away says so
+                            if (n > 0 && piece.join == Join.SUBTRACT) Box(Modifier.align(Alignment.TopEnd).padding(end = 1.dp).size(14.dp).clip(CircleShape).background(Bright), Alignment.Center) { Box(Modifier.size(7.dp, 1.5.dp).background(Ink)) }
+                        }
+                    }
+                    var joining by remember { mutableStateOf(false) }
+                    Box {
+                        GlyphAction(Glyph.PLUS_MINUS, "Add or take away") { joining = true }
+                        DropdownMenu(joining, { joining = false }, containerColor = Raised) {
+                            for (a in listOf(Asks.ADD, Asks.TAKE)) DropdownMenuItem({ Text(a.title, style = MaterialTheme.typography.bodyLarge) }, { joining = false; t.asks = a })
+                        }
+                    }
+                    MaskMenu(i, each, edit, t, act, choice)
+                }
             }
         }
-        return
     }
-    if (m.pieces.size > 1) FlowRow(words, Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-        m.pieces.forEachIndexed { i, each -> WordButton(each.words(i), i == k, Role.RadioButton, each.kind.glyph) { choice.choose(t.mask, i) } }
+    Words(edit, t, p, open)
+}
+
+/** How wide what lies at the sides of the photo is. */
+internal val STRIP = 58.dp
+
+/** Lies at a side of the photo, with [first] always in sight. It takes the touches there, so none of them moves the mask below it. */
+@Composable
+private fun Strip(modifier: Modifier, shape: RoundedCornerShape, first: @Composable () -> Unit = {}, content: @Composable ColumnScope.() -> Unit) =
+    Column(modifier.padding(vertical = 8.dp).width(STRIP).clip(shape).background(PanelSurface.copy(alpha = 0.92f)).pointerInput(Unit) {}.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        first()
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally, content)
     }
-    // these say nothing until something was tapped
-    val taps = p.kind == PieceKind.LIGHT || p.kind == PieceKind.COLOR
-    if (taps) Hint(hintFor(p, t))
-    // the red is there for as long as one of these moves
-    fun put(to: Piece, key: String) { t.finger = true; act.change(edit.withMask(t.mask, m.withPiece(k, to)), key) }
-    fun value(i: Int, v: Float) = put(p.copy(v = p.v.mapIndexed { n, old -> if (n == i) v else old }), "piece.$i")
-    val done = { t.finger = false; t.sizing = false; act.done() }
-    when (p.kind) {
-        PieceKind.BRUSH -> {
-            AdjustRow("Brush size", t.size, 0.005f..0.25f, "${Math.round(t.size * 400)}", 0.06f, done, 400f) { t.sizing = true; t.size = it }
-            AdjustRow("Soft edge", t.feather, 0f..1f, "${Math.round(t.feather * 100)}", 0.5f, done) { t.feather = it }
-            AdjustRow("Strength", t.flow, 0.05f..1f, "${Math.round(t.flow * 100)}", 1f, done) { t.flow = it }
+
+/** An icon or a number with a small word below it. */
+@Composable
+private fun StripButton(description: String, word: String, on: Boolean, modifier: Modifier, icon: @Composable () -> Unit) = Column(
+    Modifier.clip(RoundedCornerShape(8.dp)).then(modifier).semantics { contentDescription = description }.width(STRIP - 6.dp).heightIn(min = 50.dp).background(if (on) Accent.copy(alpha = 0.35f) else Color.Transparent),
+    Arrangement.spacedBy(3.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
+) {
+    icon()
+    // however large the letters are, the strip stays narrow
+    Text(word, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.labelSmall, fontSize = with(LocalDensity.current) { 10.5.dp.toSp() }, color = Quiet, maxLines = 1)
+}
+
+/** A slider that stands beside the strip, so the photo keeps its room. Up is more, two taps set it back. */
+@Composable
+private fun Upright(knob: Knob, modifier: Modifier, onDone: () -> Unit) {
+    val now by rememberUpdatedState(knob)
+    val done by rememberUpdatedState(onDone)
+    val touching = LocalHapticFeedback.current
+    Canvas(
+        modifier.size(44.dp, 220.dp).clip(RoundedCornerShape(12.dp)).background(PanelSurface.copy(alpha = 0.95f)).semantics { contentDescription = "${knob.name} slider" }
+            .pointerInput(knob.name) { detectTapGestures(onDoubleTap = { now.set(now.usual); done() }) }
+            .pointerInput(knob.name) {
+                var at = 0f
+                detectVerticalDragGestures(onDragStart = { at = now.value }, onDragEnd = { done() }, onDragCancel = { done() }) { touch, dy ->
+                    touch.consume()
+                    val span = now.range.endInclusive - now.range.start
+                    at = (at - dy / (size.height - 40.dp.toPx()) * span).coerceIn(now.range)
+                    // the usual one holds on a little, so it is easy to find again
+                    val to = if (abs(at - now.usual) < span * 0.012f) now.usual else at
+                    if (to == now.usual && now.value != now.usual) touching.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    now.set(to)
+                }
+            },
+    ) {
+        val rim = 20.dp.toPx()
+        fun y(v: Float) = size.height - rim - (v - knob.range.start) / (knob.range.endInclusive - knob.range.start) * (size.height - 2 * rim)
+        drawLine(LINE, Offset(center.x, rim), Offset(center.x, size.height - rim), 1.5.dp.toPx(), StrokeCap.Round)
+        drawLine(LINE, Offset(center.x - 5.dp.toPx(), y(knob.usual)), Offset(center.x + 5.dp.toPx(), y(knob.usual)), 1.5.dp.toPx(), StrokeCap.Round)
+        drawLine(Bright, Offset(center.x, size.height - rim), Offset(center.x, y(knob.value)), 2.dp.toPx(), StrokeCap.Round)
+        drawCircle(PanelSurface, 10.dp.toPx(), Offset(center.x, y(knob.value)))
+        drawCircle(Bright, 9.dp.toPx(), Offset(center.x, y(knob.value)), style = Line(2.dp.toPx()))
+    }
+}
+
+/** What an open slider is at, or what a finger can do now. It goes away by itself. */
+@Composable
+private fun BoxScope.Words(edit: PhotoEdit, t: EditTools, p: Piece?, open: Knob?) {
+    var lasting by remember { mutableStateOf(false) }
+    LaunchedEffect(t.mask, t.piece, p?.kind, t.erase) {
+        lasting = true
+        delay(4_000)
+        lasting = false
+    }
+    // a color says nothing until one was tapped
+    val waits = p == null || p.kind == PieceKind.COLOR && p.v.size < 4
+    val text = when {
+        t.full -> "This photo has no room for more brush strokes or masks."
+        open != null -> "${open.name} ${open.shown}"
+        t.finger || !lasting && !waits -> null
+        p != null -> hintFor(p, t)
+        edit.masks.isEmpty() -> "Tap + to choose a part of the photo."
+        else -> "Tap a mask to change it."
+    } ?: return
+    Text(
+        text, Modifier.align(Alignment.TopCenter).padding(horizontal = STRIP + 6.dp, vertical = 8.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 14.dp, vertical = 7.dp),
+        style = MaterialTheme.typography.bodyMedium.steady, textAlign = TextAlign.Center,
+    )
+}
+
+/** Asks what the new mask or the new part should be. It lies over everything until one is chosen. */
+@Composable
+internal fun BoxScope.KindSheet(t: EditTools, choice: MaskChoice) {
+    val asks = t.asks ?: return
+    BackHandler { t.asks = null }
+    Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.5f)).clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Choose nothing") { t.asks = null })
+    Column(
+        Modifier.align(Alignment.BottomCenter).drawBehind { drawRect(PanelSurface, size = size.copy(height = size.height + 80.dp.toPx())) }.fillMaxWidth().pointerInput(Unit) {}.verticalScroll(rememberScrollState()).padding(horizontal = EDGE, vertical = 16.dp),
+        Arrangement.spacedBy(8.dp),
+    ) {
+        Text(asks.title, Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.titleMedium)
+        for (kind in PieceKind.entries) Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(Raised).clickable(role = Role.Button) { asks.join.let { if (it == null) choice.new(kind) else choice.part(it, kind) } }.heightIn(min = 52.dp).padding(horizontal = 16.dp),
+            Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
+        ) {
+            GlyphIcon(kind.glyph, Modifier.size(21.dp))
+            Text(kind.label.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodyMedium)
         }
-        PieceKind.LINEAR -> Unit
-        PieceKind.RADIAL -> AdjustRow("Soft edge", p.v[5], 0f..1f, "${Math.round(p.v[5] * 100)}", 0.5f, done) { value(5, it) }
-        PieceKind.LIGHT -> {
-            val r = LightRange(p.v)
-            fun range(to: LightRange) = put(p.copy(v = to.numbers()), "piece.range")
-            AdjustRow("Darkest", r.from, 0f..1f, "${Math.round(r.from * 100)}", 0.5f, done) { range(LightRange(it, maxOf(it, r.to), r.soft)) }
-            AdjustRow("Brightest", r.to, 0f..1f, "${Math.round(r.to * 100)}", 1f, done) { range(LightRange(minOf(r.from, it), it, r.soft)) }
-            AdjustRow("Soft edge", r.soft, 0.01f..0.5f, "${Math.round(r.soft * 100)}", 0.12f, done) { range(r.copy(soft = it)) }
-        }
-        PieceKind.COLOR -> AdjustRow("Spread", p.v[0], 0f..1f, "${Math.round(p.v[0] * 100)}", 0.35f, done) { value(0, it) }
     }
-    FlowRow(words, Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-        if (p.kind == PieceKind.BRUSH) for ((name, erase) in listOf("Paint" to false, "Erase" to true)) WordButton(name, t.erase == erase, Role.RadioButton) { t.erase = erase }
-        KindMenu({ choice.part(Join.ADD, it) }) { open -> TextAction("Add", onClick = open) }
-        KindMenu({ choice.part(Join.SUBTRACT, it) }) { open -> TextAction("Take away", onClick = open) }
-        WordButton("Everything else", m.inverted, Role.Switch) { act.once(edit.withMask(t.mask, m.copy(inverted = !m.inverted))) }
-        if (m.pieces.size > 1) TextAction("Delete part") { choice.deletePart() }
-    }
-    if (!taps) Hint(hintFor(p, t))
 }
 
 /** A part as one would say it: "Gradient", "without Circle". */
@@ -307,40 +433,11 @@ private fun Piece.words(at: Int): String {
     return if (at == 0) name.replaceFirstChar { it.uppercase() } else when (join) { Join.ADD -> "and $name"; Join.SUBTRACT -> "without $name"; Join.INTERSECT -> "only in $name" }
 }
 
-/** A word that is chosen or switched on, and blue then. */
-@Composable
-private fun WordButton(text: String, on: Boolean, role: Role, glyph: Glyph? = null, click: () -> Unit) = Row(
-    Modifier.clip(CircleShape).background(if (on) Accent else Raised)
-        .then(if (role == Role.Switch) Modifier.toggleable(on, role = role) { click() } else Modifier.selectable(on, role = role, onClick = click)).heightIn(min = 38.dp).padding(horizontal = 14.dp),
-    Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
-) {
-    if (glyph != null) GlyphIcon(glyph, Modifier.size(16.dp))
-    Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-}
-
-/** Asks what it should be. [button] opens the list. */
-@Composable
-private fun KindMenu(choose: (PieceKind) -> Unit, button: @Composable (open: () -> Unit) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        button { open = true }
-        Kinds(open, { open = false }, choose)
-    }
-}
-
-@Composable
-private fun Kinds(open: Boolean, close: () -> Unit, choose: (PieceKind) -> Unit) = DropdownMenu(open, close, containerColor = Raised) {
-    for (kind in PieceKind.entries) DropdownMenuItem(
-        { Text(kind.label, style = MaterialTheme.typography.bodyLarge) }, { close(); choose(kind) }, leadingIcon = { GlyphIcon(kind.glyph, Modifier.size(20.dp)) },
-    )
-}
-
 /** Everything else that can be done with a mask. */
 @Composable
 private fun MaskMenu(i: Int, m: Mask, edit: PhotoEdit, t: EditTools, act: EditActions, choice: MaskChoice) {
     var naming by remember { mutableStateOf(false) }
     var thick by remember { mutableStateOf(false) }
-    var crossing by remember { mutableStateOf(false) }
     fun copied(inverted: Boolean) {
         val name = (generateSequence(2) { it + 1 }.map { " copy $it" }.let { sequenceOf(" copy") + it }).map { m.name.take(30 - it.length) + it }.first { n -> edit.masks.none { it.name == n } }
         choice.add(i + 1, edit.masks.take(i + 1) + m.copy(name = name, inverted = inverted) + edit.masks.drop(i + 1))
@@ -354,8 +451,8 @@ private fun MaskMenu(i: Int, m: Mask, edit: PhotoEdit, t: EditTools, act: EditAc
             add((if (t.auto) "Paint on every color" else "Stay on one color") to { t.auto = !t.auto })
             add("Most the brush paints" to { thick = true })
         }
-        add("Keep only where it is also" to { crossing = true })
-        // with one part it is the same as the button "Everything else"
+        add(Asks.ONLY.title to { t.asks = Asks.ONLY })
+        // with one part it is the same as the button that inverts the mask
         if (m.pieces.size > 1) add((if (m.pieces[k].inverted) "This part as it was" else "Everything but this part") to { act.once(edit.withMask(i, m.withPiece(k, m.pieces[k].copy(inverted = !m.pieces[k].inverted)))) })
         add((if (t.cover) "Show the red only while shaping" else "Always show it in red") to { t.cover = !t.cover })
         add("Rename" to { naming = true })
@@ -364,9 +461,8 @@ private fun MaskMenu(i: Int, m: Mask, edit: PhotoEdit, t: EditTools, act: EditAc
         add((if (m.shown) "Hide" else "Show again") to { act.once(edit.withMask(i, m.copy(shown = !m.shown))) })
         if (i > 0) add("Move forward" to { moved(i - 1) })
         if (i < edit.masks.size - 1) add("Move back" to { moved(i + 1) })
-        add("Delete the mask" to { choice.put(null, edit.masks.filterIndexed { k, _ -> k != i }) })
+        add("Delete the mask" to { choice.delete() })
     })
-    Box { Kinds(crossing, { crossing = false }) { choice.part(Join.INTERSECT, it) } }
     if (naming) TypeDialog("Name of the mask", m.name, KeyboardType.Text, "Save", { naming = false }) { name ->
         naming = false
         if (name.isNotBlank()) act.once(edit.withMask(i, m.copy(name = name.trim())))

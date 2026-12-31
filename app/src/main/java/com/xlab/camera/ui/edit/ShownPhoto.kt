@@ -85,17 +85,16 @@ private data class Closer(val scale: Float = 1f, val offset: Offset = Offset.Zer
     fun held(photo: Size, area: Size, far: Far?): Closer {
         val half = Offset(photo.width, photo.height) * (scale / 2)
         val box = far?.box(photo, scale) ?: Rect(-half.x, -half.y, half.x, half.y)
-        val rim = far?.rim ?: 0f
         val fit = far?.fit(photo, area) ?: 1f
         val out = if (scale >= 1f) 0f else if (scale <= fit) 1f else (1f - scale) / (1f - fit)
-        return copy(offset = Offset(limited(offset.x, photo.width, area.width, box.left, box.right, rim, out), limited(offset.y, photo.height, area.height, box.top, box.bottom, rim, out)))
+        return copy(offset = Offset(limited(offset.x, photo.width, area.width, box.left, box.right, out), limited(offset.y, photo.height, area.height, box.top, box.bottom, out)))
     }
 
-    private fun limited(at: Float, photo: Float, area: Float, from: Float, to: Float, rim: Float, out: Float): Float {
+    private fun limited(at: Float, photo: Float, area: Float, from: Float, to: Float, out: Float): Float {
         val x = maxOf(0f, (photo * scale - area) / 2)
         // with these the last on the right and the first on the left are just seen
-        val right = area / 2 - rim - to
-        val left = rim - area / 2 - from
+        val right = area / 2 - to
+        val left = -area / 2 - from
         val fits = left <= right
         val best = if (fits) 0f.coerceIn(left, right) else (left + right) / 2
         // it begins with none at the usual size, so nothing jumps there
@@ -123,27 +122,27 @@ private const val MOST_CLOSE = 8f
 /** How small the photo can become. For a mask that needs more, it becomes smaller still. */
 private const val LEAST_CLOSE = 0.25f
 
-/** What a tool can be held at, which may lie outside of the photo. It is seen when it is [rim] away from the edge of the screen, and well enough at half of that. */
-private class Far(private val holds: (Float) -> List<Offset>, val rim: Float) {
+/** What a tool can be held at, which may lie outside of the photo. It comes [rim] away from the edges of the screen, and is seen well enough at [near]. */
+private class Far(private val holds: (Float) -> List<Offset>, private val rim: Size, private val near: Size) {
     private fun places(photo: Size, scale: Float) = holds(scale).map { Offset((it.x - 0.5f) * photo.width, (it.y - 0.5f) * photo.height) * scale }
 
-    /** Around the photo and all of that, from the middle of the photo, when it is shown at [scale]. */
+    /** Around the photo and all of that with its [rim], from the middle of the photo, when it is shown at [scale]. The photo itself needs no rim, so it stays larger. */
     fun box(photo: Size, scale: Float): Rect {
         val all = places(photo, scale)
         val half = Offset(photo.width, photo.height) * (scale / 2)
-        return Rect(minOf(-half.x, all.minOfOrNull { it.x } ?: 0f), minOf(-half.y, all.minOfOrNull { it.y } ?: 0f), maxOf(half.x, all.maxOfOrNull { it.x } ?: 0f), maxOf(half.y, all.maxOfOrNull { it.y } ?: 0f))
+        return Rect(minOf(-half.x, all.minOfOrNull { it.x - rim.width } ?: 0f), minOf(-half.y, all.minOfOrNull { it.y - rim.height } ?: 0f), maxOf(half.x, all.maxOfOrNull { it.x + rim.width } ?: 0f), maxOf(half.y, all.maxOfOrNull { it.y + rim.height } ?: 0f))
     }
 
     /** How close the photo is when all of it is seen, and never closer than as it fits. */
     fun fit(photo: Size, area: Size): Float {
         var to = 1f
         // some of them stay as far from the others on the screen, so it takes a few rounds
-        repeat(12) { box(photo, to).let { b -> to = minOf(1f, to * minOf((area.width - 2 * rim) / b.width, (area.height - 2 * rim) / b.height).coerceAtLeast(0.01f)) } }
+        repeat(12) { box(photo, to).let { b -> to = minOf(1f, to * minOf(area.width / b.width, area.height / b.height).coerceAtLeast(0.01f)) } }
         return to
     }
 
     /** All of it can be seen where the photo lies now. */
-    fun seen(at: Closer, photo: Size, area: Size) = places(photo, at.scale).all { abs(it.x + at.offset.x) <= (area.width - rim) / 2 && abs(it.y + at.offset.y) <= (area.height - rim) / 2 }
+    fun seen(at: Closer, photo: Size, area: Size) = places(photo, at.scale).all { abs(it.x + at.offset.x) <= area.width / 2 - near.width && abs(it.y + at.offset.y) <= area.height / 2 - near.height }
 
     /** All of it, or the photo as always when nothing is hidden there. */
     fun shown(photo: Size, area: Size): Closer {
@@ -196,8 +195,9 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
     }
     // the photo is another one while it is cut. After a line was drawn close up, the frame has to be seen again
     LaunchedEffect(ui.whole, t.crop) { closer = Closer() }
-    val edge = with(LocalDensity.current) { 32.dp.toPx() }
-    fun far() = now?.holds?.let { Far(it, edge) }
+    // beside what lies at both sides of the photo
+    val density = LocalDensity.current
+    fun far() = now?.holds?.let { with(density) { Far(it, Size((STRIP + 16.dp).toPx(), 32.dp.toPx()), Size((STRIP + 10.dp).toPx(), 16.dp.toPx())) } }
     // a mask that reaches far outside is shown with everything it can be held at, as soon as it is opened
     var opened by remember { mutableStateOf(Closer()) }
     val shaping = if (tool?.holds == null) null else t.mask to t.piece
