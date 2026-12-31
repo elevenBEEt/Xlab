@@ -401,7 +401,7 @@ private fun BoxScope.Words(edit: PhotoEdit, t: EditTools, p: Piece?, open: Knob?
         else -> "Tap a mask to change it."
     } ?: return
     Text(
-        text, Modifier.align(Alignment.TopCenter).padding(horizontal = 30.dp, vertical = 8.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 14.dp, vertical = 7.dp),
+        text, Modifier.align(Alignment.TopCenter).padding(horizontal = STRIP + 6.dp, vertical = 8.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 14.dp, vertical = 7.dp),
         style = MaterialTheme.typography.bodyMedium.steady, textAlign = TextAlign.Center,
     )
 }

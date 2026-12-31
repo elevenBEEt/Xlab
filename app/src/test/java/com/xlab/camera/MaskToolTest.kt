@@ -289,11 +289,20 @@ class MaskToolTest : EditorOnScreen() {
         val side = 58 * rule.density.density
         assertTrue("$what $at in $wide, $top..$low", at.x > side && at.x < wide - side && at.y > top + rim && at.y < low - rim)
     }
-    /** The places of an ellipse on the screen, its arrow last. The photo is 4 to 3. */
+    /** All of the photo is on the screen. It may lie under the strips, so it need not become smaller for them. */
+    private fun assertPhotoSeen() {
+        val top = button("More").fetchSemanticsNode().boundsInRoot.bottom
+        val low = rule.onNode(tab("Light")).fetchSemanticsNode().boundsInRoot.top
+        val wide = rule.onRoot().fetchSemanticsNode().size.width
+        for (at in listOf(seen(0f, 0f), seen(1f, 1f))) assertTrue("$at in $wide, $top..$low", at.x >= -1f && at.x <= wide + 1f && at.y >= top - 1f && at.y <= low + 1f)
+    }
+    /** The places of an ellipse on the screen, its arrow last. */
     private fun knobs(): List<Offset> {
         val v = edit.masks.first().pieces[0].v
         val quarter = edit.cut.quarter % 2
-        fun edge(deg: Float, r: Float) = Math.toRadians(deg.toDouble()).let { com.xlab.core.edit.Spot(v[0] + (kotlin.math.cos(it) * r).toFloat(), v[1] + (kotlin.math.sin(it) * r * source.width / source.height).toFloat()) }
+        // it is told in parts of the longer side
+        val long = maxOf(source.width, source.height).toFloat()
+        fun edge(deg: Float, r: Float) = Math.toRadians(deg.toDouble()).let { com.xlab.core.edit.Spot(v[0] + (kotlin.math.cos(it) * r * long / source.width).toFloat(), v[1] + (kotlin.math.sin(it) * r * long / source.height).toFloat()) }
         assertEquals(0, quarter)
         return listOf(edge(v[4], v[2]), edge(v[4] + 180, v[2]), edge(v[4] + 90, v[3]), edge(v[4] - 90, v[3]), edge(v[4] + 45, maxOf(v[2], v[3]) + 0.08f / close())).map { seen(it) }
     }
@@ -309,8 +318,7 @@ class MaskToolTest : EditorOnScreen() {
             val all = knobs()
             all.forEachIndexed { i, at -> assertSeen("${v.toList()} knob $i", at) }
             assertSeen("middle", seen(com.xlab.core.edit.Spot(v[0], v[1])))
-            assertSeen("photo", seen(0f, 0f))
-            assertSeen("photo", seen(1f, 1f))
+            assertPhotoSeen()
             if (v[0] == 0.5f) picture("mask-far")
             // the arrow turns it by a quarter
             val middle = seen(com.xlab.core.edit.Spot(v[0], v[1]))
@@ -349,8 +357,7 @@ class MaskToolTest : EditorOnScreen() {
             tool("Masks")
             press("M")
             assertTrue("$cut ${close()}", close() in 0.02f..0.99f)
-            assertSeen("photo", seen(0f, 0f))
-            assertSeen("photo", seen(1f, 1f))
+            assertPhotoSeen()
             assertSeen("middle", seen(com.xlab.core.edit.Spot(0.4f, 0.6f)))
             // straight tilts can put an edge behind whoever looks
             if (i < 2) for (x in listOf(-0.5f, 1.3f)) assertSeen("$cut $x", seen(com.xlab.core.edit.Spot(x, 0.6f)))
@@ -876,5 +883,57 @@ class MaskToolTest : EditorOnScreen() {
         for (n in listOf("Amount", "Exposure")) reach(button(n)).assertIsDisplayed()
         picture("mask-$name-light")
         assertTrue(photo.getBoundsInRoot().let { it.bottom - it.top } > 80.dp)
+    }
+
+    /** A usual mask has no handle under a strip either, and the photo gives way no more than it must. */
+    @Test @Config(qualifiers = "w360dp-h640dp") fun usualMasksHaveNoHandleUnderAStrip() {
+        val some = kotlin.random.Random(7)
+        val masks = listOf(circle(0.5f, 0.5f, 0.34f, 0.34f, 0f, 0.5f)) + List(40) {
+            fun of(a: Float, b: Float) = a + some.nextFloat() * (b - a)
+            circle(of(0.05f, 0.95f), of(0.05f, 0.95f), of(0.1f, 0.4f), of(0.1f, 0.4f), of(0f, 180f), 0.5f)
+        }
+        upright()
+        show(PhotoEdit(masks = masks.take(1)))
+        for ((n, m) in masks.withIndex()) {
+            rule.runOnIdle { history = com.xlab.core.edit.History(PhotoEdit(masks = listOf(m))) }
+            tool("Edit")
+            tool("Masks")
+            press("M")
+            knobs().forEachIndexed { i, at -> assertSeen("$n ${m.pieces[0].v} knob $i", at) }
+            if (n == 0) {
+                // the circle is as wide as the photo nearly, so this is what it takes to free both of its sides
+                val free = (360f - 2 * 74) / ((knobs()[0].x - knobs()[1].x) / close())
+                assertEquals(free, close(), 0.01f)
+                picture("mask-usual")
+                val v = m.pieces[0].v
+                root { go(knobs()[0], knobs()[0] - Offset(60f, 0f)) }
+                assertTrue(mask.pieces[0].v[2] < v[2] - 0.03f)
+            }
+        }
+    }
+
+    private fun hintIsBesideTheStrips() {
+        upright()
+        show(PhotoEdit(masks = List(6) { circle(0.5f, 0.5f, 0.2f, 0.2f, 0f, 0.5f).copy(name = "M$it") }))
+        tool("Masks")
+        press("M0")
+        val hint = rule.onNodeWithText("Drag its edges", substring = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val right = button("New mask").fetchSemanticsNode().boundsInRoot
+        val left = button("Feather").fetchSemanticsNode().boundsInRoot
+        assertTrue("$left $hint $right", hint.left >= left.right && hint.right <= right.left)
+    }
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 1f) fun theHintIsBesideTheStrips() = hintIsBesideTheStrips()
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 2f) fun theHintIsBesideTheStripsWithTheLargestLetters() = hintIsBesideTheStrips()
+
+    /** Most masks are begun like this, and there the photo stays as large as it can be. */
+    @Test @Config(qualifiers = "w360dp-h640dp") fun aNewMaskLeavesThePhotoLarge() {
+        upright()
+        show()
+        tool("Masks")
+        for (kind in listOf("Circle", "Gradient", "Brush")) {
+            add(kind)
+            assertEquals(kind, 1f, close(), 0f)
+            undo()
+        }
     }
 }
