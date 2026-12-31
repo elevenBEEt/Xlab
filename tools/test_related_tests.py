@@ -51,6 +51,11 @@ class RelatedTests(unittest.TestCase):
         self.assertIn(':core:compileTestKotlin', r.tasks(set(), {'CueTest'}))
         self.assertIn(':app:compileDebugUnitTestKotlin', r.tasks({'save.*'}, set()))
 
+    def test_drawing_the_edited_photo_is_more_than_saving(self):
+        app = pick(r.APP + 'save/Redo.kt')[1]
+        self.assertTrue({'HandsOnTest', '*ToolTest', 'LibraryTest', 'StoresTest'} <= app)
+        self.assertNotIn('HandsOnTest', pick(r.APP + 'save/Foreign.kt')[1])
+
     def test_core_knows_nothing_of_the_app(self):
         with open(os.path.join(ROOT, 'core/build.gradle.kts'), encoding='utf-8') as f:
             self.assertNotIn('project(', f.read())

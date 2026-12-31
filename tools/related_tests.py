@@ -45,6 +45,8 @@ ROWS = {
     'faces': ([CORE + 'face/*'], ['camera.*', 'face.*', 'night.*', 'raw.*', 'NativeTest'], ['ScreensTest'] + CAMERA),
     'the camera': ([APP + 'camera/*'], [], ['ScreensTest', 'NightLampPathTest'] + CAMERA),
     'camera rules': ([CORE + 'camera/*'], ['camera.*', 'face.*', 'night.*', 'raw.*'], ['ScreensTest', 'NightLampPathTest'] + CAMERA),
+    # it draws the photo that is shown and saved
+    'the edited photo': ([APP + 'save/Redo.kt'], [], EDITOR + ['HandsOnTest', 'StoresTest']),
     'saving': ([APP + 'save/*'], [], SAVING),
     'names of photos': ([CORE + 'save/*'], ['save.*', 'edit.*'], SAVING),
     'the screens': ([APP + 'ui/*'], [], ['ScreensTest', 'LaunchTest', 'HandsOnTest', 'LayoutTest', 'CueTest', 'LookSampleTest', 'ShutterLookTest', 'TestingOverlayTest', 'EditPageTest']),
