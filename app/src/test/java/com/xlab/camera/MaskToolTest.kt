@@ -276,7 +276,7 @@ class MaskToolTest : EditorOnScreen() {
     private fun seen(p: com.xlab.core.edit.Spot) = com.xlab.core.render.Placing(edit.cut, source.width, source.height).fromOriginal(p).let { seen(it.x, it.y) }
     /** Where the photo may be seen: across the whole screen, between the bar above and the masks below. */
     private fun assertSeen(what: String, at: Offset) {
-        val top = button("Undo").fetchSemanticsNode().boundsInRoot.bottom
+        val top = button("More").fetchSemanticsNode().boundsInRoot.bottom
         val low = button("New mask").fetchSemanticsNode().boundsInRoot.top
         val wide = rule.onRoot().fetchSemanticsNode().size.width
         // room for a finger, and not where the phone takes a swipe for the way back
