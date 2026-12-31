@@ -153,7 +153,7 @@ fun PatchStrip(look: Look, modifier: Modifier = Modifier) = Row(modifier) {
 
 /** The few icons of the app, drawn as lines so they stay crisp at any size. */
 enum class Glyph { FLASH_ON, FLASH_OFF, TIMER, SETTINGS, BACK, SEARCH, CHECK, STAR, LOCK, FILM, LIGHT, COLOR, CURVE, MIXER, CROP, EXTRAS, SHARE, EDIT, DELETE, GRID, TURN, UNDO, REDO, GRADING, MORE, CLOSE, AUTO, EFFECTS, DETAIL,
-    MASKING, PLUS, PLUS_MINUS, BRUSH, LINEAR, RADIAL, ERASER, INVERT }
+    MASKING, PLUS, PLUS_MINUS, BRUSH, LINEAR, RADIAL, ERASER, INVERT, SAVE, LEVEL }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, modifier: Modifier = Modifier, color: Color = Bright) = Canvas(modifier.size(18.dp)) {
@@ -324,6 +324,16 @@ fun GlyphIcon(glyph: Glyph, modifier: Modifier = Modifier, color: Color = Bright
             drawPath(path(14.5f, 4f, 20.5f, 10f, 11.5f, 19f, 8f, 19f, 3.5f, 14.5f, close = true), color, style = line)
             drawPath(path(9f, 9.5f, 15f, 15.5f), color, style = line)
             drawPath(path(8f, 20.5f, 20f, 20.5f), color, style = line)
+        }
+        Glyph.SAVE -> {
+            drawPath(path(12f, 3.5f, 12f, 15f), color, style = line)
+            drawPath(path(7f, 10.5f, 12f, 15.5f, 17f, 10.5f), color, style = line)
+            drawPath(path(4.5f, 20.5f, 19.5f, 20.5f), color, style = line)
+        }
+        // a crooked line between two ends
+        Glyph.LEVEL -> {
+            drawPath(path(6.4f, 15.6f, 17.6f, 8.4f), color, style = line)
+            for ((x, y) in listOf(4.5f to 17f, 19.5f to 7f)) drawCircle(color, 2.3f * unit, at(x, y), style = line)
         }
         Glyph.INVERT -> {
             drawCircle(color, 9f * unit, at(12f, 12f), style = line)

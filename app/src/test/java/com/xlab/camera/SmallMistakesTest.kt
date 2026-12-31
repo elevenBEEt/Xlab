@@ -62,18 +62,16 @@ class SmallMistakesTest : EditorOnScreen() {
             slide("Exposure", to)
             rule.waitForIdle()
             val b = rule.onNodeWithContentDescription("Exposure").captureToImage().asAndroidBitmap()
-            val least = with(rule.density) { 14.dp.toPx() }
-            var from = -1
-            for (x in 0 until b.width) {
-                val on = b.getPixel(x, b.height / 2).bright()
-                if (on && from < 0) from = x
-                if (!on && from >= 0) { if (x - from >= least) return (x + from) / 2f / b.width; from = -1 }
-            }
+            // the ring is below the name, and wider than anything else that is bright there
+            val y = (b.height - with(rule.density) { 20.dp.toPx() }).toInt()
+            val rim = with(rule.density) { 16.dp.toPx() }.toInt()
+            // its two sides, with the panel between them
+            for (x in 0 until b.width - rim) if (b.getPixel(x, y).bright() && (x + 6 until x + rim - 6).all { !b.getPixel(it, y).bright() } && b.getPixel(x + rim, y).bright()) return (x + rim / 2f) / b.width
             error("no knob at $to")
         }
         val (low, middle, high) = listOf(-5f, 0f, 5f).map(::knob)
         assertEquals((low + high) / 2, middle, 0.01f)
-        assertTrue("$low $high", low in 0.2f..0.4f && high in 0.7f..0.95f)
+        assertTrue("$low $high", low in 0.01f..0.1f && high in 0.9f..0.99f)
         assertEquals(middle + (high - middle) * 0.4f, knob(2f), 0.01f)
     }
 

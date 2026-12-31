@@ -79,10 +79,10 @@ class LayoutTest : EditorOnScreen() {
             val now = photo.getBoundsInRoot()
             assertTrue("$name $now was $at", listOf(now.left - at.left, now.top - at.top, now.bottom - at.bottom).all { it in (-1.5).dp..1.5.dp })
         }
-        // a little smaller around the same middle, so a finger finds the corners
+        // below the buttons at the top and a little smaller, so a finger finds the corners
         tool("Crop")
         val now = photo.getBoundsInRoot()
-        assertTrue("$now was $at", (now.top + now.bottom - at.top - at.bottom) / 2 in (-1.5).dp..1.5.dp && now.top - at.top in 8.dp..20.dp && now.left >= 23.dp)
+        assertTrue("$now was $at", now.top >= 38.dp + 52.dp && now.left >= 23.dp && now.right - now.left > (at.right - at.left) * 0.8f)
     }
 
     @Test fun aCropIsKeptOrLeftAsIfNothingWasTried() {
@@ -210,8 +210,9 @@ class LayoutTest : EditorOnScreen() {
 
     @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 2f) fun theTopFitsTheLargestText() {
         show(PhotoEdit(adjust = Adjust(contrast = 0.3f)))
-        for (name in listOf("Close the editor", "Undo", "Redo", "More")) rule.onNodeWithContentDescription(name).assertIsDisplayed()
-        assertTrue(rule.onNodeWithText("Save").getBoundsInRoot().right <= 360.dp)
+        change(PhotoEdit())
+        for (name in listOf("Close the editor", "Undo", "Redo", "More", "Save copy")) rule.onNodeWithContentDescription(name).assertIsDisplayed()
+        assertTrue(rule.onNodeWithContentDescription("Save copy").getBoundsInRoot().right <= 360.dp)
         rule.onNodeWithContentDescription("More").performClick()
         for (name in listOf("Copy settings", "Show histogram")) rule.onNodeWithText(name).assertIsDisplayed()
         picture("menu-largest")

@@ -1,5 +1,10 @@
 package com.xlab.camera.ui.edit
 
+import com.xlab.camera.ui.GlyphIcon
+import com.xlab.camera.ui.PanelSurface
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -90,12 +95,18 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** With the largest letters a name, its slider and its number no longer fit side by side. */
+/** The line of a slider, clear on the panel without asking for attention. */
+private val LINE = Color(0xFF6E6E6E)
+
+/** How far sliders and what is above them stay away from the edge of the screen. */
+internal val EDGE = 22.dp
+
+/** With the largest letters what usually fits side by side does not. */
 @Composable
 internal fun lettersAreLarge() = LocalDensity.current.fontScale > 1.5f
 
 /**
- * A slider with its name and number in one line. It moves by dragging, wherever the finger starts, so scrolling past it changes nothing.
+ * A slider over the whole width, with its name and number above it. It moves by dragging, wherever the finger starts, so scrolling past it changes nothing.
  * A tap beside the knob is one small step, two taps on it or on the name set it back to [usual], and a tap on the number asks for another one.
  */
 @Composable
@@ -105,8 +116,6 @@ fun AdjustRow(
     unit: Float = 100f,
     /** Colors of the line from its left to its right end, where the slider changes a color. */
     track: List<Color>? = null,
-    /** The name above the line, where there is little room beside it. */
-    above: Boolean = false,
     /** Called while a finger rests on it. */
     onHold: ((Boolean) -> Unit)? = null,
     onChange: (Float) -> Unit,
@@ -126,7 +135,7 @@ fun AdjustRow(
         done()
     }
     val label = @Composable { modifier: Modifier -> Text(name, modifier, style = MaterialTheme.typography.bodyMedium, color = Bright.copy(alpha = 0.82f), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-    val number = @Composable { modifier: Modifier -> Text(shown, modifier.pointerInput(Unit) { detectTapGestures { typing = true } }.padding(vertical = if (above) 3.dp else if (lettersAreLarge()) 5.dp else 10.dp), textAlign = TextAlign.End, style = MaterialTheme.typography.labelLarge.steady, color = if (value == usual) Bright else Accent, maxLines = 1) }
+    val number = @Composable { modifier: Modifier -> Text(shown, modifier.pointerInput(Unit) { detectTapGestures { typing = true } }.padding(top = 5.dp, bottom = 1.dp), textAlign = TextAlign.End, style = MaterialTheme.typography.bodyMedium.steady, color = if (value == usual) Quiet else Accent, maxLines = 1) }
     val line = @Composable { modifier: Modifier ->
         Canvas(
             modifier.height(40.dp).then(if (onHold == null) Modifier else Modifier.pointerInput(Unit) {
@@ -169,18 +178,18 @@ fun AdjustRow(
             val inset = 9.dp.toPx()
             val y = size.height / 2
             fun x(v: Float) = inset + (v - range.start) / span * (size.width - 2 * inset)
-            if (track != null) drawLine(Brush.horizontalGradient(track, inset, size.width - inset), Offset(inset, y), Offset(size.width - inset, y), 4.dp.toPx(), StrokeCap.Round)
-            else drawLine(Track, Offset(inset, y), Offset(size.width - inset, y), 3.dp.toPx(), StrokeCap.Round)
+            if (track != null) drawLine(Brush.horizontalGradient(track, inset, size.width - inset), Offset(inset, y), Offset(size.width - inset, y), 2.5.dp.toPx(), StrokeCap.Round)
+            else drawLine(LINE, Offset(inset, y), Offset(size.width - inset, y), 1.5.dp.toPx(), StrokeCap.Round)
             // the line starts where the slider changes nothing
             val from = if (range.start < 0f) 0f else usual
-            if (value != from && track == null) drawLine(Accent, Offset(x(from), y), Offset(x(value), y), 3.dp.toPx(), StrokeCap.Round)
-            if (from > range.start) drawLine(Quiet, Offset(x(from), y - 5.dp.toPx()), Offset(x(from), y + 5.dp.toPx()), 1.5.dp.toPx(), StrokeCap.Round)
-            // a dark edge keeps it clear on a bright color
-            if (track != null) drawCircle(Color.Black.copy(alpha = 0.5f), inset + 1.dp.toPx(), Offset(x(value), y))
-            drawCircle(Bright, inset, Offset(x(value), y))
+            if (value != from && track == null) drawLine(Bright, Offset(x(from), y), Offset(x(value), y), 2.dp.toPx(), StrokeCap.Round)
+            if (from > range.start) drawLine(LINE, Offset(x(from), y - 4.dp.toPx()), Offset(x(from), y + 4.dp.toPx()), 1.5.dp.toPx(), StrokeCap.Round)
+            // a ring, so what it stands on is not hidden
+            drawCircle(PanelSurface, inset, Offset(x(value), y))
+            drawCircle(Bright, inset - 1.dp.toPx(), Offset(x(value), y), style = Stroke(2.dp.toPx()))
         }
     }
-    val whole = Modifier.fillMaxWidth().padding(horizontal = 18.dp).pointerInput(Unit) { detectTapGestures(onDoubleTap = { reset() }) }
+    val whole = Modifier.fillMaxWidth().padding(horizontal = EDGE - 9.dp).pointerInput(Unit) { detectTapGestures(onDoubleTap = { reset() }) }
         .semantics(mergeDescendants = true) {
             contentDescription = name
             stateDescription = shown
@@ -188,19 +197,13 @@ fun AdjustRow(
             setProgress { change(it.coerceIn(range.start, range.endInclusive)); done(); true }
             customActions = listOf(CustomAccessibilityAction("Set back") { reset(); true }, CustomAccessibilityAction("Type a number") { typing = true; true })
         }
-    if (above || lettersAreLarge()) Column(whole.padding(top = 2.dp)) {
-        Row(Modifier.fillMaxWidth().then(if (above) Modifier.offset(y = 5.dp) else Modifier), verticalAlignment = Alignment.CenterVertically) {
-            label(Modifier.weight(1f))
+    Column(whole) {
+        // the line has half a knob at its ends
+        Row(Modifier.fillMaxWidth().padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            label(Modifier.weight(1f).padding(top = 5.dp, bottom = 1.dp))
             number(Modifier.widthIn(min = 56.dp))
         }
         line(Modifier.fillMaxWidth())
-    } else {
-        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-        Row(whole, verticalAlignment = Alignment.CenterVertically) {
-            label(Modifier.width((82 * scale).dp))
-            line(Modifier.weight(1f))
-            number(Modifier.width((44 * scale).dp))
-        }
     }
     if (typing) NumberDialog(name, value, range, unit, { typing = false }) { done(); change(it); done() }
 }
@@ -275,28 +278,48 @@ fun SlidersPanel(sliders: Map<String, Slider>, adjust: Adjust, change: (Adjust, 
 @Composable
 internal fun Panel(content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), content = content)
 
-/** Buttons and choices above the sliders, as many as there are. */
+/** Buttons and choices above the sliders, as many as there are. They begin at the left, or with [end] stand at the right. */
 @Composable
-internal fun PanelRow(content: @Composable RowScope.() -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
+internal fun PanelRow(end: Boolean = false, content: @Composable RowScope.() -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
     val back = LocalWayBack.current
     if (back != null) GlyphAction(Glyph.BACK, "Back to ${back.to}", Modifier.padding(start = 4.dp), onClick = back.go)
     Row(
-        Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = if (back != null) 2.dp else 14.dp, end = 14.dp, top = 3.dp, bottom = 3.dp),
-        Arrangement.spacedBy(6.dp), Alignment.CenterVertically, content,
+        Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = if (back != null) 2.dp else EDGE, end = EDGE),
+        Arrangement.spacedBy(8.dp, if (end) Alignment.End else Alignment.Start), Alignment.CenterVertically, content,
     )
 }
 
-/** Pages of a panel, side by side. The ones where something was changed have a dot. */
+/** A button of a panel. Only a thin frame, so a row of them stays quiet. One that can be switched on is blue then. */
 @Composable
-internal fun Pages(names: List<String>, chosen: String, changed: List<String>, choose: (Int) -> Unit) = Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
-    names.forEachIndexed { k, name ->
-        val on = name == chosen
-        Box(Modifier.clip(RoundedCornerShape(10.dp)).selectable(on, role = Role.RadioButton) { choose(k) }.heightIn(min = 44.dp).padding(horizontal = 12.dp), Alignment.Center) {
-            Text(name, style = MaterialTheme.typography.labelLarge, color = if (on) Bright else Quiet, maxLines = 1)
-            if (on) Box(Modifier.matchParentSize(), Alignment.BottomCenter) { Box(Modifier.size(26.dp, 2.dp).clip(CircleShape).background(Accent)) }
-            if (name in changed) Box(Modifier.matchParentSize(), Alignment.TopEnd) { ChangedDot("$name is changed", Modifier.offset(x = 9.dp, y = 7.dp)) }
-        }
+internal fun PanelButton(text: String, glyph: Glyph? = null, enabled: Boolean = true, on: Boolean? = null, onClick: () -> Unit) = Box(
+    Modifier.clip(RoundedCornerShape(8.dp)).then(if (on != null) Modifier.selectable(on, enabled = enabled, role = Role.RadioButton, onClick = onClick) else Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)).heightIn(min = 48.dp),
+    Alignment.Center,
+) {
+    val ink = if (enabled) Bright else Track
+    Row(
+        Modifier.clip(RoundedCornerShape(8.dp)).background(if (on == true) Accent else Color.Transparent).border(1.dp, if (on == true) Accent else Color.White.copy(alpha = if (enabled) 0.24f else 0.1f), RoundedCornerShape(8.dp)).heightIn(min = 36.dp).padding(horizontal = 14.dp),
+        Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+    ) {
+        if (glyph != null) GlyphIcon(glyph, Modifier.size(17.dp), ink)
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = ink, maxLines = 1)
     }
+}
+
+/** One of several things to look at: only a word, and a line under the one that is open. [color] stands before it. */
+@Composable
+internal fun WordTab(name: String, on: Boolean, changed: Boolean = false, color: Color? = null, choose: () -> Unit) = Box(Modifier.clip(RoundedCornerShape(8.dp)).selectable(on, role = Role.RadioButton, onClick = choose).heightIn(min = 44.dp).padding(horizontal = 12.dp), Alignment.Center) {
+    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (color != null) Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+        Text(name, style = MaterialTheme.typography.bodyMedium, color = if (on) Bright else Quiet, maxLines = 1)
+    }
+    if (on) Box(Modifier.matchParentSize().padding(bottom = 4.dp), Alignment.BottomCenter) { Box(Modifier.fillMaxWidth().height(1.5.dp).background(Bright)) }
+    if (changed) Box(Modifier.matchParentSize(), Alignment.TopEnd) { ChangedDot("$name is changed", Modifier.offset(x = 9.dp, y = 7.dp)) }
+}
+
+/** Pages of a panel, side by side in the middle. The ones where something was changed have a dot. */
+@Composable
+internal fun Pages(names: List<String>, chosen: String, changed: List<String>, choose: (Int) -> Unit) = Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp), Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally)) {
+    names.forEachIndexed { k, name -> WordTab(name, name == chosen, name in changed) { choose(k) } }
 }
 
 /** Where a tool was opened from, as the curve from the light. */
@@ -305,4 +328,4 @@ internal val LocalWayBack = compositionLocalOf<WayBack?> { null }
 
 /** A line that says what can be done. */
 @Composable
-internal fun Hint(text: String) = Text(text, Modifier.padding(horizontal = 18.dp, vertical = 6.dp), color = Quiet, style = MaterialTheme.typography.bodySmall)
+internal fun Hint(text: String) = Text(text, Modifier.padding(horizontal = EDGE, vertical = 6.dp), color = Quiet, style = MaterialTheme.typography.bodySmall)

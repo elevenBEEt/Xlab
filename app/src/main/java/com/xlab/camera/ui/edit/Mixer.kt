@@ -29,9 +29,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.xlab.camera.ui.Accent
 import com.xlab.camera.ui.Bright
-import com.xlab.camera.ui.ChoicePill
 import com.xlab.camera.ui.Quiet
-import com.xlab.camera.ui.TextAction
 import com.xlab.core.edit.Adjust
 import com.xlab.core.edit.Mix
 import com.xlab.core.edit.families
@@ -63,9 +61,8 @@ fun MixerPanel(
 ) = Panel {
     val mixer = adjust.mixer
     PanelRow {
-        ChoicePill("Black & white", adjust.grey) { done(); change(adjust.copy(grey = !adjust.grey), "grey"); done() }
-        ChoicePill("Drag on photo", dragging) { drag(!dragging) }
-        TextAction("Reset", enabled = mixer != Adjust().mixer || adjust.greys != Adjust().greys) { done(); change(adjust.copy(mixer = Adjust().mixer, greys = Adjust().greys), "mixer.reset"); done() }
+        PanelButton("Black & white", on = adjust.grey) { done(); change(adjust.copy(grey = !adjust.grey), "grey"); done() }
+        PanelButton("Drag on photo", on = dragging) { drag(!dragging) }
     }
     if (adjust.grey) {
         families.forEachIndexed { k, f ->
@@ -95,7 +92,7 @@ fun MixerPanel(
     }
     Text(
         if (dragging) "Drag up or down on a color in the photo: ${mixParts[part].lowercase()}." else "Or touch a color in the photo to pick it.",
-        Modifier.padding(horizontal = 18.dp, vertical = 6.dp), color = Quiet, style = MaterialTheme.typography.bodyMedium,
+        Modifier.padding(horizontal = EDGE, vertical = 6.dp), color = Quiet, style = MaterialTheme.typography.bodyMedium,
     )
 }
 

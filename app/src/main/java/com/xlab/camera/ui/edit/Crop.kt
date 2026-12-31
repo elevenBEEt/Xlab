@@ -1,5 +1,49 @@
 package com.xlab.camera.ui.edit
 
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import com.xlab.camera.ui.steady
+import com.xlab.camera.ui.Raised
+import com.xlab.camera.ui.Quiet
+import com.xlab.camera.ui.GlyphIcon
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -17,9 +61,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import com.xlab.camera.ui.Accent
 import com.xlab.camera.ui.Bright
-import com.xlab.camera.ui.ChoicePill
 import com.xlab.camera.ui.Glyph
-import com.xlab.camera.ui.TextAction
 import com.xlab.core.edit.PhotoEdit
 import com.xlab.core.edit.geometrySliders
 import com.xlab.core.edit.shapes
@@ -50,8 +92,6 @@ internal fun CropPanel(edit: PhotoEdit, taken: String, t: EditTools, source: Pac
     val latest by rememberUpdatedState(edit)
     val does by rememberUpdatedState(act)
     val flat = geometrySliders.values.fold(cut) { c, s -> s.set(c, s.usual) }.copy(fill = true)
-    // a free shape is something someone made, and goes with the rest
-    val plain = Edit(shape = if (cut.shape == "free") taken else cut.shape)
     val names = listOf("Shape", "Perspective")
     Pages(names, names[t.cropPage], listOfNotNull(names[0].takeIf { flat != Edit(shape = taken) }, names[1].takeIf { flat != cut })) {
         t.crop = CropTouch.FRAME
@@ -59,18 +99,17 @@ internal fun CropPanel(edit: PhotoEdit, taken: String, t: EditTools, source: Pac
     }
     Panel {
         if (t.cropPage == 0) {
-            PanelRow {
-                TextAction("Turn", glyph = Glyph.TURN) { act.once(edit.copy(cut = cut.quarterTurned())) }
-                for ((shape, label) in shapes) ChoicePill(label, cut.shape == shape) { source?.let { act.once(edit.copy(cut = turnedSize(it.width, it.height, cut).let { (w, h) -> cut.shaped(shape, w, h) })) } }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                RoundButton(Glyph.TURN, "Turn") { act.once(edit.copy(cut = cut.quarterTurned())) }
+                Straighten(cut.angle, Modifier.weight(1f), act.done) { act.change(edit.copy(cut = cut.copy(angle = it)), "angle") }
+                RoundButton(Glyph.LEVEL, "Draw a line", t.crop == CropTouch.LINE) { t.crop = if (t.crop == CropTouch.LINE) CropTouch.FRAME else CropTouch.LINE }
             }
-            AdjustRow("Straighten", cut.angle, -15f..15f, String.format(Locale.US, "%.1f°", cut.angle), onDone = act.done, unit = 1f) { act.change(edit.copy(cut = cut.copy(angle = it)), "angle") }
-            PanelRow {
-                ChoicePill("Draw a line", t.crop == CropTouch.LINE) { t.crop = if (t.crop == CropTouch.LINE) CropTouch.FRAME else CropTouch.LINE }
-                TextAction("Reset", enabled = cut != plain) { t.guides = emptyList(); act.once(edit.copy(cut = plain)) }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), Arrangement.spacedBy(4.dp)) {
+                for ((shape, label) in shapes) ShapeTile(shape, label, cut.shape == shape, source) { source?.let { act.once(edit.copy(cut = turnedSize(it.width, it.height, cut).let { (w, h) -> cut.shaped(shape, w, h) })) } }
             }
         } else {
             PanelRow {
-                for (how in Upright.entries) TextAction(how.label, enabled = source != null) {
+                for (how in Upright.entries) PanelButton(how.label, enabled = source != null) {
                     t.crop = CropTouch.FRAME
                     scope.launch {
                         val lines = withContext(Dispatchers.Default) { guidesIn(source!!) }
@@ -81,26 +120,113 @@ internal fun CropPanel(edit: PhotoEdit, taken: String, t: EditTools, source: Pac
                         }
                     }
                 }
-                ChoicePill("Guided", t.crop == CropTouch.GUIDES) {
+                PanelButton("Guided", on = t.crop == CropTouch.GUIDES) {
                     t.guides = emptyList()
                     t.crop = if (t.crop == CropTouch.GUIDES) CropTouch.FRAME else CropTouch.GUIDES
                 }
-                TextAction("Reset", enabled = cut != plain) { t.guides = emptyList(); act.once(edit.copy(cut = plain)) }
             }
         }
-        Hint(when {
+        // nothing is said where the frame speaks for itself
+        when {
             nothing -> "There is no straight line to go by. Draw one instead."
             t.crop == CropTouch.LINE -> "Draw along something that should be level or upright."
             t.crop == CropTouch.GUIDES -> "Draw 2 to 4 lines along walls or the horizon."
-            cut.shape == "free" -> "Pull the corners or sides. Drag inside to move the frame."
-            else -> "Pull the corners or sides. A side makes the shape free."
-        })
+            else -> null
+        }?.let { Hint(it) }
         if (t.cropPage == 1) {
             Dials(geometrySliders, cut, { c, key -> act.change(edit.copy(cut = c), key) }, act.done)
-            PanelRow { ChoicePill("Cut empty corners", cut.fill) { act.once(edit.copy(cut = cut.copy(fill = !cut.fill))) } }
+            PanelRow { PanelButton("Cut empty corners", on = cut.fill) { act.once(edit.copy(cut = cut.copy(fill = !cut.fill))) } }
         }
     }
 }
+
+/** As it came, in the shape that was chosen. A free one is something someone made, and goes with the rest. */
+internal fun Edit.plain(taken: String) = Edit(shape = if (shape == "free") taken else shape)
+
+/** A round button beside the ruler. Blue while it is [on]. */
+@Composable
+private fun RoundButton(glyph: Glyph, name: String, on: Boolean? = null, click: () -> Unit) = Box(
+    Modifier.size(48.dp).clip(CircleShape).then(if (on != null) Modifier.selectable(on, role = Role.RadioButton, onClick = click) else Modifier.clickable(role = Role.Button, onClick = click)).semantics { contentDescription = name }
+        .padding(3.dp).clip(CircleShape).background(if (on == true) Accent else Raised),
+    Alignment.Center,
+) { GlyphIcon(glyph, Modifier.size(20.dp)) }
+
+/** The shape itself, and its name below. It lies or stands as the photo does. */
+@Composable
+private fun ShapeTile(shape: String, label: String, on: Boolean, source: PackedImage?, choose: () -> Unit) = Column(
+    Modifier.clip(RoundedCornerShape(8.dp)).background(if (on) Raised else Color.Transparent).selectable(on, role = Role.RadioButton, onClick = choose).widthIn(min = 56.dp).padding(horizontal = 6.dp, vertical = 8.dp),
+    Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally,
+) {
+    val color = if (on) Bright else Quiet
+    val wide = shape.split(":").takeIf { it.size == 2 }?.let { (a, b) -> a.toFloat() / b.toFloat() } ?: if (source != null) maxOf(source.width, source.height).toFloat() / minOf(source.width, source.height) else 4f / 3
+    val stands = source != null && source.height > source.width
+    Canvas(Modifier.size(26.dp)) {
+        val long = size.width - 2.dp.toPx()
+        val box = (long to long / wide).let { (a, b) -> if (stands) Size(b, a) else Size(a, b) }
+        val dash = if (shape == "free") PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())) else null
+        drawRect(color, Offset((size.width - box.width) / 2, (size.height - box.height) / 2), box, style = Stroke(1.5.dp.toPx(), pathEffect = dash))
+    }
+    Text(label, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1)
+}
+
+/** A ruler that is pulled under a mark. Two taps set it back, and a tap on the number asks for another one. */
+@Composable
+private fun Straighten(angle: Float, modifier: Modifier, onDone: () -> Unit, onChange: (Float) -> Unit) {
+    val now by rememberUpdatedState(angle)
+    val change by rememberUpdatedState(onChange)
+    val done by rememberUpdatedState(onDone)
+    val touching = LocalHapticFeedback.current
+    var typing by remember { mutableStateOf(false) }
+    val shown = String.format(Locale.US, "%.1f°", angle)
+    fun put(to: Float) { done(); change(to.coerceIn(-15f, 15f)); done() }
+    Column(
+        modifier.pointerInput(Unit) { detectTapGestures(onDoubleTap = { put(0f) }) }.pointerInput(Unit) {
+            // a tap beside the mark is one small step to that side, as on every slider
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                val off = down.position.x - size.width / 2f
+                if (abs(off) <= 24.dp.toPx()) return@awaitEachGesture
+                down.consume()
+                withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation() }?.let {
+                    it.consume()
+                    put((Math.round(now * 10) + if (off > 0) 1 else -1) / 10f)
+                }
+            }
+        }.pointerInput(Unit) {
+            var at = 0f
+            detectHorizontalDragGestures(onDragStart = { at = now }, onDragEnd = { done() }, onDragCancel = { done() }) { touch, dx ->
+                touch.consume()
+                at = (at + dx / DEGREE.toPx()).coerceIn(-15f, 15f)
+                // level holds on a little, so it is easy to find again
+                val to = if (abs(at) < 0.25f) 0f else at
+                if (to == 0f && now != 0f) touching.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                change(to)
+            }
+        }.semantics(mergeDescendants = true) {
+            contentDescription = "Straighten"
+            stateDescription = shown
+            progressBarRangeInfo = ProgressBarRangeInfo(angle, -15f..15f)
+            setProgress { put(it); true }
+            customActions = listOf(CustomAccessibilityAction("Set back") { put(0f); true }, CustomAccessibilityAction("Type a number") { typing = true; true })
+        },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(shown, Modifier.pointerInput(Unit) { detectTapGestures { typing = true } }.padding(horizontal = 14.dp, vertical = 3.dp), style = MaterialTheme.typography.bodyMedium.steady, color = if (angle == 0f) Quiet else Accent, maxLines = 1)
+        Canvas(Modifier.fillMaxWidth().height(34.dp).clipToBounds()) {
+            for (k in -15..15) {
+                val x = center.x + (angle - k) * DEGREE.toPx()
+                // fading toward the sides, as on a wheel
+                val seen = (1f - abs(x - center.x) / center.x).coerceIn(0f, 1f)
+                drawLine(Bright.copy(alpha = 0.75f * seen), Offset(x, 10.dp.toPx()), Offset(x, (if (k % 5 == 0) 24 else 18).dp.toPx()), 1.dp.toPx())
+            }
+            drawLine(Bright, Offset(center.x, 4.dp.toPx()), Offset(center.x, 28.dp.toPx()), 2.dp.toPx(), StrokeCap.Round)
+        }
+    }
+    if (typing) NumberDialog("Straighten", angle, -15f..15f, 1f, { typing = false }) { put(it) }
+}
+
+/** How far the ruler is pulled for one degree. */
+private val DEGREE = 11.dp
 
 internal fun Touching.cropTouch(): PhotoTool? = when (t.crop) {
     CropTouch.FRAME -> framing()

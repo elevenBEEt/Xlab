@@ -31,12 +31,13 @@ import com.xlab.camera.ui.TextAction
 import com.xlab.core.edit.Share
 import com.xlab.core.edit.changed
 
-/** What can be done with the whole edit. */
+/** What can be done with the open tool, [here], and with the whole edit. */
 @Composable
-internal fun EditMenu(ui: EditUi, act: EditActions, ready: Boolean) {
+internal fun EditMenu(ui: EditUi, act: EditActions, ready: Boolean, here: List<Pair<String, () -> Unit>>) {
     val edit = ui.edit
     var copying by remember { mutableStateOf(false) }
     if (!ready) Spacer(Modifier.width(48.dp)) else MoreMenu("More", buildList {
+        addAll(here)
         add("Copy settings" to { copying = true })
         if (ui.canPaste) add("Paste settings" to { act.done(); act.paste() })
         if (ui.canRepeat) add("Same as last photo" to { act.done(); act.repeat() })

@@ -23,7 +23,7 @@ GRADLE = ['./gradlew', '--offline', '--parallel', '--continue']
 
 # what is changed: (files, tests in core, tests in app). The first row that fits counts.
 # core knows nothing of the app, so what changes only in the app needs no tests of core
-EDITOR = ['EditPageTest', 'EditTimerTest', 'ZoomOutTest', '*ToolTest', '*ToolsTest', 'LayoutTest', 'ScreensTest', 'SmallMistakesTest', 'LibraryTest']
+EDITOR = ['EditPageTest', 'EditTimerTest', 'ZoomOutTest', 'PhotoRoomTest', '*ToolTest', '*ToolsTest', 'LayoutTest', 'ScreensTest', 'SmallMistakesTest', 'LibraryTest']
 PANEL = ['LayoutTest', 'EditPageTest', 'ScreensTest', 'SmallMistakesTest']
 CAMERA = ['HandsOnTest', 'LaunchTest', 'ShutterLookTest', 'SpotFocusTest', 'TapFocusTest', 'FarWhenSharperTest', 'PhoneStateTest', 'SteadinessTest',
           'RawPaceTest', 'LightTest', 'CueTest', 'TestingOverlayTest', 'StoresTest']

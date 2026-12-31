@@ -1,5 +1,6 @@
 package com.xlab.camera.ui.edit
 
+import androidx.compose.ui.unit.Dp
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -167,7 +168,7 @@ private fun DrawScope.lay(bitmap: Bitmap, part: Part) = withTransform({
 }) { drawImage(bitmap.asImageBitmap(), filterQuality = FilterQuality.Medium, dstSize = IntSize(bitmap.width, bitmap.height)) }
 
 @Composable
-internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cover: Cover?, tool: PhotoTool?, sliders: Map<String, Slider>, colors: Adjust, said: String?, adjust: (Adjust, String) -> Unit) {
+internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cover: Cover?, tool: PhotoTool?, sliders: Map<String, Slider>, colors: Adjust, said: String?, top: Dp, adjust: (Adjust, String) -> Unit) {
     val picture = ui.picture ?: return
     val does by rememberUpdatedState(act)
     // room for a finger beside the corners, and away from where the phone takes a swipe for the way back
@@ -387,7 +388,7 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
         val moving = swiped?.let { it.label to it.shown(it.get(colors)) }
         if (moving != null) Text(
             "${moving.first}  ${moving.second}",
-            Modifier.align(Alignment.TopCenter).padding(10.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 14.dp, vertical = 7.dp), style = MaterialTheme.typography.labelLarge.steady, maxLines = 1,
+            Modifier.align(Alignment.TopCenter).padding(top = top).padding(10.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 14.dp, vertical = 7.dp), style = MaterialTheme.typography.labelLarge.steady, maxLines = 1,
         )
         val word = if (ui.comparing) "As it was" else said ?: if (small) (if (!touches && tab != "Curve" || taps) "Tap twice for full size" else "Spread two fingers for full size") else if (hint && !touches && tab != "Curve" && closer.scale == 1f) "Hold to compare" else null
         if (word != null) Box(Modifier.padding(beside, above).aspectRatio(shape), if (tab == "Curve") Alignment.TopCenter else Alignment.BottomCenter) {
