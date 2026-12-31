@@ -729,10 +729,15 @@ class MaskToolTest : EditorOnScreen() {
         assertTrue(!there("Exposure"))
     }
 
-    /** The strips stand at the sides and leave the middle free. The photo is as wide as the screen while a mask is shaped, and nearly while it changes something. */
-    @Test fun thePhotoIsLargeAndItsMiddleIsFree() {
+    /** A photo that stands, so it lies under the strips. */
+    private fun upright() {
         val lying = source
         source = com.xlab.core.raw.PackedImage(450, 600, IntArray(270_000) { i -> lying.data[(i % 450) * 600 + i / 450] })
+    }
+
+    /** The strips stand at the sides and leave the middle free. The photo is as wide as the screen while a mask is shaped, and nearly while it changes something. */
+    @Test fun thePhotoIsLargeAndItsMiddleIsFree() {
+        upright()
         show()
         tool("Masks")
         fun wide() = (seen(1f, 0f) - seen(0f, 0f)).getDistance() / rule.density.density
@@ -756,6 +761,7 @@ class MaskToolTest : EditorOnScreen() {
 
     /** A number in the strip opens its slider, up is more, two taps set it back, and another tap on the number puts it away. */
     @Test fun featherIsPulledUpwards() {
+        upright()
         show()
         tool("Masks")
         add("Circle")
@@ -780,7 +786,8 @@ class MaskToolTest : EditorOnScreen() {
         assertTrue(!there("Feather slider"))
         // a finger on a strip moves no mask
         val v = mask.pieces[0].v
-        val b = button("Everything else").fetchSemanticsNode().boundsInRoot
+        val b = button("Feather").fetchSemanticsNode().boundsInRoot
+        assertTrue("on the photo", b.bottom + 3f < photo.fetchSemanticsNode().boundsInRoot.bottom)
         root { down(Offset(b.right + 4f, b.bottom + 3f)); repeat(8) { moveBy(Offset(0f, -20f)) }; up() }
         assertEquals(v, mask.pieces[0].v)
     }
