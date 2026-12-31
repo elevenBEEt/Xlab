@@ -37,6 +37,17 @@ suspend fun focusOnce(before: Float?, photo: () -> Boolean, attempt: suspend () 
     return Found.NOTHING
 }
 
+/** What [look] found. When it found nothing, failed or was stopped, [leave] gives the lens free. */
+suspend fun <T : Any> foundOrLeft(leave: suspend () -> Unit, look: suspend () -> T?): T? {
+    var seen: T? = null
+    try {
+        seen = look()
+        return seen
+    } finally {
+        if (seen == null) leave()
+    }
+}
+
 /**
  * Leaves the lens far away when that is sharper, and else where it was, [near]. [move] ends once the lens rests, [take] takes a frame and
  * [compare] looks at the one from near and the one from far. The first one too is taken with the lens held, or it could start to look in between.

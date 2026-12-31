@@ -15,6 +15,12 @@ private const val NEAR = 1.2f
 /** Time times ISO. In the darkest places this phone's live picture ends at 1792e9. Wrong answers were only seen close to that. */
 private const val DARK = 1000e9
 
+/** Nobody chose where the lens should stand, and there is [room] for the frames it takes to look. */
+fun mayLookFar(tapped: Boolean, onFace: Boolean, held: Boolean, byHand: Boolean, room: Boolean): Boolean = !tapped && !onFace && !held && !byHand && room
+
+/** So much longer than usual frames with these exposures, in nanoseconds, may take: twice their own time. */
+fun extraWaitMs(exposures: List<Long>): Long = exposures.sum() / 500_000
+
 /**
  * Whether the camera may be wrong about something far away. In the dark it sometimes stops with the lens close by and calls that sharp.
  * [light] is time times ISO. A [face] is looked after by its size instead, see [misses].
