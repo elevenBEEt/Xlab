@@ -487,7 +487,16 @@ class MaskToolTest : EditorOnScreen() {
         assertEquals(1f, close(), 0f)
         tool("Masks")
         assertEquals(all, close(), 0.001f)
-        assertEquals("M", edit.masks[0].name)
+        // with less room it is all of it again
+        below = 136.dp
+        rule.waitForIdle()
+        assertTrue("$all ${close()}", close() < all - 0.02f)
+        knobs().forEachIndexed { i, at -> assertSeen("knob $i", at) }
+        // but who has looked elsewhere since stays there
+        twice(seen(0.5f, 0.5f))
+        below = 16.dp
+        rule.waitForIdle()
+        assertEquals(1f, close(), 0f)
         tool("Crop")
         assertEquals(1f, close(), 0f)
     }

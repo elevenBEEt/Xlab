@@ -99,6 +99,8 @@ abstract class EditorOnScreen {
     var part by mutableStateOf<Part?>(null)
     /** Close up only the close picture follows a finger, as in the app. */
     var closeOnly = false
+    /** What the phone keeps for itself below. */
+    var below by mutableStateOf(16.dp)
     /** Films to choose from. */
     var films = emptyList<Look>()
 
@@ -111,7 +113,7 @@ abstract class EditorOnScreen {
         rule.setContent {
             XlabTheme {
                 Surface(Modifier.fillMaxSize()) {
-                    Box(Modifier.padding(top = 38.dp, bottom = 16.dp)) {
+                    Box(Modifier.padding(top = 38.dp, bottom = below)) {
                         val edit = history.now
                         val seen = remember(edit, whole) { if (whole) edit.uncut() else edit }
                         val picture = remember(if (closeOnly) Unit else seen) { drawn++; showEdited(worked.of(seen), null, bakeEdit(seen, Films(null, null), 17), seen, 1L) }
