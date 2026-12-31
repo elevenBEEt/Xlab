@@ -220,7 +220,8 @@ files end in `.bin`. Remove that ending to open them.
 
 **Test mode** (Settings, Testing) writes how each photo was taken into its EXIF comment. HDR, Night and Manual photos made from sensor
 frames also get a test file: the merged sensor data at a sixteenth of the size. The live picture then also shows face boxes, whether
-HDR replaced the short frame, and the noise numbers. Think of the files before you share them.
+HDR replaced the short frame, and the noise numbers. In the editor every drag writes into the log how far the photo was behind the finger.
+Think of the files before you share them.
 
 ## Build it
 

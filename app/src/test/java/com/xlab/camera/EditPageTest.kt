@@ -143,7 +143,7 @@ class EditPageTest {
             rule.mainClock.autoAdvance = false
             fun frame() { rule.mainClock.advanceTimeByFrame(); Thread.sleep(10); rule.onRoot().captureToImage() }
             repeat(12) { rule.onNodeWithContentDescription("Exposure").performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(width * 0.02f, 0f)) }; frame() }
-            repeat(20) { frame() }
+            repeat(40) { frame() }
             rule.onNodeWithContentDescription("Exposure").performTouchInput { up() }
             repeat(40) { frame() }
             rule.mainClock.autoAdvance = true
@@ -163,7 +163,7 @@ class EditPageTest {
         assertEquals(was + 1, entries().size)
         val said = entries().last()
         for (part in listOf("exposure, 0 masks", "photo 120x160", "photo behind the finger", "handles behind the finger", "making: masks and detail ", "making: color table ", "making: drawing ", "making: histogram ")) assertTrue("$part in $said", part in said)
-        assertTrue(said, "red behind" !in said)
+        assertTrue(said, "red behind" !in said && ", 0 pictures" !in said && "did not come" !in said)
     }
 
     @Test fun shadowsAreSavedAsShown() {

@@ -148,9 +148,13 @@ class EditTimerTest : EditorOnScreen() {
         // here nothing is drawn but for a picture, and without one the timer would wait for ever
         rule.mainClock.autoAdvance = false
         fun frame() { rule.mainClock.advanceTimeByFrame(); rule.onRoot().captureToImage() }
-        fun wait(until: Int) { for (k in 1..400) if (told.size < until) { if (k < 20) frame() else rule.mainClock.advanceTimeByFrame(); Thread.sleep(3) } }
+        // the red is made beside the screen, and takes as long as the computer needs
+        fun rest() { for (k in 1..500) if (timer!!.pending) { Thread.sleep(10); frame() } }
+        fun wait(until: Int) { for (k in 1..500) if (told.size < until) frame() }
         on { down(p(0.5f, 0.5f)) }
         for (k in 1..12) { on { moveBy(Offset(12f, 0f)) }; Thread.sleep(15); frame() }
+        rest()
+        assertTrue(!timer!!.pending)
         on { up() }
         wait(1)
         assertTrue(told[0], "piece, 2 masks" in told[0])
@@ -161,6 +165,7 @@ class EditTimerTest : EditorOnScreen() {
         repeat(20) { frame() }
         on { down(p(0.3f, 0.5f)) }
         repeat(10) { on { moveBy(Offset(12f, 0f)) }; frame() }
+        rest()
         on { up() }
         wait(2)
         assertEquals(told.toString(), 2, told.size)
