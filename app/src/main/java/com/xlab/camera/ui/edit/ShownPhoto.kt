@@ -166,6 +166,8 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
     val (beside, above) = if (ui.whole) 24.dp to 12.dp else 0.dp to 0.dp
     val rim = with(LocalDensity.current) { Size(beside.toPx(), above.toPx()) }
     val touches = tool != null
+    val timer by rememberUpdatedState(ui.timer)
+    val masks by rememberUpdatedState(ui.edit.masks.size)
     val now by rememberUpdatedState(tool)
     // of the whole photo, or of the chosen mask
     val a by rememberUpdatedState(colors)
@@ -244,7 +246,11 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
                             if (mine) now?.cancel?.invoke()
                             mine = false
                             closer = closer.moved(event.calculatePan(), event.calculateZoom(), event.calculateCentroid(useCurrent = false).takeIf { it.isSpecified }?.minus(size.middle()) ?: Offset.Zero, photo, size.toSize(), far())
-                        } else if (mine) event.changes.firstOrNull { it.id == down.id }?.let { if (it.positionChanged()) now?.move?.invoke(place(it.position)) }
+                        } else if (mine) event.changes.firstOrNull { it.id == down.id }?.let { if (it.positionChanged()) {
+                            now?.move?.invoke(place(it.position))
+                            // a line that is drawn is no change of the photo yet
+                            t.path.takeIf { p -> p.isNotEmpty() }?.let { p -> timer?.changed(p, "brush or line", masks, setOf(Layer.HANDLES)) }
+                        } }
                         event.changes.forEach { it.consume() }
                         event.changes.firstOrNull { it.id == down.id }?.let { if ((it.position - down.position).getDistance() > viewConfiguration.touchSlop) still = false }
                     }
@@ -324,10 +330,13 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
                 picture.asImageBitmap(), "The photo as it will be saved",
                 Modifier.fillMaxSize().graphicsLayer { scaleX = closer.scale; scaleY = closer.scale; translationX = closer.offset.x; translationY = closer.offset.y }.drawWithContent {
                     drawContent()
-                    if (closer.scale > 1f) ui.close?.let { lay(it.bitmap, it.part) }
+                    val near = ui.close.takeIf { closer.scale > 1f }
+                    if (near != null) lay(near.bitmap, near.part)
+                    ui.timer?.drew(Layer.PHOTO, near?.bitmap ?: picture)
                     cover?.let {
                         if (it.onBlack) drawRect(Color.Black)
                         lay(it.picture, it.part)
+                        ui.timer?.drew(Layer.RED, it)
                     }
                     if (picking && !ui.comparing) ui.touched?.let {
                         val at = Offset(it.x * size.width, it.y * size.height)
@@ -344,7 +353,10 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
                 },
             )
         }
-        if (tool != null && !ui.comparing) Canvas(Modifier.padding(beside, above).aspectRatio(shape)) { tool.draw(this, Seen(size.width, size.height, closer.scale, closer.offset)) }
+        if (tool != null && !ui.comparing) Canvas(Modifier.padding(beside, above).aspectRatio(shape)) {
+            tool.draw(this, Seen(size.width, size.height, closer.scale, closer.offset))
+            ui.timer?.drew(Layer.HANDLES, t.path)
+        }
         val swiped = if (swiping) sliders[t.active[tab]] else null
         val moving = swiped?.let { it.label to it.shown(it.get(colors)) }
         if (moving != null) Text(
