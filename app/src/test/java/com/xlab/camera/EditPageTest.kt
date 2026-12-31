@@ -68,6 +68,8 @@ class EditPageTest {
     @Before fun library() {
         Thread.getAllStackTraces().keys.filter { it.name == "hide old files" }.forEach { it.join() }
         Robolectric.setupContentProvider(FakeMedia::class.java, MediaStore.AUTHORITY)
+        // the timer of the editor waits for frames to be drawn, and here they are only for a picture
+        app.settings.set(com.xlab.core.settings.Keys.TEST_MODE, "false")
     }
 
     /** Blue above, brown below. */
@@ -152,8 +154,6 @@ class EditPageTest {
         val model = open()
         val was = entries().size
         rule.openTool("Light")
-        model.set(com.xlab.core.settings.Keys.TEST_MODE, "false")
-        rule.waitForIdle()
         pull()
         assertEquals(was, entries().size)
         model.set(com.xlab.core.settings.Keys.TEST_MODE, "true")

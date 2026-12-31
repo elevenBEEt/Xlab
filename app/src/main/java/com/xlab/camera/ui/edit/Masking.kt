@@ -410,7 +410,7 @@ internal fun maskCover(ui: EditUi, t: EditTools): Cover? {
     val source = ui.source
     val timer = ui.timer
     // at once, as the red may be made before an effect would run
-    if (timer != null) remember(timer, asked) { asked?.let { timer.wanted(Layer.RED, it, ui.edit) } }
+    if (timer != null) remember(timer, asked) { asked?.also { timer.wanted(Layer.RED, it, ui.edit) } }
     val covers = remember(source) { Covers() }
     // one after the other, and only the newest, as a finger is faster than this
     LaunchedEffect(source, timer) {
