@@ -79,15 +79,23 @@ private data class Closer(val scale: Float = 1f, val offset: Offset = Offset.Zer
         return Closer(to, at + pan - (at - offset) * (to / scale)).held(photo, area, far)
     }
 
-    /** No further than the edges of the photo, or than what lies [far] outside of it needs to be seen. */
+    /** No further than the edges of the photo, or than what lies [far] outside of it needs to be seen. The smaller the photo becomes, the closer all of that comes to the middle. */
     fun held(photo: Size, area: Size, far: Far?): Closer {
-        val box = far?.box(photo, scale)
-        val rim = far?.rim ?: 0f
-        fun along(at: Float, photo: Float, area: Float, from: Float?, to: Float?): Float {
-            val x = maxOf(0f, (photo * scale - area) / 2)
-            return at.coerceIn(minOf(-x, area / 2 - rim - (to ?: 0f)), maxOf(x, rim - area / 2 - (from ?: 0f)))
-        }
-        return copy(offset = Offset(along(offset.x, photo.width, area.width, box?.left, box?.right), along(offset.y, photo.height, area.height, box?.top, box?.bottom)))
+        val box = far?.box(photo, scale) ?: return copy(offset = Offset(limited(offset.x, photo.width, area.width), limited(offset.y, photo.height, area.height)))
+        val fit = far.fit(photo, area)
+        val out = if (scale >= 1f) 0f else if (scale <= fit) 1f else (1f - scale) / (1f - fit)
+        return copy(offset = Offset(limited(offset.x, photo.width, area.width, box.left, box.right, far.rim, out), limited(offset.y, photo.height, area.height, box.top, box.bottom, far.rim, out)))
+    }
+
+    private fun limited(at: Float, photo: Float, area: Float): Float = maxOf(0f, (photo * scale - area) / 2).let { at.coerceIn(-it, it) }
+
+    private fun limited(at: Float, photo: Float, area: Float, from: Float, to: Float, rim: Float, out: Float): Float {
+        val x = maxOf(0f, (photo * scale - area) / 2)
+        // with these the last on the right and the first on the left are just seen
+        val right = area / 2 - rim - to
+        val left = rim - area / 2 - from
+        val best = if (left <= right) 0f.coerceIn(left, right) else (left + right) / 2
+        return at.coerceIn(minOf(-x + (best + x) * out, right), maxOf(x + (best - x) * out, left))
     }
 
     /** A place of the area, from the middle, as parts of the photo's width and height. */
