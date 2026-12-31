@@ -1150,7 +1150,7 @@ class ScreensTest {
         show("readme-camera") {
             when (page) {
                 "camera" -> CameraScreen(CameraUi(Settings(), thumbnail = several[3], tilt = { 0f }), CameraActions(), live)
-                "edit" -> EditPhoto(EditUi(inGold, PhotoEdit("gold", 0.8f), looks, films, canUndo = true), EditActions())
+                "edit" -> EditPhoto(EditUi(inGold, PhotoEdit("gold", 0.8f), looks, films, canUndo = true), EditActions(), 38.dp)
                 "photos" -> PhotoGrid(roll, 0, pictures, {}, {})
                 else -> SettingsScreen(Settings(), looks, SettingsActions())
             }

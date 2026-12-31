@@ -67,7 +67,7 @@ What it aims for:
 - **Any photo.** "Import" in the album edits any picture on the phone. Android asks which one, and Xlab sees no other. It is only read, and
   a copy is saved. Photos above 12 megapixels are opened smaller.
 - **Crop.** Pull the corners or sides of a frame and see in the dark what is cut off. Keep a shape such as 4:3, or make it free.
-- **Room for the photo.** Presets, crop, edit and masks lie at the bottom, and a second tap folds what is open away. Crop and masks are kept with a check mark or
+- **Room for the photo.** It fills the width of the screen with every tool open. Presets, crop, edit and masks lie at the bottom, and a second tap folds what is open away. Crop and masks are kept with a check mark or
   left as if you had tried nothing. A dot shows what you changed.
 - **From photo to photo.** Copy what you did to one photo and paste it on another, or take over all colors of the last one. A
   histogram can lie on the photo, and one tap brings back how it opened. Undo says what it took back.

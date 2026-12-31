@@ -1,5 +1,7 @@
 package com.xlab.camera
 
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.center
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
@@ -222,8 +224,11 @@ class CropToolTest : EditorOnScreen() {
         val clean = seen()
         on { down(0, p(0.3f, 0.5f)); updatePointerBy(0, Offset(20f, 0f)); move(); down(1, p(0.6f, 0.5f)); repeat(4) { updatePointerBy(0, Offset(-15f, 0f)); updatePointerBy(1, Offset(15f, 6f)); move() }; up(1); up(0) }
         assertEquals(PhotoEdit(), edit)
-        // back to the whole photo, which has to look as if nobody had drawn
+        // they made it smaller. Back to the whole photo, which has to look as if nobody had drawn
         on { down(0, p(0.2f, 0.5f)); down(1, p(0.8f, 0.5f)); repeat(8) { updatePointerBy(0, Offset(width * 0.03f, 0f)); updatePointerBy(1, Offset(-width * 0.03f, 0f)); move() }; up(1); up(0) }
+        assertTrue(close() < 1f)
+        twice(seen(0.5f, 0.5f))
+        assertEquals(PhotoEdit() to 1f, edit to close())
         assertEquals(clean, seen())
         tool("Light")
         tool("Crop")
@@ -231,7 +236,7 @@ class CropToolTest : EditorOnScreen() {
         assertEquals("the frame is there again", 0f, edit.cut.angle, 0f)
     }
 
-    /** A line is drawn best from close up. After it all of the photo is there again, as fingers cut now and can no longer zoom out. */
+    /** A line is drawn best from close up. After it all of the photo is there again, to cut it. */
     @Test fun afterALineCloseUpAllOfThePhotoIsThereAgain() {
         show()
         tool("Crop")
@@ -312,5 +317,25 @@ class CropToolTest : EditorOnScreen() {
         assertEquals("7:5", edit.cut.shape)
         for (name in listOf("Vertical", "Horizontal", "Distortion", "Aspect", "Scale", "Move X", "Move Y")) rule.onNodeWithContentDescription(name).performScrollTo().assertIsDisplayed()
         photo.assertIsDisplayed()
+    }
+
+    /** The ruler follows the finger, holds on to level, and a second finger has nothing to do with it. */
+    @Test fun theRulerFollowsTheFinger() {
+        show()
+        tool("Crop")
+        val ruler = rule.onNodeWithContentDescription("Straighten")
+        fun pull(degrees: Float) { ruler.performTouchInput { down(center); val by = degrees * 11f * density / 20; moveBy(Offset(kotlin.math.sign(by) * viewConfiguration.touchSlop, 0f)); repeat(20) { moveBy(Offset(by, 0f)) }; up() }; rule.waitForIdle() }
+        pull(4f)
+        assertEquals(4f, edit.cut.angle, 0.3f)
+        assertEquals(1, steps)
+        picture("ruler")
+        pull(-3.9f)
+        assertEquals("level again", 0f, edit.cut.angle, 0f)
+        pull(-30f)
+        assertEquals(-15f, edit.cut.angle, 0f)
+        ruler.performTouchInput { doubleClick(Offset(centerX, height * 0.7f)) }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        assertEquals(0f, edit.cut.angle, 0f)
     }
 }
