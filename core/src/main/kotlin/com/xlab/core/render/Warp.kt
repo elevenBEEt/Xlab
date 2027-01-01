@@ -114,6 +114,13 @@ class Placing(private val cut: Edit, private val width: Int, private val height:
     private val w0 = if (cut.quarter % 2 == 0) width else height
     private val h0 = if (cut.quarter % 2 == 0) height else width
 
+    /** How large the finished picture is. */
+    val size = frame.width + 2 * edge to frame.height + 2 * edge
+    /** Corners that nothing of the original lies in are left as they are. */
+    val leavesEmpty get() = cut.warped && !cut.fill
+    /** Whether only border is at this place of the finished picture. */
+    fun onBorder(x: Float, y: Float) = abs(x - 0.5f) * size.first > frame.width / 2f || abs(y - 0.5f) * size.second > frame.height / 2f
+
     /** How many times as large a length of the original is in the finished picture, both as parts of their longer side. */
     val scale = maxOf(width, height) / maxOf(frame.width + 2f * edge, frame.height + 2f * edge) * (if (cut.warped) cut.scale else 1f)
 

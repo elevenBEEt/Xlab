@@ -147,7 +147,9 @@ merged frame weights and the shading map.
   Never hand on a local function as `::name` where it holds the edit: Compose counts two of those as equal and keeps the old one. Use a lambda.
 - Masks (`Masking.kt`): Roja asked for the list of masks and Feather beside the photo, so no panel takes its room (`MaskStrips`). That
   replaces an earlier no. While a mask is shaped (`SHAPE`) there are handles and red over what it covers, the masks at the right and what the
-  chosen part can do at the left, where a number opens an upright slider. With Light, Color, Effects or Detail open the photo is clean. Whatever a
+  chosen part can do at the left, where a number opens an upright slider. With Light, Color, Effects or Detail open the photo is clean. The red of circles and
+  gradients is made small in the frame of their handles and fine once the finger rests (`maskCover`). The small
+  one looks each place up in the original (`Looks`, by `Placing` as the handles do), so it needs no pixels and is right on every cut. Whatever a
   handle does needs a step in `PhotoTool.steps` for TalkBack. The math is in `Masks.kt`. `Covers` keeps drawn strokes, and `Worked` what the
   masks before the changed one make: compare with a fresh start after any change there.
 - A photo from elsewhere (`Photo.foreign`, `Foreign.kt`) is only read, never deleted or written. Which copy came from which is kept in the app, never in

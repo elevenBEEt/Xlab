@@ -242,6 +242,7 @@ class EditTimerTest : EditorOnScreen() {
         assertTrue(told[0], "piece, 2 masks" in told[0])
         for (name in listOf("photo behind", "red behind", "handles behind", "making: the red, what it covers", "making: the red, its picture")) line(told[0], name)
         assertTrue(told[0], numbers(told[0], "handles behind", "the finger")[0] <= 34f)
+        assertEquals("the red of a circle comes with its handles", listOf(0f, 0f, 0f), numbers(told[0], "red behind", "the handles"))
         assertEquals(1, told.size)
         rule.onNodeWithContentDescription("B").performTouchInput { down(center); up() }
         repeat(20) { frame() }

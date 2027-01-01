@@ -110,6 +110,11 @@ import com.xlab.core.edit.effectSliders
 import com.xlab.core.edit.hueSlider
 import com.xlab.core.edit.lightSliders
 import com.xlab.core.edit.maskPicture
+import kotlin.math.roundToInt
+import com.xlab.core.render.Placing
+import com.xlab.core.edit.isPlain
+import com.xlab.core.edit.maskSeen
+import com.xlab.core.edit.Looks
 import com.xlab.core.edit.maskSliders
 import com.xlab.core.edit.onPhoto
 import com.xlab.core.edit.textWithin
@@ -513,15 +518,51 @@ internal fun maskCover(ui: EditUi, t: EditTools): Cover? {
     LaunchedEffect(source, timer) {
         if (source == null) return@LaunchedEffect
         snapshotFlow { asked }.conflate().collect { a ->
+            // the small one moves with the handles, and this one comes once the finger rests
+            if (a != null && a.mask.isPlain) {
+                delay(RESTS)
+                if (asked != a) return@collect
+            }
             made = if (a == null) null else a to withContext(Dispatchers.Default) {
                 val covered = timer.part("the red, what it covers") { maskPicture(a.mask, source.picture, covers) }
-                Cover(timer.part("the red, its picture") { coverOf(covered, source.picture.width, source.picture.height, PhotoEdit(cut = a.cut, extras = a.extras), 0xff3b30, 0.5f) }).also { timer?.made(Layer.RED, it, a) }
+                Cover(timer.part("the red, its picture") { coverOf(covered, source.picture.width, source.picture.height, PhotoEdit(cut = a.cut, extras = a.extras), RED, MOST_RED) }).also { timer?.made(Layer.RED, it, a) }
             }
         }
     }
+    val now = asked
+    val fine = made?.takeIf { it.first == now }
+    // circles and gradients need nothing of the photo but its shape, and so few places that they are there in the same frame as their handles
+    val plain = now?.takeIf { it.mask.isPlain }
+    val looks = remember(source, plain?.cut, plain?.extras?.border) { if (source == null || plain == null) null else looksFor(plain.cut, plain.extras.border, source.picture) }
+    val quick = remember(now, looks, timer) {
+        if (plain == null || looks == null || fine != null) null else timer.part("the red, a small one") { smallRed(plain.mask, looks) }.also { timer?.made(Layer.RED, it, plain) }
+    }
+    if (fine != null) return fine.second
+    if (quick != null) return quick
     // the last one stays while the next is made, but never that of another mask
     return made?.takeIf { wanted && it.first.at == listOf(t.mask, ui.edit.masks.size) }?.second
 }
+
+internal fun looksFor(cut: Edit, border: String, source: PackedImage): Looks {
+    val placing = Placing(cut, source.width, source.height, border)
+    val (w, h) = placing.size
+    val less = SMALL_RED / maxOf(w, h)
+    return Looks(placing, source.width, source.height, maxOf(2, (w * less).roundToInt()), maxOf(2, (h * less).roundToInt()))
+}
+
+internal fun smallRed(mask: Mask, at: Looks): Cover {
+    val covered = maskSeen(mask, at)
+    return Cover(Bitmap.createBitmap(IntArray(covered.size) { ((covered[it].toInt() and 255) * MOST_RED).toInt() shl 24 or RED }, at.across, at.down, Bitmap.Config.ARGB_8888))
+}
+
+private const val RED = 0xff3b30
+private const val MOST_RED = 0.5f
+
+/** The longer side of the red that is made while a finger moves. */
+private const val SMALL_RED = 240f
+
+/** How long a finger has to rest until the fine one is made. */
+private const val RESTS = 120L
 
 private class Asked private constructor(val mask: Mask, val at: List<Int?>, val cut: Edit, val extras: Extras, private val key: Any) {
     // what it changes does not matter for what it covers

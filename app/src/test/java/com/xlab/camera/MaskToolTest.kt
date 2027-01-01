@@ -32,6 +32,7 @@ import com.xlab.core.edit.PhotoEdit
 import com.xlab.core.edit.Piece
 import com.xlab.core.edit.PieceKind
 import com.xlab.core.render.Edit
+import com.xlab.core.render.Extras
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -817,6 +818,84 @@ class MaskToolTest : EditorOnScreen() {
         back()
         assertTrue(!there("New mask"))
         assertEquals(1, edit.masks.size)
+    }
+
+    /** The red of a circle or a gradient is where its handles are, in the same frame, and the same as the fine one that follows. */
+    @Test fun theRedMovesWithTheHandles() {
+        for ((name, piece, grip) in listOf(
+            Triple("circle", Piece(PieceKind.RADIAL, listOf(0.3f, 0.5f, 0.12f, 0.12f, 0f, 0.2f)), 0.3f to 0.5f),
+            Triple("gradient", Piece(PieceKind.LINEAR, listOf(0.2f, 0.5f, 0.4f, 0.5f)), 0.3f to 0.5f),
+        )) {
+            if (name == "circle") { show(PhotoEdit(masks = listOf(Mask("M", listOf(piece), Adjust(exposure = 0.01f))))); tool("Masks") }
+            else { rule.runOnIdle { history = com.xlab.core.edit.History(PhotoEdit(masks = listOf(Mask("M", listOf(piece), Adjust(exposure = 0.01f))))) }; rule.waitForIdle() }
+            if (name == "circle") tap("M")
+            rule.waitForIdle()
+            /** How much redder a place is than the photo there. Beside the middle, where no handle lies. */
+            fun red(x: Float, y: Float): Int {
+                val b = photo.captureToImage().asAndroidBitmap()
+                val v = b.getPixel((b.width * x).toInt(), (b.height * y).toInt())
+                val plain = source.data[(y * 450).toInt() * 600 + (x * 600).toInt()]
+                return (v shr 16 and 255) - (v shr 8 and 255) - ((plain shr 22 and 255) - (plain shr 12 and 255))
+            }
+            // the last two are where the circle fades
+            val places = listOf(0.1f, 0.3f, 0.45f, 0.6f, 0.75f, 0.9f, 0.5f, 0.7f)
+            fun row() = photo.captureToImage().asAndroidBitmap().let { b -> List(b.width) { x -> b.getPixel(x, (b.height * 0.45f).toInt()) } }
+            rule.mainClock.autoAdvance = false
+            photo.performTouchInput { down(p(grip.first, grip.second)) }
+            photo.performTouchInput { moveTo(p(grip.first + 0.1f, grip.second)) }
+            photo.performTouchInput { moveTo(p(grip.first + 0.3f, grip.second)) }
+            rule.mainClock.advanceTimeByFrame()
+            rule.mainClock.advanceTimeByFrame()
+            val now = places.map { red(it, 0.45f) }
+            val quick = row()
+            if (name == "circle") assertTrue("$now", now[3] > now[1] + 60) else assertTrue("$now", now[2] > now[5] + 60)
+            // the finger rests, and the fine one comes
+            rule.mainClock.autoAdvance = true
+            rule.mainClock.advanceTimeBy(300)
+            repeat(5) { Thread.sleep(60); rule.waitForIdle() }
+            val fine = places.map { red(it, 0.45f) }
+            now.zip(fine).forEach { (a, b) -> assertEquals("$name $now $fine", b.toFloat(), a.toFloat(), 12f) }
+            assertTrue("$name: the fine one did not come", quick != row())
+            // and on, now that there is a fine one of another place
+            rule.mainClock.autoAdvance = false
+            photo.performTouchInput { moveTo(p(grip.first, grip.second)) }
+            rule.mainClock.advanceTimeByFrame()
+            rule.mainClock.advanceTimeByFrame()
+            // the first picture after a rest is still the one before
+            photo.captureToImage()
+            rule.mainClock.advanceTimeByFrame()
+            val back = places.map { red(it, 0.45f) }
+            if (name == "circle") assertTrue("$back", back[1] > back[3] + 60) else assertTrue("$back", back[0] > back[2] + 60)
+            rule.mainClock.autoAdvance = true
+            photo.performTouchInput { up() }
+            rule.waitForIdle()
+        }
+    }
+
+    /** The small red made while a finger moves covers what the fine one does, up to the very edge, however the photo is turned, cut or tilted. */
+    @Test fun theSmallRedCoversTheSame() {
+        val circle = Piece(PieceKind.RADIAL, listOf(0.55f, 0.45f, 0.25f, 0.15f, 25f, 0.5f))
+        val side = Piece(PieceKind.LINEAR, listOf(0.3f, 0.2f, 0.6f, 0.8f))
+        val masks = listOf(listOf(circle), listOf(side), listOf(side, circle.copy(join = Join.SUBTRACT)), listOf(side, circle.copy(join = Join.INTERSECT, inverted = true)))
+        val cuts = listOf(
+            Edit(), Edit(quarter = 1), Edit(quarter = 3, angle = 4f, shape = "1:1"), Edit(angle = -6f, zoom = 1.6f, x = 0.3f), Edit(vertical = 0.3f, horizontal = -0.2f), Edit(zoom = 2f, x = 0.37f, y = 0.61f),
+            Edit(zoom = 6f, x = 0.6f, y = 0.4f), Edit(quarter = 2, shape = "free", x = 0.55f, y = 0.5f, wide = 0.5f, high = 0.17f), Edit(vertical = -0.5f, angle = 3f, zoom = 3f, y = 0.3f),
+        )
+        val photo = com.xlab.core.raw.PackedImage(900, 675, IntArray(900 * 675))
+        for (pieces in masks) for (inverted in listOf(false, true)) for (border in listOf("none", "white")) for (cut in cuts) {
+            val m = Mask("", pieces, inverted = inverted)
+            val fine = com.xlab.camera.save.coverOf(com.xlab.core.edit.maskPicture(m, photo), 900, 675, PhotoEdit(cut = cut, extras = Extras(border = border)), 0xff3b30, 0.5f)
+            val small = com.xlab.camera.ui.edit.smallRed(m, com.xlab.camera.ui.edit.looksFor(cut, border, photo)).picture
+            assertEquals("as many places for a part as for all of it", 240, maxOf(small.width, small.height))
+            // each on a canvas of the same size, as on the screen
+            fun android.graphics.Bitmap.shown() = android.graphics.Bitmap.createScaledBitmap(this, 480, 480, true)
+            val a = fine.shown()
+            val b = small.shown()
+            // where the photo or its border ends a smooth stretch mixes both, but never further in than one small place
+            val rim = com.xlab.core.render.Placing(cut, 900, 675, border).let { p -> { x: Int, y: Int -> (-9..9 step 9).flatMap { dx -> (-9..9 step 9).map { dy -> p.onBorder((x + dx + 0.5f) / 480, (y + dy + 0.5f) / 480) } }.toSet().size > 1 && border != "none" } }
+            val places = (0 until 480 step 15) + 479
+            for (y in places) for (x in places) if (!rim(x, y)) assertEquals("$pieces $inverted $border $cut at $x $y", (a.getPixel(x, y) ushr 24).toFloat(), (b.getPixel(x, y) ushr 24).toFloat(), 2.5f)
+        }
     }
 
     /** Red shows what is covered while a finger shapes it, and is gone once the photo is looked at. */
