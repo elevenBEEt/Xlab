@@ -51,8 +51,6 @@ class EditStore(context: Context, private val failed: (Throwable) -> Unit = {}) 
         val addresses = photos.map { it.uri }.toSet()
         val all = state.value.values.map { kept ->
             val was = kept.photo
-            // a photo from elsewhere is not in the list
-            if (was.name.isEmpty()) return@map kept
             val gone = Uri.parse("gone:${kept.id}")
             val original = if (was.foreign) was.original else shotOf(was.name)?.let(originals::get) ?: gone
             val uri = named[was.name]?.uri ?: if (was.uri in addresses) gone else was.uri
