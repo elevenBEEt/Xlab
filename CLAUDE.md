@@ -59,7 +59,8 @@ Not sure means not small. A big change is not cut into small ones to get around 
 For a small change Senja:
 
 1. opens a pull request that starts with "Small:" and says which of the kinds above it is
-2. runs the full check on exactly what is merged, with the newest `main` in it: 0 failed, lint and release build pass
+2. runs the full check on exactly what is merged, with the newest `main` in it: 0 failed, lint and release build pass. A change without app code
+   needs no full check, see How to work
 3. merges it, and tells Roja in the next message what went in without Jeli
 
 If one of them breaks something, Senja tells Roja and Jeli, and that kind of change goes to Jeli until Roja says otherwise.
@@ -137,6 +138,9 @@ merged frame weights and the shading map.
   sure yourself, use `--full`. `--show` runs nothing.
 - Whoever merges runs the full check once, right before the merge, on exactly what is merged: `./gradlew --offline --parallel --continue test lint :app:assembleRelease`
   If `main` gets app code after that, it runs again. The app for Roja needs no new check when it is built from what was tested that way.
+- No app code, no full check: where a change touches only texts (`*.md`, `docs/`) and the Python scripts in `tools/` with their tests, the tests of
+  the changed scripts are enough, 0 failed. Anything else, app tests and Gradle files too, gets the full check. Who reviews stays as above: `tools/`
+  is never small.
 - The pull request says which tests ran, for example "Related tests (the editor), 0 failed. Full: not run". What only the full check finds gets its place in
   the table of `tools/related_tests.py`. Three such finds within ten pull requests: Senja goes back to the full check until the table is repaired.
 - A new test class gets its place in that table in the same pull request, or the script stops. After a change there: `python3 tools/test_related_tests.py`
@@ -234,7 +238,7 @@ They are for work on the two plans: R1.1 and on is the camera, E1.1 and on is th
 - Never add `Build.MODEL` / `Build.MANUFACTURER` checks outside `QuirkRegistry.kt`.
 - Never assume `CAMERA_ID = "0"`, Redmi noise constants, or fixed RAW buffer counts.
 - Validate inputs at the JNI boundary before passing them into C++ (`-ffast-math` assumes no NaN/Inf).
-- Run `tools/related_tests.py` before opening a PR. Before merging, Jeli runs `./gradlew --offline --parallel --continue test lint :app:assembleRelease` (plus `tools/mutation-check.sh` if `:core` or C++ changed).
+- Run `tools/related_tests.py` before opening a PR. Before merging, Jeli runs `./gradlew --offline --parallel --continue test lint :app:assembleRelease` where the full check is needed (plus `tools/mutation-check.sh` if `:core` or C++ changed).
 - Run `python3 tools/check_rules.py --diff` before opening or approving any PR. It must exit 0.
 
 ## Never in this repository
