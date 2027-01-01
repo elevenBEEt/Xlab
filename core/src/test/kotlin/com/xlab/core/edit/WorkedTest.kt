@@ -35,7 +35,8 @@ class WorkedTest {
     }
 
     @Test fun nothingOldIsKeptWhenASliderMoves() {
-        val steps = listOf(light, both, both.copy(shadows = 0.2f), both.copy(exposure = 1f), sharp, both, both.copy(sharpness = 0.1f), light, Adjust(), sharp, light.copy(shadows = 0.1f), both)
+        val steps = listOf(light, both, both.copy(shadows = 0.2f), both.copy(exposure = 1f), sharp, both, both.copy(sharpness = 0.1f), light, Adjust(), sharp, light.copy(shadows = 0.1f), both,
+            both.copy(haze = 0.6f), both.copy(shadows = -0.4f, haze = 0.6f), sharp.copy(haze = 0.6f), both.copy(haze = 0.3f))
         for (lean in listOf(false, true)) {
             val picture = two()
             val kept = Worked(picture, lean)

@@ -23,6 +23,22 @@ class Worked(val picture: PackedImage, private val lean: Boolean = false) {
     /** The masks of the last time, and what the photo was like before them. */
     private var last: Pair<Any, List<Mask>>? = null
     private val around by lazy { surroundingsOf(picture) }
+    /** What lies around each place once the light was changed, and the haze there. They stay the same while a slider of Detail or Effects moves. */
+    private val litAround = Kept<Surroundings>()
+    private val litVeil = Kept<Surroundings>()
+
+    private class Kept<T : Any> {
+        private var asked: Any? = null
+        private var made: T? = null
+        fun of(asked: Any, make: () -> T): T = made?.takeIf { this.asked == asked } ?: make().also { this.asked = asked; made = it }
+    }
+
+    private fun detailedFrom(lit: PackedImage, light: Any?, p: DetailParams, out: PackedImage): PackedImage {
+        val key = light ?: "as it was"
+        val near = if (p.clarity == 0f) null else if (light == null) around else litAround.of(key) { surroundingsOf(lit) }
+        val veil = if (p.haze == 0f) null else litVeil.of(key) { veilOf(lit) }
+        return detailed(lit, p, around = near, veil = veil, out = out)
+    }
 
     /** What step [k] makes, or what it made before. [asked] has to hold everything it depends on, also of the steps before it. */
     private fun step(k: Int, asked: Any, make: (into: PackedImage) -> Unit): PackedImage {
@@ -72,9 +88,9 @@ class Worked(val picture: PackedImage, private val lean: Boolean = false) {
             }
         }
         if (a.detail.nothing) return lit()
-        if (!lean) return lit().let { lit -> step(1, listOf(light, a.detail)) { detailed(lit, a.detail, out = it) } }
+        if (!lean) return lit().let { lit -> step(1, listOf(light, a.detail)) { detailedFrom(lit, light, a.detail, it) } }
         // the light is worked out anew each time, and its copy is gone right after
-        return step(1, listOf(light, a.detail)) { detailed(locallyLit(picture, a, around), a.detail, out = it) }
+        return step(1, listOf(light, a.detail)) { detailedFrom(locallyLit(picture, a, around), light, a.detail, it) }
     }
 
     /** The edges that are sharpened, white on black. */

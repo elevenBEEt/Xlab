@@ -310,4 +310,49 @@ class MasksTest {
         assertEquals("Mask", name(listOf(a)))
         assertEquals("Mask", name(emptyList()))
     }
+
+    /** The circle written down plainly, one pixel at a time. */
+    private fun plainCircle(v: List<Float>, x: Float, y: Float, width: Int, height: Int): Float {
+        val a = Math.toRadians(v[4].toDouble())
+        val long = maxOf(width, height)
+        val dx = (x - v[0] * width) / long
+        val dy = (y - v[1] * height) / long
+        val away = kotlin.math.hypot((dx * kotlin.math.cos(a) + dy * kotlin.math.sin(a)) / maxOf(v[2], 0.002f), (dy * kotlin.math.cos(a) - dx * kotlin.math.sin(a)) / maxOf(v[3], 0.002f))
+        val t = ((away - 1 + v[5]) / maxOf(v[5], 0.02f)).coerceIn(0.0, 1.0)
+        return (1 - t * t * (3 - 2 * t)).toFloat()
+    }
+
+    @Test fun aCircleIsTheSameWithTheShortWay() {
+        val src = PackedImage(160, 120, IntArray(160 * 120))
+        val out = FloatArray(160)
+        val tmp = FloatArray(160)
+        for (soft in listOf(0f, 0.01f, 0.3f, 1f)) for (turn in listOf(0f, 37f, -90f)) for ((wide, high) in listOf(0.3f to 0.15f, 0f to 0.2f, 2f to 1.5f)) for (x in listOf(0.5f, -0.1f)) {
+            val v = listOf(x, 0.4f, wide, high, turn, soft)
+            val weights = MaskWeights(Mask("", listOf(Piece(PieceKind.RADIAL, v)), Adjust(exposure = 1f)), src)
+            for (y in 0 until 120) {
+                weights.row(y, out, tmp)
+                for (i in 0 until 160) assertEquals("$v at $i $y", plainCircle(v, i + 0.5f, y + 0.5f, 160, 120), out[i], 2e-4f)
+            }
+        }
+    }
+
+    @Test fun aGrowingStrokeDoesNotDrawThoseBeforeItAgain() {
+        val src = PackedImage(200, 150, IntArray(200 * 150))
+        fun stroke(y: Float, points: Int) = Stroke(List(points) { Spot(0.1f + 0.05f * it, y) }, 0.06f)
+        val before = listOf(stroke(0.2f, 9), stroke(0.5f, 9).copy(erase = true), stroke(0.7f, 9))
+        val covers = Covers()
+        // opened with all of them there at once
+        covers.of(before + stroke(0.4f, 2), src)
+        covers.tidy()
+        val first = covers.strokesDrawn
+        for (n in 3..9) {
+            val now = before + stroke(0.4f, n)
+            org.junit.Assert.assertArrayEquals(drawn(now, src).v, covers.of(now, src).v, 0f)
+            covers.tidy()
+        }
+        assertEquals("one for each step", 7, covers.strokesDrawn - first)
+        // and the next one begins on top of it
+        covers.of(before + stroke(0.4f, 9) + stroke(0.9f, 2), src)
+        assertEquals(8, covers.strokesDrawn - first)
+    }
 }
