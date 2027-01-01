@@ -103,8 +103,9 @@ private fun PhotoLabel(text: String, modifier: Modifier) = Text(
 private fun savingNote(saving: Int) = if (saving == 1) "1 photo is still being finished" else "$saving photos are still being finished"
 
 /** What is lost. A photo from elsewhere is never deleted, only its copy. */
-internal fun deletes(foreign: Boolean, one: Boolean) = (if (one) "It is removed from your phone for good" else "They are removed from your phone for good") +
-    if (foreign) ". A photo you opened from elsewhere stays." else if (one) ", with its original." else ", with their originals."
+internal fun deletes(foreign: Boolean, one: Boolean, edited: Boolean = false) = (if (one) "It is removed from your phone for good" else "They are removed from your phone for good") +
+    (if (foreign) ". A photo you opened from elsewhere stays." else if (one) ", with its original." else ", with their originals.") +
+    if (edited) " What you changed in the editor is deleted too." else ""
 
 /** One finger going over the photos: where it began, what was chosen before, and whether it adds or takes away. */
 private class Sweep(val from: Int, val before: Set<Uri>, val adding: Boolean, val start: Offset)
@@ -122,6 +123,8 @@ fun PhotoGrid(
     photos: List<Photo>, saving: Int, source: PictureSource, back: () -> Unit, open: (Int) -> Unit, deleteSelected: (List<Photo>) -> Unit = {},
     /** Asks for a photo from elsewhere on the phone. */
     pick: () -> Unit = {},
+    /** Those with an edit that was kept. */
+    edited: Set<Uri> = emptySet(),
 ) = Column(Modifier.fillMaxSize()) {
     val grid = rememberLazyGridState()
     val haptic = LocalHapticFeedback.current
@@ -265,7 +268,7 @@ fun PhotoGrid(
     if (asking) AlertDialog(
         onDismissRequest = { asking = false }, containerColor = Raised,
         title = { Text(if (chosen.size == 1) "Delete 1 photo?" else "Delete ${chosen.size} photos?") },
-        text = { Text(if (chosen.size == 1) deletes(chosen.any { it.foreign }, one = true) else deletes(chosen.any { it.foreign }, one = false), color = Quiet) },
+        text = { Text(deletes(chosen.any { it.foreign }, one = chosen.size == 1, chosen.any { it.uri in edited }), color = Quiet) },
         confirmButton = {
             FilledAction("Delete") {
                 asking = false
@@ -319,7 +322,7 @@ private fun madeAs(fileName: String): String? = labelOf(fileName)?.let { (kind, 
 
 /** One photo at a time. Swipe for older and newer, pinch or double tap to look closer. */
 @Composable
-fun PhotoViewer(photos: List<Photo>, at: Int, saving: Int, source: PictureSource, act: ViewerActions) = Column(Modifier.fillMaxSize()) {
+fun PhotoViewer(photos: List<Photo>, at: Int, saving: Int, source: PictureSource, act: ViewerActions, /** Those with an edit that was kept. */ edited: Set<Uri> = emptySet()) = Column(Modifier.fillMaxSize()) {
     val pager = rememberPagerState(at.coerceIn(0, photos.size - 1)) { photos.size }
     var asking by remember { mutableStateOf(false) }
     LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect(act.moved) }
@@ -338,15 +341,16 @@ fun PhotoViewer(photos: List<Photo>, at: Int, saving: Int, source: PictureSource
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
         @Composable fun action(glyph: Glyph, name: String, enabled: Boolean = true, onClick: () -> Unit) =
-            Tool(glyph, name, Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick), if (enabled) Bright else Track)
+            // a long name needs more room with large letters
+            Tool(glyph, name, Modifier.weight(if (name.length > 8 && lettersAreLarge()) 1.8f else 1f).clip(RoundedCornerShape(14.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick), if (enabled) Bright else Track)
         action(Glyph.SHARE, "Share") { act.share(photo) }
-        action(Glyph.EDIT, "Edit", photo.original != null) { act.edit(photo) }
+        action(Glyph.EDIT, if (photo.uri in edited) "Keep editing" else "Edit", photo.original != null) { act.edit(photo) }
         action(Glyph.DELETE, "Delete") { asking = true }
     }
     if (asking) AlertDialog(
         onDismissRequest = { asking = false }, containerColor = Raised,
         title = { Text("Delete this photo?") },
-        text = { Text(deletes(photo.foreign, one = true), color = Quiet) },
+        text = { Text(deletes(photo.foreign, one = true, photo.uri in edited), color = Quiet) },
         confirmButton = { TextAction("Delete photo") { asking = false; act.delete(photo) } },
         dismissButton = { TextAction("Keep") { asking = false } },
     )

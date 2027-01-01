@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /** Replaces the file in one step, so a crash never leaves half of it. */
-private fun File.replaceText(text: String) {
+internal fun File.replaceText(text: String) {
     val temp = File(parentFile, "$name.tmp")
     temp.writeText(text)
     check(temp.renameTo(this)) { "Could not save $name" }

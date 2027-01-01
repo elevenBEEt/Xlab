@@ -5,6 +5,7 @@ import android.hardware.camera2.CaptureResult
 import androidx.test.core.app.ApplicationProvider
 import androidx.exifinterface.media.ExifInterface
 import com.xlab.camera.camera.testInfo
+import com.xlab.camera.save.EditStore
 import com.xlab.camera.save.LookStore
 import com.xlab.camera.save.PatternStore
 import com.xlab.camera.save.SettingsStore
@@ -45,6 +46,45 @@ class StoresTest {
         assertFalse(SettingsStore(app).settings.value.on(Keys.NIGHT_LAMP))
         SettingsStore(app).set(Keys.NIGHT_LAMP, "true")
         assertTrue(SettingsStore(app).settings.value.on(Keys.NIGHT_LAMP))
+    }
+
+    private fun photo(n: Int, name: String = "a.jpg") = com.xlab.camera.save.Photo(android.net.Uri.parse("content://photos/$n"), name, android.net.Uri.parse("content://originals/$n"), foreign = n % 2 == 1)
+    private fun warm(w: Float) = com.xlab.core.edit.PhotoEdit(adjust = com.xlab.core.edit.Adjust(temperature = w))
+
+    @Test fun editsAreStillThereAfterARestart() {
+        val store = EditStore(app)
+        val odd = photo(1, "two = lines\nedit=none;%.jpg")
+        store.keep(odd, warm(0.5f))
+        store.keep(photo(2), warm(0.1f))
+        // the last one counts, however fast they come
+        for (i in 1..200) store.keep(photo(2), warm(i / 200f))
+        store.settle()
+        val again = EditStore(app)
+        assertEquals(store.edits.value, again.edits.value)
+        assertEquals(odd, again.edits.value.getValue(odd.uri).photo)
+        assertEquals(listOf(warm(0.5f), warm(1f)), listOf(again.of(odd.uri), again.of(photo(2).uri)))
+        assertEquals(2, java.io.File(app.filesDir, "edits").list()!!.size)
+        again.drop(odd.uri)
+        again.settle()
+        assertEquals(setOf(photo(2).uri), EditStore(app).edits.value.keys)
+    }
+
+    @Test fun aBrokenEditCostsNoOther() {
+        EditStore(app).run { keep(photo(1), warm(0.5f)); settle() }
+        java.io.File(app.filesDir, "edits/7.edit").writeText("photo=content://photos/9\nedit=")
+        java.io.File(app.filesDir, "edits/8.edit").writeText("")
+        assertEquals(setOf(photo(1).uri), EditStore(app).edits.value.keys)
+    }
+
+    @Test fun anEditThatCannotBeWrittenIsSaid() {
+        var said = 0
+        val store = EditStore(app) { said++ }
+        java.io.File(app.filesDir, "edits").deleteRecursively()
+        store.keep(photo(1), warm(0.5f))
+        store.settle()
+        assertEquals(1, said)
+        // as long as the app runs it is there all the same
+        assertEquals(warm(0.5f), store.of(photo(1).uri))
     }
 
     @Test fun theSensorPatternIsStillThereAfterARestart() {

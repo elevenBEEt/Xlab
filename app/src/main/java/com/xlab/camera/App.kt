@@ -10,6 +10,7 @@ import android.graphics.Matrix
 import android.net.Uri
 import android.util.Log
 import com.xlab.camera.camera.PhoneState
+import com.xlab.camera.save.EditStore
 import com.xlab.camera.save.LookStore
 import com.xlab.camera.save.PatternStore
 import com.xlab.camera.save.PresetStore
@@ -83,6 +84,7 @@ class App : Application() {
     val phone by lazy { PhoneState(this) }
     val presets by lazy { PresetStore(this) }
     val pattern by lazy { PatternStore(this) }
+    val edits by lazy { EditStore(this) { saveError.value = "An edit could not be kept: ${it.message}" } }
 
     /** What was copied from one photo to be used on others, and which parts of it. */
     val copied = MutableStateFlow<Pair<PhotoEdit, Set<Share>>?>(null)
