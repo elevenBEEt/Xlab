@@ -635,6 +635,20 @@ class EditPageTest {
         rule.onNodeWithText("+1.00").assertIsDisplayed()
     }
 
+    /** Nothing else would ever find it again. */
+    @Test fun deletingTheEditOfAPhotoThatIsGoneDeletesItsOriginal() {
+        shoot("Photo")
+        fun originals() = media.names("downloads").count { "Original" in it }
+        app.edits.keep(own, PhotoEdit(adjust = com.xlab.core.edit.Adjust(exposure = 1f)))
+        app.contentResolver.delete(own.uri, null, null)
+        assertEquals(1, originals())
+        tab("Edits")
+        rule.onNodeWithContentDescription("Edit, Just now").performClick()
+        rule.onNodeWithText("Delete edit").performClick()
+        rule.onNodeWithText("Delete").performClick()
+        rule.waitUntil(20_000) { originals() == 0 }
+    }
+
     /** Only with one that is really deleted. */
     @Test fun deletingSeveralDeletesTheirEdits() {
         shoot("Photo")

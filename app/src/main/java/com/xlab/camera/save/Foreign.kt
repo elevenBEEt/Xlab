@@ -42,11 +42,11 @@ internal fun Context.letGo(uri: Uri) {
 internal fun App.dropEdit(photo: Uri) {
     val kept = edits.edits.value[photo]?.photo ?: return
     edits.drop(photo)
-    afterEdit(kept)
+    afterDeleting(kept)
 }
 
-/** What only the edit of [photo] still needed can go now. */
-internal fun App.afterEdit(photo: Photo) {
+/** After [photo] or its edit was deleted: its original goes too, once no photo of that shot and no edit needs it. */
+internal fun App.afterDeleting(photo: Photo) {
     val original = photo.original ?: return
     if (photo.foreign) return letGo(original)
     // the photo can have been deleted by another app, and then nothing but the edit knew of its original

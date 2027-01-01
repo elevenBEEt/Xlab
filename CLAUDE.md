@@ -197,7 +197,7 @@ merged frame weights and the shading map.
   `KeptPicture.kt` draws it. `match` finds the photo of each edit by its name whenever photos are listed, as addresses can change. Photos from
   elsewhere are given back to Android (`letGo`) once no copy and no edit needs them. Edits are deleted with `dropEdit`. Only
   an open editor uses `drop` alone, and gives back what is no longer needed when it closes: Android may never give it again. An original stays as
-  long as a photo or an edit needs it, and goes with the last of them.
+  long as a photo or an edit needs it, and goes with the last of them (`afterDeleting`). A photo in the trash counts, as it can come back.
 - The gallery (`Gallery.kt`) lists all photos but those in Xlab's own folders, which need no permission. They are only read: no delete, no write. A photo in
   Android's own list can be read as long as the permission is there, so nothing is asked for one by one (`isListed`). Its `name` is the time it was taken
   and where it lies, for `matchGallery`. Whatever opens a photo of unknown size goes through `openedAt`: this phone takes 200 megapixels.

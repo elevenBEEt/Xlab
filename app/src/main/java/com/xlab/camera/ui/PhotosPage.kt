@@ -26,7 +26,7 @@ import com.xlab.camera.Diagnostics
 import com.xlab.camera.save.GalleryPhoto
 import com.xlab.camera.save.Photo
 import com.xlab.camera.save.Sees
-import com.xlab.camera.save.afterEdit
+import com.xlab.camera.save.afterDeleting
 import com.xlab.camera.save.deletePhotos
 import com.xlab.camera.save.dropEdit
 import com.xlab.camera.save.gallery
@@ -36,8 +36,8 @@ import com.xlab.camera.save.originals
 import com.xlab.camera.save.photos
 import com.xlab.camera.save.pictureOf
 import com.xlab.camera.save.sees
-import com.xlab.camera.save.untouchedOf
 import com.xlab.camera.save.thumbnailOf
+import com.xlab.camera.save.untouchedOf
 import com.xlab.camera.ui.edit.EditPage
 import com.xlab.core.look.Look
 import com.xlab.core.settings.Settings
@@ -183,7 +183,7 @@ fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, leave:
                 // the viewer moves to the next one by itself, and stays open as long as this names one that is there
                 seen = newest.firstOrNull { it != kept }?.id
                 model.app.edits.drop(kept.photo.uri)
-                scope.launch(Dispatchers.IO) { model.app.afterEdit(kept.photo) }
+                scope.launch(Dispatchers.IO) { model.app.afterDeleting(kept.photo) }
             },
         )
         tab == PhotoTab.EDITS -> EditsGrid(newest, pictures, leave, { seen = it.id; from = null }, places.getValue(tab), tabs)

@@ -1,6 +1,7 @@
 package com.xlab.camera
 
 import android.content.ContentProvider
+import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.database.Cursor
@@ -8,6 +9,8 @@ import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
@@ -18,11 +21,12 @@ import com.xlab.camera.save.ShotMeta
 import com.xlab.camera.save.deletePhoto
 import com.xlab.camera.save.deletePhotos
 import com.xlab.camera.save.dropEdit
+import com.xlab.camera.save.editOf
 import com.xlab.camera.save.gallery
-import com.xlab.camera.save.mayReadLater
 import com.xlab.camera.save.hideOldFiles
 import com.xlab.camera.save.jpegOf
 import com.xlab.camera.save.loadOriginal
+import com.xlab.camera.save.mayReadLater
 import com.xlab.camera.save.photos
 import com.xlab.camera.save.pictureStart
 import com.xlab.camera.save.saveAgain
@@ -31,14 +35,13 @@ import com.xlab.camera.save.saveJpeg
 import com.xlab.camera.save.savePicture
 import com.xlab.camera.save.timeOf
 import com.xlab.camera.ui.openPicture
-import com.xlab.core.look.CubeLut
-import com.xlab.core.look.Look
-import com.xlab.core.raw.PackedImage
 import com.xlab.core.edit.Adjust
 import com.xlab.core.edit.Curves
 import com.xlab.core.edit.Mix
 import com.xlab.core.edit.PhotoEdit
-import com.xlab.camera.save.editOf
+import com.xlab.core.look.CubeLut
+import com.xlab.core.look.Look
+import com.xlab.core.raw.PackedImage
 import com.xlab.core.render.Edit
 import com.xlab.core.render.Extras
 import com.xlab.core.render.Frame
@@ -62,7 +65,7 @@ class FakeMedia : ContentProvider() {
     @Volatile var gate: java.util.concurrent.CountDownLatch? = null
 
     override fun onCreate(): Boolean {
-        for (t in listOf("images", "downloads")) db.execSQL("CREATE TABLE $t (_id INTEGER PRIMARY KEY, _display_name TEXT, mime_type TEXT, relative_path TEXT, is_pending INTEGER, datetaken INTEGER, date_modified INTEGER, bucket_id TEXT, bucket_display_name TEXT)")
+        for (t in listOf("images", "downloads")) db.execSQL("CREATE TABLE $t (_id INTEGER PRIMARY KEY, _display_name TEXT, mime_type TEXT, relative_path TEXT, is_pending INTEGER, datetaken INTEGER, date_modified INTEGER, bucket_id TEXT, bucket_display_name TEXT, is_trashed INTEGER DEFAULT 0)")
         return true
     }
 
@@ -80,8 +83,16 @@ class FakeMedia : ContentProvider() {
     }
     /** Answers nothing, as when it was ended. */
     var silent = false
-    override fun query(uri: Uri, columns: Array<String>?, where: String?, args: Array<String>?, order: String?): Cursor? = if (silent) null else
-        db.query(table(uri), columns, where ?: one(uri), args, null, null, order)
+    override fun query(uri: Uri, columns: Array<String>?, where: String?, args: Array<String>?, order: String?): Cursor? =
+        rows(uri, columns, "(${where ?: one(uri) ?: "1"}) AND is_trashed = 0", args, order)
+    /** As in Android, what is in the trash is only told to those who ask for it. */
+    override fun query(uri: Uri, columns: Array<String>?, asked: Bundle?, signal: CancellationSignal?): Cursor? {
+        if (asked?.getInt(MediaStore.QUERY_ARG_MATCH_TRASHED) != MediaStore.MATCH_INCLUDE) return super.query(uri, columns, asked, signal)
+        return rows(uri, columns, asked.getString(ContentResolver.QUERY_ARG_SQL_SELECTION), asked.getStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS), null)
+    }
+    private fun rows(uri: Uri, columns: Array<String>?, where: String?, args: Array<String>?, order: String?): Cursor? =
+        if (silent) null else db.query(table(uri), columns, where, args, null, null, order)
+    fun trash(uri: Uri, there: Boolean) = db.update(table(uri), ContentValues().apply { put("is_trashed", if (there) 1 else 0) }, one(uri), null)
     override fun update(uri: Uri, values: ContentValues?, where: String?, args: Array<String>?) = db.update(table(uri), values, one(uri), null)
     /** Cannot be deleted. */
     var stuck: Uri? = null
@@ -353,6 +364,28 @@ class LibraryTest {
         // with the last edit it goes too, or nobody would ever find it
         app.dropEdit(photo.uri)
         assertTrue(!there())
+    }
+
+    /** Android keeps it for 30 days, and it can come back. */
+    @Test fun aPhotoInTheTrashKeepsItsOriginal() {
+        oldShot()
+        app.hideOldFiles()
+        val photo = app.photos().single()
+        app.edits.keep(photo, PhotoEdit(adjust = Adjust(exposure = 1f)))
+        media.trash(photo.uri, true)
+        assertEquals(0, app.photos().size)
+        app.dropEdit(photo.uri)
+        media.trash(photo.uri, false)
+        assertEquals(photo, app.photos().single())
+        // also when another copy of it is deleted
+        app.saveAgain(photo.original!!, Look("gold", "Gold", "Kodak"), CubeLut.identity(2), Settings(), PhotoEdit("gold"))
+        media.trash(photo.uri, true)
+        val copy = app.photos().single()
+        app.deletePhotos(listOf(copy), listOf(copy))
+        media.trash(photo.uri, false)
+        assertEquals(photo, app.photos().single())
+        app.deletePhotos(listOf(photo), listOf(photo))
+        assertTrue(media.names("downloads").none { "Original" in it })
     }
 
     @Test fun deletingAnEditLeavesTheOriginalOfAPhotoThatIsThere() {

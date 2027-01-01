@@ -293,13 +293,13 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     }
     // the app can be closed from here on without another word
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { keepAll() }
-    DisposableEffect(photo) { 
+    DisposableEffect(photo) {
         onDispose {
             keepAll()
             // not before, as Android may never give it again, and someone can go on from nothing
             if (photo.foreign) context.letGo(original)
         }
-     }
+    }
     fun leave() {
         if (working) return
         // whoever is next has to find it
