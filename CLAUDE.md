@@ -1,23 +1,22 @@
 # Working on Xlab
 
-A camera app for one phone, a Redmi Note 13 Pro 4G. It is not published. What it does is in [README.md](README.md), what was measured
+A camera app for Android phones. Today it is tuned for and tried on one of them, a Redmi Note 13 Pro 4G. It is not published. What it does is in [README.md](README.md), what was measured
 is in [docs/measurements.md](docs/measurements.md). The rules that must not move are in [docs/INVARIANTS.md](docs/INVARIANTS.md).
 
 ## What Xlab is
 
-A normal camera app with full control, RAW files, and a deep editor. Roja decided this on 30 December 2026. Before, it merged several RAW
-frames into one photo and gave that a film look. New work follows the new aim:
+A fast, reliable camera app for every Android phone from Android 10 on, with its own RAW pipeline and a deep editor. Roja decided this on
+1 January 2027. What is planned is in [docs/plans](docs/plans) and nowhere else: `xlab-universal-upgrade-prd.md` for the camera and
+`xlab-editor-prd.md` for the editor. Older plans no longer count.
 
-- **Taking a photo:** one frame, and the person decides as much as they like. The camera adds no film.
+- **Every phone:** read what the phone reports, and fall back to its own picture where it cannot do more. Only Roja's Redmi can be tried
+  today, so never say that Xlab works on another phone before someone tried it there.
 - **The photo:** looks good without editing and leaves room for it. Keep detail in bright and dark places, add no strong contrast or color.
+- **Taking a photo:** the person decides as much as they like. The camera adds no film.
+- **HDR, Night and merging stay** and may be improved.
 - **Editing:** goes deep. Films are presets there and nothing more.
-- **HDR, Night and merging:** still in the app, but no new work on them. They go last, in their own pull request, and only when Roja says so after
-  trying photos from one frame in the dark. Until then they must keep working. Fixing something that loses or breaks a photo is always fine.
-- **Developing stays:** it will make a photo from one RAW frame. Everything in `Develop.kt` and the files beside it is still needed.
 - **The interface of the camera stays** as it is, with small improvements. The editor got a new layout: presets, crop and edit at the bottom, and
-  masks to come. Roja chose it. Its icons, words and values are its own, and nothing of another app goes in here.
-
-What is planned and not there yet is in the README under "Where it is going". Move it up from there once it is in the app.
+  masks. Roja chose it. Its icons, words and values are its own, and nothing of another app goes in here.
 
 ## Who does what
 
@@ -96,10 +95,10 @@ stay plain.
 1. Speed and quality together. No photo gets slower or worse because of a new feature.
 2. The phone must not get hotter. Heat never blocks a photo or makes it smaller.
 3. Whoever is in the picture comes first.
-4. Keep detail, even if some grain stays, and more so with one frame. Warm light stays warm, black stays black.
+4. Keep detail, even if some grain stays. Warm light stays warm, black stays black.
 5. The glow a lens spreads around a lamp is taken out in the lamp's own color, weak or strong, when dark things lie in that glow. A pale ceiling with dark only far from the lamp still keeps its dark-ring guard. Kotlin in `Develop.kt` (and the helpers split from it: `Exposure.kt`, `Tone.kt`, `DenoiseDevelop.kt`, `FaceProtect.kt`) and C++ in `develop.h` (with `tone.h` and `denoise.h`) have to stay twins.
 
-### As long as HDR and Night are in the app
+### HDR and Night
 
 Night photos: `claude/night-blacks` (`41d2cf4`) averaged dark brightness over 18x18 pixels. On current `main` that calmed drawn black
 cloth from 9.3 to 4.5 levels of grain, and also cut 24-pixel folds from 0.85 to 0.75 and 2-pixel hairs from 0.78 to 0.65. It is not in
@@ -218,7 +217,7 @@ merged frame weights and the shading map.
 
 ## Hard Rules (Universal & Editor PRDs)
 
-The plans are in [docs/plans](docs/plans): `xlab-universal-upgrade-prd.md` (R1.1 and on) and `xlab-editor-prd.md` (E1.1 and on).
+They are for work on the two plans: R1.1 and on is the camera, E1.1 and on is the editor.
 
 - Implement **one PRD requirement ID per PR** (e.g., `R1.1` or `E1.1`). Never touch unrelated files.
 - Mark the requirement `- [x]` in its PRD file inside the same PR.
