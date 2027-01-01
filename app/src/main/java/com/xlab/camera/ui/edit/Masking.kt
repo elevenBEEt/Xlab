@@ -509,19 +509,41 @@ internal fun maskCover(ui: EditUi, t: EditTools): Cover? {
     // at once, as the red may be made before an effect would run
     if (timer != null) remember(timer, asked) { asked?.also { timer.wanted(Layer.RED, it, ui.edit) } }
     val covers = remember(source) { Covers() }
+    fun red(a: Asked, on: PackedImage, covers: Covers): Cover {
+        val covered = timer.part("the red, what it covers") { maskPicture(a.mask, on, covers) }
+        return Cover(timer.part("the red, its picture") { coverOf(covered, on.width, on.height, PhotoEdit(cut = a.cut, extras = a.extras), 0xff3b30, 0.5f) }).also { timer?.made(Layer.RED, it, a) }
+    }
     // one after the other, and only the newest, as a finger is faster than this
     LaunchedEffect(source, timer) {
         if (source == null) return@LaunchedEffect
         snapshotFlow { asked }.conflate().collect { a ->
-            made = if (a == null) null else a to withContext(Dispatchers.Default) {
-                val covered = timer.part("the red, what it covers") { maskPicture(a.mask, source.picture, covers) }
-                Cover(timer.part("the red, its picture") { coverOf(covered, source.picture.width, source.picture.height, PhotoEdit(cut = a.cut, extras = a.extras), 0xff3b30, 0.5f) }).also { timer?.made(Layer.RED, it, a) }
+            // the small one moves with the handles, and this one comes once the finger rests
+            if (a != null && a.mask.isPlain) {
+                delay(RESTS)
+                if (asked != a) return@collect
             }
+            made = if (a == null) null else a to withContext(Dispatchers.Default) { red(a, source.picture, covers) }
         }
     }
+    val now = asked
+    // circles and gradients need nothing of the photo but its shape, and so few pixels that they are there in the same frame as their handles
+    val shape = remember(source) { source?.picture?.let { p -> minOf(1f, SMALL_RED / maxOf(p.width, p.height)).let { ((p.width * it).toInt() to (p.height * it).toInt()).let { (w, h) -> PackedImage(w, h, IntArray(w * h)) } } } }
+    val fine = made?.takeIf { it.first == now }
+    val quick = remember(now, shape, timer) { if (now == null || shape == null || !now.mask.isPlain || fine != null) null else red(now, shape, Covers()) }
+    if (fine != null) return fine.second
+    if (quick != null) return quick
     // the last one stays while the next is made, but never that of another mask
     return made?.takeIf { wanted && it.first.at == listOf(t.mask, ui.edit.masks.size) }?.second
 }
+
+/** Made of circles and gradients only. */
+private val Mask.isPlain get() = pieces.isNotEmpty() && pieces.all { it.kind == PieceKind.RADIAL || it.kind == PieceKind.LINEAR }
+
+/** The longer side of the red that is made while a finger moves. */
+private const val SMALL_RED = 240f
+
+/** How long a finger has to rest until the fine one is made. */
+private const val RESTS = 120L
 
 private class Asked private constructor(val mask: Mask, val at: List<Int?>, val cut: Edit, val extras: Extras, private val key: Any) {
     // what it changes does not matter for what it covers

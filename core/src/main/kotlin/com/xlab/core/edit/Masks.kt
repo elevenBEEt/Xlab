@@ -240,7 +240,8 @@ fun maskPicture(mask: Mask, src: PackedImage, covers: Covers = Covers()): ByteAr
     val out = ByteArray(src.width * src.height)
     val weights = MaskWeights(mask, src, covers)
     covers.tidy()
-    parallelChunks(src.height, 16) { from, until ->
+    // a small one is there sooner than other threads are
+    parallelChunks(src.height, if (src.width * src.height < 60_000) src.height else 16) { from, until ->
         val w = FloatArray(src.width)
         val tmp = FloatArray(src.width)
         for (y in from until until) {
