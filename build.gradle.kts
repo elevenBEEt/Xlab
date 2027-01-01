@@ -34,7 +34,7 @@ tasks.register<JavaExec>("detekt") {
     detekt("--report", "txt:${report.get().asFile}")
 }
 tasks.register<JavaExec>("detektBaseline") {
-    description = "Accepts everything Detekt finds now. Only for code that was moved or became better"
+    description = "Accepts everything Detekt finds now. Only for code that was moved, see CLAUDE.md"
     detekt("--create-baseline")
 }
 tasks.register<JavaExec>("ktlint") {

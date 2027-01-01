@@ -1,4 +1,4 @@
-# Only these rules run. What the code broke when they came is in baseline.xml, and anything else fails.
+# Only these rules run. What the code broke when they came is in baseline.xml and passes.
 # The length of a file and !! are checked by tools/check_rules.py: Detekt has no rule for the first and cannot see the second from the
 # source alone.
 complexity:
