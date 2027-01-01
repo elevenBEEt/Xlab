@@ -52,8 +52,7 @@ internal fun App.afterEdit(photo: Photo) {
     runCatching { if (!editsNeed(original) && !isUsed(photo.name)) contentResolver.delete(original, null, null) }.onFailure { Diagnostics.log("Could not delete an original", it) }
 }
 
-/** Whether an edit needs this original, other than the one of the photo at [but]. */
-internal fun Context.editsNeed(original: Uri, but: Uri? = null) = (applicationContext as App).edits.edits.value.values.any { it.photo.original == original && it.photo.uri != but }
+internal fun Context.editsNeed(original: Uri) = (applicationContext as App).edits.edits.value.values.any { it.photo.original == original }
 
 /** After its last copy was deleted. The photo itself is not touched. */
 internal fun Context.forgetSource(uri: Uri) {

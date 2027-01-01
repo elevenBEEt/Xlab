@@ -636,11 +636,11 @@ class EditPageTest {
         slide("Exposure", 1f)
         rule.mainClock.advanceTimeBy(1_000)
         repeat(10) { Thread.sleep(60); rule.waitForIdle() }
-        // left before the clear picture of this one is there
+        // left at once, while the clear picture is still the one of the change before
         rule.mainClock.autoAdvance = false
-        slide("Exposure", 2f)
-        rule.mainClock.advanceTimeByFrame()
-        rule.onNodeWithContentDescription("Close the editor").performClick()
+        val change = rule.onNodeWithContentDescription("Exposure").fetchSemanticsNode().config[SemanticsActions.SetProgress].action!!
+        val close = rule.onNodeWithContentDescription("Close the editor").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        rule.runOnUiThread { change(2f); close() }
         rule.mainClock.advanceTimeByFrame()
         rule.mainClock.advanceTimeByFrame()
         app.edits.settle()

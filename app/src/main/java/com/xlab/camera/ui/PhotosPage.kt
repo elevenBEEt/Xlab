@@ -121,8 +121,8 @@ fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, leave:
         openEdit != null -> EditViewer(
             newest, newest.indexOf(openEdit), pictures,
             EditViewerActions(::back, { seen = null }, { seen = it.id }, { editing = it.photo }) { kept ->
-                val next = newest.indexOf(kept)
-                seen = (newest.getOrNull(next + 1) ?: newest.getOrNull(next - 1))?.id
+                // the viewer moves to the next one by itself, and stays open as long as this names one that is there
+                seen = newest.firstOrNull { it != kept }?.id
                 model.app.edits.drop(kept.photo.uri)
                 scope.launch(Dispatchers.IO) { model.app.afterEdit(kept.photo) }
             },

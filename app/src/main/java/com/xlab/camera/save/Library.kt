@@ -82,8 +82,8 @@ internal fun Context.isUsed(name: String): Boolean {
 fun Context.deletePhoto(photo: Photo, all: List<Photo>) {
     contentResolver.delete(photo.uri, null, null)
     if (photo.original == null || all.any { it.uri != photo.uri && it.original == photo.original }) return
-    // a photo that another app deleted can have left its edit behind
-    if (!photo.foreign && editsNeed(photo.original, but = photo.uri)) return
+    // dropEdit deletes the original with the last edit that needs it. A photo that another app deleted can have left its edit behind
+    if (!photo.foreign && editsNeed(photo.original)) return
     if (photo.foreign) forgetSource(photo.original) else contentResolver.delete(photo.original, null, null)
 }
 
