@@ -1,12 +1,16 @@
 package com.xlab.camera.save
 
+import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import android.provider.MediaStore
 import android.util.LruCache
 import android.util.Size
+import com.xlab.camera.App
 import com.xlab.camera.Diagnostics
 import com.xlab.core.save.shotOf
 
@@ -73,18 +77,20 @@ private fun Context.sizeOf(uri: Uri): Long = contentResolver.openFileDescriptor(
 /** Whether a photo of the same shot as this one is there. Not knowing is an error, as an original may be deleted after this. */
 internal fun Context.isUsed(name: String): Boolean {
     val shot = checkNotNull(shotOf(name)) { "$name is no photo of Xlab" }
-    return checkNotNull(contentResolver.query(
-        pictures, arrayOf(MediaStore.MediaColumns._ID), "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?", arrayOf("$PHOTOS/", "$shot%"), null,
-    )) { "The photos could not be listed" }.use { it.count > 0 }
+    val asked = Bundle().apply {
+        putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?")
+        putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf("$PHOTOS/", "$shot%"))
+        // what is in the trash can come back
+        if (Build.VERSION.SDK_INT >= 30) putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+    }
+    return checkNotNull(contentResolver.query(pictures, arrayOf(MediaStore.MediaColumns._ID), asked, null)) { "The photos could not be listed" }.use { it.count > 0 }
 }
 
 /** Deletes a photo, and its original too unless another copy still uses it. A photo from elsewhere always stays. */
 fun Context.deletePhoto(photo: Photo, all: List<Photo>) {
     contentResolver.delete(photo.uri, null, null)
     if (photo.original == null || all.any { it.uri != photo.uri && it.original == photo.original }) return
-    // dropEdit deletes the original with the last edit that needs it. A photo that another app deleted can have left its edit behind
-    if (!photo.foreign && editsNeed(photo.original)) return
-    if (photo.foreign) forgetSource(photo.original) else contentResolver.delete(photo.original, null, null)
+    if (photo.foreign) forgetSource(photo.original) else (applicationContext as App).afterDeleting(photo)
 }
 
 /** Deletes several. An original shared by some of them goes with the last one. [gone] hears of each that is really deleted. */
