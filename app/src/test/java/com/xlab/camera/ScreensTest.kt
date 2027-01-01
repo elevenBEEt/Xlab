@@ -650,6 +650,51 @@ class ScreensTest {
         rule.onNodeWithText("Edit").assertIsDisplayed()
     }
 
+    @Test fun aTimeIsSaidAsSomeoneWouldSayIt() {
+        val zone = java.time.ZoneId.of("Asia/Kolkata")
+        fun at(text: String) = java.time.LocalDateTime.parse(text).atZone(zone).toInstant().toEpochMilli()
+        val now = at("2027-01-01T13:40:00")
+        for ((then, said) in listOf(
+            "2027-01-01T13:39:30" to "Just now", "2027-01-01T13:35:00" to "5 min ago", "2027-01-01T12:41:00" to "59 min ago", "2027-01-01T11:30:00" to "2 h ago", "2026-12-31T23:59:00" to "Yesterday",
+            "2026-12-31T00:01:00" to "Yesterday", "2026-12-30T23:59:00" to "30 Dec 2026", "2027-01-01T14:00:00" to "Just now",
+        )) assertEquals(said, com.xlab.camera.ui.ago(at(then), now, zone))
+        assertEquals("10 min ago", com.xlab.camera.ui.ago(at("2026-12-31T23:55:00"), at("2027-01-01T00:05:00"), zone))
+        assertEquals("2 Mar", com.xlab.camera.ui.ago(at("2027-03-02T10:00:00"), at("2027-04-02T10:00:00"), zone))
+    }
+
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 1f) fun editsFitOnASmallScreen() = edits("small")
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 2f) fun editsFitWithTheLargestText() = edits("largest")
+
+    private fun edits(size: String) {
+        val now = System.currentTimeMillis()
+        val kept = List(5) { com.xlab.camera.save.KeptEdit("$it", album[it], now - it * it * 5_000_000L - 300_000, "") }
+        val pictures = com.xlab.camera.ui.EditPictures({ k, _ -> tone(k.id.toInt()) }, { tone(7) })
+        var page by mutableStateOf("grid")
+        var tab by mutableStateOf(com.xlab.camera.ui.PhotoTab.EDITS)
+        show("edits-$size") {
+            when (page) {
+                "grid" -> com.xlab.camera.ui.EditsGrid(kept, pictures, {}, {}) { com.xlab.camera.ui.PhotoTabs(tab) { tab = it } }
+                "none" -> com.xlab.camera.ui.EditsGrid(emptyList(), pictures, {}, {}) { com.xlab.camera.ui.PhotoTabs(tab) { tab = it } }
+                else -> com.xlab.camera.ui.EditViewer(kept, 1, pictures, com.xlab.camera.ui.EditViewerActions())
+            }
+        }
+        repeat(5) { Thread.sleep(50); rule.waitForIdle() }
+        picture("edits-$size")
+        rule.onNodeWithText("Edits").assertIsDisplayed().assertIsSelected()
+        rule.onNodeWithText("Xlab").assertIsDisplayed().performClick()
+        assertEquals(com.xlab.camera.ui.PhotoTab.XLAB, tab)
+        for (name in listOf("none", "viewer")) {
+            page = name
+            repeat(5) { Thread.sleep(50); rule.waitForIdle() }
+            picture("edits-$name-$size")
+        }
+        for (name in listOf("Keep editing", "Delete edit", "Hold to see the original")) {
+            val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            rule.onNodeWithText(name, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(results)
+            assertEquals(name.length, results.single().getLineEnd(0, visibleEnd = true))
+        }
+    }
+
     @Test fun zoomedPhotoMovesInsteadOfSwiping() {
         show("photo-zoom") { PhotoViewer(album, 0, 0, source, ViewerActions()) }
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Photo 1 of 8").fetchSemanticsNodes().isNotEmpty() }
@@ -1167,7 +1212,7 @@ class ScreensTest {
             when (page) {
                 "camera" -> CameraScreen(CameraUi(Settings(), thumbnail = several[3], tilt = { 0f }), CameraActions(), live)
                 "edit" -> EditPhoto(EditUi(inGold, PhotoEdit("gold", 0.8f), looks, films, canUndo = true), EditActions(), 38.dp)
-                "photos" -> PhotoGrid(roll, 0, pictures, {}, {})
+                "photos" -> PhotoGrid(roll, 0, pictures, {}, {}, bottom = { com.xlab.camera.ui.PhotoTabs(com.xlab.camera.ui.PhotoTab.XLAB) {} })
                 else -> SettingsScreen(Settings(), looks, SettingsActions())
             }
         }

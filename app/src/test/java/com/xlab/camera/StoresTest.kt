@@ -69,6 +69,63 @@ class StoresTest {
         assertEquals(setOf(photo(2).uri), EditStore(app).edits.value.keys)
     }
 
+    @Test fun onlyThePictureOfTheLastChangeIsShown() {
+        fun plain(c: Int) = Bitmap.createBitmap(600, 800, Bitmap.Config.ARGB_8888).apply { eraseColor(c) }
+        fun names() = java.io.File(app.filesDir, "edits").list()!!.filter { "jpg" in it }
+        val store = EditStore(app)
+        val uri = photo(1).uri
+        fun now() = store.edits.value.getValue(uri)
+        store.keep(photo(1), warm(0.1f))
+        val first = now()
+        store.paint(first, plain(android.graphics.Color.RED))
+        // there at once, also before its file is
+        store.picture(first, 400)!!.getPixel(5, 5).let { assertTrue(Integer.toHexString(it), it shr 16 and 255 > 240 && it and 255 < 15) }
+        store.settle()
+        store.picture(now(), 400)!!.let { assertEquals(300 to 400, it.width to it.height) }
+        assertEquals(now().changed, now().drawn)
+        assertEquals(now(), EditStore(app).edits.value.getValue(uri))
+        // changed again: the old picture is not what it looks like
+        store.keep(photo(1), warm(0.2f))
+        assertEquals(null, store.picture(now(), 400))
+        store.paint(now(), plain(android.graphics.Color.BLUE))
+        // one that comes too late is not kept
+        store.paint(first, plain(android.graphics.Color.GREEN))
+        store.settle()
+        val left = store.picture(now(), 400)!!.getPixel(5, 5)
+        assertTrue(Integer.toHexString(left), left and 255 > 200 && left shr 8 and 255 < 50)
+        assertEquals(1, names().size)
+        store.drop(uri)
+        store.settle()
+        assertEquals(emptyList<String>(), java.io.File(app.filesDir, "edits").list()!!.toList())
+    }
+
+    /** Android can count its addresses anew, and then one leads to another photo. */
+    @Test fun anEditBelongsToItsNameAndNotToAnAddress() {
+        fun uri(n: Int) = android.net.Uri.parse("content://photos/$n")
+        fun shot(n: Int) = "XLAB_20261225_07000${n}_000"
+        fun taken(n: Int, at: Int) = com.xlab.camera.save.Photo(uri(at), "${shot(n)}_Photo_Normal.jpg", uri(at + 100))
+        val store = EditStore(app)
+        for (n in 1..3) store.keep(taken(n, n), warm(n / 10f))
+        val import = com.xlab.camera.save.Photo(uri(50), "", uri(50), foreign = true)
+        store.keep(import, warm(0.9f))
+        // the first two changed places, the third is gone, and a new photo has its address
+        val now = listOf(taken(1, 2), taken(2, 1), taken(4, 3))
+        store.match(now, (now.associate { com.xlab.core.save.shotOf(it.name)!! to it.original!! } + (shot(3) to uri(200))))
+        store.settle()
+        for (s in listOf(store, EditStore(app))) {
+            assertEquals(listOf(warm(0.1f), warm(0.2f), null, warm(0.9f)), listOf(s.of(uri(2)), s.of(uri(1)), s.of(uri(3)), s.of(uri(50))))
+            assertEquals(4, s.edits.value.size)
+            assertEquals(uri(200), s.edits.value.values.single { it.photo.name == taken(3, 3).name }.photo.original)
+            assertEquals(uri(102), s.edits.value.getValue(uri(2)).photo.original)
+        }
+        // when the third is there again, it has its edit
+        store.match(now + taken(3, 7), emptyMap())
+        assertEquals(warm(0.3f), store.of(uri(7)))
+        // nothing could be listed, and nothing is lost
+        store.match(emptyList(), emptyMap())
+        assertEquals(4, store.edits.value.size)
+    }
+
     @Test fun aBrokenEditCostsNoOther() {
         EditStore(app).run { keep(photo(1), warm(0.5f)); settle() }
         java.io.File(app.filesDir, "edits/7.edit").writeText("photo=content://photos/9\nedit=")

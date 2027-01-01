@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -50,6 +51,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -87,15 +89,15 @@ import kotlinx.coroutines.withContext
 /** Reads pictures off the main thread. Null while loading or when the file is gone. */
 class PictureSource(val small: (Uri) -> Bitmap?, val large: (uri: Uri, longSide: Int) -> Bitmap?)
 
-private const val FIT = 2200
+internal const val FIT = 2200
 
 @Composable
-private fun load(key: Any, read: () -> Bitmap?): Bitmap? =
+internal fun load(key: Any, read: () -> Bitmap?): Bitmap? =
     produceState<Bitmap?>(null, key) { value = withContext(Dispatchers.IO) { read() } }.value
 
 /** A small label on the photo itself, readable on bright and dark pictures alike. */
 @Composable
-private fun PhotoLabel(text: String, modifier: Modifier) = Text(
+internal fun PhotoLabel(text: String, modifier: Modifier) = Text(
     text, modifier.background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(horizontal = 8.dp, vertical = 2.dp),
     color = Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1,
 )
@@ -125,6 +127,8 @@ fun PhotoGrid(
     pick: () -> Unit = {},
     /** Those with an edit that was kept. */
     edited: Set<Uri> = emptySet(),
+    /** Below the photos, unless some are being chosen. */
+    bottom: @Composable () -> Unit = {},
 ) = Column(Modifier.fillMaxSize()) {
     val grid = rememberLazyGridState()
     val haptic = LocalHapticFeedback.current
@@ -209,12 +213,13 @@ fun PhotoGrid(
     }
     if (saving > 0) Text(savingNote(saving), Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = Quiet, style = MaterialTheme.typography.bodyMedium)
     if (photos.isEmpty()) {
-        Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+        Column(Modifier.weight(1f).fillMaxWidth().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
             GlyphIcon(Glyph.GRID, Modifier.padding(bottom = 14.dp).size(40.dp), Track)
             Text("No photos yet", style = MaterialTheme.typography.titleLarge)
             Text("Photos you take with Xlab appear here. You can also edit any other photo on your phone.", Modifier.padding(top = 6.dp, bottom = 16.dp), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
             TextAction("Import", onClick = pick)
         }
+        bottom()
         return@Column
     }
     Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -265,6 +270,7 @@ fun PhotoGrid(
             FilledAction("Delete (${chosen.size})", enabled = chosen.isNotEmpty()) { asking = true }
         }
     }
+    if (!selecting) bottom()
     if (asking) AlertDialog(
         onDismissRequest = { asking = false }, containerColor = Raised,
         title = { Text(if (chosen.size == 1) "Delete 1 photo?" else "Delete ${chosen.size} photos?") },
@@ -312,6 +318,7 @@ class ViewerActions(
     val share: (Photo) -> Unit = {},
     val edit: (Photo) -> Unit = {},
     val delete: (Photo) -> Unit = {},
+    val seeEdit: (Photo) -> Unit = {},
 )
 
 /** Such as 25 Dec 2026, 07:00. */
@@ -337,7 +344,11 @@ fun PhotoViewer(photos: List<Photo>, at: Int, saving: Int, source: PictureSource
     }
     if (saving > 0) Text(savingNote(saving), Modifier.fillMaxWidth(), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
     HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), key = { photos[it].uri.toString() }, pageSpacing = 16.dp) { page ->
-        ZoomPicture(photos[page], "Photo ${page + 1} of ${photos.size}", source)
+        val p = photos[page]
+        Box {
+            ZoomPicture(p.uri, "Photo ${page + 1} of ${photos.size}") { source.large(p.uri, it) }
+            if (p.uri in edited) PicturePill("See your edit", Modifier.align(Alignment.BottomCenter)) { act.seeEdit(p) }
+        }
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
         @Composable fun action(glyph: Glyph, name: String, enabled: Boolean = true, onClick: () -> Unit) =
@@ -356,22 +367,30 @@ fun PhotoViewer(photos: List<Photo>, at: Int, saving: Int, source: PictureSource
     )
 }
 
+/** Something to do, or to know, on the picture itself. */
 @Composable
-private fun ZoomPicture(photo: Photo, name: String, source: PictureSource) {
-    val uri = photo.uri
+internal fun PicturePill(text: String, modifier: Modifier, tap: (() -> Unit)? = null) = Box(
+    modifier.padding(bottom = 16.dp).clip(CircleShape).background(Ink.copy(alpha = 0.75f)).then(if (tap == null) Modifier else Modifier.clickable(role = Role.Button, onClick = tap))
+        .heightIn(min = if (tap == null) 32.dp else 48.dp).padding(horizontal = 16.dp),
+    Alignment.Center,
+) { Text(text, color = Bright, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+
+@Composable
+internal fun ZoomPicture(key: Any, name: String, /** Lies over it, also when zoomed. */ over: Bitmap? = null, held: (Boolean) -> Unit = {}, read: (longSide: Int) -> Bitmap?) {
+    val hold by rememberUpdatedState(held)
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
-    val fit = load(uri) { source.large(uri, FIT) }
+    val fit = load(key) { read(FIT) }
     // every pixel, but only once someone looks closely
     val close = scale > 1.5f
-    val full = load(uri to close) { if (close) source.large(uri, Int.MAX_VALUE) else null }
+    val full = load(key to close) { if (close) read(Int.MAX_VALUE) else null }
     fun move(newScale: Float, pan: Offset, size: IntSize) {
         scale = newScale.coerceIn(1f, 8f)
         val reach = Offset(size.width * (scale - 1f) / 2f, size.height * (scale - 1f) / 2f)
         offset = Offset((offset.x + pan.x).coerceIn(-reach.x, reach.x), (offset.y + pan.y).coerceIn(-reach.y, reach.y))
     }
     Box(
-        Modifier.fillMaxSize().clipToBounds().pointerInput(uri) {
+        Modifier.fillMaxSize().clipToBounds().pointerInput(key) {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false)
                 do {
@@ -383,15 +402,17 @@ private fun ZoomPicture(photo: Photo, name: String, source: PictureSource) {
                     }
                 } while (event.changes.any { it.pressed })
             }
-        }.pointerInput(uri) {
-            detectTapGestures(onDoubleTap = { tap ->
+        }.pointerInput(key) {
+            detectTapGestures(onPress = {
+                try { awaitRelease() } finally { hold(false) }
+            }, onLongPress = { hold(true) }, onDoubleTap = { tap ->
                 if (scale > 1f) move(1f, Offset.Zero, size)
                 else move(3f, Offset(size.width / 2f - tap.x, size.height / 2f - tap.y) * 2f, size)
             })
         },
         Alignment.Center,
     ) {
-        (full ?: fit)?.let {
+        (over ?: full ?: fit)?.let {
             Box(Modifier.aspectRatio(it.width.toFloat() / it.height)) {
                 Image(it.asImageBitmap(), name, Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y })
             }

@@ -25,7 +25,9 @@ import com.xlab.camera.save.CloseUp
 import com.xlab.camera.save.Photo
 import com.xlab.camera.save.dateOf
 import com.xlab.camera.save.editOf
+import com.xlab.camera.save.letGo
 import com.xlab.camera.save.loadOriginal
+import com.xlab.camera.save.mayReadLater
 import com.xlab.camera.save.openedAt
 import com.xlab.camera.save.photos
 import com.xlab.camera.save.saveAgain
@@ -271,8 +273,18 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     fun keep() {
         val now = history.now
         if (now == (written.value ?: return)) return
-        if (now == start) model.app.edits.drop(photo.uri) else model.app.edits.keep(photo, now)
+        if (now == start) model.app.edits.drop(photo.uri) else {
+            if (photo.foreign && photo.uri !in model.app.edits.edits.value) context.mayReadLater(original)
+            model.app.edits.keep(photo, now)
+        }
         written.value = now
+    }
+    /** Also keeps what is on the screen, if that is the edit as it is now. */
+    fun keepAll() {
+        keep()
+        val kept = model.app.edits.edits.value[photo.uri] ?: return
+        val picture = shown ?: return
+        if (kept.drawn != kept.changed && clear == Sight(history.now, false) && written.value == history.now) model.app.edits.paint(kept, picture)
     }
     LaunchedEffect(edit) {
         // not with every move of a finger
@@ -280,10 +292,19 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
         keep()
     }
     // the app can be closed from here on without another word
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { keep() }
-    DisposableEffect(photo) { onDispose { keep() } }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { keepAll() }
+    DisposableEffect(photo) { 
+        onDispose {
+            keepAll()
+            // not before, as Android may never give it again, and someone can go on from nothing
+            if (photo.foreign) context.letGo(original)
+        }
+     }
     fun leave() {
-        if (!working) cancel()
+        if (working) return
+        // whoever is next has to find it
+        keepAll()
+        cancel()
     }
     BackHandler(onBack = ::leave)
     EditPhoto(
