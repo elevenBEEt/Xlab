@@ -239,7 +239,7 @@ They are for work on the two plans: R1.1 and on is the camera, E1.1 and on is th
 - Never assume `CAMERA_ID = "0"`, Redmi noise constants, or fixed RAW buffer counts.
 - Validate inputs at the JNI boundary before passing them into C++ (`-ffast-math` assumes no NaN/Inf).
 - Run `tools/related_tests.py` before opening a PR. Before merging, Jeli runs `./gradlew --offline --parallel --continue test lint :app:assembleRelease` where the full check is needed (plus `tools/mutation-check.sh` if `:core` or C++ changed).
-- Run `python3 tools/check_rules.py --diff` before opening or approving any PR. It must exit 0.
+- Run `python3 tools/check_rules.py --diff` and `python3 tools/pr_scope.py` before opening or approving any PR. `check_rules.py` must exit 0.
 
 ## Never in this repository
 
