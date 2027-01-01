@@ -1124,6 +1124,8 @@ class EditPageTest {
         fun answer(reasonAfter: Boolean) {
             val question = shadow.lastRequestedPermission
             system.setShouldShowRequestPermissionRationale(seeAll, reasonAfter)
+            // as Android does with an answer, or it takes the next question for one too many
+            org.robolectric.util.ReflectionHelpers.setField(android.app.Activity::class.java, activity, "mHasCurrentPermissionsRequest", false)
             rule.runOnUiThread { activity.onRequestPermissionsResult(question.requestCode, question.requestedPermissions, IntArray(2) { android.content.pm.PackageManager.PERMISSION_DENIED }) }
             rule.waitForIdle()
         }

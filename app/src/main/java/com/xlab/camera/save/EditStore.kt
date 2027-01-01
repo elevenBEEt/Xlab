@@ -49,7 +49,7 @@ class EditStore(context: Context, private val failed: (Throwable) -> Unit = {}) 
     @Synchronized fun match(photos: List<Photo>, originals: Map<String, Uri>) {
         val named = photos.associateBy { it.name }
         val addresses = photos.map { it.uri }.toSet()
-        move({ named[it.name]?.uri == it.uri }) { kept, _ ->
+        move({ if (named[it.name]?.uri == it.uri) 0 else 1 }) { kept, _ ->
             val was = kept.photo
             // a photo from elsewhere is not among these
             if (was.inGallery()) return@move if (was.uri in addresses) kept.nowhere() else was
@@ -69,7 +69,7 @@ class EditStore(context: Context, private val failed: (Throwable) -> Unit = {}) 
         fun time(p: Photo) = p.name.substringBefore(" ")
         val named = photos.groupBy { it.name }
         val addressed = photos.associateBy { it.uri }
-        move({ addressed[it.uri]?.name == it.name }) { kept, taken ->
+        move({ if (addressed[it.uri]?.name == it.name) 0 else if (it.name in named) 1 else 2 }) { kept, taken ->
             val was = kept.photo
             val there = addressed[was.uri]
             when {
@@ -88,10 +88,10 @@ class EditStore(context: Context, private val failed: (Throwable) -> Unit = {}) 
     /** One of Xlab's own can have the same for both too, when it has neither its address nor its original any more. */
     private fun Photo.inGallery() = foreign && uri == original
 
-    /** Gives each edit the photo that was [found] for it, those that stay first. Two at one address would be one edit less. */
-    private fun move(stays: (Photo) -> Boolean, found: (KeptEdit, taken: Set<Uri>) -> Photo) {
+    /** Gives each edit the photo that was [found] for it, the surest first: a lower [turn]. Two at one address would be one edit less. */
+    private fun move(turn: (Photo) -> Int, found: (KeptEdit, taken: Set<Uri>) -> Photo) {
         val all = LinkedHashMap<Uri, KeptEdit>()
-        for (kept in state.value.values.sortedByDescending { stays(it.photo) }) {
+        for (kept in state.value.values.sortedBy { turn(it.photo) }) {
             val now = found(kept, all.keys).let { if (it.uri in all) kept.nowhere() else it }
             all[now.uri] = if (now == kept.photo) kept else kept.copy(photo = now).also(::write)
         }

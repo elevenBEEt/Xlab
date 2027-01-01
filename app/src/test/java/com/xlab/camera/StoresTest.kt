@@ -156,8 +156,10 @@ class StoresTest {
         val store = EditStore(app)
         val copies = listOf(1, 2).map { photo(it, 100, "DCIM/Camera/a.jpg") }
         store.keep(copies[0], warm(0.1f))
-        store.matchGallery(copies)
-        assertEquals(warm(0.1f), store.of(uri(1)))
+        for (order in listOf(copies, copies.reversed())) {
+            store.matchGallery(order)
+            assertEquals(warm(0.1f), store.of(uri(1)))
+        }
         store.keep(copies[1], warm(0.2f))
         // the card is taken out, and comes back with another address
         for (there in listOf(copies.take(1), copies.drop(1), listOf(copies[0], copies[1].copy(uri = uri(3), original = uri(3))))) {
@@ -180,6 +182,31 @@ class StoresTest {
         for (n in 1..3) store.keep(photo(n, 100, "DCIM/Camera/a$n.jpg"), warm(n / 10f))
         store.matchGallery((1..3).map { photo(it + 1, 100, "DCIM/Camera/a$it.jpg") })
         for (s in store.both()) assertEquals(listOf(null, warm(0.1f), warm(0.2f), warm(0.3f)), (1..4).map { s.of(uri(it)) })
+    }
+
+    /** The surest goes first, whichever edit is older. */
+    @Test fun theEditWithTheNameGetsThePhoto() {
+        val store = EditStore(app)
+        // the second of two quick photos has the address of the first, which was deleted
+        store.keep(photo(1, 100, "DCIM/Camera/a1.jpg"), warm(0.1f))
+        store.keep(photo(2, 100, "DCIM/Camera/a2.jpg"), warm(0.2f))
+        store.matchGallery(listOf(photo(1, 100, "DCIM/Camera/a2.jpg")))
+        for (s in store.both()) assertEquals(warm(0.2f) to 2, s.of(uri(1)) to s.edits.value.size)
+    }
+
+    @Test fun anEditWhoseCopyIsGoneTakesNoPhotoAway() {
+        val store = EditStore(app)
+        store.keep(photo(9, 100, "DCIM/Camera/a.jpg"), warm(0.9f))
+        store.keep(photo(1, 100, "DCIM/Camera/a.jpg"), warm(0.1f))
+        store.matchGallery(listOf(photo(1, 100, "DCIM/Camera/a.jpg")))
+        for (s in store.both()) assertEquals(listOf(warm(0.1f), warm(0.9f)), listOf(1, 9).map { s.of(uri(it)) })
+    }
+
+    @Test fun aPhotoOfXlabGetsNoEditFromTheGallery() {
+        val store = EditStore(app)
+        store.keep(photo(1, 100, "DCIM/Camera/a.jpg"), warm(0.1f))
+        store.match(listOf(com.xlab.camera.save.Photo(uri(1), "XLAB_20261225_070001_000_Photo_Normal.jpg", null)), emptyMap())
+        for (s in store.both()) assertEquals(null to 1, s.of(uri(1)) to s.edits.value.size)
     }
 
     /** Both lists come from Android's one, so an address of one can turn up in the other. */
