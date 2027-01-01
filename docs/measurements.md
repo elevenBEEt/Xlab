@@ -1170,13 +1170,13 @@ gradient, light, color, noise and sharpening take as long as before.
 ## The red of circles and gradients moves with the handles
 
 `EditTimerTest.aDraggedMaskAndABrushAreMeasured`, drawn photo of 600x450, the test's clock of 16 ms a frame: the red was 32 ms behind the
-handles and is 0 ms behind them now. While a finger moves, a red of at most 240 pixels is made in the frame that draws the handles. The fine
-one of 900 pixels follows once nothing moved for 120 ms.
+handles and is 0 ms behind them now. While a finger moves, a red of 240 places along the longer side of what is kept of the photo is made in
+the frame that draws the handles. The fine one of 900 pixels follows once nothing moved for 120 ms.
 
-The small one costs 0.7 ms on a computer with 4 cores, and 1.7 ms with a tilted or straightened photo (median of 199, drawn mask of a circle
-and a gradient). The worst of them took 10 ms, the first ones not counted. It is made where the screen is drawn, and was not measured on
-the phone.
+Each place is looked up in the original by itself. Stretched to the same size, that is off from the fine one by at most 2 of 127 levels of red
+and by 0.1 on average: a circle and a gradient, joined in 4 ways, each also turned inside out, with and without a border, 9 ways to cut and
+turn, up to zoom 6, with the edge of the photo. Where a white border ends was left out, as the small one is softer there. A first way, cut out
+of a small copy of the whole photo, left up to 7 % of the photo without red at zoom 6.
 
-The small one is cut at its own whole pixels, so it is laid where they are on the photo. Stretched to the same size, it is off from the fine
-one by at most 6 of 127 levels of red and by 0.5 on average: 4 masks, each also turned inside out, with and without a border, 6 ways to cut
-and turn. Without that, a photo that is straightened and cut by 1.6 was off by 13.
+On a computer with 4 cores the small one takes 0.34 ms, 0.40 for 95 of 100, and 5.9 at worst. Where its places lie takes 1.7 ms, once for
+each cut. Both are made where the screen is drawn, and were not measured on the phone.
