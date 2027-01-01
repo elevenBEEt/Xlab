@@ -221,6 +221,8 @@ merged frame weights and the shading map.
   and is not the phone's hold. On the Redmi Note 13 Pro 4G, a photo taken while the phone holds 4 of 8 cores should say that in
   the test note and end with 4 threads. The test note ends with how many threads ran.
 - The app is built and signed by the developing session with `tools/sign.sh`, not by GitHub.
+- While the plans are worked on, Roja gets no app after a single requirement. The APK, with short steps to try on the Redmi, goes to them once
+  every requirement of a phase (all of `R1.x`, or all of `E1.x`) is `[x]` on `main`.
 - Never leave comments or markdown docs to justify skipping a real fix. Either fix the code and prove it with tests, or say
   plainly what is blocked.
 - Test the tests. Plant bugs on purpose and check that the tests fail when the behaviour breaks, instead of passing by accident.
@@ -239,7 +241,8 @@ They are for work on the two plans: R1.1 and on is the camera, E1.1 and on is th
 - Never assume `CAMERA_ID = "0"`, Redmi noise constants, or fixed RAW buffer counts.
 - Validate inputs at the JNI boundary before passing them into C++ (`-ffast-math` assumes no NaN/Inf).
 - Run `tools/related_tests.py` before opening a PR. Before merging, Jeli runs `./gradlew --offline --parallel --continue test lint :app:assembleRelease` where the full check is needed (plus `tools/mutation-check.sh` if `:core` or C++ changed).
-- Run `python3 tools/check_rules.py --diff` before opening or approving any PR. It must exit 0.
+- Run `python3 tools/check_rules.py --diff --base origin/main` and `python3 tools/pr_scope.py --base origin/main` (after `git fetch`) before
+  opening or approving any PR. `check_rules.py` must exit 0.
 
 ## Never in this repository
 
