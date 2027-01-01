@@ -274,7 +274,7 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
-        camera.close()
+        camera.shutDown()
         sound.release()
     }
 }

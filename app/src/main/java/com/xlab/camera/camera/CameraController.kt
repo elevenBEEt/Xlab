@@ -1,6 +1,5 @@
 package com.xlab.camera.camera
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.ImageFormat
 import android.graphics.SurfaceTexture
@@ -19,7 +18,6 @@ import android.media.Image
 import android.media.ImageReader
 import android.os.Build
 import android.os.Handler
-import android.os.HandlerThread
 import android.util.Range
 import android.util.Size
 import android.view.Surface
@@ -47,10 +45,8 @@ import com.xlab.core.face.Area
 import com.xlab.core.night.Shot
 import com.xlab.core.raw.Spot
 import com.xlab.core.render.viewToSensor
-import java.util.concurrent.Executor
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
-import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -198,9 +194,8 @@ private class Collector(private val shots: Int, private val wantYuv: Boolean, pr
 
 class CameraController(context: Context) {
     private val manager = context.getSystemService(CameraManager::class.java)
-    private val thread = HandlerThread("camera").apply { start() }
-    val handler = Handler(thread.looper)
-    private val executor = Executor { handler.post(it) }
+    private val opener = DeviceOpener(manager)
+    val handler: Handler get() = opener.handler
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val lock = Mutex()
 
@@ -209,6 +204,8 @@ class CameraController(context: Context) {
     val characteristics: CameraCharacteristics by lazy { manager.getCameraCharacteristics(CAMERA_ID) }
     val sensorOrientation: Int by lazy { characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90 }
 
+    /** Set by [shutDown]. */
+    private var over = false
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var preview: Surface? = null
@@ -275,11 +272,12 @@ class CameraController(context: Context) {
     fun open(surface: Surface) {
         scope.launch {
             lock.withLock {
+                if (over) return@withLock
                 closeNow()
                 preview = surface
                 state.value = CameraState.Opening
                 runCatching {
-                    withTimeout(8_000) { device = openDevice() }
+                    withTimeout(8_000) { device = opener.open(surface, ::lost) }
                     startStreams()
                 }.onSuccess {
                     state.value = CameraState.Ready
@@ -292,6 +290,25 @@ class CameraController(context: Context) {
         // ends a capture that is still waiting, so the camera is free for other apps at once
         collector?.done?.completeExceptionally(IllegalStateException("The camera was closed"))
         scope.launch { lock.withLock { closeNow() } }
+    }
+
+    /** Closes the camera for good: its thread ends as well, and nothing opens it again. */
+    fun shutDown() {
+        close()
+        scope.launch {
+            lock.withLock { over = true }
+            opener.end()
+        }
+    }
+
+    /** Runs [then] once the camera has let go of [surface]. Closing it is up to [close], before or after this. */
+    fun letGo(surface: Surface, then: () -> Unit) {
+        scope.launch {
+            // an opening that was asked for earlier still gets the surface
+            lock.withLock { }
+            opener.letGoOf(surface)
+            then()
+        }
     }
 
     /** Where the person tapped, on the picture as the sensor sees it, while focus and brightness are taken from there. */
@@ -954,31 +971,9 @@ class CameraController(context: Context) {
         )
     }
 
-    @SuppressLint("MissingPermission") // the screen asks for permission before calling open()
-    private suspend fun openDevice(): CameraDevice = suspendCancellableCoroutine { c ->
-        manager.openCamera(
-            CAMERA_ID,
-            executor,
-            object : CameraDevice.StateCallback() {
-                override fun onOpened(camera: CameraDevice) {
-                    if (c.isActive) c.resume(camera) else camera.close()
-                }
-
-                override fun onDisconnected(camera: CameraDevice) = lost(camera, c, "Another app is using the camera")
-
-                override fun onError(camera: CameraDevice, error: Int) = lost(camera, c, "Camera error $error")
-            },
-        )
-    }
-
-    private fun lost(camera: CameraDevice, c: CancellableContinuation<CameraDevice>, message: String) {
-        camera.close()
-        if (c.isActive) {
-            c.resumeWithException(IllegalStateException(message))
-        } else {
-            collector?.done?.completeExceptionally(IllegalStateException(message))
-            scope.launch { if (device === camera) fail(message, null) }
-        }
+    private fun lost(camera: CameraDevice, message: String) {
+        collector?.done?.completeExceptionally(IllegalStateException(message))
+        scope.launch { if (device === camera) fail(message, null) }
     }
 
     private suspend fun configure(surfaces: List<Surface>): CameraCaptureSession = withTimeout(6_000) {
@@ -995,9 +990,9 @@ class CameraController(context: Context) {
                     }
                 }
             }
-            checkNotNull(device) { "The camera was closed" }.createCaptureSession(
-                SessionConfiguration(SessionConfiguration.SESSION_REGULAR, surfaces.map { OutputConfiguration(it) }, executor, callback),
-            )
+            val outputs = surfaces.map { OutputConfiguration(it) }
+            checkNotNull(device) { "The camera was closed" }
+                .createCaptureSession(SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs, opener.executor, callback))
         }
     }
 
