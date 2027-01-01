@@ -26,6 +26,7 @@ import com.xlab.camera.Diagnostics
 import com.xlab.camera.save.GalleryPhoto
 import com.xlab.camera.save.Photo
 import com.xlab.camera.save.Sees
+import com.xlab.camera.save.afterEdit
 import com.xlab.camera.save.deletePhotos
 import com.xlab.camera.save.dropEdit
 import com.xlab.camera.save.gallery
@@ -176,9 +177,10 @@ fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, leave:
         openEdit != null -> EditViewer(
             newest, newest.indexOf(openEdit), pictures,
             EditViewerActions(::back, { seen = null }, { seen = it.id }, { editing = it.photo }) { kept ->
-                val next = newest.indexOf(kept)
-                seen = (newest.getOrNull(next + 1) ?: newest.getOrNull(next - 1))?.id
-                model.app.dropEdit(kept.photo.uri)
+                // the viewer moves to the next one by itself, and stays open as long as this names one that is there
+                seen = newest.firstOrNull { it != kept }?.id
+                model.app.edits.drop(kept.photo.uri)
+                scope.launch(Dispatchers.IO) { model.app.afterEdit(kept.photo) }
             },
         )
         tab == PhotoTab.EDITS -> EditsGrid(newest, pictures, leave, { seen = it.id; from = null }, places.getValue(tab), tabs)

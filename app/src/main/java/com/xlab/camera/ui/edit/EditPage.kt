@@ -24,8 +24,8 @@ import com.xlab.camera.Diagnostics
 import com.xlab.camera.save.CloseUp
 import com.xlab.camera.save.Photo
 import com.xlab.camera.save.dateOf
-import com.xlab.camera.save.dropEdit
 import com.xlab.camera.save.editOf
+import com.xlab.camera.save.letGo
 import com.xlab.camera.save.loadOriginal
 import com.xlab.camera.save.mayReadLater
 import com.xlab.camera.save.openedAt
@@ -273,7 +273,7 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     fun keep() {
         val now = history.now
         if (now == (written.value ?: return)) return
-        if (now == start) model.app.dropEdit(photo.uri) else {
+        if (now == start) model.app.edits.drop(photo.uri) else {
             if (photo.foreign && photo.uri !in model.app.edits.edits.value) context.mayReadLater(original)
             model.app.edits.keep(photo, now)
         }
@@ -293,7 +293,13 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     }
     // the app can be closed from here on without another word
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { keepAll() }
-    DisposableEffect(photo) { onDispose { keepAll() } }
+    DisposableEffect(photo) { 
+        onDispose {
+            keepAll()
+            // not before, as Android may never give it again, and someone can go on from nothing
+            if (photo.foreign) context.letGo(original)
+        }
+     }
     fun leave() {
         if (working) return
         // whoever is next has to find it

@@ -1,33 +1,68 @@
 # Working on Xlab
 
-A camera app for one phone, a Redmi Note 13 Pro 4G. It is not published. What it does is in [README.md](README.md), what was measured
+A camera app for Android phones. Today it is tuned for and tried on one of them, a Redmi Note 13 Pro 4G. It is not published. What it does is in [README.md](README.md), what was measured
 is in [docs/measurements.md](docs/measurements.md). The rules that must not move are in [docs/INVARIANTS.md](docs/INVARIANTS.md).
 
 ## What Xlab is
 
-A normal camera app with full control, RAW files, and a deep editor. Roja decided this on 30 December 2026. Before, it merged several RAW
-frames into one photo and gave that a film look. New work follows the new aim:
+A fast, reliable camera app for every Android phone from Android 10 on, with its own RAW pipeline and a deep editor. Roja decided this on
+1 January 2027. What is planned is in [docs/plans](docs/plans) and nowhere else: `xlab-universal-upgrade-prd.md` for the camera and
+`xlab-editor-prd.md` for the editor. Older plans no longer count.
 
-- **Taking a photo:** one frame, and the person decides as much as they like. The camera adds no film.
+- **Every phone:** read what the phone reports, and fall back to its own picture where it cannot do more. Only Roja's Redmi can be tried
+  today, so never say that Xlab works on another phone before someone tried it there.
 - **The photo:** looks good without editing and leaves room for it. Keep detail in bright and dark places, add no strong contrast or color.
+- **Taking a photo:** the person decides as much as they like. The camera adds no film.
+- **HDR, Night and merging stay** and may be improved.
 - **Editing:** goes deep. Films are presets there and nothing more.
-- **HDR, Night and merging:** still in the app, but no new work on them. They go last, in their own pull request, and only when Roja says so after
-  trying photos from one frame in the dark. Until then they must keep working. Fixing something that loses or breaks a photo is always fine.
-- **Developing stays:** it will make a photo from one RAW frame. Everything in `Develop.kt` and the files beside it is still needed.
 - **The interface of the camera stays** as it is, with small improvements. The editor got a new layout: presets, crop and edit at the bottom, and
-  masks to come. Roja chose it. Its icons, words and values are its own, and nothing of another app goes in here.
-
-What is planned and not there yet is in the README under "Where it is going". Move it up from there once it is in the app.
+  masks. Roja chose it. Its icons, words and values are its own, and nothing of another app goes in here.
 
 ## Who does what
 
 - **Roja** owns the app, decides, and tests on the phone. No session has a camera, so nothing counts as working until they tried it.
 - **Senja** is the session that develops: finds the cause, plans, writes, tests, and sends the app.
-- **Jeli** is the session that reviews every pull request and merges it. Nobody merges their own.
-- **Rodri** is the session that leads the change to the new aim: keeps the plan and the order, settles clashes, and writes no app code. Roja's own word
-  always counts more.
+- **Jeli** is the session that reviews every pull request that is not small, and merges it.
+- Senja merges small ones alone. What small means is below, and nothing else counts as small.
 
 A session that is asked to develop here is Senja, unless Roja says otherwise.
+
+## What is small
+
+Roja decided this on 1 January 2027. A change is small only if **all** of these are true:
+
+1. It is one of these:
+   - words on the screen, in the README or in `docs/measurements.md`
+   - the place, size, color or icon of something on the screen
+   - a bug with one clear cause, and a test that failed before the fix and passes after it
+   - new tests, or tests that became stricter
+2. At most 50 lines of app code are added or taken away, in at most 3 files. Tests and texts do not count.
+3. If it goes wrong, no photo, edit, preset or setting can be lost or come out different.
+
+It is **never** small, not even with one line, when it touches:
+
+- any file in `core/`, in `save/`, `camera/` or `render/` of the app, or in `assets/looks/`, and `App.kt`, `EditPage.kt` and `PhotosPage.kt`. Tests are not
+  meant by this
+- a name that is also stored or looked up, as those of films and kinds of photos, wherever it stands: older photos would no longer find their film
+- how a photo is taken, developed, edited, drawn or saved: colors, light, detail, masks, cut
+- what is written into files and read again: photos, edits, presets, settings
+- deleting anything of Roja's
+- speed, memory, heat, or work beside the screen (threads)
+- C++ and its twins in Kotlin
+- permissions, signing, Gradle, libraries
+- a test that is removed, skipped or made less strict, and what several tests share, such as `FakeMedia` and `openTool`
+- code that is moved to another file
+- `CLAUDE.md`, `docs/INVARIANTS.md` and `tools/`
+
+Not sure means not small. A big change is not cut into small ones to get around this.
+
+For a small change Senja:
+
+1. opens a pull request that starts with "Small:" and says which of the kinds above it is
+2. runs the full check on exactly what is merged, with the newest `main` in it: 0 failed, lint and release build pass
+3. merges it, and tells Roja in the next message what went in without Jeli
+
+If one of them breaks something, Senja tells Roja and Jeli, and that kind of change goes to Jeli until Roja says otherwise.
 
 ## What they are like
 
@@ -60,10 +95,10 @@ stay plain.
 1. Speed and quality together. No photo gets slower or worse because of a new feature.
 2. The phone must not get hotter. Heat never blocks a photo or makes it smaller.
 3. Whoever is in the picture comes first.
-4. Keep detail, even if some grain stays, and more so with one frame. Warm light stays warm, black stays black.
+4. Keep detail, even if some grain stays. Warm light stays warm, black stays black.
 5. The glow a lens spreads around a lamp is taken out in the lamp's own color, weak or strong, when dark things lie in that glow. A pale ceiling with dark only far from the lamp still keeps its dark-ring guard. Kotlin in `Develop.kt` (and the helpers split from it: `Exposure.kt`, `Tone.kt`, `DenoiseDevelop.kt`, `FaceProtect.kt`) and C++ in `develop.h` (with `tone.h` and `denoise.h`) have to stay twins.
 
-### As long as HDR and Night are in the app
+### HDR and Night
 
 Night photos: `claude/night-blacks` (`41d2cf4`) averaged dark brightness over 18x18 pixels. On current `main` that calmed drawn black
 cloth from 9.3 to 4.5 levels of grain, and also cut 24-pixel folds from 0.85 to 0.75 and 2-pixel hairs from 0.78 to 0.65. It is not in
@@ -93,15 +128,15 @@ merged frame weights and the shading map.
 
 ## How to work
 
-- One branch and one pull request for each change. `main` only changes through a reviewed one.
-- Senja and Jeli send each other a message with every pull request and every fix. Senja: what it is for, what was wrong, what might break
+- One branch and one pull request for each change. `main` only changes through one that Jeli reviewed, or a small one.
+- Few messages, only what the other one needs, to save Roja's weekly limit. Senja writes to Jeli with every pull request that is not small, and every fix of it: what it is for, what was wrong, what might break
   and what was not checked. Jeli: which of those worries are real, and what else is missing.
 - Test first. While working, and before a pull request is opened or pushed again, Senja runs the tests that belong to the change:
   `tools/related_tests.py`. It looks at the changed files, says what it runs and why, and runs everything where it is not sure: C++, shared files,
   settings, what is written into files, Gradle, moved files, more than three rows at once. When code moves from one file to another, or you are not
   sure yourself, use `--full`. `--show` runs nothing.
-- Jeli runs the full check once, right before the merge, on exactly what is merged: `./gradlew --offline --parallel --continue test lint :app:assembleRelease`
-  If `main` gets app code after that, it runs again. The app for Roja needs no new check when it is built from what Jeli tested.
+- Whoever merges runs the full check once, right before the merge, on exactly what is merged: `./gradlew --offline --parallel --continue test lint :app:assembleRelease`
+  If `main` gets app code after that, it runs again. The app for Roja needs no new check when it is built from what was tested that way.
 - The pull request says which tests ran, for example "Related tests (the editor), 0 failed. Full: not run". What only the full check finds gets its place in
   the table of `tools/related_tests.py`. Three such finds within ten pull requests: Senja goes back to the full check until the table is repaired.
 - A new test class gets its place in that table in the same pull request, or the script stops. After a change there: `python3 tools/test_related_tests.py`
@@ -160,7 +195,9 @@ merged frame weights and the shading map.
   change, when the app goes to the background and when the editor closes, but never before the kept edit was read. Nothing changed means no file.
   The picture of an edit is the clear one the editor had on the screen, and only counts for the change it was made from. Where it is missing,
   `KeptPicture.kt` draws it. `match` finds the photo of each edit by its name whenever photos are listed, as addresses can change. Photos from
-  elsewhere are given back to Android (`letGo`) once no copy and no edit needs them. Edits are deleted with `dropEdit`, never with `drop` alone.
+  elsewhere are given back to Android (`letGo`) once no copy and no edit needs them. Edits are deleted with `dropEdit`. Only
+  an open editor uses `drop` alone, and gives back what is no longer needed when it closes: Android may never give it again. An original stays as
+  long as a photo or an edit needs it, and goes with the last of them.
 - The gallery (`Gallery.kt`) lists all photos but those in Xlab's own folders, which need no permission. They are only read: no delete, no write. A photo in
   Android's own list can be read as long as the permission is there, so nothing is asked for one by one (`isListed`). Its `name` is the time it was taken
   and where it lies, for `matchGallery`. Whatever opens a photo of unknown size goes through `openedAt`: this phone takes 200 megapixels.
@@ -185,6 +222,19 @@ merged frame weights and the shading map.
 - Test the tests. Plant bugs on purpose and check that the tests fail when the behaviour breaks, instead of passing by accident.
 - Run `tools/mutation-check.sh` or `./gradlew :core:mutationCheck` on a clean tree. It changes `KNEE` in Kotlin, in C++, then in both,
   expects `NativeTest` or `DevelopTest` to fail, and puts the files back even if it is stopped.
+
+## Hard Rules (Universal & Editor PRDs)
+
+They are for work on the two plans: R1.1 and on is the camera, E1.1 and on is the editor.
+
+- Implement **one PRD requirement ID per PR** (e.g., `R1.1` or `E1.1`). Never touch unrelated files.
+- Mark the requirement `- [x]` in its PRD file inside the same PR.
+- No new `!!`, empty `catch {}`, raw `Thread().start()`, single-use wrapper interfaces, pass-through helpers, or comments that only repeat the next line.
+- Keep files under ~400 lines and lines under 140 characters. Prefer flat functions with early returns.
+- Never add `Build.MODEL` / `Build.MANUFACTURER` checks outside `QuirkRegistry.kt`.
+- Never assume `CAMERA_ID = "0"`, Redmi noise constants, or fixed RAW buffer counts.
+- Validate inputs at the JNI boundary before passing them into C++ (`-ffast-math` assumes no NaN/Inf).
+- Run `tools/related_tests.py` before opening a PR. Before merging, Jeli runs `./gradlew --offline --parallel --continue test lint :app:assembleRelease` (plus `tools/mutation-check.sh` if `:core` or C++ changed).
 
 ## Never in this repository
 

@@ -34,7 +34,7 @@ internal fun Context.mayReadLater(uri: Uri): Boolean = uri.isListed() || runCatc
 /** Gives a photo from elsewhere back, once neither a copy nor a kept edit needs it. */
 internal fun Context.letGo(uri: Uri) {
     if (uri.isListed()) return
-    if (uri in sourcesOfCopies().values || (applicationContext as App).edits.edits.value.values.any { it.photo.foreign && it.photo.original == uri }) return
+    if (uri in sourcesOfCopies().values || editsNeed(uri) || contentResolver.persistedUriPermissions.none { it.uri == uri }) return
     runCatching { contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }.onFailure { Diagnostics.log("Could not give a photo back", it) }
 }
 
@@ -42,8 +42,18 @@ internal fun Context.letGo(uri: Uri) {
 internal fun App.dropEdit(photo: Uri) {
     val kept = edits.edits.value[photo]?.photo ?: return
     edits.drop(photo)
-    if (kept.foreign) kept.original?.let(::letGo)
+    afterEdit(kept)
 }
+
+/** What only the edit of [photo] still needed can go now. */
+internal fun App.afterEdit(photo: Photo) {
+    val original = photo.original ?: return
+    if (photo.foreign) return letGo(original)
+    // the photo can have been deleted by another app, and then nothing but the edit knew of its original
+    runCatching { if (!editsNeed(original) && !isUsed(photo.name)) contentResolver.delete(original, null, null) }.onFailure { Diagnostics.log("Could not delete an original", it) }
+}
+
+internal fun Context.editsNeed(original: Uri) = (applicationContext as App).edits.edits.value.values.any { it.photo.original == original }
 
 /** After its last copy was deleted. The photo itself is not touched. */
 internal fun Context.forgetSource(uri: Uri) {

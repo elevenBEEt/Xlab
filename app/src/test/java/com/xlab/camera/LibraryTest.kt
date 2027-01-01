@@ -78,13 +78,15 @@ class FakeMedia : ContentProvider() {
         }
         return ContentUris.withAppendedId(uri, db.insertOrThrow(table(uri), null, row)).also { file(it).writeBytes(ByteArray(0)) }
     }
-    override fun query(uri: Uri, columns: Array<String>?, where: String?, args: Array<String>?, order: String?): Cursor =
+    /** Answers nothing, as when it was ended. */
+    var silent = false
+    override fun query(uri: Uri, columns: Array<String>?, where: String?, args: Array<String>?, order: String?): Cursor? = if (silent) null else
         db.query(table(uri), columns, where ?: one(uri), args, null, null, order)
     override fun update(uri: Uri, values: ContentValues?, where: String?, args: Array<String>?) = db.update(table(uri), values, one(uri), null)
     /** Cannot be deleted. */
     var stuck: Uri? = null
     override fun delete(uri: Uri, where: String?, args: Array<String>?): Int = if (uri == stuck) throw SecurityException("not yours") else db.delete(table(uri), one(uri), null).also { file(uri).delete() }
-    override fun getType(uri: Uri): String? = query(uri, arrayOf("mime_type"), null, null, null).use { if (it.moveToFirst()) it.getString(0) else null }
+    override fun getType(uri: Uri): String? = query(uri, arrayOf("mime_type"), null, null, null)!!.use { if (it.moveToFirst()) it.getString(0) else null }
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (failCopies && "w" in mode) error("storage is full")
         if ("r" == mode) gate?.await(20, java.util.concurrent.TimeUnit.SECONDS)
@@ -331,6 +333,41 @@ class LibraryTest {
         assertTrue(app.mayReadLater(a))
         assertEquals(0, app.contentResolver.persistedUriPermissions.size)
         assertEquals(1, app.photos().size)
+    }
+
+    @Test fun aKeptEditHoldsItsOriginal() {
+        oldShot()
+        app.hideOldFiles()
+        val photo = app.photos().single()
+        val original = photo.original!!
+        fun there() = media.names("downloads").any { "Original" in it }
+        app.edits.keep(photo, PhotoEdit(adjust = Adjust(exposure = 1f)))
+        app.saveAgain(original, Look("gold", "Gold", "Kodak"), CubeLut.identity(2), Settings(), PhotoEdit("gold"))
+        // another app deletes the photo, and then its copy goes here
+        app.contentResolver.delete(photo.uri, null, null)
+        val copy = app.photos().single()
+        app.edits.keep(copy, PhotoEdit(adjust = Adjust(exposure = 2f)))
+        app.deletePhotos(listOf(copy), listOf(copy)) { app.dropEdit(it.uri) }
+        assertTrue("the edit needs it", there())
+        assertEquals(64, app.loadOriginal(app.edits.edits.value.values.single().photo.original!!).width)
+        // with the last edit it goes too, or nobody would ever find it
+        app.dropEdit(photo.uri)
+        assertTrue(!there())
+    }
+
+    @Test fun deletingAnEditLeavesTheOriginalOfAPhotoThatIsThere() {
+        oldShot()
+        app.hideOldFiles()
+        val photo = app.photos().single()
+        app.edits.keep(photo, PhotoEdit(adjust = Adjust(exposure = 1f)))
+        app.dropEdit(photo.uri)
+        assertEquals(photo, app.photos().single())
+        // nor when the photos cannot be listed
+        app.edits.keep(photo, PhotoEdit(adjust = Adjust(exposure = 1f)))
+        media.silent = true
+        app.dropEdit(photo.uri)
+        media.silent = false
+        assertEquals(photo, app.photos().single())
     }
 
     @Test fun aHugePhotoIsOpenedSmallerAndATinyOneNotAtAll() {
