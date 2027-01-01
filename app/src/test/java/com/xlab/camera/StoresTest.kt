@@ -69,6 +69,36 @@ class StoresTest {
         assertEquals(setOf(photo(2).uri), EditStore(app).edits.value.keys)
     }
 
+    @Test fun onlyThePictureOfTheLastChangeIsShown() {
+        fun plain(c: Int) = Bitmap.createBitmap(600, 800, Bitmap.Config.ARGB_8888).apply { eraseColor(c) }
+        fun names() = java.io.File(app.filesDir, "edits").list()!!.filter { "jpg" in it }
+        val store = EditStore(app)
+        val uri = photo(1).uri
+        fun now() = store.edits.value.getValue(uri)
+        store.keep(photo(1), warm(0.1f))
+        val first = now()
+        store.paint(first, plain(android.graphics.Color.RED))
+        // there at once, also before its file is
+        assertEquals(android.graphics.Color.RED, store.picture(first, 400)!!.getPixel(5, 5))
+        store.settle()
+        store.picture(now(), 400)!!.let { assertEquals(300 to 400, it.width to it.height) }
+        assertEquals(now().changed, now().drawn)
+        assertEquals(now(), EditStore(app).edits.value.getValue(uri))
+        // changed again: the old picture is not what it looks like
+        store.keep(photo(1), warm(0.2f))
+        assertEquals(null, store.picture(now(), 400))
+        // one that comes too late is not kept
+        store.paint(first, plain(android.graphics.Color.GREEN))
+        store.settle()
+        assertEquals(null, store.picture(now(), 400))
+        store.paint(now(), plain(android.graphics.Color.BLUE))
+        store.settle()
+        assertEquals(1, names().size)
+        store.drop(uri)
+        store.settle()
+        assertEquals(emptyList<String>(), java.io.File(app.filesDir, "edits").list()!!.toList())
+    }
+
     @Test fun aBrokenEditCostsNoOther() {
         EditStore(app).run { keep(photo(1), warm(0.5f)); settle() }
         java.io.File(app.filesDir, "edits/7.edit").writeText("photo=content://photos/9\nedit=")

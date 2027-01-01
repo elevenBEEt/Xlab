@@ -24,12 +24,16 @@ import androidx.test.core.app.ApplicationProvider
 import com.xlab.camera.save.saveAgain
 import com.xlab.camera.save.dateOf
 import com.xlab.camera.save.ShotMeta
+import com.xlab.camera.save.deletePhotos
+import com.xlab.camera.save.dropEdit
 import com.xlab.camera.save.editOf
+import com.xlab.camera.save.pictureOf
 import com.xlab.camera.save.jpegOf
 import com.xlab.camera.save.photos
 import com.xlab.camera.save.saveJpeg
 import com.xlab.camera.ui.CameraModel
 import com.xlab.camera.ui.PhotosPage
+import com.xlab.camera.ui.correction
 import com.xlab.camera.ui.XlabTheme
 import com.xlab.core.look.Correction
 import com.xlab.core.look.CubeLut
@@ -478,6 +482,107 @@ class EditPageTest {
         leave()
         val copy = app.photos().first { it.uri != own.uri }
         assertEquals(1f to 2f, inFiles(own.uri)!!.adjust.exposure to inFiles(copy.uri)!!.adjust.exposure)
+    }
+
+    private fun pixel(name: String): Int = rule.onNodeWithContentDescription(name).captureToImage().asAndroidBitmap().let { it.getPixel(it.width / 2, it.height * 3 / 4) }
+    private fun bright(v: Int) = (v shr 16 and 255) + (v shr 8 and 255) + (v and 255)
+    private fun waitForPicture(name: String) = rule.waitUntil(20_000) { runCatching { rule.onNodeWithContentDescription(name).assertIsDisplayed() }.isSuccess }
+
+    @Test fun editsHaveATabAndShowWhatWasDone() {
+        shoot("Photo")
+        open()
+        rule.openTool("Light")
+        slide("Exposure", 1f)
+        // the clear picture comes, and is the one that is left behind
+        rule.mainClock.advanceTimeBy(1_000)
+        repeat(10) { Thread.sleep(60); rule.waitForIdle() }
+        leave()
+        app.edits.settle()
+        assertTrue(app.edits.edits.value.getValue(own.uri).let { it.drawn == it.changed })
+        waitForPicture("Photo 1 of 1")
+        val before = bright(pixel("Photo 1 of 1"))
+        rule.onNodeWithText("See your edit").performClick()
+        waitForPicture("Edit 1 of 1")
+        val after = bright(pixel("Edit 1 of 1"))
+        assertTrue("$before $after", after > before * 1.25f)
+        rule.onNodeWithText("Edited just now").assertIsDisplayed()
+        // held, it is the photo as it was
+        val photo = rule.onNodeWithContentDescription("Edit 1 of 1")
+        photo.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(800)
+        rule.waitUntil(20_000) { rule.onNodeWithContentDescription("Edit 1 of 1").captureToImage().asAndroidBitmap().let { bright(it.getPixel(it.width / 2, it.height * 3 / 4)) } < after / 1.2f }
+        assertEquals(before.toFloat(), bright(pixel("Edit 1 of 1")).toFloat(), 12f)
+        photo.performTouchInput { up() }
+        rule.waitForIdle()
+        assertEquals(after.toFloat(), bright(pixel("Edit 1 of 1")).toFloat(), 3f)
+        // from its photo it leads back there
+        rule.onNodeWithContentDescription("Back").performClick()
+        waitForPicture("Photo 1 of 1")
+        rule.onNodeWithContentDescription("All photos").performClick()
+        rule.onNodeWithText("Edits").performClick()
+        rule.onNodeWithContentDescription("Edit, Just now").performClick()
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithText("Edits").assertIsSelected()
+        rule.onNodeWithContentDescription("Edit, Just now").performClick()
+        editAgain()
+        rule.openTool("Light")
+        rule.onNodeWithText("+1.00").assertIsDisplayed()
+        leave()
+        rule.onNodeWithText("Edited just now").assertIsDisplayed()
+        // the photo stays when its edit is deleted
+        rule.onNodeWithText("Delete edit").performClick()
+        rule.onNodeWithText("Delete").performClick()
+        waitFor("No edits yet")
+        assertEquals(1, app.photos().size)
+        assertEquals(null, inFiles(own.uri))
+        rule.onNodeWithText("Xlab").performClick()
+        rule.onNodeWithContentDescription("Photo 1").assertIsDisplayed()
+    }
+
+    /** As after a crash, or with an edit of a version that made no pictures. It is the same as the one of the editor. */
+    @Test fun anEditWithoutAPictureIsDrawn() {
+        shoot("Photo")
+        open()
+        rule.openTool("Light")
+        slide("Exposure", 1f)
+        rule.mainClock.advanceTimeBy(1_000)
+        repeat(10) { Thread.sleep(60); rule.waitForIdle() }
+        leave()
+        app.edits.settle()
+        fun kept() = app.edits.edits.value.getValue(own.uri)
+        val left = app.edits.picture(kept(), 1800)!!
+        app.filesDir.resolve("edits").listFiles { f -> f.extension == "jpg" }!!.single().delete()
+        assertEquals(null, app.edits.picture(kept(), 1800))
+        val drawn = app.pictureOf(kept(), app.settings.settings.value.correction(), 1800)!!
+        assertEquals(left.width to left.height, drawn.width to drawn.height)
+        for (y in listOf(0.2f, 0.8f)) assertEquals(bright(left.getPixel(left.width / 2, (left.height * y).toInt())).toFloat(), bright(drawn.getPixel(left.width / 2, (left.height * y).toInt())).toFloat(), 6f)
+        app.edits.settle()
+        assertTrue("and kept from then on", app.edits.picture(kept(), 1800) != null)
+    }
+
+    /** It is in no list of Xlab's, so leaving has to show where it is. */
+    @Test fun aPhotoFromElsewhereIsFoundAmongTheEdits() {
+        val file = java.io.File(app.filesDir, "holiday.png").apply { outputStream().use { Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff406080.toInt()) }.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        val own = Uri.fromFile(file)
+        fun held() = app.contentResolver.persistedUriPermissions.map { it.uri }
+        choosing(own)
+        rule.waitUntil(20_000) { runCatching { rule.onNodeWithContentDescription("The photo as it will be saved").assertIsDisplayed() }.isSuccess }
+        rule.openTool("Light")
+        slide("Exposure", 1f)
+        leave()
+        rule.onNodeWithText("Edits").assertIsSelected()
+        assertEquals("it can be read after a restart", listOf(own), held())
+        rule.onNodeWithContentDescription("Edit, Just now").performClick()
+        editAgain()
+        // a copy needs it too, so it stays when the edit goes
+        save(1)
+        val copy = app.photos().single()
+        app.dropEdit(own)
+        assertEquals(listOf(own), held())
+        app.edits.keep(copy, PhotoEdit(adjust = com.xlab.core.edit.Adjust(exposure = 2f)))
+        app.deletePhotos(listOf(copy), listOf(copy)) { app.dropEdit(it.uri) }
+        assertEquals(emptyList<Uri>(), held())
+        assertTrue(file.exists())
     }
 
     @Test fun theEditGoesWithItsPhoto() {

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
+import com.xlab.camera.App
 import com.xlab.camera.Diagnostics
 import com.xlab.core.settings.Keys
 import com.xlab.core.settings.Settings
@@ -23,15 +24,30 @@ internal fun Context.sourcesOfCopies(): Map<String, Uri> = sources.all.mapNotNul
 
 /** Notes it, and asks Android to let the app read that photo later too. Without that a copy is still a photo, only not to be changed again. */
 internal fun Context.keepSource(shot: String, uri: Uri) {
-    runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-        .onSuccess { sources.edit().putString(shot, uri.toString()).apply() }
-        .onFailure { Diagnostics.log("A photo from elsewhere can only be read this once", it) }
+    if (mayReadLater(uri)) sources.edit().putString(shot, uri.toString()).apply()
+}
+
+/** Asks Android to let the app read a photo from elsewhere later too, and tells whether it does. */
+internal fun Context.mayReadLater(uri: Uri): Boolean = runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    .onFailure { Diagnostics.log("A photo from elsewhere can only be read this once", it) }.isSuccess
+
+/** Gives a photo from elsewhere back, once neither a copy nor a kept edit needs it. */
+internal fun Context.letGo(uri: Uri) {
+    if (uri in sourcesOfCopies().values || (applicationContext as App).edits.edits.value.values.any { it.photo.foreign && it.photo.original == uri }) return
+    runCatching { contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }.onFailure { Diagnostics.log("Could not give a photo back", it) }
+}
+
+/** Deletes a kept edit. The photo stays. */
+internal fun App.dropEdit(photo: Uri) {
+    val kept = edits.edits.value[photo]?.photo ?: return
+    edits.drop(photo)
+    if (kept.foreign) kept.original?.let(::letGo)
 }
 
 /** After its last copy was deleted. The photo itself is not touched. */
 internal fun Context.forgetSource(uri: Uri) {
     sources.edit().apply { for ((shot, kept) in sourcesOfCopies()) if (kept == uri) remove(shot) }.apply()
-    runCatching { contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }.onFailure { Diagnostics.log("Could not give a photo back", it) }
+    letGo(uri)
 }
 
 /** What a photo says about itself. */
