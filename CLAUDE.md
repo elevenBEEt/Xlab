@@ -25,7 +25,10 @@ A fast, reliable camera app for every Android phone from Android 10 on, with its
 - **Jeli** is the session that reviews every pull request that is not small, and merges it.
 - Senja merges small ones alone. What small means is below, and nothing else counts as small.
 
-A session that is asked to develop here is Senja, unless Roja says otherwise.
+A session that is asked to develop here is Senja, and one that is asked to review is Jeli, unless Roja says otherwise.
+
+- Jeli only reviews, tests and merges. Jeli never writes or fixes code or texts in this repository unless Roja asks, but tells Senja what to fix.
+- Senja only develops: writes, fixes and tests. Senja never reviews or merges a pull request that is not small unless Roja asks, but sends it to Jeli.
 
 ## What is small
 
