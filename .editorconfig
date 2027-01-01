@@ -1,0 +1,44 @@
+root = true
+
+[*.{kt,kts}]
+ktlint_code_style = android_studio
+ktlint_standard_no-unused-imports = enabled
+# Every rule ktlint switches on by itself counts except those below. The code breaks them in many places, so they wait until it is reformatted
+max_line_length = off
+ktlint_standard_annotation = disabled
+ktlint_standard_argument-list-wrapping = disabled
+ktlint_standard_binary-expression-wrapping = disabled
+ktlint_standard_blank-line-between-when-conditions = disabled
+ktlint_standard_class-signature = disabled
+ktlint_standard_enum-wrapping = disabled
+ktlint_standard_function-literal = disabled
+ktlint_standard_function-naming = disabled
+ktlint_standard_function-signature = disabled
+ktlint_standard_import-ordering = disabled
+ktlint_standard_indent = disabled
+ktlint_standard_kdoc-wrapping = disabled
+ktlint_standard_mixed-condition-operators = disabled
+ktlint_standard_multiline-if-else = disabled
+ktlint_standard_multiline-loop = disabled
+ktlint_standard_parameter-list-wrapping = disabled
+ktlint_standard_property-wrapping = disabled
+ktlint_standard_spacing-between-declarations-with-annotations = disabled
+ktlint_standard_spacing-between-declarations-with-comments = disabled
+ktlint_standard_statement-wrapping = disabled
+ktlint_standard_trailing-comma-on-call-site = disabled
+ktlint_standard_trailing-comma-on-declaration-site = disabled
+ktlint_standard_wrapping = disabled
+
+# One place each
+[{**/camera/LightWatch.kt,**/render/Light.kt}]
+ktlint_standard_filename = disabled
+[{**/ui/Parts.kt,**/save/PhotoNames.kt}]
+ktlint_standard_function-expression-body = disabled
+[**/EditPageTest.kt]
+ktlint_standard_kdoc = disabled
+[**/MaskToolTest.kt]
+ktlint_standard_keyword-spacing = disabled
+
+# Old ones are left in these. Who works on one of them takes them out, and the file off this list
+[{**/CameraScreen.kt,**/Curve.kt,**/EditPage.kt,**/EditPageTest.kt,**/EditScreen.kt,**/EditorOnScreen.kt,**/LayoutTest.kt,**/LightColor.kt,**/Masking.kt,**/OpenTool.kt,**/PhotoScreen.kt,**/Redo.kt,**/ShownPhoto.kt,**/Warp.kt}]
+ktlint_standard_no-unused-imports = disabled

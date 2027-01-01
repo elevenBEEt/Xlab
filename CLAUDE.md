@@ -141,6 +141,10 @@ merged frame weights and the shading map.
 - No app code, no full check: where a change touches only texts (`*.md`, `docs/`) and the Python scripts in `tools/` with their tests, the tests of
   the changed scripts are enough, 0 failed. Anything else, app tests and Gradle files too, gets the full check. Who reviews stays as above: `tools/`
   is never small.
+- `lint` also runs the guardrails: Detekt (`config/detekt/detekt.yml`: length, complexity and nesting of functions, empty `catch`, magic numbers),
+  ktlint (`.editorconfig`) and `check_rules.py --diff --base origin/main` (length of files, `!!`). Only what is new fails: what Detekt found before
+  is in `config/detekt/baseline.xml`, by file name. When code moves to another file, `./gradlew detektBaseline` writes it again. Say so in the
+  pull request, and never do it to get a new finding through. After a change of the guardrails: `python3 tools/test_guardrails.py`
 - The pull request says which tests ran, for example "Related tests (the editor), 0 failed. Full: not run". What only the full check finds gets its place in
   the table of `tools/related_tests.py`. Three such finds within ten pull requests: Senja goes back to the full check until the table is repaired.
 - A new test class gets its place in that table in the same pull request, or the script stops. After a change there: `python3 tools/test_related_tests.py`

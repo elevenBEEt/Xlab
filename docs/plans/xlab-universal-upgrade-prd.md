@@ -59,7 +59,7 @@
   - `CaptureCoordinator.kt`: orchestrates metering, stillness checks, and burst capture.
   - `DevelopPipeline.kt`: runs merge, develop, JPEG/DNG encoding, and MediaStore handoff.
 - [ ] **R3.3 Readability & Formatting:** Break up dense 300–400 character lines (e.g., `Shooter.kt:325`, `CameraController.kt:311-318`). Keep functions flat with early returns.
-- [ ] **R3.4 Automated Guardrails:** Add `ktlint` (or `Spotless`) and `Detekt` with strict rules for max file lines, max function length, cyclomatic complexity, empty `catch` blocks, magic numbers, and banned `!!` outside tests.
+- [x] **R3.4 Automated Guardrails:** Add `ktlint` (or `Spotless`) and `Detekt` with strict rules for max file lines, max function length, cyclomatic complexity, empty `catch` blocks, magic numbers, and banned `!!` outside tests.
 
 ### Phase 4 — Performance, Memory & Thermal Efficiency
 - [ ] **R4.1 Release optimization (`app/build.gradle.kts`):** Enable `isMinifyEnabled = true` and `isShrinkResources = true` for `release` with minimal ProGuard/R8 keep rules preserving `NativeImage` JNI bindings.

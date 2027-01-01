@@ -1,0 +1,32 @@
+# Only these rules run. What the code broke when they came is in baseline.xml, and anything else fails.
+# The length of a file and !! are checked by tools/check_rules.py: Detekt has no rule for the first and cannot see the second from the
+# source alone.
+complexity:
+  active: true
+  CyclomaticComplexMethod:
+    active: true
+    threshold: 15
+  LongMethod:
+    active: true
+    threshold: 60
+  NestedBlockDepth:
+    active: true
+    threshold: 4
+empty-blocks:
+  active: true
+  EmptyCatchBlock:
+    active: true
+    # no name makes an empty one fine
+    allowedExceptionNameRegex: '^$'
+style:
+  active: true
+  MagicNumber:
+    active: true
+    # halves, bytes, degrees and steps of time say what they are
+    ignoreNumbers: ['-1', '0', '1', '2', '0.5', '4', '8', '16', '90', '100', '180', '255', '270', '360', '1000', '1000000', '1000000000']
+    ignorePropertyDeclaration: true
+    ignoreNamedArgument: true
+    ignoreAnnotation: true
+    ignoreEnums: true
+    # 12.dp
+    ignoreExtensionFunctions: true
