@@ -320,8 +320,8 @@ fun EditPhoto(ui: EditUi, act: EditActions, above: Dp = with(LocalDensity.curren
                     "Mixer" -> MixerPanel(edit.adjust, ui.family, act.family, t.dragMix, { t.dragMix = it }, t.mixPart, { t.mixPart = it }, adjust, act.done)
                     "Grading" -> GradingPanel(edit.adjust, t.wheel, { t.wheel = it }, adjust, act.done)
                     "Extras" -> ExtrasPanel(edit.extras, (ui.looks.find { it.id == edit.film }?.glow ?: 0f) > 0f, { act.once(edit.copy(extras = it)) }, { act.change(edit.copy(extras = it), "glow") }, act.done)
-                    else -> Column {
-                        Pages(pages.map { it.first }, page!!.first, pages.filter { (_, s) -> edit.adjust != edit.adjust.without(s) }.map { it.first }) { t.held = null; act.done(); t.pages[tab] = it }
+                    else -> if (page != null) Column {
+                        Pages(pages.map { it.first }, page.first, pages.filter { (_, s) -> edit.adjust != edit.adjust.without(s) }.map { it.first }) { t.held = null; act.done(); t.pages[tab] = it }
                         SlidersPanel(sliders, edit.adjust, adjust, act.done, setOf("sharpMasking"), { t.held = it }) {
                             if ("sharpMasking" in sliders && edit.adjust.sharpness > 0f) Hint("Hold Masking to see in white what is sharpened.")
                         }
@@ -344,8 +344,8 @@ fun EditPhoto(ui: EditUi, act: EditActions, above: Dp = with(LocalDensity.curren
             Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
             ButtonRow(sections.size + 1) { each ->
                 ToolButton("Auto", Glyph.AUTO, each.height(row), false, false, ready && source != null, Role.Button) {
-                    go {
-                        val (warmth, tint) = autoBalance(source!!)
+                    if (source != null) go {
+                        val (warmth, tint) = autoBalance(source)
                         act.once(edit.copy(adjust = autoLight(source, edit.adjust).copy(temperature = warmth, tint = tint)))
                     }
                 }

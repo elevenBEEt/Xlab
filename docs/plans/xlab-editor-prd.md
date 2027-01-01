@@ -34,7 +34,7 @@ These design decisions are already strong and must stay intact:
 
 ### Phase E1 — P0 Stability, Null-Safety & Memory Guardrails
 
-- [ ] **E1.1 Remove unsafe non-null assertion in `Masking.kt:230`:**
+- [x] **E1.1 Remove unsafe non-null assertion in `Masking.kt:230`:**
   - Replace `t.mask!!` in `MaskChoice.part()` with `val index = t.mask ?: return`.
   - Audit all editor files for any remaining `!!` outside test sources.
 - [ ] **E1.2 Memory-budgeted `full` buffer loading (`EditPage.kt:242-251`):**

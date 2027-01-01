@@ -56,7 +56,7 @@ class EditTools {
         if (now == masks) return
         val old = mask?.let(masks::getOrNull)
         val at = mask?.let { masks.follow(it, now) }
-        piece = at?.let { old!!.pieces.follow(piece, now[it].pieces) } ?: 0
+        piece = if (old == null || at == null) 0 else old.pieces.follow(piece, now[at].pieces) ?: 0
         mask = at
         masks = now
     }

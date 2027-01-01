@@ -91,7 +91,6 @@ import com.xlab.camera.ui.GlyphIcon
 import com.xlab.camera.ui.Ink
 import com.xlab.camera.ui.Quiet
 import com.xlab.camera.ui.Raised
-import com.xlab.camera.ui.TextAction
 import com.xlab.camera.ui.Track
 import com.xlab.core.edit.Adjust
 import com.xlab.core.edit.Covers
@@ -227,7 +226,8 @@ internal class MaskChoice(private val edit: PhotoEdit, private val t: EditTools,
     /** One more part of the chosen mask. */
     fun part(join: Join, kind: PieceKind) {
         val m = t.maskOf(edit) ?: return
-        add(t.mask!!, edit.withMask(t.mask, m.copy(pieces = m.pieces + (touch ?: return).newPiece(kind, join))).masks, m.pieces.size)
+        val index = t.mask ?: return
+        add(index, edit.withMask(index, m.copy(pieces = m.pieces + (touch ?: return).newPiece(kind, join))).masks, m.pieces.size)
     }
 
     fun delete() = put(null, edit.masks.filterIndexed { i, _ -> i != t.mask })
