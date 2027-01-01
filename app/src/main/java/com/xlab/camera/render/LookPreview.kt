@@ -107,6 +107,8 @@ class LookPreview(
     context: Context,
     private val previewSize: () -> Size,
     private val onSurface: (Surface?) -> Unit,
+    /** Runs what it is given once the camera has let go of the surface. */
+    private val letGo: (Surface, () -> Unit) -> Unit,
 ) : GLSurfaceView(context), GLSurfaceView.Renderer {
     private val main = Handler(Looper.getMainLooper())
     private var program = 0
@@ -166,13 +168,21 @@ class LookPreview(
         val oldSurface = surface
         val oldTexture = texture
         surface = null
-        texture = null
-        // the camera needs a moment to let go of it
-        main.postDelayed({
-            oldSurface?.release()
+        forgetTexture()
+        if (oldSurface != null) letGo(oldSurface) {
+            oldSurface.release()
             oldTexture?.release()
-        }, 1_500)
+        }
     }
+
+    /** After this no frame is being taken from the texture any more, so it can be released at any time. */
+    @Synchronized
+    private fun forgetTexture() {
+        texture = null
+    }
+
+    @Synchronized
+    private fun withNewFrame(): SurfaceTexture? = texture?.apply { updateTexImage() }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         surface?.release()
@@ -215,8 +225,7 @@ class LookPreview(
     }
 
     override fun onDrawFrame(gl: GL10?) {
-        val t = texture ?: return
-        t.updateTexImage()
+        val t = withNewFrame() ?: return
         t.getTransformMatrix(turn)
         if (lutChanged) {
             lutChanged = false

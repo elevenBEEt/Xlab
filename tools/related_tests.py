@@ -26,7 +26,7 @@ GRADLE = ['./gradlew', '--offline', '--parallel', '--continue']
 EDITOR = ['EditPageTest', 'EditTimerTest', 'ZoomOutTest', 'PhotoRoomTest', '*ToolTest', '*ToolsTest', 'LayoutTest', 'ScreensTest', 'SmallMistakesTest', 'LibraryTest']
 PANEL = ['LayoutTest', 'EditPageTest', 'ScreensTest', 'SmallMistakesTest']
 CAMERA = ['HandsOnTest', 'LaunchTest', 'ShutterLookTest', 'SpotFocusTest', 'TapFocusTest', 'FarWhenSharperTest', 'PhoneStateTest', 'SteadinessTest',
-          'RawPaceTest', 'LightTest', 'CueTest', 'TestingOverlayTest', 'StoresTest']
+          'RawPaceTest', 'LightTest', 'CueTest', 'TestingOverlayTest', 'StoresTest', 'TeardownTest']
 SAVING = ['LibraryTest', 'EditPageTest', 'StoresTest', 'ScreensTest', 'PresetToolTest']
 ROWS = {
     'the crop panel': ([APP + 'ui/edit/Crop.kt'], [], ['CropToolTest'] + PANEL),

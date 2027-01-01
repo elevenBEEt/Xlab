@@ -40,7 +40,7 @@
 ### Phase 1 — P0 Stability & Multi-Device Foundation
 - [ ] **R1.1 Camera discovery (`CameraDeviceCatalog.kt`):** Replace hardcoded `CAMERA_ID = "0"` (`CameraController.kt:81, 209, 960`) by enumerating `CameraManager.cameraIdList`, grouping front/back/ultra-wide/telephoto and logical multi-camera IDs, and exposing lens switching.
 - [ ] **R1.2 Null-safety on Camera2 HAL outputs:** Remove unsafe `!!` on `SCALER_STREAM_CONFIGURATION_MAP` and `preview` (`CameraController.kt:259, 678, 906, 920`). Surface errors cleanly via `CameraSessionState.Error`.
-- [ ] **R1.3 Deterministic resource teardown:** Call `thread.quitSafely()` on permanent camera teardown (`CameraController.kt:201`). Replace `LookPreview.release()` blind `1_500ms` `postDelayed` (`LookPreview.kt:171-174`) with callback-driven release after camera close completes.
+- [x] **R1.3 Deterministic resource teardown:** Call `thread.quitSafely()` on permanent camera teardown (`CameraController.kt:201`). Replace `LookPreview.release()` blind `1_500ms` `postDelayed` (`LookPreview.kt:171-174`) with callback-driven release after camera close completes.
 - [ ] **R1.4 Dynamic RAW buffer sizing & session fallback:** Replace fixed `MAX_RAW = 17` (`CameraController.kt:82`) with RAM- and capability-aware sizing. Negotiate stream configs in order: `Preview + YUV + RAW` -> `Preview + YUV` -> `Preview + JPEG`. Catch `CameraAccessException`, `IllegalArgumentException`, and `IllegalStateException`.
 
 ### Phase 2 — Universal Sensor & Computational Pipeline
