@@ -216,6 +216,19 @@ merged frame weights and the shading map.
 - Run `tools/mutation-check.sh` or `./gradlew :core:mutationCheck` on a clean tree. It changes `KNEE` in Kotlin, in C++, then in both,
   expects `NativeTest` or `DevelopTest` to fail, and puts the files back even if it is stopped.
 
+## Hard Rules (Universal & Editor PRDs)
+
+The plans are in [docs/plans](docs/plans): `xlab-universal-upgrade-prd.md` (R1.1 and on) and `xlab-editor-prd.md` (E1.1 and on).
+
+- Implement **one PRD requirement ID per PR** (e.g., `R1.1` or `E1.1`). Never touch unrelated files.
+- Mark the requirement `- [x]` in its PRD file inside the same PR.
+- No new `!!`, empty `catch {}`, raw `Thread().start()`, single-use wrapper interfaces, pass-through helpers, or comments that only repeat the next line.
+- Keep files under ~400 lines and lines under 140 characters. Prefer flat functions with early returns.
+- Never add `Build.MODEL` / `Build.MANUFACTURER` checks outside `QuirkRegistry.kt`.
+- Never assume `CAMERA_ID = "0"`, Redmi noise constants, or fixed RAW buffer counts.
+- Validate inputs at the JNI boundary before passing them into C++ (`-ffast-math` assumes no NaN/Inf).
+- Run `tools/related_tests.py` before opening a PR. Before merging, Jeli runs `./gradlew --offline --parallel --continue test lint :app:assembleRelease` (plus `tools/mutation-check.sh` if `:core` or C++ changed).
+
 ## Never in this repository
 
 It is public. So no photos of Roja and nothing about what they show, no other names, no addresses, and neither the signing key nor its
