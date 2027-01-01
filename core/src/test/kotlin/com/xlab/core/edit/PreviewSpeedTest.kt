@@ -37,15 +37,15 @@ class PreviewSpeedTest {
             "brush, 6 strokes, next" to { t -> PhotoEdit(masks = listOf(Mask("", listOf(Piece(PieceKind.BRUSH, strokes = List(6, ::line) + Stroke(List(10) { Spot(t * it / 10f, 0.5f) }, 0.05f))), bright))) },
         )
         for ((w, h) in listOf(900 to 675, 1800 to 1350)) {
-            println("previewSpeed ${w}x$h, median of 25 in ms: masks and detail, table, drawing, red")
+            println("previewSpeed ${w}x$h, median of 15 in ms: masks and detail, table, drawing, red")
             val from = Worked(scene(w, h))
             val covers = Covers()
             val look = Look("x", "X")
             for ((name, drag) in drags) {
                 val times = List(4) { ArrayList<Double>() }
-                repeat(40) { k ->
-                    val e = drag(0.2f + 0.015f * k)
-                    fun <T> lap(i: Int, make: () -> T): T { val s = System.nanoTime(); return make().also { if (k >= 15) times[i] += (System.nanoTime() - s) / 1e6 } }
+                repeat(24) { k ->
+                    val e = drag(0.2f + 0.025f * k)
+                    fun <T> lap(i: Int, make: () -> T): T { val s = System.nanoTime(); return make().also { if (k >= 9) times[i] += (System.nanoTime() - s) / 1e6 } }
                     val worked = lap(0) { from.of(e) }
                     val table = lap(1) { bakeEdit(e, Films(null, null), LUT_SIZE) }
                     lap(2) { renderPhoto(worked, table, look, Frame(0, 0, w, h), 0f, 1) { _, _, _ -> } }
