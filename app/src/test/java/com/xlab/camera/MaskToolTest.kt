@@ -836,7 +836,9 @@ class MaskToolTest : EditorOnScreen() {
                 val plain = source.data[(y * 450).toInt() * 600 + (x * 600).toInt()]
                 return (v shr 16 and 255) - (v shr 8 and 255) - ((plain shr 22 and 255) - (plain shr 12 and 255))
             }
-            val places = listOf(0.1f, 0.3f, 0.45f, 0.6f, 0.75f, 0.9f)
+            // the last two are where the circle fades
+            val places = listOf(0.1f, 0.3f, 0.45f, 0.6f, 0.75f, 0.9f, 0.5f, 0.7f)
+            fun row() = photo.captureToImage().asAndroidBitmap().let { b -> List(b.width) { x -> b.getPixel(x, (b.height * 0.45f).toInt()) } }
             rule.mainClock.autoAdvance = false
             photo.performTouchInput { down(p(grip.first, grip.second)) }
             photo.performTouchInput { moveTo(p(grip.first + 0.1f, grip.second)) }
@@ -844,12 +846,26 @@ class MaskToolTest : EditorOnScreen() {
             rule.mainClock.advanceTimeByFrame()
             rule.mainClock.advanceTimeByFrame()
             val now = places.map { red(it, 0.45f) }
+            val quick = row()
             if (name == "circle") assertTrue("$now", now[3] > now[1] + 60) else assertTrue("$now", now[2] > now[5] + 60)
             // the finger rests, and the fine one comes
             rule.mainClock.autoAdvance = true
+            rule.mainClock.advanceTimeBy(300)
             repeat(5) { Thread.sleep(60); rule.waitForIdle() }
             val fine = places.map { red(it, 0.45f) }
             now.zip(fine).forEach { (a, b) -> assertEquals("$name $now $fine", b.toFloat(), a.toFloat(), 12f) }
+            assertTrue("$name: the fine one did not come", quick != row())
+            // and on, now that there is a fine one of another place
+            rule.mainClock.autoAdvance = false
+            photo.performTouchInput { moveTo(p(grip.first, grip.second)) }
+            rule.mainClock.advanceTimeByFrame()
+            rule.mainClock.advanceTimeByFrame()
+            // the first picture after a rest is still the one before
+            photo.captureToImage()
+            rule.mainClock.advanceTimeByFrame()
+            val back = places.map { red(it, 0.45f) }
+            if (name == "circle") assertTrue("$back", back[1] > back[3] + 60) else assertTrue("$back", back[0] > back[2] + 60)
+            rule.mainClock.autoAdvance = true
             photo.performTouchInput { up() }
             rule.waitForIdle()
         }

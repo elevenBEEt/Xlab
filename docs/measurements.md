@@ -1166,3 +1166,13 @@ is worked out while a finger moves, 1800x1350 when it is zoomed in or the finger
 The circle worked out the sine and cosine of its angle for every pixel, a growing stroke drew all strokes before it again, and clarity and haze
 looked at the surroundings in the whole photo anew. The red also has to become a picture for the screen, which is not in these numbers. A
 gradient, light, color, noise and sharpening take as long as before.
+
+## The red of circles and gradients moves with the handles
+
+`EditTimerTest.aDraggedMaskAndABrushAreMeasured`, drawn photo of 600x450, the test's clock of 16 ms a frame: the red was 32 ms behind the
+handles and is 0 ms behind them now. While a finger moves, a red of at most 240 pixels is made in the frame that draws the handles. The fine
+one of 900 pixels follows once nothing moved for 120 ms.
+
+The small one costs 0.7 ms on a computer with 4 cores, and 1.7 ms with a tilted or straightened photo (median of 199, drawn mask of a circle
+and a gradient). The worst of them took 10 ms, the first ones not counted. It is made where the screen is drawn, and was not measured on
+the phone.
