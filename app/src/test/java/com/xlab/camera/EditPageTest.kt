@@ -585,6 +585,75 @@ class EditPageTest {
         assertTrue(file.exists())
     }
 
+    /** Only with one that is really deleted. */
+    @Test fun deletingSeveralDeletesTheirEdits() {
+        shoot("Photo")
+        shoot("HDR")
+        val all = app.photos()
+        for (p in all) app.edits.keep(p, PhotoEdit(adjust = com.xlab.core.edit.Adjust(exposure = 1f)))
+        media.stuck = all[0].uri
+        val model = CameraModel(app)
+        rule.setContent { XlabTheme { val looks by model.looks.collectAsState(); val settings by model.settings.collectAsState(); PhotosPage(model, settings, looks) {} } }
+        waitFor("Keep editing")
+        rule.onNodeWithContentDescription("All photos").performClick()
+        rule.onNodeWithContentDescription("Photo 1").performSemanticsAction(SemanticsActions.OnLongClick)
+        rule.onNodeWithText("All").performClick()
+        rule.onNodeWithText("Delete (2)").performClick()
+        rule.onNodeWithText("Delete").performClick()
+        rule.waitUntil(20_000) { app.photos().size == 1 && app.edits.edits.value.size == 1 }
+        rule.waitForIdle()
+        assertEquals(setOf(all[0].uri), app.edits.edits.value.keys)
+    }
+
+    @Test fun aKeptEditWithAFilmThatIsGoneStillOpens() {
+        shoot("Photo")
+        val was = PhotoEdit(film = "gone", adjust = com.xlab.core.edit.Adjust(exposure = 1f))
+        app.edits.keep(own, was)
+        val model = CameraModel(app)
+        rule.setContent { XlabTheme { val looks by model.looks.collectAsState(); val settings by model.settings.collectAsState(); PhotosPage(model, settings, looks) {} } }
+        waitFor("Keep editing")
+        editAgain()
+        rule.onNodeWithText("The film of this photo is no longer in the app").assertIsDisplayed()
+        // only looking changes nothing
+        leave()
+        assertEquals(was, inFiles(own.uri))
+        editAgain()
+        rule.openTool("Light")
+        slide("Exposure", 2f)
+        leave()
+        assertEquals("" to 2f, inFiles(own.uri)!!.let { it.film to it.adjust.exposure })
+    }
+
+    /** What a copy began with is what was done to it before. */
+    @Test fun aCopySetBackToNothingIsStillAnEdit() {
+        shoot("Photo")
+        open()
+        rule.openTool("Light")
+        slide("Exposure", 1f)
+        save(2)
+        edit()
+        rule.openTool("Light")
+        slide("Exposure", 0f)
+        leave()
+        val copy = app.photos().first { it.uri != own.uri }.uri
+        assertEquals(0f, inFiles(copy)!!.adjust.exposure, 0f)
+        editAgain()
+        rule.openTool("Light")
+        slide("Exposure", 1f)
+        leave()
+        assertEquals("as it was saved", null, inFiles(copy))
+    }
+
+    @Test fun anEditIsNotShownOnAnotherPhotoWithItsAddress() {
+        shoot("Photo")
+        app.edits.keep(own.copy(name = "XLAB_20200101_070000_000_Photo_Normal.jpg"), PhotoEdit(adjust = com.xlab.core.edit.Adjust(exposure = 1f)))
+        open()
+        rule.openTool("Light")
+        rule.onNodeWithText("+1.00").assertDoesNotExist()
+        leave()
+        assertEquals("it is not lost", 1, app.edits.edits.value.size)
+    }
+
     @Test fun theEditGoesWithItsPhoto() {
         shoot("Photo")
         val photo = own.uri

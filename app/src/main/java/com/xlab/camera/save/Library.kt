@@ -28,10 +28,12 @@ private fun Context.filesIn(base: Uri, folder: String, ending: String): List<Pai
     return emptyList()
 }
 
+/** The untouched originals, by what their names have in common with those of their photos. */
+fun Context.originals(): Map<String, Uri> = (filesIn(pictures, OLD_ORIGINALS, ".jpg") + filesIn(downloads, ORIGINALS, HIDDEN))
+    .mapNotNull { (uri, name) -> shotOf(name)?.let { it to uri } }.toMap()
+
 /** Every photo this app took, newest first. Needs no permission because the app made them. */
-fun Context.photos(): List<Photo> {
-    val originals = (filesIn(pictures, OLD_ORIGINALS, ".jpg") + filesIn(downloads, ORIGINALS, HIDDEN))
-        .mapNotNull { (uri, name) -> shotOf(name)?.let { it to uri } }.toMap()
+fun Context.photos(originals: Map<String, Uri> = originals()): List<Photo> {
     val elsewhere = sourcesOfCopies()
     return filesIn(pictures, PHOTOS, ".jpg").map { (uri, name) ->
         val shot = shotOf(name)

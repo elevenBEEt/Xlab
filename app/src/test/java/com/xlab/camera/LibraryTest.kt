@@ -72,7 +72,9 @@ class FakeMedia : ContentProvider() {
     override fun query(uri: Uri, columns: Array<String>?, where: String?, args: Array<String>?, order: String?): Cursor =
         db.query(table(uri), columns, where ?: one(uri), args, null, null, order)
     override fun update(uri: Uri, values: ContentValues?, where: String?, args: Array<String>?) = db.update(table(uri), values, one(uri), null)
-    override fun delete(uri: Uri, where: String?, args: Array<String>?): Int = db.delete(table(uri), one(uri), null).also { file(uri).delete() }
+    /** Cannot be deleted. */
+    var stuck: Uri? = null
+    override fun delete(uri: Uri, where: String?, args: Array<String>?): Int = if (uri == stuck) throw SecurityException("not yours") else db.delete(table(uri), one(uri), null).also { file(uri).delete() }
     override fun getType(uri: Uri): String? = query(uri, arrayOf("mime_type"), null, null, null).use { if (it.moveToFirst()) it.getString(0) else null }
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (failCopies && "w" in mode) error("storage is full")

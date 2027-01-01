@@ -7,6 +7,7 @@ import android.net.Uri
 import com.xlab.camera.Diagnostics
 import com.xlab.core.edit.PhotoEdit
 import com.xlab.core.edit.parsePhotoEdit
+import com.xlab.core.save.shotOf
 import java.io.File
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -36,7 +37,28 @@ class EditStore(context: Context, private val failed: (Throwable) -> Unit = {}) 
         val now = maxOf(System.currentTimeMillis(), (before?.changed ?: 0) + 1)
         val kept = KeptEdit(before?.id ?: freeId(now), photo, now, edit.toText(), before?.drawn ?: 0)
         state.value += photo.uri to kept
-        later { File(folder, "${kept.id}.$ENDING").replaceText(kept.toLines()) }
+        write(kept)
+    }
+
+    private fun write(kept: KeptEdit) = later { File(folder, "${kept.id}.$ENDING").replaceText(kept.toLines()) }
+
+    /**
+     * Finds the photo of each edit again by its name. Android can give an address to another photo when it makes its list anew, and that one
+     * must not open with an edit that is not its own. An edit without its photo stays, and can go on while the original is there.
+     */
+    @Synchronized fun match(photos: List<Photo>, originals: Map<String, Uri>) {
+        val named = photos.associateBy { it.name }
+        val addresses = photos.map { it.uri }.toSet()
+        val all = state.value.values.map { kept ->
+            val was = kept.photo
+            // a photo from elsewhere is not in the list
+            if (was.name.isEmpty()) return@map kept
+            val gone = Uri.parse("gone:${kept.id}")
+            val original = if (was.foreign) was.original else shotOf(was.name)?.let(originals::get) ?: gone
+            val uri = named[was.name]?.uri ?: if (was.uri in addresses) gone else was.uri
+            if (uri == was.uri && original == was.original) kept else kept.copy(photo = was.copy(uri = uri, original = original)).also(::write)
+        }
+        state.value = all.associateBy { it.photo.uri }
     }
 
     /** Nothing is changed about this photo any more, or it is gone. */

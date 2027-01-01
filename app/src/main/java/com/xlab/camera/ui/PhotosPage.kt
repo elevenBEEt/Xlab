@@ -25,6 +25,7 @@ import com.xlab.camera.Diagnostics
 import com.xlab.camera.save.Photo
 import com.xlab.camera.save.deletePhotos
 import com.xlab.camera.save.dropEdit
+import com.xlab.camera.save.originals
 import com.xlab.camera.save.photos
 import com.xlab.camera.save.pictureOf
 import com.xlab.camera.save.untouchedOf
@@ -67,9 +68,11 @@ fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, leave:
 
     LaunchedEffect(saving, changes, moved) {
         list = withContext(Dispatchers.IO) {
-            // reads its files the first time
-            model.app.edits
-            runCatching { context.photos() }.onFailure { Diagnostics.log("Could not list photos", it) }.getOrDefault(emptyList())
+            runCatching {
+                val originals = context.originals()
+                // the store reads its files the first time
+                context.photos(originals).also { model.app.edits.match(it, originals) }
+            }.onFailure { Diagnostics.log("Could not list photos", it) }.getOrDefault(emptyList())
         }
     }
     // filled once the photos are listed, off the main thread
