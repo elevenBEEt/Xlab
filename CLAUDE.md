@@ -42,13 +42,16 @@ Roja decided this on 1 January 2027. A change is small only if **all** of these 
 
 It is **never** small, not even with one line, when it touches:
 
+- any file in `core/`, in `save/`, `camera/` or `render/` of the app, or in `assets/looks/`, and `App.kt`, `EditPage.kt` and `PhotosPage.kt`. Tests are not
+  meant by this
+- a name that is also stored or looked up, as those of films and kinds of photos, wherever it stands: older photos would no longer find their film
 - how a photo is taken, developed, edited, drawn or saved: colors, light, detail, masks, cut
 - what is written into files and read again: photos, edits, presets, settings
 - deleting anything of Roja's
 - speed, memory, heat, or work beside the screen (threads)
 - C++ and its twins in Kotlin
 - permissions, signing, Gradle, libraries
-- a test that is removed, skipped or made less strict
+- a test that is removed, skipped or made less strict, and what several tests share, such as `FakeMedia` and `openTool`
 - code that is moved to another file
 - `CLAUDE.md`, `docs/INVARIANTS.md` and `tools/`
 
