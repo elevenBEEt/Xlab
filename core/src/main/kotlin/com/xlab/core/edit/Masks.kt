@@ -7,7 +7,6 @@ import com.xlab.core.raw.PackedImage
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
-import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -114,11 +113,24 @@ fun drawn(strokes: List<Stroke>, src: PackedImage, there: Drawn? = null): Drawn 
 class Covers {
     private var kept = emptyList<Pair<List<Stroke>, Drawn>>()
     private val used = ArrayList<Pair<List<Stroke>, Drawn>>()
+    /** How many strokes were drawn so far. */
+    internal var strokesDrawn = 0
+        private set
 
     fun of(strokes: List<Stroke>, src: PackedImage): Drawn {
         (kept + used).firstOrNull { it.first == strokes }?.let { if (it !in used) used += it; return it.second }
-        val fewer = kept.filter { (s, _) -> s.size < strokes.size && strokes.subList(0, s.size) == s }.maxByOrNull { it.first.size }
-        return drawn(strokes.drop(fewer?.first?.size ?: 0), src, fewer?.second).also { used += strokes to it }
+        // those before the last one are kept apart, as the last one grows with every move of a finger
+        val before = strokes.dropLast(1)
+        val base = if (before.isEmpty()) null else kept.firstOrNull { it.first == before } ?: kept.filter { (s, _) -> s.size < before.size && before.subList(0, s.size) == s }.maxByOrNull { it.first.size }.let { fewer ->
+            before to add(before.drop(fewer?.first?.size ?: 0), src, fewer?.second)
+        }
+        if (base != null) used += base
+        return add(strokes.takeLast(1), src, base?.second).also { used += strokes to it }
+    }
+
+    private fun add(strokes: List<Stroke>, src: PackedImage, there: Drawn?): Drawn {
+        strokesDrawn += strokes.size
+        return drawn(strokes, src, there)
     }
 
     /** Lets go of what was not asked for since the last time. */
@@ -159,7 +171,7 @@ class MaskWeights internal constructor(private val mask: Mask, private val src: 
                 val length = maxOf(dx * dx + dy * dy, 1f)
                 for (x in 0 until w) out[x] = 1f - smooth(((x + 0.5f - v[0] * w) * dx + (y + 0.5f - v[1] * src.height) * dy) / length)
             }
-            PieceKind.RADIAL -> for (x in 0 until w) out[x] = 1f - smooth((roundAway(v, x + 0.5f, y + 0.5f, w, src.height, long) - 1f + v[5]) / maxOf(v[5], 0.02f))
+            PieceKind.RADIAL -> round(v, y, out)
             PieceKind.LIGHT -> for (x in 0 until w) {
                 val c = src.data[y * w + x]
                 val l = (0.2126f * (c ushr 20) + 0.7152f * (c shr 10 and 1023) + 0.0722f * (c and 1023)) / 1023f
@@ -197,16 +209,30 @@ class MaskWeights internal constructor(private val mask: Mask, private val src: 
             }
         }
     }
-}
 
-/** How far from the middle of an ellipse, its edge being 1. */
-internal fun roundAway(v: List<Float>, x: Float, y: Float, width: Int, height: Int, long: Float): Float {
-    val a = Math.toRadians(v[4].toDouble())
-    val c = cos(a).toFloat()
-    val s = sin(a).toFloat()
-    val dx = (x - v[0] * width) / long
-    val dy = (y - v[1] * height) / long
-    return hypot((dx * c + dy * s) / maxOf(v[2], 0.002f), (dy * c - dx * s) / maxOf(v[3], 0.002f))
+    /** A row of an ellipse. How far a pixel is from its middle, the edge being 1, needs a root only where it fades. */
+    private fun round(v: List<Float>, y: Int, out: FloatArray) {
+        val turn = Math.toRadians(v[4].toDouble())
+        val across = maxOf(v[2], 0.002f) * long
+        val down = maxOf(v[3], 0.002f) * long
+        val cu = cos(turn).toFloat() / across
+        val su = sin(turn).toFloat() / across
+        val cv = cos(turn).toFloat() / down
+        val sv = sin(turn).toFloat() / down
+        val dy = y + 0.5f - v[1] * src.height
+        val left = 0.5f - v[0] * src.width
+        val full = 1f - v[5]
+        val fade = maxOf(v[5], 0.02f)
+        val inside = full * full
+        val outside = (full + fade) * (full + fade)
+        for (x in 0 until src.width) {
+            val dx = x + left
+            val a = dx * cu + dy * su
+            val b = dy * cv - dx * sv
+            val d = a * a + b * b
+            out[x] = if (d >= outside) 0f else if (d <= inside) 1f else 1f - smooth((sqrt(d) - full) / fade)
+        }
+    }
 }
 
 /** The weights of a whole picture, from 0 to 255, to show what a mask covers. */

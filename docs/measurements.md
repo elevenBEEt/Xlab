@@ -1149,3 +1149,20 @@ darker frame beside it, so what the sensor cannot hold stays white. Drawn dark h
 
 Developing needed no change: it already works out the noise from how many frames there were. Brightness differs by at most 2 levels, and the
 edge between the halves is as strong. Not tried on the phone.
+
+## Masks, clarity and haze in the editor follow faster
+
+One step of a drag, `PreviewSpeedTest`, drawn photo, computer with 4 cores, median of 25 steps, one run before and one after. 900x675 is what
+is worked out while a finger moves, 1800x1350 when it is zoomed in or the finger rests. Not measured on the phone.
+
+| Step | 900x675 before | after | 1800x1350 before | after |
+|---|---|---|---|---|
+| A circle is moved, the photo | 11.3 ms | 3.5 ms | 39.0 ms | 9.0 ms |
+| A circle is moved, the red | 8.4 ms | 0.9 ms | 30.8 ms | 2.7 ms |
+| The seventh brush stroke grows, the photo | 23.1 ms | 9.1 ms | 64.4 ms | 30.8 ms |
+| The seventh brush stroke grows, the red | 17.6 ms | 4.3 ms | 45.2 ms | 14.9 ms |
+| Clarity | 9.4 ms | 2.6 ms | 20.1 ms | 12.3 ms |
+
+The circle worked out the sine and cosine of its angle for every pixel, a growing stroke drew all strokes before it again, and clarity and haze
+looked at the surroundings in the whole photo anew. The red also has to become a picture for the screen, which is not in these numbers. A
+gradient, light, color, noise and sharpening take as long as before.
