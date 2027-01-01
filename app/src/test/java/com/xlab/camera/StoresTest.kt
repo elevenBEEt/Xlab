@@ -126,6 +126,31 @@ class StoresTest {
         assertEquals(4, store.edits.value.size)
     }
 
+    @Test fun anEditFollowsItsPhotoInTheGallery() {
+        fun uri(n: Int) = android.net.Uri.parse("content://media/external/images/media/$n")
+        fun photo(n: Int, time: Long, place: String) = com.xlab.camera.save.Photo(uri(n), "$time $place", uri(n), foreign = true)
+        val store = EditStore(app)
+        store.keep(photo(1, 100, "DCIM/a.jpg"), warm(0.1f))
+        store.keep(photo(2, 200, "DCIM/b b.jpg"), warm(0.2f))
+        store.keep(photo(3, 300, "DCIM/c.jpg"), warm(0.3f))
+        store.keep(photo(4, 400, "DCIM/d.jpg"), warm(0.4f))
+        store.keep(photo(5), warm(0.5f))
+        // the first has another address, the second another name, something else is at that of the third, and the fourth is not to be seen
+        store.matchGallery(listOf(photo(11, 100, "DCIM/a.jpg"), photo(2, 200, "Pictures/new.jpg"), photo(3, 999, "DCIM/z.jpg")))
+        store.match(listOf(com.xlab.camera.save.Photo(uri(4), "XLAB_20261225_070001_000_Photo_Normal.jpg", null)), emptyMap())
+        store.settle()
+        for (s in listOf(store, EditStore(app))) {
+            assertEquals(listOf(warm(0.1f), null, warm(0.2f), null, warm(0.4f)), listOf(11, 1, 2, 3, 4).map { s.of(uri(it)) })
+            assertEquals(5, s.edits.value.size)
+            assertEquals(uri(11), s.edits.value.getValue(uri(11)).photo.original)
+            assertEquals("200 Pictures/new.jpg", s.edits.value.getValue(uri(2)).photo.name)
+        }
+        store.matchGallery(listOf(photo(33, 300, "DCIM/c.jpg")))
+        assertEquals(warm(0.3f), store.of(uri(33)))
+        store.matchGallery(emptyList())
+        assertEquals(5, store.edits.value.size)
+    }
+
     @Test fun aBrokenEditCostsNoOther() {
         EditStore(app).run { keep(photo(1), warm(0.5f)); settle() }
         java.io.File(app.filesDir, "edits/7.edit").writeText("photo=content://photos/9\nedit=")

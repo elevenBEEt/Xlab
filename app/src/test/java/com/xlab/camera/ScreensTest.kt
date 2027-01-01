@@ -1247,21 +1247,53 @@ class ScreensTest {
         rule.onNodeWithText("noise 0.001600 2.100e-05  ISO 800").assertIsDisplayed()
     }
 
-    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 1f) fun aPhotoFromElsewhereIsFoundOnASmallScreen() = elsewhere("small")
-    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 2f) fun aPhotoFromElsewhereIsFoundWithTheLargestText() = elsewhere("largest")
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 1f) fun theGalleryFitsOnASmallScreen() = gallery("small")
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 2f) fun theGalleryFitsWithTheLargestText() = gallery("largest")
 
-    private fun elsewhere(size: String) {
+    private fun gallery(size: String) {
+        val now = System.currentTimeMillis()
+        val all = List(8) { com.xlab.camera.save.GalleryPhoto(album[it], now - it / 3 * 86_400_000L * 2, "${it % 2}", if (it % 2 == 0) "Camera" else "A very long name of an album") }
+        var sees by mutableStateOf(com.xlab.camera.save.Sees.ALL)
+        var chosen by mutableStateOf<String?>(null)
         var asked = 0
-        var photos by mutableStateOf(album)
-        show("photos-open-$size") { PhotoGrid(photos, 0, source, {}, {}, pick = { asked++ }) }
-        rule.onNodeWithText("Photos").assertIsDisplayed()
-        rule.onNodeWithText("Import").assertIsDisplayed().performClick()
-        picture("photos-open-$size")
-        photos = emptyList()
+        var opened: Uri? = null
+        show("gallery-$size") {
+            com.xlab.camera.ui.GalleryGrid(all, sees, chosen, source, {}, { chosen = it }, { asked++ }, { opened = it.photo.uri }) { com.xlab.camera.ui.PhotoTabs(com.xlab.camera.ui.PhotoTab.GALLERY) {} }
+        }
+        repeat(4) { Thread.sleep(50); rule.waitForIdle() }
+        picture("gallery-$size")
+        rule.onNodeWithText("Today").assertIsDisplayed()
+        for (name in listOf("Xlab", "Gallery", "Edits")) {
+            val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            rule.onNodeWithText(name, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(results)
+            assertEquals(name.length, results.single().getLineEnd(0, visibleEnd = true))
+        }
+        rule.onNodeWithContentDescription("Photo 2").performClick()
+        assertEquals(album[1].uri, opened)
+        rule.onNodeWithContentDescription("Album: All albums").performClick()
+        rule.onNodeWithText("A very long name of an album").performClick()
         rule.waitForIdle()
-        rule.onNodeWithText("Import").assertIsDisplayed().performClick()
+        picture("gallery-album-$size")
+        rule.onNodeWithContentDescription("Photo 2").performClick()
+        assertEquals(album[3].uri, opened)
+        sees = com.xlab.camera.save.Sees.SOME
+        rule.waitForIdle()
+        picture("gallery-some-$size")
+        rule.onNodeWithText("Allow all").assertIsDisplayed().performClick()
+        sees = com.xlab.camera.save.Sees.NOTHING
+        rule.waitForIdle()
+        picture("gallery-nothing-$size")
+        rule.onNodeWithText("Allow access").performScrollTo().assertIsDisplayed().performClick()
         assertEquals(2, asked)
-        picture("photos-empty-$size")
+    }
+
+    @Test fun photosAreGroupedByDay() {
+        val zone = java.time.ZoneId.of("Asia/Kolkata")
+        fun at(text: String) = java.time.LocalDateTime.parse(text).atZone(zone).toInstant().toEpochMilli()
+        val times = listOf(at("2027-02-02T09:00:00"), null, at("2027-02-02T00:01:00"), at("2027-02-01T23:59:00"), at("2027-01-03T12:00:00"), at("2026-01-03T12:00:00"))
+        val days = com.xlab.camera.ui.daysOf(times, at("2027-02-02T10:00:00"), zone) { it }
+        assertEquals(listOf("Today" to listOf(0, 1, 2), "Yesterday" to listOf(3), "3 January" to listOf(4), "3 January 2026" to listOf(5)), days.map { d -> d.title to d.photos.map { it.index } })
+        assertEquals(listOf(""), com.xlab.camera.ui.daysOf(listOf(null, null), 0, zone) { it }.map { it.title })
     }
 
     @Test fun deletingSaysWhatStays() {

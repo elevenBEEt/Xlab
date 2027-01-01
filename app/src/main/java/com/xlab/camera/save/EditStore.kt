@@ -51,10 +51,31 @@ class EditStore(context: Context, private val failed: (Throwable) -> Unit = {}) 
         val addresses = photos.map { it.uri }.toSet()
         val all = state.value.values.map { kept ->
             val was = kept.photo
+            // a photo from elsewhere is not among these
+            if (was.uri == was.original) return@map kept
             val gone = Uri.parse("gone:${kept.id}")
             val original = if (was.foreign) was.original else shotOf(was.name)?.let(originals::get) ?: gone
             val uri = named[was.name]?.uri ?: if (was.uri in addresses) gone else was.uri
             if (uri == was.uri && original == was.original) kept else kept.copy(photo = was.copy(uri = uri, original = original)).also(::write)
+        }
+        state.value = all.associateBy { it.photo.uri }
+    }
+
+    /**
+     * The same for photos from elsewhere, named by [gallery] with the time they were taken and where they lie. One that was renamed or moved is
+     * known by its address and time. Those of which nothing is known stay as they are, as not all may be seen.
+     */
+    @Synchronized fun matchGallery(photos: List<Photo>) {
+        fun place(p: Photo) = p.name.substringAfter(" ")
+        fun time(p: Photo) = p.name.substringBefore(" ")
+        val placed = photos.associateBy(::place)
+        val addressed = photos.associateBy { it.uri }
+        val all = state.value.values.map { kept ->
+            val was = kept.photo
+            if (was.uri != was.original || was.name.isEmpty()) return@map kept
+            val there = addressed[was.uri]
+            val now = placed[place(was)] ?: if (there == null || time(there) == time(was)) there ?: was else Uri.parse("gone:${kept.id}").let { was.copy(uri = it, original = it) }
+            if (now == was) kept else kept.copy(photo = now).also(::write)
         }
         state.value = all.associateBy { it.photo.uri }
     }
