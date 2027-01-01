@@ -25,6 +25,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import com.xlab.camera.ui.edit.EditActions
+import com.xlab.camera.ui.edit.EditTools
+import com.xlab.camera.ui.edit.MaskChoice
+import com.xlab.camera.ui.edit.Touching
 import com.xlab.core.edit.Adjust
 import com.xlab.core.edit.Join
 import com.xlab.core.edit.Mask
@@ -537,6 +541,23 @@ class MaskToolTest : EditorOnScreen() {
         say("Gradient")
         say("Delete part")
         assertEquals(listOf(PieceKind.RADIAL to Join.ADD), mask.pieces.map { it.kind to it.join })
+    }
+
+    /** The choice can end between two looks at it. Then no part is added, and nothing crashes. */
+    @Test fun aPartForAMaskThatIsNoLongerChosenIsNotAdded() {
+        val t = EditTools()
+        // whoever looks up the chosen mask finds the choice gone right after
+        val masks = object : AbstractList<Mask>() {
+            override val size = kept.size
+            override fun get(index: Int) = kept[index].also { t.mask = null }
+        }
+        val before = PhotoEdit(masks = masks)
+        val made = mutableListOf<PhotoEdit>()
+        val act = EditActions(change = { to, _ -> made += to })
+        val choice = MaskChoice(before, t, act, Touching(before, act, t, source))
+        t.mask = 0
+        choice.part(Join.ADD, PieceKind.RADIAL)
+        assertEquals(emptyList<PhotoEdit>(), made)
     }
 
     @Test fun copiesHaveNamesOfTheirOwn() {
