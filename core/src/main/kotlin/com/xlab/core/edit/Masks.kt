@@ -193,18 +193,37 @@ private class Shape(p: Piece, width: Int, height: Int) {
         }
     }
 
-    private val inside = full * full
-    private val outside = (full + fade) * (full + fade)
+    /** A whole row of pixels. */
+    fun row(y: Int, out: FloatArray, n: Int) = each(n, out, { it + 0.5f }, { y + 0.5f })
 
-    fun at(x: Float, y: Float): Float {
-        val dx = x - x0
-        val dy = y - y0
-        val a = dx * ax + dy * ay
-        if (!round) return 1f - smooth(a)
-        val b = dx * bx + dy * by
-        val d = a * a + b * b
-        // a root is only needed where it fades
-        return if (d >= outside) 0f else if (d <= inside) 1f else 1f - smooth((sqrt(d) - full) / fade)
+    /** [n] places anywhere, from the one at [from]. */
+    fun places(xs: FloatArray, ys: FloatArray, from: Int, out: FloatArray, n: Int) = each(n, out, { xs[from + it] }, { ys[from + it] })
+
+    private inline fun each(n: Int, out: FloatArray, px: (Int) -> Float, py: (Int) -> Float) {
+        // kept at hand, as this runs for every pixel: reading them from the object each time takes twice as long
+        val x0 = x0
+        val y0 = y0
+        val ax = ax
+        val ay = ay
+        if (!round) {
+            for (i in 0 until n) out[i] = 1f - smooth((px(i) - x0) * ax + (py(i) - y0) * ay)
+            return
+        }
+        val bx = bx
+        val by = by
+        val full = full
+        val fade = fade
+        val inside = full * full
+        val outside = (full + fade) * (full + fade)
+        for (i in 0 until n) {
+            val dx = px(i) - x0
+            val dy = py(i) - y0
+            val a = dx * ax + dy * ay
+            val b = dx * bx + dy * by
+            val d = a * a + b * b
+            // a root is only needed where it fades
+            out[i] = if (d >= outside) 0f else if (d <= inside) 1f else 1f - smooth((sqrt(d) - full) / fade)
+        }
     }
 }
 
@@ -212,24 +231,37 @@ private class Shape(p: Piece, width: Int, height: Int) {
 val Mask.isPlain get() = pieces.isNotEmpty() && pieces.all { it.kind == PieceKind.RADIAL || it.kind == PieceKind.LINEAR }
 
 /**
- * What a plain [mask] covers in the finished photo, from 0 to 255, as [across] by [down] places. Each is looked up in the original by
- * itself, so a small one is as true as a large one, however the photo is cut. Made for a finger that moves: it needs no pixels.
+ * Where [across] by [down] places of the finished photo lie in an original of this size. They stay the same while a mask moves. Each is
+ * looked up by itself, so few are as true as many, however the photo is cut.
  */
-fun maskSeen(mask: Mask, placing: Placing, width: Int, height: Int, across: Int, down: Int): ByteArray {
-    val shapes = mask.pieces.map { Shape(it, width, height) }
-    val out = ByteArray(across * down)
-    val px = FloatArray(across)
-    val py = FloatArray(across)
-    val sum = FloatArray(across)
-    val tmp = FloatArray(across)
-    for (y in 0 until down) {
-        val v = (y + 0.5f) / down
-        for (x in 0 until across) placing.toOriginal((x + 0.5f) / across, v).let { px[x] = it.x * width; py[x] = it.y * height }
-        joined(mask, across, sum, tmp) { k, _ -> for (x in 0 until across) tmp[x] = shapes[k].at(px[x], py[x]) }
-        for (x in 0 until across) {
-            val empty = placing.onBorder((x + 0.5f) / across, v) || placing.leavesEmpty && (px[x] < 0f || py[x] < 0f || px[x] > width || py[x] > height)
-            if (!empty) out[y * across + x] = (sum[x] * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+class Looks(placing: Placing, internal val width: Int, internal val height: Int, val across: Int, val down: Int) {
+    internal val x = FloatArray(across * down)
+    internal val y = FloatArray(across * down)
+    /** There is only border, or nothing. */
+    internal val empty = BooleanArray(across * down)
+
+    init {
+        for (i in x.indices) {
+            val u = (i % across + 0.5f) / across
+            val v = (i / across + 0.5f) / down
+            val at = placing.toOriginal(u, v)
+            x[i] = at.x * width
+            y[i] = at.y * height
+            empty[i] = placing.onBorder(u, v) || placing.leavesEmpty && (at.x < 0f || at.y < 0f || at.x > 1f || at.y > 1f)
         }
+    }
+}
+
+/** What a plain [mask] covers at these places, from 0 to 255. Made for a finger that moves: it needs no pixels of the photo. */
+fun maskSeen(mask: Mask, at: Looks): ByteArray {
+    val shapes = mask.pieces.map { Shape(it, at.width, at.height) }
+    val n = at.across
+    val out = ByteArray(n * at.down)
+    val sum = FloatArray(n)
+    val tmp = FloatArray(n)
+    for (from in out.indices step n) {
+        joined(mask, n, sum, tmp) { k, _ -> shapes[k].places(at.x, at.y, from, tmp, n) }
+        for (i in 0 until n) if (!at.empty[from + i]) out[from + i] = (sum[i] * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
     }
     return out
 }
@@ -239,15 +271,16 @@ class MaskWeights internal constructor(private val mask: Mask, private val src: 
     constructor(mask: Mask, src: PackedImage) : this(mask, src, Covers())
 
     private val brushes = mask.pieces.map { if (it.kind == PieceKind.BRUSH) covers.of(it.strokes, src) else null }
+    private val shapes = mask.pieces.map { if (it.kind == PieceKind.RADIAL || it.kind == PieceKind.LINEAR) Shape(it, src.width, src.height) else null }
 
-    fun row(y: Int, out: FloatArray, tmp: FloatArray) = joined(mask, src.width, out, tmp) { k, p -> piece(p, brushes[k], y, tmp) }
+    fun row(y: Int, out: FloatArray, tmp: FloatArray) = joined(mask, src.width, out, tmp) { k, p -> piece(k, p, y, tmp) }
 
-    private fun piece(p: Piece, brush: Drawn?, y: Int, out: FloatArray) {
+    private fun piece(k: Int, p: Piece, y: Int, out: FloatArray) {
         val w = src.width
         val v = p.v
         when (p.kind) {
-            PieceKind.BRUSH -> brush!!.row(y, src, out)
-            PieceKind.LINEAR, PieceKind.RADIAL -> Shape(p, w, src.height).let { s -> for (x in 0 until w) out[x] = s.at(x + 0.5f, y + 0.5f) }
+            PieceKind.BRUSH -> brushes[k]!!.row(y, src, out)
+            PieceKind.LINEAR, PieceKind.RADIAL -> shapes[k]!!.row(y, out, w)
             PieceKind.LIGHT -> for (x in 0 until w) {
                 val c = src.data[y * w + x]
                 val l = (0.2126f * (c ushr 20) + 0.7152f * (c shr 10 and 1023) + 0.0722f * (c and 1023)) / 1023f

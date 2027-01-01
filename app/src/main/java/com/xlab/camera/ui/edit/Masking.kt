@@ -114,6 +114,7 @@ import kotlin.math.roundToInt
 import com.xlab.core.render.Placing
 import com.xlab.core.edit.isPlain
 import com.xlab.core.edit.maskSeen
+import com.xlab.core.edit.Looks
 import com.xlab.core.edit.maskSliders
 import com.xlab.core.edit.onPhoto
 import com.xlab.core.edit.textWithin
@@ -531,8 +532,10 @@ internal fun maskCover(ui: EditUi, t: EditTools): Cover? {
     val now = asked
     val fine = made?.takeIf { it.first == now }
     // circles and gradients need nothing of the photo but its shape, and so few places that they are there in the same frame as their handles
-    val quick = remember(now, source, timer) {
-        if (now == null || source == null || !now.mask.isPlain || fine != null) null else timer.part("the red, a small one") { smallRed(now.mask, now.cut, now.extras.border, source.picture) }.also { timer?.made(Layer.RED, it, now) }
+    val plain = now?.takeIf { it.mask.isPlain }
+    val looks = remember(source, plain?.cut, plain?.extras?.border) { if (source == null || plain == null) null else looksFor(plain.cut, plain.extras.border, source.picture) }
+    val quick = remember(now, looks, timer) {
+        if (plain == null || looks == null || fine != null) null else timer.part("the red, a small one") { smallRed(plain.mask, looks) }.also { timer?.made(Layer.RED, it, plain) }
     }
     if (fine != null) return fine.second
     if (quick != null) return quick
@@ -540,14 +543,16 @@ internal fun maskCover(ui: EditUi, t: EditTools): Cover? {
     return made?.takeIf { wanted && it.first.at == listOf(t.mask, ui.edit.masks.size) }?.second
 }
 
-internal fun smallRed(mask: Mask, cut: Edit, border: String, source: PackedImage): Cover {
+internal fun looksFor(cut: Edit, border: String, source: PackedImage): Looks {
     val placing = Placing(cut, source.width, source.height, border)
     val (w, h) = placing.size
     val less = SMALL_RED / maxOf(w, h)
-    val across = maxOf(2, (w * less).roundToInt())
-    val down = maxOf(2, (h * less).roundToInt())
-    val covered = maskSeen(mask, placing, source.width, source.height, across, down)
-    return Cover(Bitmap.createBitmap(IntArray(covered.size) { ((covered[it].toInt() and 255) * MOST_RED).toInt() shl 24 or RED }, across, down, Bitmap.Config.ARGB_8888))
+    return Looks(placing, source.width, source.height, maxOf(2, (w * less).roundToInt()), maxOf(2, (h * less).roundToInt()))
+}
+
+internal fun smallRed(mask: Mask, at: Looks): Cover {
+    val covered = maskSeen(mask, at)
+    return Cover(Bitmap.createBitmap(IntArray(covered.size) { ((covered[it].toInt() and 255) * MOST_RED).toInt() shl 24 or RED }, at.across, at.down, Bitmap.Config.ARGB_8888))
 }
 
 private const val RED = 0xff3b30

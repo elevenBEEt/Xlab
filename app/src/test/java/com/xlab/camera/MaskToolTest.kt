@@ -885,7 +885,7 @@ class MaskToolTest : EditorOnScreen() {
         for (pieces in masks) for (inverted in listOf(false, true)) for (border in listOf("none", "white")) for (cut in cuts) {
             val m = Mask("", pieces, inverted = inverted)
             val fine = com.xlab.camera.save.coverOf(com.xlab.core.edit.maskPicture(m, photo), 900, 675, PhotoEdit(cut = cut, extras = Extras(border = border)), 0xff3b30, 0.5f)
-            val small = com.xlab.camera.ui.edit.smallRed(m, cut, border, photo).picture
+            val small = com.xlab.camera.ui.edit.smallRed(m, com.xlab.camera.ui.edit.looksFor(cut, border, photo)).picture
             assertEquals("as many places for a part as for all of it", 240, maxOf(small.width, small.height))
             // each on a canvas of the same size, as on the screen
             fun android.graphics.Bitmap.shown() = android.graphics.Bitmap.createScaledBitmap(this, 480, 480, true)
@@ -894,7 +894,7 @@ class MaskToolTest : EditorOnScreen() {
             // where the photo or its border ends a smooth stretch mixes both, but never further in than one small place
             val rim = com.xlab.core.render.Placing(cut, 900, 675, border).let { p -> { x: Int, y: Int -> (-9..9 step 9).flatMap { dx -> (-9..9 step 9).map { dy -> p.onBorder((x + dx + 0.5f) / 480, (y + dy + 0.5f) / 480) } }.toSet().size > 1 && border != "none" } }
             val places = (0 until 480 step 15) + 479
-            for (y in places) for (x in places) if (!rim(x, y)) assertEquals("$pieces $inverted $border $cut at $x $y", (a.getPixel(x, y) ushr 24).toFloat(), (b.getPixel(x, y) ushr 24).toFloat(), 6f)
+            for (y in places) for (x in places) if (!rim(x, y)) assertEquals("$pieces $inverted $border $cut at $x $y", (a.getPixel(x, y) ushr 24).toFloat(), (b.getPixel(x, y) ushr 24).toFloat(), 2.5f)
         }
     }
 
