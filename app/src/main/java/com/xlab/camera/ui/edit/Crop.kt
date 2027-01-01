@@ -111,11 +111,11 @@ internal fun CropPanel(edit: PhotoEdit, taken: String, t: EditTools, source: Pac
             PanelRow {
                 for (how in Upright.entries) PanelButton(how.label, enabled = source != null) {
                     t.crop = CropTouch.FRAME
-                    scope.launch {
-                        val lines = withContext(Dispatchers.Default) { guidesIn(source!!) }
+                    if (source != null) scope.launch {
+                        val lines = withContext(Dispatchers.Default) { guidesIn(source) }
                         nothing = lines.isEmpty()
                         if (!nothing) {
-                            val made = withContext(Dispatchers.Default) { straightened(latest.cut, lines, how, source!!.width, source.height) }
+                            val made = withContext(Dispatchers.Default) { straightened(latest.cut, lines, how, source.width, source.height) }
                             does.once(latest.copy(cut = made))
                         }
                     }
