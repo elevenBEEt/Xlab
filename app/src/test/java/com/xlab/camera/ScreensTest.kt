@@ -488,6 +488,23 @@ class ScreensTest {
         assertEquals(4, opened)
     }
 
+    /** The name of a day lies between the photos, and a finger that stops there has still passed those before it. */
+    @Test fun choosingGoesOnOverTheNameOfADay() {
+        val photos = List(6) { Photo(Uri.parse("content://photos/$it"), "XLAB_202612${25 - it / 3}_07000${9 - it}_000_Photo_Neutral.jpg", null) }
+        show("photos-days") { PhotoGrid(photos, 0, source, {}, {}) }
+        val day = rule.onNodeWithText("24 December", substring = true).fetchSemanticsNode().boundsInRoot.center
+        val from = tile(1).fetchSemanticsNode().boundsInRoot.center
+        val right = tile(3).fetchSemanticsNode().boundsInRoot.center.x
+        rule.onRoot().performTouchInput {
+            down(from)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveTo(Offset(right, day.y))
+            up()
+        }
+        rule.waitForIdle()
+        assertTrue("${chosen()}", chosen().containsAll(listOf(1, 2, 3)))
+    }
+
     private fun manyPhotos(n: Int) = List(n) { Photo(Uri.parse("content://photos/$it"), "XLAB_20261225_070000_%03d_Photo_Neutral.jpg".format(it), null) }
     private fun tile(n: Int) = rule.onNodeWithContentDescription("Photo $n")
     private fun chosen() = rule.onAllNodes(isSelected()).fetchSemanticsNodes().map { it.config[SemanticsProperties.ContentDescription].single().removePrefix("Photo ").toInt() }

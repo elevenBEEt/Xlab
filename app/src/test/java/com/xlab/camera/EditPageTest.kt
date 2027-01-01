@@ -1069,6 +1069,10 @@ class EditPageTest {
         comeBack()
         waitForPicture("Photo 2")
         rule.onNodeWithText("Xlab only sees some of your photos").assertDoesNotExist()
+        // another app added one meanwhile
+        media.elsewhere("newer.png", png(300, 200))
+        comeBack()
+        waitForPicture("Photo 3")
         permissions.denyPermissions(seeAll, seeSome)
         comeBack()
         rule.onNodeWithText("Allow access").assertIsDisplayed()

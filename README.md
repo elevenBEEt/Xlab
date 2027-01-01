@@ -202,8 +202,8 @@ asking for every core again does not get the missing cores back.
 
 ## Privacy
 
-- **No internet permission.** The app cannot send anything anywhere. It asks for the camera, vibration, and finishing photos in the
-  background.
+- **No internet permission.** The app cannot send anything anywhere. It asks for the camera, vibration, finishing photos in the
+  background, and for your photos once you open the tab "Gallery". Without that, everything else works.
 - **Faces** are found on the phone, only to light them well. Xlab looks for where they are, never who they are.
 
 ## Where your files go
