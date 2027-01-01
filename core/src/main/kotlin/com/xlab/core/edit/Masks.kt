@@ -4,6 +4,7 @@ import com.xlab.core.look.CubeLut
 import com.xlab.core.look.LUT_SIZE
 import com.xlab.core.parallelChunks
 import com.xlab.core.raw.PackedImage
+import com.xlab.core.render.Placing
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
@@ -137,41 +138,116 @@ class Covers {
     fun tidy() { kept = used.toList(); used.clear() }
 }
 
+/** Puts the parts of a [mask] together for [n] places. [piece] writes what one of them covers into [tmp]. */
+private inline fun joined(mask: Mask, n: Int, out: FloatArray, tmp: FloatArray, piece: (Int, Piece) -> Unit) {
+    out.fill(0f, 0, n)
+    mask.pieces.forEachIndexed { k, p ->
+        piece(k, p)
+        if (p.inverted) for (x in 0 until n) tmp[x] = 1f - tmp[x]
+        // there is nothing yet that the first one could take away from
+        when (if (k == 0) Join.ADD else p.join) {
+            Join.ADD -> for (x in 0 until n) out[x] += (1f - out[x]) * tmp[x]
+            Join.SUBTRACT -> for (x in 0 until n) out[x] *= 1f - tmp[x]
+            Join.INTERSECT -> for (x in 0 until n) out[x] *= tmp[x]
+        }
+    }
+    if (mask.inverted) for (x in 0 until n) out[x] = 1f - out[x]
+}
+
+/** A circle or a gradient in a photo of this size. Needs nothing else of the photo. */
+private class Shape(p: Piece, width: Int, height: Int) {
+    private val round = p.kind == PieceKind.RADIAL
+    private val x0 = p.v[0] * width
+    private val y0 = p.v[1] * height
+    // how far a place is along two directions: across and down in a circle, the edge being 1, or only along a gradient
+    private val ax: Float
+    private val ay: Float
+    private val bx: Float
+    private val by: Float
+    private val full: Float
+    private val fade: Float
+
+    init {
+        val v = p.v
+        if (round) {
+            val turn = Math.toRadians(v[4].toDouble())
+            val long = maxOf(width, height)
+            val across = maxOf(v[2], 0.002f) * long
+            val down = maxOf(v[3], 0.002f) * long
+            ax = cos(turn).toFloat() / across
+            ay = sin(turn).toFloat() / across
+            bx = -sin(turn).toFloat() / down
+            by = cos(turn).toFloat() / down
+            full = 1f - v[5]
+            fade = maxOf(v[5], 0.02f)
+        } else {
+            val dx = (v[2] - v[0]) * width
+            val dy = (v[3] - v[1]) * height
+            val length = maxOf(dx * dx + dy * dy, 1f)
+            ax = dx / length
+            ay = dy / length
+            bx = 0f
+            by = 0f
+            full = 0f
+            fade = 1f
+        }
+    }
+
+    private val inside = full * full
+    private val outside = (full + fade) * (full + fade)
+
+    fun at(x: Float, y: Float): Float {
+        val dx = x - x0
+        val dy = y - y0
+        val a = dx * ax + dy * ay
+        if (!round) return 1f - smooth(a)
+        val b = dx * bx + dy * by
+        val d = a * a + b * b
+        // a root is only needed where it fades
+        return if (d >= outside) 0f else if (d <= inside) 1f else 1f - smooth((sqrt(d) - full) / fade)
+    }
+}
+
+/** Made of circles and gradients only. */
+val Mask.isPlain get() = pieces.isNotEmpty() && pieces.all { it.kind == PieceKind.RADIAL || it.kind == PieceKind.LINEAR }
+
+/**
+ * What a plain [mask] covers in the finished photo, from 0 to 255, as [across] by [down] places. Each is looked up in the original by
+ * itself, so a small one is as true as a large one, however the photo is cut. Made for a finger that moves: it needs no pixels.
+ */
+fun maskSeen(mask: Mask, placing: Placing, width: Int, height: Int, across: Int, down: Int): ByteArray {
+    val shapes = mask.pieces.map { Shape(it, width, height) }
+    val out = ByteArray(across * down)
+    val px = FloatArray(across)
+    val py = FloatArray(across)
+    val sum = FloatArray(across)
+    val tmp = FloatArray(across)
+    for (y in 0 until down) {
+        val v = (y + 0.5f) / down
+        for (x in 0 until across) placing.toOriginal((x + 0.5f) / across, v).let { px[x] = it.x * width; py[x] = it.y * height }
+        joined(mask, across, sum, tmp) { k, _ -> for (x in 0 until across) tmp[x] = shapes[k].at(px[x], py[x]) }
+        for (x in 0 until across) {
+            val empty = placing.onBorder((x + 0.5f) / across, v) || placing.leavesEmpty && (px[x] < 0f || py[x] < 0f || px[x] > width || py[x] > height)
+            if (!empty) out[y * across + x] = (sum[x] * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+        }
+    }
+    return out
+}
+
 /** How much each pixel of [src] belongs to a mask, a row at a time. */
 class MaskWeights internal constructor(private val mask: Mask, private val src: PackedImage, covers: Covers) {
     constructor(mask: Mask, src: PackedImage) : this(mask, src, Covers())
 
     private val brushes = mask.pieces.map { if (it.kind == PieceKind.BRUSH) covers.of(it.strokes, src) else null }
-    private val long = maxOf(src.width, src.height).toFloat()
 
-    fun row(y: Int, out: FloatArray, tmp: FloatArray) {
-        val w = src.width
-        out.fill(0f, 0, w)
-        mask.pieces.forEachIndexed { k, p ->
-            piece(p, brushes[k], y, tmp)
-            if (p.inverted) for (x in 0 until w) tmp[x] = 1f - tmp[x]
-            // there is nothing yet that the first one could take away from
-            when (if (k == 0) Join.ADD else p.join) {
-                Join.ADD -> for (x in 0 until w) out[x] += (1f - out[x]) * tmp[x]
-                Join.SUBTRACT -> for (x in 0 until w) out[x] *= 1f - tmp[x]
-                Join.INTERSECT -> for (x in 0 until w) out[x] *= tmp[x]
-            }
-        }
-        if (mask.inverted) for (x in 0 until w) out[x] = 1f - out[x]
-    }
+    fun row(y: Int, out: FloatArray, tmp: FloatArray) = joined(mask, src.width, out, tmp) { k, p -> piece(p, brushes[k], y, tmp) }
 
     private fun piece(p: Piece, brush: Drawn?, y: Int, out: FloatArray) {
         val w = src.width
         val v = p.v
         when (p.kind) {
             PieceKind.BRUSH -> brush!!.row(y, src, out)
-            PieceKind.LINEAR -> {
-                val dx = (v[2] - v[0]) * w
-                val dy = (v[3] - v[1]) * src.height
-                val length = maxOf(dx * dx + dy * dy, 1f)
-                for (x in 0 until w) out[x] = 1f - smooth(((x + 0.5f - v[0] * w) * dx + (y + 0.5f - v[1] * src.height) * dy) / length)
-            }
-            PieceKind.RADIAL -> round(v, y, out)
+            PieceKind.LINEAR, PieceKind.RADIAL -> Shape(p, w, src.height).let { s -> for (x in 0 until w) out[x] = s.at(x + 0.5f, y + 0.5f) }
             PieceKind.LIGHT -> for (x in 0 until w) {
                 val c = src.data[y * w + x]
                 val l = (0.2126f * (c ushr 20) + 0.7152f * (c shr 10 and 1023) + 0.0722f * (c and 1023)) / 1023f
@@ -209,30 +285,6 @@ class MaskWeights internal constructor(private val mask: Mask, private val src: 
             }
         }
     }
-
-    /** A row of an ellipse. How far a pixel is from its middle, the edge being 1, needs a root only where it fades. */
-    private fun round(v: List<Float>, y: Int, out: FloatArray) {
-        val turn = Math.toRadians(v[4].toDouble())
-        val across = maxOf(v[2], 0.002f) * long
-        val down = maxOf(v[3], 0.002f) * long
-        val cu = cos(turn).toFloat() / across
-        val su = sin(turn).toFloat() / across
-        val cv = cos(turn).toFloat() / down
-        val sv = sin(turn).toFloat() / down
-        val dy = y + 0.5f - v[1] * src.height
-        val left = 0.5f - v[0] * src.width
-        val full = 1f - v[5]
-        val fade = maxOf(v[5], 0.02f)
-        val inside = full * full
-        val outside = (full + fade) * (full + fade)
-        for (x in 0 until src.width) {
-            val dx = x + left
-            val a = dx * cu + dy * su
-            val b = dy * cv - dx * sv
-            val d = a * a + b * b
-            out[x] = if (d >= outside) 0f else if (d <= inside) 1f else 1f - smooth((sqrt(d) - full) / fade)
-        }
-    }
 }
 
 /** The weights of a whole picture, from 0 to 255, to show what a mask covers. */
@@ -240,8 +292,7 @@ fun maskPicture(mask: Mask, src: PackedImage, covers: Covers = Covers()): ByteAr
     val out = ByteArray(src.width * src.height)
     val weights = MaskWeights(mask, src, covers)
     covers.tidy()
-    // a small one is there sooner than other threads are
-    parallelChunks(src.height, if (src.width * src.height < 60_000) src.height else 16) { from, until ->
+    parallelChunks(src.height, 16) { from, until ->
         val w = FloatArray(src.width)
         val tmp = FloatArray(src.width)
         for (y in from until until) {

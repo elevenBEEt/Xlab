@@ -872,29 +872,29 @@ class MaskToolTest : EditorOnScreen() {
         }
     }
 
-    /** The small red made while a finger moves covers what the fine one does, however the photo is turned, cut or tilted. */
+    /** The small red made while a finger moves covers what the fine one does, up to the very edge, however the photo is turned, cut or tilted. */
     @Test fun theSmallRedCoversTheSame() {
         val circle = Piece(PieceKind.RADIAL, listOf(0.55f, 0.45f, 0.25f, 0.15f, 25f, 0.5f))
         val side = Piece(PieceKind.LINEAR, listOf(0.3f, 0.2f, 0.6f, 0.8f))
         val masks = listOf(listOf(circle), listOf(side), listOf(side, circle.copy(join = Join.SUBTRACT)), listOf(side, circle.copy(join = Join.INTERSECT, inverted = true)))
-        val cuts = listOf(Edit(), Edit(quarter = 1), Edit(quarter = 3, angle = 4f, shape = "1:1"), Edit(angle = -6f, zoom = 1.6f, x = 0.3f), Edit(vertical = 0.3f, horizontal = -0.2f), Edit(zoom = 4f, x = 0.6f, y = 0.4f))
+        val cuts = listOf(
+            Edit(), Edit(quarter = 1), Edit(quarter = 3, angle = 4f, shape = "1:1"), Edit(angle = -6f, zoom = 1.6f, x = 0.3f), Edit(vertical = 0.3f, horizontal = -0.2f), Edit(zoom = 2f, x = 0.37f, y = 0.61f),
+            Edit(zoom = 6f, x = 0.6f, y = 0.4f), Edit(quarter = 2, shape = "free", x = 0.55f, y = 0.5f, wide = 0.5f, high = 0.17f), Edit(vertical = -0.5f, angle = 3f, zoom = 3f, y = 0.3f),
+        )
+        val photo = com.xlab.core.raw.PackedImage(900, 675, IntArray(900 * 675))
         for (pieces in masks) for (inverted in listOf(false, true)) for (border in listOf("none", "white")) for (cut in cuts) {
-            /** As it lies on a photo of this size on the screen. */
-            fun red(w: Int, h: Int, wide: Int, high: Int): android.graphics.Bitmap {
-                val blank = com.xlab.core.raw.PackedImage(w, h, IntArray(w * h))
-                val (made, at) = com.xlab.camera.save.placedCoverOf(com.xlab.core.edit.maskPicture(Mask("", pieces, inverted = inverted), blank), w, h, PhotoEdit(cut = cut, extras = Extras(border = border)), 0xff3b30, 0.5f)
-                // and not both off by the same: with many pixels it covers the whole photo, border and all
-                if (w == 900) listOf(at.left to 0f, at.top to 0f, at.right to 1f, at.bottom to 1f).forEach { (side, end) -> assertEquals("$border $cut $at", end, side, 0.015f) }
-                return android.graphics.Bitmap.createBitmap(wide, high, android.graphics.Bitmap.Config.ARGB_8888).also {
-                    android.graphics.Canvas(it).drawBitmap(made, null, android.graphics.RectF(at.left * wide, at.top * high, at.right * wide, at.bottom * high), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
-                }
-            }
-            val small = red(240, 180, 600, 600)
-            val fine = red(900, 675, 600, 600)
-            for (y in 1..9) for (x in 1..9) {
-                fun android.graphics.Bitmap.at() = getPixel(60 * x, 60 * y) ushr 24
-                assertEquals("$pieces $inverted $border $cut at $x $y", fine.at().toFloat(), small.at().toFloat(), 6f)
-            }
+            val m = Mask("", pieces, inverted = inverted)
+            val fine = com.xlab.camera.save.coverOf(com.xlab.core.edit.maskPicture(m, photo), 900, 675, PhotoEdit(cut = cut, extras = Extras(border = border)), 0xff3b30, 0.5f)
+            val small = com.xlab.camera.ui.edit.smallRed(m, cut, border, photo).picture
+            assertEquals("as many places for a part as for all of it", 240, maxOf(small.width, small.height))
+            // each on a canvas of the same size, as on the screen
+            fun android.graphics.Bitmap.shown() = android.graphics.Bitmap.createScaledBitmap(this, 480, 480, true)
+            val a = fine.shown()
+            val b = small.shown()
+            // where the photo or its border ends a smooth stretch mixes both, but never further in than one small place
+            val rim = com.xlab.core.render.Placing(cut, 900, 675, border).let { p -> { x: Int, y: Int -> (-9..9 step 9).flatMap { dx -> (-9..9 step 9).map { dy -> p.onBorder((x + dx + 0.5f) / 480, (y + dy + 0.5f) / 480) } }.toSet().size > 1 && border != "none" } }
+            val places = (0 until 480 step 15) + 479
+            for (y in places) for (x in places) if (!rim(x, y)) assertEquals("$pieces $inverted $border $cut at $x $y", (a.getPixel(x, y) ushr 24).toFloat(), (b.getPixel(x, y) ushr 24).toFloat(), 6f)
         }
     }
 

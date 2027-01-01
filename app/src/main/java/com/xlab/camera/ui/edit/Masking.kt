@@ -84,7 +84,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xlab.camera.save.MOST_NOTES
 import com.xlab.camera.save.coverOf
-import com.xlab.camera.save.placedCoverOf
 import com.xlab.camera.ui.Accent
 import com.xlab.camera.ui.Bright
 import com.xlab.camera.ui.Glyph
@@ -111,6 +110,10 @@ import com.xlab.core.edit.effectSliders
 import com.xlab.core.edit.hueSlider
 import com.xlab.core.edit.lightSliders
 import com.xlab.core.edit.maskPicture
+import kotlin.math.roundToInt
+import com.xlab.core.render.Placing
+import com.xlab.core.edit.isPlain
+import com.xlab.core.edit.maskSeen
 import com.xlab.core.edit.maskSliders
 import com.xlab.core.edit.onPhoto
 import com.xlab.core.edit.textWithin
@@ -510,11 +513,6 @@ internal fun maskCover(ui: EditUi, t: EditTools): Cover? {
     // at once, as the red may be made before an effect would run
     if (timer != null) remember(timer, asked) { asked?.also { timer.wanted(Layer.RED, it, ui.edit) } }
     val covers = remember(source) { Covers() }
-    fun red(a: Asked, on: PackedImage, covers: Covers): Cover {
-        val covered = timer.part("the red, what it covers") { maskPicture(a.mask, on, covers) }
-        val (picture, place) = timer.part("the red, its picture") { placedCoverOf(covered, on.width, on.height, PhotoEdit(cut = a.cut, extras = a.extras), 0xff3b30, 0.5f) }
-        return Cover(picture, part = place).also { timer?.made(Layer.RED, it, a) }
-    }
     // one after the other, and only the newest, as a finger is faster than this
     LaunchedEffect(source, timer) {
         if (source == null) return@LaunchedEffect
@@ -524,22 +522,36 @@ internal fun maskCover(ui: EditUi, t: EditTools): Cover? {
                 delay(RESTS)
                 if (asked != a) return@collect
             }
-            made = if (a == null) null else a to withContext(Dispatchers.Default) { red(a, source.picture, covers) }
+            made = if (a == null) null else a to withContext(Dispatchers.Default) {
+                val covered = timer.part("the red, what it covers") { maskPicture(a.mask, source.picture, covers) }
+                Cover(timer.part("the red, its picture") { coverOf(covered, source.picture.width, source.picture.height, PhotoEdit(cut = a.cut, extras = a.extras), RED, MOST_RED) }).also { timer?.made(Layer.RED, it, a) }
+            }
         }
     }
     val now = asked
-    // circles and gradients need nothing of the photo but its shape, and so few pixels that they are there in the same frame as their handles
-    val shape = remember(source) { source?.picture?.let { p -> minOf(1f, SMALL_RED / maxOf(p.width, p.height)).let { ((p.width * it).toInt() to (p.height * it).toInt()).let { (w, h) -> PackedImage(w, h, IntArray(w * h)) } } } }
     val fine = made?.takeIf { it.first == now }
-    val quick = remember(now, shape, timer) { if (now == null || shape == null || !now.mask.isPlain || fine != null) null else red(now, shape, Covers()) }
+    // circles and gradients need nothing of the photo but its shape, and so few places that they are there in the same frame as their handles
+    val quick = remember(now, source, timer) {
+        if (now == null || source == null || !now.mask.isPlain || fine != null) null else timer.part("the red, a small one") { smallRed(now.mask, now.cut, now.extras.border, source.picture) }.also { timer?.made(Layer.RED, it, now) }
+    }
     if (fine != null) return fine.second
     if (quick != null) return quick
     // the last one stays while the next is made, but never that of another mask
     return made?.takeIf { wanted && it.first.at == listOf(t.mask, ui.edit.masks.size) }?.second
 }
 
-/** Made of circles and gradients only. */
-private val Mask.isPlain get() = pieces.isNotEmpty() && pieces.all { it.kind == PieceKind.RADIAL || it.kind == PieceKind.LINEAR }
+internal fun smallRed(mask: Mask, cut: Edit, border: String, source: PackedImage): Cover {
+    val placing = Placing(cut, source.width, source.height, border)
+    val (w, h) = placing.size
+    val less = SMALL_RED / maxOf(w, h)
+    val across = maxOf(2, (w * less).roundToInt())
+    val down = maxOf(2, (h * less).roundToInt())
+    val covered = maskSeen(mask, placing, source.width, source.height, across, down)
+    return Cover(Bitmap.createBitmap(IntArray(covered.size) { ((covered[it].toInt() and 255) * MOST_RED).toInt() shl 24 or RED }, across, down, Bitmap.Config.ARGB_8888))
+}
+
+private const val RED = 0xff3b30
+private const val MOST_RED = 0.5f
 
 /** The longer side of the red that is made while a finger moves. */
 private const val SMALL_RED = 240f

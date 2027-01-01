@@ -44,7 +44,6 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEvent
@@ -363,8 +362,7 @@ internal fun Shown(ui: EditUi, tab: String, act: EditActions, t: EditTools, cove
                     ui.timer?.drew(Layer.PHOTO, near?.bitmap ?: picture)
                     cover?.let {
                         if (it.onBlack) drawRect(Color.Black)
-                        // it can reach a part of a pixel beyond the photo
-                        clipRect { lay(it.picture, it.part) }
+                        lay(it.picture, it.part)
                         ui.timer?.drew(Layer.RED, it)
                     }
                     if (picking && !ui.comparing) ui.touched?.let {

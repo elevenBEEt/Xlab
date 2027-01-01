@@ -106,29 +106,15 @@ fun lostLight(shown: Bitmap, edit: PhotoEdit): Bitmap {
 private const val MOST_MARKS = 2_500_000f
 
 /** The edges that are sharpened, as they lie in the edited photo: white where they are, and clear elsewhere. */
-fun edgesOf(from: Worked, edit: PhotoEdit): Bitmap = laidOver(turned(from.edges(edit), edit.cut), edit, 0xffffff, 1f)
+fun edgesOf(from: Worked, edit: PhotoEdit): Bitmap = laidOver(from.edges(edit), edit, 0xffffff, 1f)
 
 /** Something about a photo that is drawn over it, as where a mask is. [cover] has a number from 0 to 255 for each pixel of the original. */
-fun coverOf(cover: ByteArray, width: Int, height: Int, edit: PhotoEdit, color: Int, most: Float): Bitmap = placedCoverOf(cover, width, height, edit, color, most).first
+fun coverOf(cover: ByteArray, width: Int, height: Int, edit: PhotoEdit, color: Int, most: Float): Bitmap =
+    laidOver(PackedImage(width, height, IntArray(cover.size) { (cover[it].toInt() and 255) shl 2 }), edit, color, most)
 
-/** As [coverOf], and where it lies on the edited photo. A small one is cut at its own whole pixels, and those are not where the photo is cut. */
-fun placedCoverOf(cover: ByteArray, width: Int, height: Int, edit: PhotoEdit, color: Int, most: Float): Pair<Bitmap, Part> {
-    val whole = turned(PackedImage(width, height, IntArray(cover.size) { (cover[it].toInt() and 255) shl 2 }), edit.cut)
-    val bitmap = laidOver(whole, edit, color, most)
-    val frame = edit.cut.frame(whole.width, whole.height)
-    val border = (bitmap.width - frame.width) / 2f
-    val box = edit.cut.box(whole.width, whole.height)
-    val w = (box.right - box.left) * whole.width
-    val h = (box.bottom - box.top) * whole.height
-    // the same part of the shorter side, before it is rounded
-    val rim = border * minOf(w, h) / minOf(frame.width, frame.height)
-    val left = (frame.x - border - box.left * whole.width + rim) / (w + 2 * rim)
-    val top = (frame.y - border - box.top * whole.height + rim) / (h + 2 * rim)
-    return bitmap to Part(left, top, left + bitmap.width / (w + 2 * rim), top + bitmap.height / (h + 2 * rim))
-}
-
-/** The last of the three colors says how much of [color] is there, cut as the photo. [whole] is turned already. */
-private fun laidOver(whole: PackedImage, edit: PhotoEdit, color: Int, most: Float): Bitmap {
+/** The last of the three colors says how much of [color] is there, turned and cut as the photo. */
+private fun laidOver(plain: PackedImage, edit: PhotoEdit, color: Int, most: Float): Bitmap {
+    val whole = turned(plain, edit.cut)
     val frame = edit.cut.frame(whole.width, whole.height)
     val border = borderFor(edit.extras.border, frame).width
     val out = Bitmap.createBitmap(frame.width + 2 * border, frame.height + 2 * border, Bitmap.Config.ARGB_8888)
