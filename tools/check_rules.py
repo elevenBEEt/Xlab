@@ -11,7 +11,7 @@ Reads .kt and .java files in app/src/main and core/src/main. Ends with 1 if it f
   - a line over 140 characters, unless it starts with // or *
   - !!
   - a catch block with nothing in it, or only a comment
-  - Thread( to start a thread by hand
+  - Thread(, Thread {, thread( or thread { to start a thread by hand
   - Build.MODEL, MANUFACTURER, DEVICE or BRAND, except in the files named in PHONE_FILES
 Comments and the words in strings are not code, but ${...} in a string is.
 """
@@ -30,7 +30,8 @@ PHONE_FILES = ('QuirkRegistry.kt', 'DeviceReport.kt', 'PhotoSaver.kt', 'EditTime
 
 FORCED = re.compile(r'!!')
 EMPTY_CATCH = re.compile(r'\bcatch\s*\([^)]*\)\s*\{\s*\}')
-THREAD = re.compile(r'\bThread\s*\(')
+# Thread(, Thread {, thread( and thread {. After "): " a brace belongs to a function that returns a Thread
+THREAD = re.compile(r'\bthread\s*[({]|\bThread\s*\(|(?<!\): )\bThread\s*\{')
 PHONE = re.compile(r'\bBuild\s*\.\s*(MODEL|MANUFACTURER|DEVICE|BRAND)\b')
 
 # what can end a stretch of code, of a comment, of a string and of a string over several lines
@@ -104,7 +105,7 @@ def broken(path, text):
             found.append((code.count('\n', 0, m.start()) + 1, say(m)))
     look(FORCED, lambda m: '!! can crash the app')
     look(EMPTY_CATCH, lambda m: 'empty catch')
-    look(THREAD, lambda m: 'Thread( by hand')
+    look(THREAD, lambda m: 'a thread by hand')
     if os.path.basename(path) not in PHONE_FILES:
         look(PHONE, lambda m: f'Build.{m.group(1)} outside ' + ', '.join(PHONE_FILES))
     return sorted(found)

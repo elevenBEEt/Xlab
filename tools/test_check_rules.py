@@ -61,11 +61,23 @@ class Rules(unittest.TestCase):
         self.clean('val a = try { b() } catch (e: Exception) { null }')
 
     def test_raw_threads(self):
-        self.finds('Thread(', 1, 'Thread(work, "name").start()')
-        self.finds('Thread(', 1, 'java.lang.Thread(work).start()')
+        self.finds('thread', 1, 'Thread(work, "name").start()')
+        self.finds('thread', 1, 'java.lang.Thread(work).start()')
         self.clean('HandlerThread("camera").start()')
         self.clean('Executors.newSingleThreadExecutor()')
         self.clean('Thread.sleep(5)')
+
+    def test_every_way_to_start_a_thread(self):
+        for text in ('Thread(work).start()', 'Thread { work() }.start()', 'thread(name = "x") { work() }', 'thread { work() }',
+                     'val t = thread(start = false) {}', 'class A : Thread() {}', 'kotlin.concurrent.thread {}',
+                     'val t = held ?: Thread { work() }', 'class A : Thread {'):
+            with self.subTest(text):
+                self.finds('thread', 1, text)
+        self.clean('myThread(x); myThread { }; HandlerThread { }; newSingleThread(x)')
+        self.clean('val thread = worker; thread.join(); threads(2); if (a == thread) {}')
+        self.clean('// thread { }\nval a = "Thread { } thread()"')
+        # a type before the body of a function is no start
+        self.clean('fun worker(): Thread {\n    return held\n}')
 
     def test_phone_names_only_where_they_belong(self):
         for name in ('MODEL', 'MANUFACTURER', 'DEVICE', 'BRAND'):
@@ -199,7 +211,7 @@ class OnDisk(unittest.TestCase):
         self.passes(old, 'val b = 1\n' + old.replace('x' * 141, 'y' * 150).replace('a!!', 'b!!'))
 
     def test_one_more_of_any_kind_stops_it(self):
-        for n, (word, bad) in enumerate((('!!', 'a!!'), ('Thread(', 'Thread(x)'), ('characters', 'x' * 141),
+        for n, (word, bad) in enumerate((('!!', 'a!!'), ('thread', 'Thread(x)'), ('characters', 'x' * 141),
                                          ('catch', 'catch (e: E) {}'), ('Build.MODEL', 'Build.MODEL'))):
             with self.subTest(word):
                 path = APP + f'F{n}.kt'
@@ -217,7 +229,7 @@ class OnDisk(unittest.TestCase):
         self.assertNotIn(':2: ', said)
 
     def test_fewer_of_one_kind_does_not_pay_for_another(self):
-        self.fails('Thread(', 'a!!\nb!!\n', 'Thread(x)\n')
+        self.fails('thread', 'a!!\nb!!\n', 'Thread(x)\n')
         self.fails('Build.BRAND', 'Build.MODEL\n', 'Build.BRAND\n')
 
     def test_a_long_file_may_not_get_longer(self):
