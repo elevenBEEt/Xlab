@@ -69,7 +69,8 @@ class Rules(unittest.TestCase):
 
     def test_every_way_to_start_a_thread(self):
         for text in ('Thread(work).start()', 'Thread { work() }.start()', 'thread(name = "x") { work() }', 'thread { work() }',
-                     'val t = thread(start = false) {}', 'class A : Thread() {}', 'kotlin.concurrent.thread {}'):
+                     'val t = thread(start = false) {}', 'class A : Thread() {}', 'kotlin.concurrent.thread {}',
+                     'val t = held ?: Thread { work() }', 'class A : Thread {'):
             with self.subTest(text):
                 self.finds('thread', 1, text)
         self.clean('myThread(x); myThread { }; HandlerThread { }; newSingleThread(x)')

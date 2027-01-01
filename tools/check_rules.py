@@ -30,8 +30,8 @@ PHONE_FILES = ('QuirkRegistry.kt', 'DeviceReport.kt', 'PhotoSaver.kt', 'EditTime
 
 FORCED = re.compile(r'!!')
 EMPTY_CATCH = re.compile(r'\bcatch\s*\([^)]*\)\s*\{\s*\}')
-# Thread(, Thread {, thread( and thread {. After ": " a brace belongs to a function that returns a Thread
-THREAD = re.compile(r'\bthread\s*[({]|\bThread\s*\(|(?<!: )\bThread\s*\{')
+# Thread(, Thread {, thread( and thread {. After "): " a brace belongs to a function that returns a Thread
+THREAD = re.compile(r'\bthread\s*[({]|\bThread\s*\(|(?<!\): )\bThread\s*\{')
 PHONE = re.compile(r'\bBuild\s*\.\s*(MODEL|MANUFACTURER|DEVICE|BRAND)\b')
 
 # what can end a stretch of code, of a comment, of a string and of a string over several lines
