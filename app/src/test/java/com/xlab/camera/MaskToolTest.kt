@@ -883,6 +883,8 @@ class MaskToolTest : EditorOnScreen() {
             fun red(w: Int, h: Int, wide: Int, high: Int): android.graphics.Bitmap {
                 val blank = com.xlab.core.raw.PackedImage(w, h, IntArray(w * h))
                 val (made, at) = com.xlab.camera.save.placedCoverOf(com.xlab.core.edit.maskPicture(Mask("", pieces, inverted = inverted), blank), w, h, PhotoEdit(cut = cut, extras = Extras(border = border)), 0xff3b30, 0.5f)
+                // and not both off by the same: with many pixels it covers the whole photo, border and all
+                if (w == 900) listOf(at.left to 0f, at.top to 0f, at.right to 1f, at.bottom to 1f).forEach { (side, end) -> assertEquals("$border $cut $at", end, side, 0.015f) }
                 return android.graphics.Bitmap.createBitmap(wide, high, android.graphics.Bitmap.Config.ARGB_8888).also {
                     android.graphics.Canvas(it).drawBitmap(made, null, android.graphics.RectF(at.left * wide, at.top * high, at.right * wide, at.bottom * high), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
                 }
