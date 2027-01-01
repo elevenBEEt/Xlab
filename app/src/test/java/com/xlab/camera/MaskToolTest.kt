@@ -880,6 +880,8 @@ class MaskToolTest : EditorOnScreen() {
         val cuts = listOf(
             Edit(), Edit(quarter = 1), Edit(quarter = 3, angle = 4f, shape = "1:1"), Edit(angle = -6f, zoom = 1.6f, x = 0.3f), Edit(vertical = 0.3f, horizontal = -0.2f), Edit(zoom = 2f, x = 0.37f, y = 0.61f),
             Edit(zoom = 6f, x = 0.6f, y = 0.4f), Edit(quarter = 2, shape = "free", x = 0.55f, y = 0.5f, wide = 0.5f, high = 0.17f), Edit(vertical = -0.5f, angle = 3f, zoom = 3f, y = 0.3f),
+            // with corners that stay empty
+            Edit(vertical = 0.4f, horizontal = 0.3f, fill = false),
         )
         val photo = com.xlab.core.raw.PackedImage(900, 675, IntArray(900 * 675))
         for (pieces in masks) for (inverted in listOf(false, true)) for (border in listOf("none", "white")) for (cut in cuts) {
@@ -891,10 +893,46 @@ class MaskToolTest : EditorOnScreen() {
             fun android.graphics.Bitmap.shown() = android.graphics.Bitmap.createScaledBitmap(this, 480, 480, true)
             val a = fine.shown()
             val b = small.shown()
-            // where the photo or its border ends a smooth stretch mixes both, but never further in than one small place
-            val rim = com.xlab.core.render.Placing(cut, 900, 675, border).let { p -> { x: Int, y: Int -> (-9..9 step 9).flatMap { dx -> (-9..9 step 9).map { dy -> p.onBorder((x + dx + 0.5f) / 480, (y + dy + 0.5f) / 480) } }.toSet().size > 1 && border != "none" } }
+            // where the photo, its border or an empty corner ends a smooth stretch mixes both, but never further in than one small place
+            val p = com.xlab.core.render.Placing(cut, 900, 675, border)
+            fun nothing(u: Float, v: Float) = p.onBorder(u, v) || p.leavesEmpty && p.toOriginal(u, v).let { it.x !in 0f..1f || it.y !in 0f..1f }
+            fun rim(x: Int, y: Int) = (border != "none" || p.leavesEmpty) && (-9..9 step 9).flatMap { dx -> (-9..9 step 9).map { dy -> nothing((x + dx + 0.5f) / 480, (y + dy + 0.5f) / 480) } }.toSet().size > 1
             val places = (0 until 480 step 15) + 479
             for (y in places) for (x in places) if (!rim(x, y)) assertEquals("$pieces $inverted $border $cut at $x $y", (a.getPixel(x, y) ushr 24).toFloat(), (b.getPixel(x, y) ushr 24).toFloat(), 2.5f)
+        }
+    }
+
+    /** The places of the small red are remembered, but not longer than they are right. */
+    @Test fun theSmallRedFollowsANewCutAndBorder() {
+        val mask = Mask("M", listOf(Piece(PieceKind.LINEAR, listOf(0.4f, 0.5f, 0.6f, 0.5f))), Adjust(exposure = 0.01f))
+        show(PhotoEdit(masks = listOf(mask)))
+        tool("Masks")
+        tap("M")
+        fun reds(): List<Int> = photo.captureToImage().asAndroidBitmap().let { b -> List(40) { x -> b.getPixel(b.width * (2 * x + 1) / 80, b.height / 5).let { (it shr 16 and 255) - (it shr 8 and 255) } } }
+        fun drag(): Pair<List<Int>, List<Int>> {
+            rule.mainClock.autoAdvance = false
+            photo.performTouchInput { down(p(0.5f, 0.5f)) }
+            for (x in listOf(0.53f, 0.56f)) photo.performTouchInput { moveTo(p(x, 0.5f)) }
+            rule.mainClock.advanceTimeByFrame()
+            photo.captureToImage()
+            rule.mainClock.advanceTimeByFrame()
+            val quick = reds()
+            rule.mainClock.autoAdvance = true
+            rule.mainClock.advanceTimeBy(300)
+            repeat(5) { Thread.sleep(60); rule.waitForIdle() }
+            photo.captureToImage()
+            return (quick to reds()).also { photo.performTouchInput { up() }; rule.waitForIdle() }
+        }
+        for ((cut, border) in listOf(Edit() to "none", Edit(zoom = 2.5f, x = 0.6f) to "none", Edit(zoom = 2.5f, x = 0.6f) to "white", Edit() to "white")) {
+            rule.runOnIdle { history = com.xlab.core.edit.History(PhotoEdit(masks = listOf(mask), cut = cut, extras = Extras(border = border))) }
+            repeat(8) { Thread.sleep(60); rule.mainClock.advanceTimeBy(100); rule.waitForIdle() }
+            val (quick, fine) = drag()
+            // the place where a border ends is softer, and the handle lies on a few
+            val off = quick.zip(fine).count { (a, b) -> kotlin.math.abs(a - b) > 14 }
+            assertTrue("$cut $border: $off\n$quick\n$fine", off <= 1)
+            assertTrue("$fine", fine.max() > fine.min() + 60)
+            // the first lies on the border, if there is one
+            assertEquals("$cut $border", fine.first().toFloat(), quick.first().toFloat(), 14f)
         }
     }
 
