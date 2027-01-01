@@ -1115,6 +1115,44 @@ class EditPageTest {
         rule.onNodeWithText("See your edit").assertDoesNotExist()
     }
 
+    /** After two times no Android no longer asks, and the next tap has to lead somewhere. */
+    @Test fun theSettingsOpenOnlyWhenAndroidNoLongerAsks() {
+        permissions.denyPermissions(seeAll, seeSome)
+        val activity = (rule as androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, *>).activity as android.app.Activity
+        val shadow = org.robolectric.Shadows.shadowOf(activity)
+        val system = org.robolectric.Shadows.shadowOf(app.packageManager)
+        fun answer(reasonAfter: Boolean) {
+            val question = shadow.lastRequestedPermission
+            system.setShouldShowRequestPermissionRationale(seeAll, reasonAfter)
+            rule.runOnUiThread { activity.onRequestPermissionsResult(question.requestCode, question.requestedPermissions, IntArray(2) { android.content.pm.PackageManager.PERMISSION_DENIED }) }
+            rule.waitForIdle()
+        }
+        // the question itself is one of them
+        fun opened() = generateSequence { shadow.nextStartedActivity }.map { it.action }.find { it == android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS }
+        tab("Gallery")
+        answer(reasonAfter = false)
+        assertEquals("it was only closed", null, opened())
+        rule.onNodeWithText("Allow access").performClick()
+        answer(reasonAfter = true)
+        assertEquals("the first no", null, opened())
+        rule.onNodeWithText("Allow access").performClick()
+        answer(reasonAfter = false)
+        assertEquals("the second no", null, opened())
+        rule.onNodeWithText("Allow access").performClick()
+        answer(reasonAfter = false)
+        assertEquals(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, opened())
+        // some are allowed now. Android asks again for that, and the same answer is an answer
+        permissions.grantPermissions(seeSome)
+        (rule as androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, *>).activityRule.let { it as androidx.test.ext.junit.rules.ActivityScenarioRule<*> }.scenario.let {
+            it.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+            it.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("Allow all").performClick()
+        answer(reasonAfter = false)
+        assertEquals(null, opened())
+    }
+
     @Test fun theGalleryIsAskedForAndSaysWhenItSeesOnlySome() {
         media.elsewhere("holiday.png", png(300, 200))
         permissions.denyPermissions(seeAll, seeSome)
