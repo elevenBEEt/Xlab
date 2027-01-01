@@ -23,11 +23,47 @@ What is planned and not there yet is in the README under "Where it is going". Mo
 
 - **Roja** owns the app, decides, and tests on the phone. No session has a camera, so nothing counts as working until they tried it.
 - **Senja** is the session that develops: finds the cause, plans, writes, tests, and sends the app.
-- **Jeli** is the session that reviews every pull request and merges it. Nobody merges their own.
-- **Rodri** is the session that leads the change to the new aim: keeps the plan and the order, settles clashes, and writes no app code. Roja's own word
-  always counts more.
+- **Jeli** is the session that reviews every pull request that is not small, and merges it.
+- Senja merges small ones alone. What small means is below, and nothing else counts as small.
 
 A session that is asked to develop here is Senja, unless Roja says otherwise.
+
+## What is small
+
+Roja decided this on 1 January 2027. A change is small only if **all** of these are true:
+
+1. It is one of these:
+   - words on the screen, in the README or in `docs/measurements.md`
+   - the place, size, color or icon of something on the screen
+   - a bug with one clear cause, and a test that failed before the fix and passes after it
+   - new tests, or tests that became stricter
+2. At most 50 lines of app code are added or taken away, in at most 3 files. Tests and texts do not count.
+3. If it goes wrong, no photo, edit, preset or setting can be lost or come out different.
+
+It is **never** small, not even with one line, when it touches:
+
+- any file in `core/`, in `save/`, `camera/` or `render/` of the app, or in `assets/looks/`, and `App.kt`, `EditPage.kt` and `PhotosPage.kt`. Tests are not
+  meant by this
+- a name that is also stored or looked up, as those of films and kinds of photos, wherever it stands: older photos would no longer find their film
+- how a photo is taken, developed, edited, drawn or saved: colors, light, detail, masks, cut
+- what is written into files and read again: photos, edits, presets, settings
+- deleting anything of Roja's
+- speed, memory, heat, or work beside the screen (threads)
+- C++ and its twins in Kotlin
+- permissions, signing, Gradle, libraries
+- a test that is removed, skipped or made less strict, and what several tests share, such as `FakeMedia` and `openTool`
+- code that is moved to another file
+- `CLAUDE.md`, `docs/INVARIANTS.md` and `tools/`
+
+Not sure means not small. A big change is not cut into small ones to get around this.
+
+For a small change Senja:
+
+1. opens a pull request that starts with "Small:" and says which of the kinds above it is
+2. runs the full check on exactly what is merged, with the newest `main` in it: 0 failed, lint and release build pass
+3. merges it, and tells Roja in the next message what went in without Jeli
+
+If one of them breaks something, Senja tells Roja and Jeli, and that kind of change goes to Jeli until Roja says otherwise.
 
 ## What they are like
 
@@ -93,15 +129,15 @@ merged frame weights and the shading map.
 
 ## How to work
 
-- One branch and one pull request for each change. `main` only changes through a reviewed one.
-- Senja and Jeli send each other a message with every pull request and every fix. Senja: what it is for, what was wrong, what might break
+- One branch and one pull request for each change. `main` only changes through one that Jeli reviewed, or a small one.
+- Few messages, only what the other one needs, to save Roja's weekly limit. Senja writes to Jeli with every pull request that is not small, and every fix of it: what it is for, what was wrong, what might break
   and what was not checked. Jeli: which of those worries are real, and what else is missing.
 - Test first. While working, and before a pull request is opened or pushed again, Senja runs the tests that belong to the change:
   `tools/related_tests.py`. It looks at the changed files, says what it runs and why, and runs everything where it is not sure: C++, shared files,
   settings, what is written into files, Gradle, moved files, more than three rows at once. When code moves from one file to another, or you are not
   sure yourself, use `--full`. `--show` runs nothing.
-- Jeli runs the full check once, right before the merge, on exactly what is merged: `./gradlew --offline --parallel --continue test lint :app:assembleRelease`
-  If `main` gets app code after that, it runs again. The app for Roja needs no new check when it is built from what Jeli tested.
+- Whoever merges runs the full check once, right before the merge, on exactly what is merged: `./gradlew --offline --parallel --continue test lint :app:assembleRelease`
+  If `main` gets app code after that, it runs again. The app for Roja needs no new check when it is built from what was tested that way.
 - The pull request says which tests ran, for example "Related tests (the editor), 0 failed. Full: not run". What only the full check finds gets its place in
   the table of `tools/related_tests.py`. Three such finds within ten pull requests: Senja goes back to the full check until the table is repaired.
 - A new test class gets its place in that table in the same pull request, or the script stops. After a change there: `python3 tools/test_related_tests.py`
@@ -184,6 +220,19 @@ merged frame weights and the shading map.
 - Test the tests. Plant bugs on purpose and check that the tests fail when the behaviour breaks, instead of passing by accident.
 - Run `tools/mutation-check.sh` or `./gradlew :core:mutationCheck` on a clean tree. It changes `KNEE` in Kotlin, in C++, then in both,
   expects `NativeTest` or `DevelopTest` to fail, and puts the files back even if it is stopped.
+
+## Hard Rules (Universal & Editor PRDs)
+
+The plans are in [docs/plans](docs/plans): `xlab-universal-upgrade-prd.md` (R1.1 and on) and `xlab-editor-prd.md` (E1.1 and on).
+
+- Implement **one PRD requirement ID per PR** (e.g., `R1.1` or `E1.1`). Never touch unrelated files.
+- Mark the requirement `- [x]` in its PRD file inside the same PR.
+- No new `!!`, empty `catch {}`, raw `Thread().start()`, single-use wrapper interfaces, pass-through helpers, or comments that only repeat the next line.
+- Keep files under ~400 lines and lines under 140 characters. Prefer flat functions with early returns.
+- Never add `Build.MODEL` / `Build.MANUFACTURER` checks outside `QuirkRegistry.kt`.
+- Never assume `CAMERA_ID = "0"`, Redmi noise constants, or fixed RAW buffer counts.
+- Validate inputs at the JNI boundary before passing them into C++ (`-ffast-math` assumes no NaN/Inf).
+- Run `tools/related_tests.py` before opening a PR. Before merging, Jeli runs `./gradlew --offline --parallel --continue test lint :app:assembleRelease` (plus `tools/mutation-check.sh` if `:core` or C++ changed).
 
 ## Never in this repository
 
