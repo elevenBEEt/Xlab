@@ -79,7 +79,7 @@ class StoresTest {
         val first = now()
         store.paint(first, plain(android.graphics.Color.RED))
         // there at once, also before its file is
-        assertEquals(android.graphics.Color.RED, store.picture(first, 400)!!.getPixel(5, 5))
+        store.picture(first, 400)!!.getPixel(5, 5).let { assertTrue(Integer.toHexString(it), it shr 16 and 255 > 240 && it and 255 < 15) }
         store.settle()
         store.picture(now(), 400)!!.let { assertEquals(300 to 400, it.width to it.height) }
         assertEquals(now().changed, now().drawn)

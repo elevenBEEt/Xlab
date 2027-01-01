@@ -70,10 +70,20 @@ fun Context.hideOldFiles(): Int {
 
 private fun Context.sizeOf(uri: Uri): Long = contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1
 
+/** Whether a photo of the same shot as this one is there. Not knowing is an error, as an original may be deleted after this. */
+internal fun Context.isUsed(name: String): Boolean {
+    val shot = checkNotNull(shotOf(name)) { "$name is no photo of Xlab" }
+    return checkNotNull(contentResolver.query(
+        pictures, arrayOf(MediaStore.MediaColumns._ID), "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?", arrayOf("$PHOTOS/", "$shot%"), null,
+    )) { "The photos could not be listed" }.use { it.count > 0 }
+}
+
 /** Deletes a photo, and its original too unless another copy still uses it. A photo from elsewhere always stays. */
 fun Context.deletePhoto(photo: Photo, all: List<Photo>) {
     contentResolver.delete(photo.uri, null, null)
     if (photo.original == null || all.any { it.uri != photo.uri && it.original == photo.original }) return
+    // a photo that another app deleted can have left its edit behind
+    if (!photo.foreign && editsNeed(photo.original, but = photo.uri)) return
     if (photo.foreign) forgetSource(photo.original) else contentResolver.delete(photo.original, null, null)
 }
 

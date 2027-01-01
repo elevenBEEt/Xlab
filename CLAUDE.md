@@ -160,7 +160,9 @@ merged frame weights and the shading map.
   change, when the app goes to the background and when the editor closes, but never before the kept edit was read. Nothing changed means no file.
   The picture of an edit is the clear one the editor had on the screen, and only counts for the change it was made from. Where it is missing,
   `KeptPicture.kt` draws it. `match` finds the photo of each edit by its name whenever photos are listed, as addresses can change. Photos from
-  elsewhere are given back to Android (`letGo`) once no copy and no edit needs them. Edits are deleted with `dropEdit`, never with `drop` alone.
+  elsewhere are given back to Android (`letGo`) once no copy and no edit needs them. Edits are deleted with `dropEdit`. Only
+  an open editor uses `drop` alone, and gives back what is no longer needed when it closes: Android may never give it again. An original stays as
+  long as a photo or an edit needs it, and goes with the last of them.
 - The interface: lettering is Barlow (`res/font`), set once in `XlabTheme`. `Signal` yellow is only for the live camera. `Accent` blue is
   only for what someone adjusted, chose or switched on. Surfaces have no tint. Shared parts are in `Parts.kt`: use those before making new
   ones. Tests must pass at 360 dp and with large text. After a change of the look, run `*picturesForTheReadme` and `tools/make_screens.py`.

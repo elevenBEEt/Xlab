@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xlab.camera.Diagnostics
 import com.xlab.camera.save.Photo
+import com.xlab.camera.save.afterEdit
 import com.xlab.camera.save.deletePhotos
 import com.xlab.camera.save.dropEdit
 import com.xlab.camera.save.originals
@@ -122,7 +123,8 @@ fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, leave:
             EditViewerActions(::back, { seen = null }, { seen = it.id }, { editing = it.photo }) { kept ->
                 val next = newest.indexOf(kept)
                 seen = (newest.getOrNull(next + 1) ?: newest.getOrNull(next - 1))?.id
-                model.app.dropEdit(kept.photo.uri)
+                model.app.edits.drop(kept.photo.uri)
+                scope.launch(Dispatchers.IO) { model.app.afterEdit(kept.photo) }
             },
         )
         tab == PhotoTab.EDITS -> EditsGrid(newest, pictures, leave, { seen = it.id; viaPhoto = false }, tabs)
