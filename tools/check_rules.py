@@ -2,7 +2,9 @@
 """Checks the code of the app against those Hard Rules in CLAUDE.md that a script can see.
 
 Usage: tools/check_rules.py [--diff] [--base main]
-  --diff  only files that this branch added or changed since it left the base, as far as they are committed
+  --diff  only files that this branch added or changed since it left the base (committed changes pick the files), and in them only what got
+          worse since then: a rule broken more often than before, or a file over 400 lines that got longer. A new file has to be clean,
+          also one that was only moved or renamed. Without --diff everything counts
   --base  what --diff compares with, main if not given
 Reads .kt and .java files in app/src/main and core/src/main. Ends with 1 if it finds any of these, else with 0:
   - a file over 400 lines
@@ -11,9 +13,10 @@ Reads .kt and .java files in app/src/main and core/src/main. Ends with 1 if it f
   - a catch block with nothing in it, or only a comment
   - Thread( to start a thread by hand
   - Build.MODEL, MANUFACTURER, DEVICE or BRAND, except in the files named in PHONE_FILES
-A file is always checked as a whole, also what was in it before. Comments and the words in strings are not code, but ${...} in a string is.
+Comments and the words in strings are not code, but ${...} in a string is.
 """
 import argparse
+import collections
 import os
 import re
 import subprocess
@@ -107,6 +110,30 @@ def broken(path, text):
     return sorted(found)
 
 
+def worse(path, before, after):
+    """What is wrong after a change that was not wrong before. A rule that is broken as often as before, or less, is let be."""
+    old, new = broken(path, before), broken(path, after)
+    old_lines, new_lines = before.split('\n'), after.split('\n')
+
+    def rule(what):
+        return re.sub(r'\d+', 'N', what)
+    had, has = (collections.Counter(rule(what) for _, what in found) for found in (old, new))
+    # the lines that were already wrong, so that the ones named are the likely new ones
+    known = collections.Counter((rule(what), old_lines[n - 1].strip()) for n, what in old)
+    out = []
+    for n, what in new:
+        kind, same = rule(what), (rule(what), new_lines[n - 1].strip())
+        if kind.startswith('the file has'):
+            # its line number is the length of the file
+            if not had[kind] or n > next(m for m, w in old if rule(w) == kind):
+                out.append((n, what))
+        elif known[same]:
+            known[same] -= 1
+        elif has[kind] > had[kind]:
+            out.append((n, what))
+    return out
+
+
 def git(*args):
     done = subprocess.run(['git', *args], capture_output=True, text=True)
     if done.returncode:
@@ -118,8 +145,11 @@ def all_files():
     return [os.path.join(where, f).replace(os.sep, '/') for top in FOLDERS for where, _, files in os.walk(top.rstrip('/')) for f in files]
 
 
-def changed_files(base):
-    return git('diff', '--name-only', '-z', '--diff-filter=AM', f'{base}...HEAD').split('\0')
+def changed_files(start):
+    """What was added or changed since a commit: a path, and whether it was there then."""
+    # a moved file counts as added, so it cannot carry new findings in unseen
+    listed = git('diff', '--name-status', '--no-renames', '-z', '--diff-filter=AM', start, 'HEAD').split('\0')[:-1]
+    return {path: letter == 'M' for letter, path in zip(listed[::2], listed[1::2])}
 
 
 def main():
@@ -128,15 +158,17 @@ def main():
     ask.add_argument('--base', default='main', help='what --diff compares with (main)')
     want = ask.parse_args()
     os.chdir(git('rev-parse', '--show-toplevel').strip())
-    listed = changed_files(want.base) if want.diff else all_files()
+    start = git('merge-base', want.base, 'HEAD').strip() if want.diff else None
+    listed = changed_files(start) if want.diff else dict.fromkeys(all_files(), False)
     # a file that is deleted but not committed yet has nothing to read
     files = sorted(p for p in listed if p.startswith(FOLDERS) and p.endswith(KINDS) and os.path.isfile(p))
     count = 0
     for path in files:
         with open(path, encoding='utf-8') as f:
-            for line, what in broken(path, f.read()):
-                print(f'{path}:{line}: {what}')
-                count += 1
+            text = f.read()
+        for line, what in worse(path, git('show', f'{start}:{path}'), text) if listed[path] else broken(path, text):
+            print(f'{path}:{line}: {what}')
+            count += 1
     print(f'{count} found in {len(files)} files')
     return 1 if count else 0
 

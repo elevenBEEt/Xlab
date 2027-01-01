@@ -107,7 +107,7 @@ class OnDisk(unittest.TestCase):
 
     def commit(self):
         self.git('add', '-A')
-        self.git('commit', '-m', 'x')
+        self.git('commit', '--allow-empty', '-m', 'x')
 
     def run_it(self, *args, where='.'):
         done = subprocess.run([sys.executable, SCRIPT, *args], cwd=os.path.join(self.root, where), capture_output=True, text=True)
@@ -171,6 +171,99 @@ class OnDisk(unittest.TestCase):
         code, said = self.run_it('--diff')
         self.assertEqual(1, code)
         self.assertIn('main', said)
+
+    def ratchet(self, before, after, path=APP + 'Some.kt'):
+        """The exit code and words of --diff for a branch that turns one text of a file into another."""
+        self.write(path, before)
+        self.commit()
+        self.git('checkout', '-q', '-B', 'work')
+        self.write(path, after)
+        self.commit()
+        done = self.run_it('--diff')
+        self.git('checkout', '-q', 'main')
+        return done
+
+    def passes(self, before, after):
+        code, said = self.ratchet(before, after)
+        self.assertEqual(0, code, said)
+
+    def fails(self, word, before, after):
+        code, said = self.ratchet(before, after)
+        self.assertEqual(1, code, said)
+        self.assertIn(word, said)
+
+    def test_old_findings_do_not_stop_a_change(self):
+        old = 'a!!\nThread(x)\n' + 'x' * 141 + '\ncatch (e: E) {}\nBuild.MODEL\n'
+        self.passes(old, old + 'val b = 1\n')
+        # also when they move down, or their lines are changed and stay as bad as before
+        self.passes(old, 'val b = 1\n' + old.replace('x' * 141, 'y' * 150).replace('a!!', 'b!!'))
+
+    def test_one_more_of_any_kind_stops_it(self):
+        for n, (word, bad) in enumerate((('!!', 'a!!'), ('Thread(', 'Thread(x)'), ('characters', 'x' * 141),
+                                         ('catch', 'catch (e: E) {}'), ('Build.MODEL', 'Build.MODEL'))):
+            with self.subTest(word):
+                path = APP + f'F{n}.kt'
+                code, said = self.ratchet(bad + '\n', bad + '\n' + bad + '\n', path)
+                self.assertEqual(1, code, said)
+                self.assertIn(path + ':2: ', said)
+                self.assertIn(word, said)
+                # the one that was there is not named
+                self.assertNotIn(path + ':1: ', said)
+
+    def test_the_line_that_is_named_is_the_new_one_also_when_the_old_moved_in(self):
+        code, said = self.ratchet('a!!\n', 'if (b) {\n    a!!\n}\nc!!\n')
+        self.assertEqual(1, code, said)
+        self.assertIn(':4: ', said)
+        self.assertNotIn(':2: ', said)
+
+    def test_fewer_of_one_kind_does_not_pay_for_another(self):
+        self.fails('Thread(', 'a!!\nb!!\n', 'Thread(x)\n')
+        self.fails('Build.BRAND', 'Build.MODEL\n', 'Build.BRAND\n')
+
+    def test_a_long_file_may_not_get_longer(self):
+        line = 'val a = 1\n'
+        self.passes(line * 450, 'val b = 2\n' + line * 449)
+        self.passes(line * 451, line * 420)
+        self.fails('451 lines', line * 450, line * 451)
+        self.fails('401 lines', line * 400, line * 401)
+        self.passes(line * 300, line * 400)
+
+    def test_what_was_mended_is_not_allowed_back(self):
+        # the base is where the branch left it, not what the branch held in between
+        self.write(APP + 'Some.kt', 'val a = 1\n')
+        self.commit()
+        self.git('checkout', '-q', '-b', 'work')
+        self.write(APP + 'Some.kt', 'a!!\n')
+        self.commit()
+        self.write(APP + 'Some.kt', 'a!!\nval b = 1\n')
+        self.commit()
+        self.assertEqual(1, self.run_it('--diff')[0])
+
+    def test_compares_with_where_the_branch_left_not_with_main_now(self):
+        self.write(APP + 'Some.kt', 'val a = 1\n')
+        self.commit()
+        self.git('checkout', '-q', '-b', 'work')
+        self.write(APP + 'Some.kt', 'a!!\n')
+        self.commit()
+        self.git('checkout', '-q', 'main')
+        self.write(APP + 'Some.kt', 'z!!\n')
+        self.commit()
+        self.git('checkout', '-q', 'work')
+        self.assertEqual(1, self.run_it('--diff')[0])
+
+    def test_a_new_file_has_to_be_clean_also_when_it_was_moved(self):
+        self.write(APP + 'Old.kt', 'a!!\n' + 'val a = 1\n' * 20)
+        self.commit()
+        self.git('checkout', '-q', '-b', 'work')
+        self.git('mv', APP + 'Old.kt', APP + 'Moved.kt')
+        self.commit()
+        code, said = self.run_it('--diff')
+        self.assertEqual(1, code, said)
+        self.assertIn('Moved.kt:1: ', said)
+
+    def test_the_full_run_forgives_nothing(self):
+        self.passes('a!!\n', 'a!!\nval b = 1\n')
+        self.assertEqual(1, self.run_it()[0])
 
     def test_help(self):
         code, said = self.run_it('--help')
