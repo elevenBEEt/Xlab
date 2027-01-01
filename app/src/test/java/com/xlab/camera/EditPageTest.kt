@@ -67,7 +67,7 @@ class EditPageTest {
 
     @Before fun library() {
         Thread.getAllStackTraces().keys.filter { it.name == "hide old files" }.forEach { it.join() }
-        Robolectric.setupContentProvider(FakeMedia::class.java, MediaStore.AUTHORITY)
+        media = Robolectric.setupContentProvider(FakeMedia::class.java, MediaStore.AUTHORITY)
         // the timer of the editor waits for frames to be drawn, and here they are only for a picture
         app.settings.set(com.xlab.core.settings.Keys.TEST_MODE, "false")
     }
@@ -367,21 +367,131 @@ class EditPageTest {
         app.copied.value = null
     }
 
-    @Test fun nothingIsLostWithoutAQuestion() {
+    private lateinit var media: FakeMedia
+    private val own get() = app.photos().single { it.name.endsWith("_Normal.jpg") }
+    private fun leave() {
+        rule.onNodeWithContentDescription("Close the editor").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Close the editor").assertDoesNotExist()
+    }
+    private fun editAgain() {
+        rule.onNodeWithText("Keep editing").performClick()
+        rule.waitUntil(20_000) { runCatching { rule.onNodeWithContentDescription("The photo as it will be saved").assertIsDisplayed() }.isSuccess }
+    }
+    /** What a new start of the app finds. */
+    private fun inFiles(photo: Uri): PhotoEdit? { app.edits.settle(); return com.xlab.camera.save.EditStore(app).of(photo) }
+
+    @Test fun leavingKeepsWhatWasDone() {
         shoot("Photo")
         open()
         rule.openTool("Color")
         slide("Warmth", 0.5f)
-        rule.onNodeWithContentDescription("Close the editor").performClick()
-        rule.onNodeWithText("Leave without saving?").assertIsDisplayed()
-        rule.onNodeWithText("Keep editing").performClick()
+        leave()
+        assertEquals(0.5f, inFiles(own.uri)!!.adjust.temperature, 0f)
+        editAgain()
+        rule.openTool("Color")
         rule.onNodeWithText("+50").assertIsDisplayed()
-        // nothing changed any more, so there is nothing to ask
-        rule.onNodeWithContentDescription("Undo").performClick()
-        rule.onNodeWithContentDescription("Close the editor").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("Edit").assertIsDisplayed()
+        // it goes on from there, and the photo itself is as it was
+        slide("Warmth", 0.7f)
+        leave()
+        assertEquals(0.7f, inFiles(own.uri)!!.adjust.temperature, 0f)
         assertEquals(1, app.photos().size)
+    }
+
+    @Test fun whatIsTakenBackIsNoEdit() {
+        shoot("Photo")
+        open()
+        rule.openTool("Color")
+        leave()
+        rule.onNodeWithText("Edit").assertIsDisplayed()
+        edit()
+        rule.openTool("Color")
+        slide("Warmth", 0.5f)
+        leave()
+        editAgain()
+        rule.openTool("Color")
+        slide("Warmth", 0f)
+        leave()
+        rule.onNodeWithText("Edit").assertIsDisplayed()
+        assertEquals(null, inFiles(own.uri))
+    }
+
+    /** The app can be ended at any time, without a word to the editor. */
+    @Test fun whatWasDoneIsKeptWhileTheEditorIsOpen() {
+        shoot("Photo")
+        open()
+        rule.openTool("Color")
+        slide("Warmth", 0.5f)
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        assertEquals(0.5f, inFiles(own.uri)!!.adjust.temperature, 0f)
+        rule.onNodeWithContentDescription("Close the editor").assertIsDisplayed()
+    }
+
+    @Test fun theAppInTheBackgroundHasKeptItAlready() {
+        shoot("Photo")
+        open()
+        rule.openTool("Color")
+        rule.mainClock.autoAdvance = false
+        slide("Warmth", 0.5f)
+        rule.mainClock.advanceTimeByFrame()
+        (rule as androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, *>).activityRule.let { it as androidx.test.ext.junit.rules.ActivityScenarioRule<*> }.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        assertEquals(0.5f, inFiles(own.uri)!!.adjust.temperature, 0f)
+    }
+
+    /** A copy opens with its own changes, which are read from its file first. */
+    @Test fun leavingBeforeItIsOpenLosesNothing() {
+        shoot("Photo")
+        open()
+        rule.openTool("Light")
+        slide("Exposure", 1f)
+        save(2)
+        val copy = app.photos().first { it.uri != own.uri }
+        val more = app.editOf(copy.uri)!!.let { it.copy(adjust = it.adjust.copy(exposure = 2f)) }
+        app.edits.keep(copy, more)
+        waitFor("Keep editing")
+        val gate = java.util.concurrent.CountDownLatch(1)
+        media.gate = gate
+        rule.onNodeWithText("Keep editing").performClick()
+        rule.mainClock.advanceTimeBy(1_000)
+        leave()
+        gate.countDown()
+        media.gate = null
+        rule.waitForIdle()
+        assertEquals(more, inFiles(copy.uri))
+        editAgain()
+        rule.openTool("Light")
+        rule.onNodeWithText("+2.00").assertIsDisplayed()
+    }
+
+    @Test fun aPhotoAndItsCopyEachHaveTheirOwn() {
+        shoot("Photo")
+        open()
+        rule.openTool("Light")
+        slide("Exposure", 1f)
+        save(2)
+        // the copy is on the screen, and nothing was changed about it since
+        assertEquals(setOf(own.uri), app.edits.edits.value.keys)
+        edit()
+        rule.openTool("Light")
+        slide("Exposure", 2f)
+        leave()
+        val copy = app.photos().first { it.uri != own.uri }
+        assertEquals(1f to 2f, inFiles(own.uri)!!.adjust.exposure to inFiles(copy.uri)!!.adjust.exposure)
+    }
+
+    @Test fun theEditGoesWithItsPhoto() {
+        shoot("Photo")
+        val photo = own.uri
+        open()
+        rule.openTool("Color")
+        slide("Warmth", 0.5f)
+        leave()
+        rule.onNodeWithText("Delete").performClick()
+        rule.onNodeWithText("What you changed in the editor is deleted too.", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Delete photo").performClick()
+        waitFor("No photos yet")
+        assertEquals(null, inFiles(photo))
     }
 
     /** A mask lies where it was put, in the copy as well as when that is opened again. */
@@ -412,25 +522,14 @@ class EditPageTest {
         rule.onNodeWithText("-2.00").assertIsDisplayed()
     }
 
-    /** Swiping back asks as well, whatever was changed since the page opened, and asks nothing once it was all taken back. */
-    @Test fun theBackGestureKnowsWhatWasChanged() {
+    @Test fun theBackGestureKeepsItToo() {
         shoot("Photo")
         open()
-        fun back() { rule.runOnUiThread { (rule as androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, *>).activity.let { it as androidx.activity.ComponentActivity }.onBackPressedDispatcher.onBackPressed() }; rule.waitForIdle() }
         rule.openTool("Light")
         slide("Exposure", 1f)
-        rule.waitForIdle()
-        repeat(2) {
-            back()
-            rule.onNodeWithText("Leave without saving?").assertIsDisplayed()
-            rule.onNodeWithText("Keep editing").performClick()
-            rule.waitForIdle()
-        }
-        rule.onNodeWithContentDescription("Undo").performClick()
-        rule.waitForIdle()
-        back()
-        rule.onNodeWithText("Leave without saving?").assertDoesNotExist()
-        rule.waitUntil(20_000) { rule.onAllNodesWithContentDescription("Close the editor").fetchSemanticsNodes().isEmpty() }
+        rule.runOnUiThread { (rule as androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, *>).activity.let { it as androidx.activity.ComponentActivity }.onBackPressedDispatcher.onBackPressed() }
+        waitFor("Keep editing")
+        assertEquals(1f, inFiles(own.uri)!!.adjust.exposure, 0f)
     }
 
     @Test fun aTouchFindsTheColorAtThatPlaceOfThePhoto() {

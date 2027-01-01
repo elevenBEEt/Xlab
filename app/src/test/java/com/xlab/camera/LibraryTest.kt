@@ -54,6 +54,8 @@ import org.robolectric.RobolectricTestRunner
 class FakeMedia : ContentProvider() {
     private val db = SQLiteDatabase.create(null)
     var failCopies = false
+    /** Files can only be read once this is open. */
+    @Volatile var gate: java.util.concurrent.CountDownLatch? = null
 
     override fun onCreate(): Boolean {
         for (t in listOf("images", "downloads")) db.execSQL("CREATE TABLE $t (_id INTEGER PRIMARY KEY, _display_name TEXT, mime_type TEXT, relative_path TEXT, is_pending INTEGER)")
@@ -74,6 +76,7 @@ class FakeMedia : ContentProvider() {
     override fun getType(uri: Uri): String? = query(uri, arrayOf("mime_type"), null, null, null).use { if (it.moveToFirst()) it.getString(0) else null }
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (failCopies && "w" in mode) error("storage is full")
+        if ("r" == mode) gate?.await(20, java.util.concurrent.TimeUnit.SECONDS)
         return ParcelFileDescriptor.open(file(uri), ParcelFileDescriptor.parseMode(mode))
     }
 

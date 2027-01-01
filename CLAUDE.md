@@ -156,6 +156,8 @@ merged frame weights and the shading map.
   the copy. Never go by the name of such a photo, and never read edits out of it: they are already in its pixels.
   It gets none of the sharpening at the end (`sharpenFor`), as it was sharpened already.
 - Tests go to a tool of the editor with `openTool`, by the same buttons as a hand.
+- Edits are kept without asking: `EditStore.kt`, one small file for each photo or copy, under `filesDir/edits`. `EditPage` keeps them half a second after a
+  change, when the app goes to the background and when the editor closes, but never before the kept edit was read. Nothing changed means no file.
 - The interface: lettering is Barlow (`res/font`), set once in `XlabTheme`. `Signal` yellow is only for the live camera. `Accent` blue is
   only for what someone adjusted, chose or switched on. Surfaces have no tint. Shared parts are in `Parts.kt`: use those before making new
   ones. Tests must pass at 360 dp and with large text. After a change of the look, run `*picturesForTheReadme` and `tools/make_screens.py`.

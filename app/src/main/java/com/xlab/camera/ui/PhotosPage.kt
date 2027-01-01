@@ -22,7 +22,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xlab.camera.Diagnostics
 import com.xlab.camera.save.Photo
-import com.xlab.camera.save.deletePhoto
 import com.xlab.camera.save.deletePhotos
 import com.xlab.camera.save.photos
 import com.xlab.camera.save.thumbnailOf
@@ -59,7 +58,11 @@ fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, leave:
     val choose = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) editing = Photo(uri, "", uri, foreign = true) }
 
     LaunchedEffect(saving, changes, moved) {
-        list = withContext(Dispatchers.IO) { runCatching { context.photos() }.onFailure { Diagnostics.log("Could not list photos", it) }.getOrDefault(emptyList()) }
+        list = withContext(Dispatchers.IO) {
+            // reads its files the first time
+            model.app.edits
+            runCatching { context.photos() }.onFailure { Diagnostics.log("Could not list photos", it) }.getOrDefault(emptyList())
+        }
     }
     fun back() = when {
         editing != null -> editing = null
@@ -69,6 +72,7 @@ fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, leave:
     BackHandler(onBack = ::back)
     val all = list ?: return
     val edited = editing
+    val edits by model.app.edits.edits.collectAsStateWithLifecycle()
     when {
         edited?.original != null -> EditPage(model, settings, looks, edited, edited.original, { editing = null }) { made ->
             scope.launch {
@@ -85,7 +89,7 @@ fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, leave:
             }
         }
         grid || all.isEmpty() -> PhotoGrid(
-            all, saving, source, leave,
+            all, saving, source, leave, edited = edits.keys,
             pick = { choose.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
             open = {
                 at = it
@@ -95,7 +99,7 @@ fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, leave:
             deleteSelected = { chosen ->
                 scope.launch {
                     withContext(Dispatchers.IO) {
-                        context.deletePhotos(chosen, all)
+                        context.deletePhotos(chosen, all) { model.app.edits.drop(it.uri) }
                         // also when this page was left in the meantime
                         model.showLatest()
                     }
@@ -114,12 +118,13 @@ fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, leave:
                 edit = { editing = it },
                 delete = { photo ->
                     scope.launch {
-                        withContext(Dispatchers.IO) { runCatching { context.deletePhoto(photo, all) }.onFailure { Diagnostics.log("Could not delete a photo", it) } }
+                        withContext(Dispatchers.IO) { context.deletePhotos(listOf(photo), all) { model.app.edits.drop(it.uri) } }
                         changes++
                         model.showLatest()
                     }
                 },
             ),
+            edits.keys,
         )
     }
 }

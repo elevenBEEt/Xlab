@@ -634,6 +634,22 @@ class ScreensTest {
         assertEquals(album[1], deleted)
     }
 
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 1f) fun anEditedPhotoSaysSoOnASmallScreen() = edited("small")
+    @Test @Config(qualifiers = "w360dp-h640dp", fontScale = 2f) fun anEditedPhotoSaysSoWithTheLargestText() = edited("largest")
+
+    private fun edited(size: String) {
+        show("photo-edited-$size") { PhotoViewer(album, 0, 0, source, ViewerActions(), setOf(album[0].uri)) }
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Photo 1 of 8").fetchSemanticsNodes().isNotEmpty() }
+        picture("photo-edited-$size")
+        // all of it can be read
+        val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        rule.onNodeWithText("Keep editing", useUnmergedTree = true).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(results)
+        assertEquals("Keep editing".length, results.single().getLineEnd(0, visibleEnd = true))
+        rule.onNodeWithContentDescription("Photo 1 of 8").performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+        rule.onNodeWithText("Edit").assertIsDisplayed()
+    }
+
     @Test fun zoomedPhotoMovesInsteadOfSwiping() {
         show("photo-zoom") { PhotoViewer(album, 0, 0, source, ViewerActions()) }
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Photo 1 of 8").fetchSemanticsNodes().isNotEmpty() }
@@ -1206,6 +1222,7 @@ class ScreensTest {
     @Test fun deletingSaysWhatStays() {
         assertTrue("original" in com.xlab.camera.ui.deletes(foreign = false, one = true))
         for (one in listOf(true, false)) com.xlab.camera.ui.deletes(foreign = true, one = one).let { assertTrue(it, "stays" in it && "original" !in it) }
+        for (edited in listOf(true, false)) for (foreign in listOf(true, false)) assertEquals(edited, "in the editor" in com.xlab.camera.ui.deletes(foreign, one = true, edited))
     }
 
     /** Behind the three dots, for the tool that is open. */

@@ -3,9 +3,8 @@ package com.xlab.camera.ui.edit
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -17,8 +16,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xlab.camera.Diagnostics
 import com.xlab.camera.save.CloseUp
@@ -34,9 +34,6 @@ import com.xlab.camera.save.showCloseUp
 import com.xlab.camera.save.showEdited
 import com.xlab.camera.save.timeOf
 import com.xlab.camera.ui.CameraModel
-import com.xlab.camera.ui.Quiet
-import com.xlab.camera.ui.Raised
-import com.xlab.camera.ui.TextAction
 import com.xlab.camera.ui.correction
 import com.xlab.camera.ui.hiddenLooks
 import com.xlab.camera.ui.litSample
@@ -117,11 +114,12 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     var bars by remember { mutableStateOf(emptyList<List<Float>>()) }
     var family by rememberSaveable { mutableIntStateOf(0) }
     var touched by remember { mutableStateOf<Offset?>(null) }
-    var leaving by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     var working by remember { mutableStateOf(false) }
     val mine by model.app.presets.presets.collectAsStateWithLifecycle()
     val edit = history.now
+    // as it is in the file. Null until that was read, so leaving before then changes nothing
+    val written = remember(photo) { mutableStateOf<PhotoEdit?>(null) }
     val sight = remember(edit, cutting) { edit.seen(cutting) }
     val kept by model.app.copied.collectAsStateWithLifecycle()
     val lastText = settings.text(Keys.LAST_EDIT)
@@ -134,17 +132,18 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
     fun filmOf(e: PhotoEdit) = looks.find { it.id == e.film }
     fun films(e: PhotoEdit) = Films(if (start.neutral) looks.find { it.id == "neutral" } else null, filmOf(e), settings.correction(), model.app.looks::table)
 
+    fun known(was: PhotoEdit) = if (was.film.isEmpty() || looks.any { it.id == was.film }) was else was.copy(film = "").also { problem = "The film of this photo is no longer in the app" }
     LaunchedEffect(original) {
         // the date it is written on with is that of the photo, not of its copy
         if (photo.foreign) taken = withContext(Dispatchers.IO) { context.dateOf(original, photo.uri.takeIf { it != original }) }
         // a photo that is opened for the first time can be a finished one of Xlab. What was done to it is already in it
         if (photo.uri != original) withContext(Dispatchers.IO) { context.editOf(photo.uri) }?.let { was ->
-            val known = was.film.isEmpty() || looks.any { it.id == was.film }
-            if (!known) problem = "The film of this copy is no longer in the app"
-            start = if (known) was else was.copy(film = "")
+            start = known(was)
             history = History(start)
             copied = true
         }
+        model.app.edits.of(photo.uri)?.let { history = History(known(it)) }
+        written.value = history.now
         withContext(Dispatchers.IO) { runCatching { context.loadOriginal(original, 1800) { w, h -> if (openedAt(w, h) < 1f) large = "This photo has ${Math.round(w / 1e6f * h)} megapixels. It is opened and saved with 12." } } }
             .onSuccess {
                 Diagnostics.log("Editor: a photo is open, ${memory()}")
@@ -269,18 +268,24 @@ internal fun EditPage(model: CameraModel, settings: Settings, looks: List<Look>,
         before = if (comparing) picture?.let { draw(it, was, LUT_SIZE) } else null
     }
 
+    fun keep() {
+        val now = history.now
+        if (now == (written.value ?: return)) return
+        if (now == start) model.app.edits.drop(photo.uri) else model.app.edits.keep(photo, now)
+        written.value = now
+    }
+    LaunchedEffect(edit) {
+        // not with every move of a finger
+        delay(500)
+        keep()
+    }
+    // the app can be closed from here on without another word
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { keep() }
+    DisposableEffect(photo) { onDispose { keep() } }
     fun leave() {
-        if (working) return
-        if (edit == start) cancel() else leaving = true
+        if (!working) cancel()
     }
     BackHandler(onBack = ::leave)
-    if (leaving) AlertDialog(
-        onDismissRequest = { leaving = false }, containerColor = Raised,
-        title = { Text("Leave without saving?") },
-        text = { Text("What you changed is lost. The photo itself stays as it is.", color = Quiet) },
-        confirmButton = { TextAction("Leave", onClick = cancel) },
-        dismissButton = { TextAction("Keep editing", tone = Color.Transparent) { leaving = false } },
-    )
     EditPhoto(
         EditUi(
             before ?: shown, edit, visibleLooks(looks, settings, edit.film), samples, mine, history.canUndo, history.canRedo, bars.firstOrNull().orEmpty(), family, touched, before != null, problem ?: large, working,

@@ -75,11 +75,11 @@ fun Context.deletePhoto(photo: Photo, all: List<Photo>) {
     if (photo.foreign) forgetSource(photo.original) else contentResolver.delete(photo.original, null, null)
 }
 
-/** Deletes several. An original shared by some of them goes with the last one. */
-fun Context.deletePhotos(chosen: List<Photo>, all: List<Photo>) {
+/** Deletes several. An original shared by some of them goes with the last one. [gone] hears of each that is really deleted. */
+fun Context.deletePhotos(chosen: List<Photo>, all: List<Photo>, gone: (Photo) -> Unit = {}) {
     var left = all
     for (photo in chosen) runCatching { deletePhoto(photo, left) }
-        .onSuccess { left = left.filter { it.uri != photo.uri } }.onFailure { Diagnostics.log("Could not delete a photo", it) }
+        .onSuccess { left = left.filter { it.uri != photo.uri }; gone(photo) }.onFailure { Diagnostics.log("Could not delete a photo", it) }
 }
 
 private val thumbnails = LruCache<Uri, Bitmap>(150)
