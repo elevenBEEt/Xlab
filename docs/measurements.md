@@ -144,6 +144,22 @@ Generated window with three frames, smeared by 1 to 10 pixels, from `BracketTest
 
 ARM instructions per pixel, merging a scene full of blown out patches: 142 to 158. Other scenes are unchanged.
 
+## Time on the phone, versions 0.10 to 0.12
+
+From the test notes of Roja's own photos, Redmi Note 13 Pro 4G:
+
+| | Cool (38 to 39.5 °C, 9 photos of 0.10 and 0.11) | Hot (41.3 °C, 4 photos of 0.12) |
+|---|---|---|
+| Taking the frames | 271 to 377 ms | 450 to 581 ms |
+| Merge | 0.77 to 1.29 s | 1.83 to 2.29 s |
+| Develop | 1.10 to 1.52 s | 2.05 to 2.66 s |
+| Look and JPEG | 0.19 to 0.55 s | 0.63 to 0.72 s |
+
+Three photos of 0.11, taken at 38.4 to 39.2 °C, are not in the cool column: merge and develop took up to 2.6 s each. The versions differ
+too, so this does not show what heat alone costs.
+
+This phone offers other apps no HDR or Night extension, on neither camera (CameraX Info 1.3.0, December 2026).
+
 ## Zoom and exposure by hand in version 0.14
 
 A 1x photo is bit for bit the one of 0.13, for the same work (`tools/arm/bench.inc`: merge 157, develop 402 instructions per pixel).

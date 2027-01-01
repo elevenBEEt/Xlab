@@ -1,7 +1,7 @@
 <h1 align="center">Xlab</h1>
 
 <p align="center">
-  <b>A camera app made for one phone.</b><br>
+  <b>A camera app for Android phones, with a deep editor.</b><br>
   You are in control when you take a photo, you can keep it as a RAW file, and you can edit it deeply afterwards. All on the phone.
 </p>
 
@@ -25,8 +25,8 @@
   <a href="#find-your-way-around">Code</a>
 </p>
 
-Xlab is a personal project for the **Redmi Note 13 Pro 4G**. Its colors, noise values and speed are tuned for that phone.
-It may start on other 64-bit phones, but nobody has tuned it for them.
+Xlab is a personal project. It is meant to work on every phone from Android 10 on. Today it is tuned for one of them and was only tried
+there, the **Redmi Note 13 Pro 4G**. It may start on other 64-bit phones, but nobody has tried or tuned it for them yet.
 
 What it aims for:
 
@@ -46,7 +46,7 @@ What it aims for:
 | **Normal** | The camera chip's own 8 MP picture | 1 |
 | **RAW** | A 12 MP DNG for a RAW editor, with a normal photo beside it. Xlab cannot open the DNG itself yet | 1 |
 | **Manual** | Your own shutter time, ISO, light and focus | Several, or one when you choose it or the shutter time is long |
-| **HDR**, **Night** | Several frames merged into one. From before Xlab changed its aim, see [where it is going](#where-it-is-going) | 3 to 15 |
+| **HDR**, **Night** | Several frames merged into one | 3 to 15 |
 
 - **Lock.** Hold a finger on the picture to lock focus and exposure.
 - **Helpers.** Zoom, timer, flash, a grid, a level, four shapes, and volume buttons that do what you choose. Most buttons can be hidden.
@@ -93,16 +93,15 @@ under which licenses, is in [LOOKS_LICENSES.md](LOOKS_LICENSES.md).
 
 ## Where it is going
 
-Xlab began as an app that merged several sensor frames into one photo and gave it a film look. It is becoming a normal camera app with full
-control and a deep editor. This part is a plan, not what the app does today:
+This part is a plan, not what the app does today. It is written down in full in [docs/plans](docs/plans), one for
+[the camera](docs/plans/xlab-universal-upgrade-prd.md) and one for [the editor](docs/plans/xlab-editor-prd.md). In short:
 
-- **One frame for each photo.** Manual can already do that, when Frames is set to One. Later every photo is made that way, and you choose who
-  makes the picture: the camera chip, or Xlab from the RAW frame.
-- **More control** in the screens there are now: exact color temperature, separate locks, helpers for focus and highlights, bursts and brackets.
-- **Edit any photo on the phone,** also from other apps, and DNG files after that. Today the editor opens Xlab's own photos.
-- **No second file.** The photo itself is what the editor starts from, without a clean original beside it. Originals that are there stay.
-- **HDR, Night and merging go,** once photos from one frame are good enough in the dark. Such photos have more grain. Until then both
-  stay as they are and get nothing new.
+- **Every Android phone.** Xlab reads what each phone and its lenses can do, and uses the phone's own picture where RAW is missing or not
+  reliable. What a phone cannot do is not offered.
+- **Right colors and noise on any sensor,** read from each frame and not from numbers measured on one phone.
+- **Faster and cooler.** A quicker start, less memory, and slowing down before the phone gets hot. Photos never get worse for it.
+- **A quicker editor** that needs less memory and has no limit on brush strokes.
+- **DNG files in the editor,** without changing the original.
 
 ## How a photo is made
 
