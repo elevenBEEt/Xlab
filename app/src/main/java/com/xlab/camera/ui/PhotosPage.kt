@@ -44,7 +44,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private fun Context.openPicture(uri: Uri, longSide: Int): Bitmap? = runCatching {
+internal fun Context.openPicture(uri: Uri, longSide: Int): Bitmap? = runCatching {
     ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, uri)) { decoder, info, _ ->
         // one of 200 megapixels would not fit into the memory
         val scale = openedAt(info.size.width, info.size.height, longSide)

@@ -30,6 +30,7 @@ import com.xlab.camera.save.saveDownload
 import com.xlab.camera.save.saveJpeg
 import com.xlab.camera.save.savePicture
 import com.xlab.camera.save.timeOf
+import com.xlab.camera.ui.openPicture
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.raw.PackedImage
@@ -299,6 +300,16 @@ class LibraryTest {
         app.edits.keep(last, PhotoEdit(adjust = Adjust(exposure = 2f)))
         app.deletePhotos(listOf(last), listOf(last)) { app.dropEdit(it.uri) }
         assertEquals(emptyList<Uri>(), held())
+    }
+
+    /** This phone can take photos of 200 megapixels, which need 800 MB when they are open. */
+    @Test fun aHugePhotoIsLookedAtSmaller() {
+        val out = java.io.ByteArrayOutputStream()
+        Bitmap.createBitmap(6000, 4000, Bitmap.Config.RGB_565).compress(Bitmap.CompressFormat.JPEG, 50, out)
+        val huge = media.elsewhere("huge.jpg", out.toByteArray())
+        app.openPicture(huge, Int.MAX_VALUE)!!.let { assertTrue("${it.width} x ${it.height}", it.width * it.height in 12_000_000..12_490_000) }
+        assertEquals(1200, app.openPicture(huge, 1200)!!.width)
+        assertEquals(64, app.openPicture(media.elsewhere("small.jpg", jpeg()), Int.MAX_VALUE)!!.width)
     }
 
     @Test fun theGalleryHasAllButXlabsOwn() {

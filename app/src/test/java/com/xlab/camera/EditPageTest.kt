@@ -1043,6 +1043,15 @@ class EditPageTest {
         permissions.denyPermissions(seeAll, seeSome)
         tab("Gallery")
         rule.onNodeWithText("See all your photos here").assertIsDisplayed()
+        // without a tap, but only the first time
+        val activity = org.robolectric.Shadows.shadowOf((rule as androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, *>).activity as android.app.Activity)
+        fun asked() = activity.lastRequestedPermission
+        val first = asked()
+        assertEquals(listOf(seeAll, seeSome), first.requestedPermissions.toList())
+        rule.onNodeWithText("Edits").performClick()
+        rule.onNodeWithText("Gallery").performClick()
+        rule.waitForIdle()
+        assertTrue(first === asked())
         rule.onNodeWithText("Allow access").assertIsDisplayed()
         fun comeBack() = (rule as androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, *>).activityRule.let { it as androidx.test.ext.junit.rules.ActivityScenarioRule<*> }.scenario.let {
             it.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)

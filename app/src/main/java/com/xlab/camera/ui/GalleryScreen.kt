@@ -53,7 +53,7 @@ internal fun GalleryGrid(
     val albums = remember(all) { all.orEmpty().groupBy { it.album }.map { (id, photos) -> Triple(id, photos.first().albumName, photos.size) } }
     val shown = remember(all, album) { all.orEmpty().filter { album == null || it.album == album } }
     val days = remember(shown) { daysOf(shown, System.currentTimeMillis()) { it.taken } }
-    ScreenTitle("Photos", back) { if (albums.size > 1) AlbumMenu(albums, album, all.orEmpty().size, choose) }
+    ScreenTitle("Photos", back) { if (albums.size > 1 && sees != Sees.NOTHING) AlbumMenu(albums, album, all.orEmpty().size, choose) }
     when {
         sees == Sees.NOTHING -> Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
             GlyphIcon(Glyph.PICTURE, Modifier.padding(bottom = 14.dp).size(40.dp), Track)

@@ -1283,6 +1283,7 @@ class ScreensTest {
         sees = com.xlab.camera.save.Sees.NOTHING
         rule.waitForIdle()
         picture("gallery-nothing-$size")
+        rule.onNodeWithContentDescription("Album: A very long name of an album").assertDoesNotExist()
         rule.onNodeWithText("Allow access").performScrollTo().assertIsDisplayed().performClick()
         assertEquals(2, asked)
     }
