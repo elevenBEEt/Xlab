@@ -84,6 +84,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xlab.camera.save.MOST_NOTES
 import com.xlab.camera.save.coverOf
+import com.xlab.camera.save.placedCoverOf
 import com.xlab.camera.ui.Accent
 import com.xlab.camera.ui.Bright
 import com.xlab.camera.ui.Glyph
@@ -511,7 +512,8 @@ internal fun maskCover(ui: EditUi, t: EditTools): Cover? {
     val covers = remember(source) { Covers() }
     fun red(a: Asked, on: PackedImage, covers: Covers): Cover {
         val covered = timer.part("the red, what it covers") { maskPicture(a.mask, on, covers) }
-        return Cover(timer.part("the red, its picture") { coverOf(covered, on.width, on.height, PhotoEdit(cut = a.cut, extras = a.extras), 0xff3b30, 0.5f) }).also { timer?.made(Layer.RED, it, a) }
+        val (picture, place) = timer.part("the red, its picture") { placedCoverOf(covered, on.width, on.height, PhotoEdit(cut = a.cut, extras = a.extras), 0xff3b30, 0.5f) }
+        return Cover(picture, part = place).also { timer?.made(Layer.RED, it, a) }
     }
     // one after the other, and only the newest, as a finger is faster than this
     LaunchedEffect(source, timer) {

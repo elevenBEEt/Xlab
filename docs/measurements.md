@@ -1176,3 +1176,7 @@ one of 900 pixels follows once nothing moved for 120 ms.
 The small one costs 0.7 ms on a computer with 4 cores, and 1.7 ms with a tilted or straightened photo (median of 199, drawn mask of a circle
 and a gradient). The worst of them took 10 ms, the first ones not counted. It is made where the screen is drawn, and was not measured on
 the phone.
+
+The small one is cut at its own whole pixels, so it is laid where they are on the photo. Stretched to the same size, it is off from the fine
+one by at most 6 of 127 levels of red and by 0.5 on average: 4 masks, each also turned inside out, with and without a border, 6 ways to cut
+and turn. Without that, a photo that is straightened and cut by 1.6 was off by 13.

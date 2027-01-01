@@ -32,6 +32,7 @@ import com.xlab.core.edit.PhotoEdit
 import com.xlab.core.edit.Piece
 import com.xlab.core.edit.PieceKind
 import com.xlab.core.render.Edit
+import com.xlab.core.render.Extras
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -868,6 +869,30 @@ class MaskToolTest : EditorOnScreen() {
             rule.mainClock.autoAdvance = true
             photo.performTouchInput { up() }
             rule.waitForIdle()
+        }
+    }
+
+    /** The small red made while a finger moves covers what the fine one does, however the photo is turned, cut or tilted. */
+    @Test fun theSmallRedCoversTheSame() {
+        val circle = Piece(PieceKind.RADIAL, listOf(0.55f, 0.45f, 0.25f, 0.15f, 25f, 0.5f))
+        val side = Piece(PieceKind.LINEAR, listOf(0.3f, 0.2f, 0.6f, 0.8f))
+        val masks = listOf(listOf(circle), listOf(side), listOf(side, circle.copy(join = Join.SUBTRACT)), listOf(side, circle.copy(join = Join.INTERSECT, inverted = true)))
+        val cuts = listOf(Edit(), Edit(quarter = 1), Edit(quarter = 3, angle = 4f, shape = "1:1"), Edit(angle = -6f, zoom = 1.6f, x = 0.3f), Edit(vertical = 0.3f, horizontal = -0.2f), Edit(zoom = 4f, x = 0.6f, y = 0.4f))
+        for (pieces in masks) for (inverted in listOf(false, true)) for (border in listOf("none", "white")) for (cut in cuts) {
+            /** As it lies on a photo of this size on the screen. */
+            fun red(w: Int, h: Int, wide: Int, high: Int): android.graphics.Bitmap {
+                val blank = com.xlab.core.raw.PackedImage(w, h, IntArray(w * h))
+                val (made, at) = com.xlab.camera.save.placedCoverOf(com.xlab.core.edit.maskPicture(Mask("", pieces, inverted = inverted), blank), w, h, PhotoEdit(cut = cut, extras = Extras(border = border)), 0xff3b30, 0.5f)
+                return android.graphics.Bitmap.createBitmap(wide, high, android.graphics.Bitmap.Config.ARGB_8888).also {
+                    android.graphics.Canvas(it).drawBitmap(made, null, android.graphics.RectF(at.left * wide, at.top * high, at.right * wide, at.bottom * high), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                }
+            }
+            val small = red(240, 180, 600, 600)
+            val fine = red(900, 675, 600, 600)
+            for (y in 1..9) for (x in 1..9) {
+                fun android.graphics.Bitmap.at() = getPixel(60 * x, 60 * y) ushr 24
+                assertEquals("$pieces $inverted $border $cut at $x $y", fine.at().toFloat(), small.at().toFloat(), 6f)
+            }
         }
     }
 
