@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -40,12 +42,14 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.xlab.camera.save.KeptEdit
 import com.xlab.camera.ui.edit.lettersAreLarge
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -54,7 +58,7 @@ import java.util.Locale
 class EditPictures(val edited: (KeptEdit, longSide: Int) -> Bitmap?, val untouched: (KeptEdit) -> Bitmap?)
 
 /** The lists of photos, in the order of their tabs. */
-internal enum class PhotoTab(val title: String, val glyph: Glyph) { XLAB("Xlab", Glyph.CAMERA), EDITS("Edits", Glyph.EDIT) }
+internal enum class PhotoTab(val title: String, val glyph: Glyph) { XLAB("Xlab", Glyph.CAMERA), GALLERY("Gallery", Glyph.PICTURE), EDITS("Edits", Glyph.EDIT) }
 
 @Composable
 internal fun PhotoTabs(open: PhotoTab, choose: (PhotoTab) -> Unit) = Row(
@@ -84,16 +88,41 @@ internal fun ago(then: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): 
     }
 }
 
+/** Photos of one day, each with its place in the whole list. */
+internal class Day<T>(val title: String, val photos: List<IndexedValue<T>>)
+
+/** Such as "Today", "Yesterday" or "28 December". [photos] are in order already, and those without a time stay with the ones before. */
+internal fun <T> daysOf(photos: List<T>, now: Long, zone: ZoneId = ZoneId.systemDefault(), time: (T) -> Long?): List<Day<T>> {
+    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val days = mutableListOf<Pair<LocalDate?, MutableList<IndexedValue<T>>>>()
+    for (each in photos.withIndex()) {
+        val day = time(each.value)?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+        if (days.isEmpty() || day != null && day != days.last().first) days += day to mutableListOf()
+        days.last().second += each
+    }
+    return days.map { (day, all) ->
+        Day(when (day) {
+            null -> ""
+            today -> "Today"
+            today.minusDays(1) -> "Yesterday"
+            else -> day.format(DateTimeFormatter.ofPattern(if (day.year == today.year) "d MMMM" else "d MMMM yyyy", Locale.US))
+        }, all)
+    }
+}
+
+@Composable
+internal fun DayTitle(title: String) = Text(title, Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+
 /** Every kept edit as it looks now, the one changed last first. */
 @Composable
-internal fun EditsGrid(edits: List<KeptEdit>, pictures: EditPictures, back: () -> Unit, open: (KeptEdit) -> Unit, bottom: @Composable () -> Unit = {}) = Column(Modifier.fillMaxSize()) {
+internal fun EditsGrid(edits: List<KeptEdit>, pictures: EditPictures, back: () -> Unit, open: (KeptEdit) -> Unit, grid: LazyGridState = rememberLazyGridState(), bottom: @Composable () -> Unit = {}) = Column(Modifier.fillMaxSize()) {
     ScreenTitle("Photos", back) { if (edits.isNotEmpty() && !lettersAreLarge()) Text("${edits.size}", color = Quiet, style = MaterialTheme.typography.bodyLarge) }
     if (edits.isEmpty()) Column(Modifier.weight(1f).fillMaxWidth().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
         GlyphIcon(Glyph.EDIT, Modifier.padding(bottom = 14.dp).size(40.dp), Track)
         Text("No edits yet", style = MaterialTheme.typography.titleLarge)
         Text("A photo you change in the editor appears here. It is kept by itself.", Modifier.padding(top = 6.dp), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
     } else LazyVerticalGrid(
-        GridCells.Fixed(2), Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+        GridCells.Fixed(2), Modifier.weight(1f).fillMaxWidth(), grid, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         items(edits, key = { it.id }) { kept ->

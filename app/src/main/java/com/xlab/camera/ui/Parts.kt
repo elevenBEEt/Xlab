@@ -153,7 +153,7 @@ fun PatchStrip(look: Look, modifier: Modifier = Modifier) = Row(modifier) {
 
 /** The few icons of the app, drawn as lines so they stay crisp at any size. */
 enum class Glyph { FLASH_ON, FLASH_OFF, TIMER, SETTINGS, BACK, SEARCH, CHECK, STAR, LOCK, FILM, LIGHT, COLOR, CURVE, MIXER, CROP, EXTRAS, SHARE, EDIT, DELETE, GRID, TURN, UNDO, REDO, GRADING, MORE, CLOSE, AUTO, EFFECTS, DETAIL,
-    MASKING, PLUS, PLUS_MINUS, BRUSH, LINEAR, RADIAL, ERASER, INVERT, SAVE, LEVEL, CAMERA }
+    MASKING, PLUS, PLUS_MINUS, BRUSH, LINEAR, RADIAL, ERASER, INVERT, SAVE, LEVEL, CAMERA, PICTURE, DOWN }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, modifier: Modifier = Modifier, color: Color = Bright) = Canvas(modifier.size(18.dp)) {
@@ -252,6 +252,12 @@ fun GlyphIcon(glyph: Glyph, modifier: Modifier = Modifier, color: Color = Bright
             drawPath(path(4f, 6.5f, 20f, 6.5f), color, style = line)
             drawPath(path(9f, 6.5f, 9.6f, 3.5f, 14.4f, 3.5f, 15f, 6.5f), color, style = line)
             drawPath(path(6f, 6.5f, 7f, 20.5f, 17f, 20.5f, 18f, 6.5f), color, style = line)
+        }
+        Glyph.DOWN -> drawPath(path(5f, 9f, 12f, 16f, 19f, 9f), color, style = line)
+        Glyph.PICTURE -> {
+            drawPath(path(3.5f, 4.5f, 20.5f, 4.5f, 20.5f, 19.5f, 3.5f, 19.5f, close = true), color, style = line)
+            drawPath(path(4f, 17f, 9.5f, 11.5f, 14f, 16f, 16.5f, 13.5f, 20f, 17f), color, style = line)
+            drawCircle(color, 1.5f * unit, at(15.5f, 8.8f), style = line)
         }
         Glyph.CAMERA -> {
             drawPath(path(3f, 7f, 7.6f, 7f, 9.2f, 4.5f, 14.8f, 4.5f, 16.4f, 7f, 21f, 7f, 21f, 19.5f, 3f, 19.5f, close = true), color, style = line)

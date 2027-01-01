@@ -49,15 +49,57 @@ class EditStore(context: Context, private val failed: (Throwable) -> Unit = {}) 
     @Synchronized fun match(photos: List<Photo>, originals: Map<String, Uri>) {
         val named = photos.associateBy { it.name }
         val addresses = photos.map { it.uri }.toSet()
-        val all = state.value.values.map { kept ->
+        move({ if (named[it.name]?.uri == it.uri) 0 else 1 }) { kept, _ ->
             val was = kept.photo
-            val gone = Uri.parse("gone:${kept.id}")
-            val original = if (was.foreign) was.original else shotOf(was.name)?.let(originals::get) ?: gone
-            val uri = named[was.name]?.uri ?: if (was.uri in addresses) gone else was.uri
-            if (uri == was.uri && original == was.original) kept else kept.copy(photo = was.copy(uri = uri, original = original)).also(::write)
+            // a photo from elsewhere is not among these
+            if (was.inGallery()) return@move if (was.uri in addresses) kept.nowhere() else was
+            val original = if (was.foreign) was.original else shotOf(was.name)?.let(originals::get) ?: Uri.parse("gone:${kept.id}")
+            val found = named[was.name]?.uri ?: if (was.uri in addresses) kept.nowhere().uri else was.uri
+            was.copy(uri = found, original = original)
         }
-        state.value = all.associateBy { it.photo.uri }
     }
+
+    /**
+     * The same for photos from elsewhere, named by [gallery] with the time they were taken and where they lie. Only both together tell one from
+     * another: cameras begin again with 1, and photos taken quickly have the same time. One that was renamed, moved or cut in its place is known
+     * by its address and one of the two. Those of which nothing is known stay as they are, as not all may be seen.
+     */
+    @Synchronized fun matchGallery(photos: List<Photo>) {
+        fun place(p: Photo) = p.name.substringAfter(" ")
+        fun time(p: Photo) = p.name.substringBefore(" ")
+        val named = photos.groupBy { it.name }
+        val addressed = photos.associateBy { it.uri }
+        move({ if (addressed[it.uri]?.name == it.name) 0 else if (it.name in named) 1 else 2 }) { kept, taken ->
+            val was = kept.photo
+            val there = addressed[was.uri]
+            when {
+                // Xlab's own are not among these
+                !was.inGallery() -> if (there == null) was else was.copy(uri = kept.nowhere().uri)
+                there?.name == was.name || was.name.isEmpty() -> was
+                else -> named[was.name]?.find { it.uri !in taken } ?: when {
+                    there == null -> was
+                    time(there) == time(was) || place(there) == place(was) -> there
+                    else -> kept.nowhere()
+                }
+            }
+        }
+    }
+
+    /** One of Xlab's own can have the same for both too, when it has neither its address nor its original any more. */
+    private fun Photo.inGallery() = foreign && uri == original
+
+    /** Gives each edit the photo that was [found] for it, the surest first: a lower [turn]. Two at one address would be one edit less. */
+    private fun move(turn: (Photo) -> Int, found: (KeptEdit, taken: Set<Uri>) -> Photo) {
+        val all = LinkedHashMap<Uri, KeptEdit>()
+        for (kept in state.value.values.sortedBy { turn(it.photo) }) {
+            val now = found(kept, all.keys).let { if (it.uri in all) kept.nowhere() else it }
+            all[now.uri] = if (now == kept.photo) kept else kept.copy(photo = now).also(::write)
+        }
+        state.value = all
+    }
+
+    /** The photo of an edit that has none any more. It keeps its name, to be found by it. */
+    private fun KeptEdit.nowhere(): Photo = Uri.parse("gone:$id").let { photo.copy(uri = it, original = if (photo.original == photo.uri) it else photo.original) }
 
     /** Nothing is changed about this photo any more, or it is gone. */
     @Synchronized fun drop(photo: Uri) {

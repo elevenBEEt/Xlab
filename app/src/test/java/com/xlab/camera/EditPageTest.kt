@@ -25,8 +25,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.xlab.camera.save.saveAgain
 import com.xlab.camera.save.dateOf
 import com.xlab.camera.save.ShotMeta
-import com.xlab.camera.save.deletePhotos
-import com.xlab.camera.save.dropEdit
 import com.xlab.camera.save.editOf
 import com.xlab.camera.save.pictureOf
 import com.xlab.camera.save.jpegOf
@@ -561,41 +559,6 @@ class EditPageTest {
         assertTrue("and kept from then on", app.edits.picture(kept(), 1800) != null)
     }
 
-    /** It is in no list of Xlab's, so leaving has to show where it is. */
-    @Test fun aPhotoFromElsewhereIsFoundAmongTheEdits() {
-        val file = java.io.File(app.filesDir, "holiday.png").apply { outputStream().use { Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff406080.toInt()) }.compress(Bitmap.CompressFormat.PNG, 100, it) } }
-        val own = Uri.fromFile(file)
-        fun held() = app.contentResolver.persistedUriPermissions.map { it.uri }
-        choosing(own)
-        rule.waitUntil(20_000) { runCatching { rule.onNodeWithContentDescription("The photo as it will be saved").assertIsDisplayed() }.isSuccess }
-        rule.openTool("Light")
-        slide("Exposure", 1f)
-        leave()
-        rule.onNodeWithText("Edits").assertIsSelected()
-        assertEquals("it can be read after a restart", listOf(own), held())
-        rule.onNodeWithContentDescription("Edit, Just now").performClick()
-        editAgain()
-        // a copy needs it too, so it stays when the edit goes
-        save(1)
-        val copy = app.photos().single()
-        app.dropEdit(own)
-        assertEquals(listOf(own), held())
-        app.edits.keep(copy, PhotoEdit(adjust = com.xlab.core.edit.Adjust(exposure = 2f)))
-        app.deletePhotos(listOf(copy), listOf(copy)) { app.dropEdit(it.uri) }
-        assertEquals(emptyList<Uri>(), held())
-        assertTrue(file.exists())
-    }
-
-    /** Opens the photos, and goes to the edits. */
-    private fun showEdits() {
-        val model = CameraModel(app)
-        rule.setContent { XlabTheme { val looks by model.looks.collectAsState(); val settings by model.settings.collectAsState(); PhotosPage(model, settings, looks) {} } }
-        rule.waitUntil(20_000) { rule.onAllNodesWithText("Edits").fetchSemanticsNodes().isNotEmpty() || rule.onAllNodesWithContentDescription("All photos").fetchSemanticsNodes().isNotEmpty() }
-        if (app.photos().isNotEmpty()) rule.onNodeWithContentDescription("All photos").performClick()
-        rule.onNodeWithText("Edits").performClick()
-        rule.waitForIdle()
-    }
-
     /** After a restart Android gives this right only as long as it is kept, and never again. */
     @Test fun aPhotoFromElsewhereIsNotGivenBackWhileItIsOpen() {
         val file = java.io.File(app.filesDir, "holiday.png").apply { outputStream().use { Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) } }
@@ -604,7 +567,7 @@ class EditPageTest {
         app.contentResolver.takePersistableUriPermission(own, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
         val whole = PhotoEdit(cut = Edit(shape = "full"), extras = Extras(glow = app.settings.settings.value.number(com.xlab.core.settings.Keys.GLOW)))
         app.edits.keep(com.xlab.camera.save.Photo(own, "", own, foreign = true), whole.copy(adjust = whole.adjust.copy(exposure = 1f)))
-        showEdits()
+        tab("Edits")
         rule.onNodeWithContentDescription("Edit, Just now").performClick()
         editAgain()
         rule.openTool("Light")
@@ -658,7 +621,7 @@ class EditPageTest {
         edit("Photo", 2f)
         Thread.sleep(5)
         edit("Night", 3f)
-        showEdits()
+        tab("Edits")
         rule.onAllNodesWithContentDescription("Edit, Just now")[0].performClick()
         waitForPicture("Edit 1 of 3")
         rule.onNodeWithContentDescription("Edit 1 of 3").performTouchInput { swipeLeft() }
@@ -1017,40 +980,39 @@ class EditPageTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText("As it was").fetchSemanticsNodes().isEmpty() }
     }
 
-    /** Stands in for Android's list of photos and always chooses [answer]. */
-    private class Chooser(val answer: Uri?) : androidx.activity.result.ActivityResultRegistryOwner {
-        override val activityResultRegistry = object : androidx.activity.result.ActivityResultRegistry() {
-            override fun <I, O> onLaunch(requestCode: Int, contract: androidx.activity.result.contract.ActivityResultContract<I, O>, input: I, options: androidx.core.app.ActivityOptionsCompat?) {
-                @Suppress("UNCHECKED_CAST") dispatchResult(requestCode, answer as O)
-            }
-        }
+    private fun png(w: Int, h: Int, color: Int? = null) = java.io.ByteArrayOutputStream().also { out -> Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { if (color != null) eraseColor(color) }.compress(Bitmap.CompressFormat.PNG, 100, out) }.toByteArray()
+    private val seeAll = android.Manifest.permission.READ_MEDIA_IMAGES
+    private val seeSome = android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+    private val permissions get() = org.robolectric.Shadows.shadowOf(app)
+
+    /** Opens the photos, and goes to one of the tabs. */
+    private fun tab(name: String): CameraModel {
+        val model = CameraModel(app)
+        rule.setContent { XlabTheme { val looks by model.looks.collectAsState(); val settings by model.settings.collectAsState(); PhotosPage(model, settings, looks) {} } }
+        // with photos there, all of them are seen first
+        rule.waitUntil(20_000) { rule.onAllNodesWithText("Gallery").fetchSemanticsNodes().isNotEmpty() || rule.onAllNodesWithContentDescription("All photos").fetchSemanticsNodes().isNotEmpty() }
+        if (app.photos().isNotEmpty()) rule.onNodeWithContentDescription("All photos").performClick()
+        rule.onNodeWithText(name).performClick()
+        rule.waitForIdle()
+        return model
     }
 
-    private fun choosing(answer: Uri?) {
-        val model = CameraModel(app)
-        rule.setContent {
-            androidx.compose.runtime.CompositionLocalProvider(androidx.activity.compose.LocalActivityResultRegistryOwner provides Chooser(answer)) {
-                XlabTheme { val looks by model.looks.collectAsState(); val settings by model.settings.collectAsState(); PhotosPage(model, settings, looks) {} }
-            }
-        }
-        rule.waitUntil(20_000) { listOf("Import", "Edit").any { rule.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } }
-        // with photos there, all of them are seen first
-        if (app.photos().isNotEmpty()) rule.onNodeWithContentDescription("All photos").performClick()
-        waitFor("Import")
-        rule.onNodeWithText("Import").performClick()
-        rule.waitForIdle()
+    /** Opens the newest photo of the gallery in the editor. */
+    private fun fromGallery() {
+        permissions.grantPermissions(seeAll)
+        tab("Gallery")
+        waitForPicture("Photo 1")
+        rule.onNodeWithContentDescription("Photo 1").performClick()
+        edit()
     }
 
     /** A copy of Xlab's that is chosen as a photo already has its edits in it, and must not get them twice. */
     @Test fun anyPhotoIsOpenedAsItIsAndItsCopyCanBeChangedAgain() {
-        val file = java.io.File(app.filesDir, "holiday.png")
-        Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff406080.toInt()) }.let { b -> file.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        val file = java.io.File(app.filesDir, "holiday.png").apply { writeBytes(png(300, 200, 0xff406080.toInt())) }
         androidx.exifinterface.media.ExifInterface(file).apply { setAttribute(androidx.exifinterface.media.ExifInterface.TAG_USER_COMMENT, com.xlab.core.edit.PhotoEdit(adjust = com.xlab.core.edit.Adjust(exposure = 2f)).toText()); saveAttributes() }
-        val own = Uri.fromFile(file)
+        val own = media.elsewhere("holiday.png", file.readBytes())
         assertEquals(2f, app.editOf(own)!!.adjust.exposure, 0f)
-        choosing(own)
-        rule.waitUntil(20_000) { rule.onAllNodesWithContentDescription("Save copy").fetchSemanticsNodes().isNotEmpty() }
-        rule.waitUntil(20_000) { runCatching { rule.onNodeWithContentDescription("The photo as it will be saved").assertIsDisplayed() }.isSuccess }
+        fromGallery()
         rule.onNodeWithContentDescription("Undo").assertDoesNotExist()
         rule.openTool("Light")
         slide("Contrast", 0.1f)
@@ -1067,7 +1029,7 @@ class EditPageTest {
         save(2)
         assertEquals(1f, app.editOf(app.photos().first { it.uri != copy.uri }.uri)!!.adjust.exposure, 0f)
         // without the photo it came from, a copy says why it cannot be changed
-        file.delete()
+        app.contentResolver.delete(own, null, null)
         rule.onNodeWithText("Edit").performClick()
         waitFor("The photo this copy was made from is gone")
     }
@@ -1078,10 +1040,9 @@ class EditPageTest {
             outputStream().use { Bitmap.createBitmap(IntArray(600 * 800) { (if (it % 600 / 12 % 2 == 0) 90 else 160).let { v -> android.graphics.Color.rgb(v, v, v) } }, 600, 800, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
         app.settings.set(com.xlab.core.settings.Keys.SHARPEN, "1.0")
-        choosing(Uri.fromFile(file))
-        rule.waitUntil(20_000) { rule.onAllNodesWithContentDescription("Save copy").fetchSemanticsNodes().isNotEmpty() }
+        media.elsewhere("stripes.png", file.readBytes())
+        fromGallery()
         val photo = rule.onNodeWithContentDescription("The photo as it will be saved")
-        rule.waitUntil(20_000) { runCatching { photo.assertIsDisplayed() }.isSuccess }
         rule.openTool("Light")
         rule.runOnIdle { photo.fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == "Look closer" }.action() }
         // the clear one comes a moment later
@@ -1108,20 +1069,130 @@ class EditPageTest {
         assertEquals(date(first), date(app.photos().first { it.uri != first }.uri))
     }
 
-    @Test fun aNewCopyIsShownAlsoWhenTheGridWasOpen() {
+    @Test fun aNewCopyIsShownAlsoWhenTheGalleryWasOpen() {
         shoot("Photo")
-        val file = java.io.File(app.filesDir, "other.png").apply { outputStream().use { Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) } }
-        choosing(Uri.fromFile(file))
-        rule.waitUntil(20_000) { rule.onAllNodesWithContentDescription("Save copy").fetchSemanticsNodes().isNotEmpty() }
-        rule.waitUntil(20_000) { runCatching { rule.onNodeWithContentDescription("The photo as it will be saved").assertIsDisplayed() }.isSuccess }
+        media.elsewhere("other.png", png(300, 200))
+        fromGallery()
         save(2)
         // it has a name once it is loaded
         rule.waitUntil(20_000) { runCatching { rule.onNodeWithContentDescription("Photo 1 of 2").assertIsDisplayed() }.isSuccess }
     }
 
-    @Test fun choosingNoPhotoChangesNothing() {
-        choosing(null)
-        rule.onNodeWithText("Import").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Save copy").assertDoesNotExist()
+    @Test fun aPhotoOfTheGalleryIsEditedAndNeverDeleted() {
+        val before = png(300, 200, 0xff406080.toInt())
+        val own = media.elsewhere("holiday.png", before, taken = 1_700_000_000_000)
+        media.elsewhere("older.png", png(300, 200), folder = "Pictures/Old", taken = 1_600_000_000_000)
+        permissions.grantPermissions(seeAll)
+        tab("Gallery")
+        waitForPicture("Photo 2")
+        rule.onNodeWithContentDescription("Photo 1").performClick()
+        waitForPicture("Photo 1 of 2")
+        rule.onNodeWithText("Camera").assertIsDisplayed()
+        rule.onNodeWithText("Delete").assertDoesNotExist()
+        edit()
+        rule.openTool("Light")
+        slide("Exposure", 1f)
+        leave()
+        // back at the photo, which leads to its edit and that back again
+        waitForPicture("Photo 1 of 2")
+        rule.onNodeWithText("Keep editing").assertIsDisplayed()
+        rule.onNodeWithText("See your edit").performClick()
+        waitForPicture("Edit 1 of 1")
+        rule.onNodeWithContentDescription("Back").performClick()
+        waitForPicture("Photo 1 of 2")
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithText("Gallery").assertIsSelected()
+        assertEquals(1f, inFiles(own)!!.adjust.exposure, 0f)
+        org.junit.Assert.assertArrayEquals(before, app.contentResolver.openInputStream(own)!!.use { it.readBytes() })
+        // one album, and what is open belongs to it
+        rule.onNodeWithContentDescription("Album: All albums").performClick()
+        rule.onNodeWithText("Old").performClick()
+        waitForPicture("Photo 1")
+        rule.onNodeWithContentDescription("Photo 2").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Photo 1").performClick()
+        waitForPicture("Photo 1 of 1")
+        rule.onNodeWithText("Old").assertIsDisplayed()
+        rule.onNodeWithText("See your edit").assertDoesNotExist()
+    }
+
+    /** After two times no Android no longer asks, and the next tap has to lead somewhere. */
+    @Test fun theSettingsOpenOnlyWhenAndroidNoLongerAsks() {
+        permissions.denyPermissions(seeAll, seeSome)
+        val activity = (rule as androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, *>).activity as android.app.Activity
+        val shadow = org.robolectric.Shadows.shadowOf(activity)
+        val system = org.robolectric.Shadows.shadowOf(app.packageManager)
+        fun answer(reasonAfter: Boolean) {
+            val question = shadow.lastRequestedPermission
+            system.setShouldShowRequestPermissionRationale(seeAll, reasonAfter)
+            // as Android does with an answer, or it takes the next question for one too many
+            org.robolectric.util.ReflectionHelpers.setField(android.app.Activity::class.java, activity, "mHasCurrentPermissionsRequest", false)
+            rule.runOnUiThread { activity.onRequestPermissionsResult(question.requestCode, question.requestedPermissions, IntArray(2) { android.content.pm.PackageManager.PERMISSION_DENIED }) }
+            rule.waitForIdle()
+        }
+        // the question itself is one of them
+        fun opened() = generateSequence { shadow.nextStartedActivity }.map { it.action }.find { it == android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS }
+        tab("Gallery")
+        answer(reasonAfter = false)
+        assertEquals("it was only closed", null, opened())
+        rule.onNodeWithText("Allow access").performClick()
+        answer(reasonAfter = true)
+        assertEquals("the first no", null, opened())
+        rule.onNodeWithText("Allow access").performClick()
+        answer(reasonAfter = false)
+        assertEquals("the second no", null, opened())
+        rule.onNodeWithText("Allow access").performClick()
+        answer(reasonAfter = false)
+        assertEquals(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, opened())
+        // some are allowed now. Android asks again for that, and the same answer is an answer
+        permissions.grantPermissions(seeSome)
+        (rule as androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, *>).activityRule.let { it as androidx.test.ext.junit.rules.ActivityScenarioRule<*> }.scenario.let {
+            it.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+            it.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("Allow all").performClick()
+        answer(reasonAfter = false)
+        assertEquals(null, opened())
+    }
+
+    @Test fun theGalleryIsAskedForAndSaysWhenItSeesOnlySome() {
+        media.elsewhere("holiday.png", png(300, 200))
+        permissions.denyPermissions(seeAll, seeSome)
+        tab("Gallery")
+        rule.onNodeWithText("See all your photos here").assertIsDisplayed()
+        // without a tap, but only the first time
+        val activity = org.robolectric.Shadows.shadowOf((rule as androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, *>).activity as android.app.Activity)
+        fun asked() = activity.lastRequestedPermission
+        val first = asked()
+        assertEquals(listOf(seeAll, seeSome), first.requestedPermissions.toList())
+        rule.onNodeWithText("Edits").performClick()
+        rule.onNodeWithText("Gallery").performClick()
+        rule.waitForIdle()
+        assertTrue(first === asked())
+        rule.onNodeWithText("Allow access").assertIsDisplayed()
+        fun comeBack() = (rule as androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, *>).activityRule.let { it as androidx.test.ext.junit.rules.ActivityScenarioRule<*> }.scenario.let {
+            it.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+            it.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+            rule.waitForIdle()
+        }
+        // changed in the settings of the phone meanwhile
+        permissions.grantPermissions(seeSome)
+        comeBack()
+        waitForPicture("Photo 1")
+        rule.onNodeWithText("Xlab only sees some of your photos").assertIsDisplayed()
+        rule.onNodeWithText("Allow all").assertIsDisplayed()
+        permissions.grantPermissions(seeAll)
+        media.elsewhere("new.png", png(300, 200))
+        comeBack()
+        waitForPicture("Photo 2")
+        rule.onNodeWithText("Xlab only sees some of your photos").assertDoesNotExist()
+        // another app added one meanwhile
+        media.elsewhere("newer.png", png(300, 200))
+        comeBack()
+        waitForPicture("Photo 3")
+        permissions.denyPermissions(seeAll, seeSome)
+        comeBack()
+        rule.onNodeWithText("Allow access").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Photo 1").assertDoesNotExist()
     }
 }

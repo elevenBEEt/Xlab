@@ -35,7 +35,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -123,14 +125,13 @@ private val BAR = 68.dp
 @Composable
 fun PhotoGrid(
     photos: List<Photo>, saving: Int, source: PictureSource, back: () -> Unit, open: (Int) -> Unit, deleteSelected: (List<Photo>) -> Unit = {},
-    /** Asks for a photo from elsewhere on the phone. */
-    pick: () -> Unit = {},
     /** Those with an edit that was kept. */
     edited: Set<Uri> = emptySet(),
     /** Below the photos, unless some are being chosen. */
     bottom: @Composable () -> Unit = {},
+    grid: LazyGridState = rememberLazyGridState(),
 ) = Column(Modifier.fillMaxSize()) {
-    val grid = rememberLazyGridState()
+    val places = remember(photos) { photos.withIndex().associate { (i, p) -> p.uri.toString() to i } }
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val slop = LocalViewConfiguration.current.touchSlop
@@ -147,6 +148,7 @@ fun PhotoGrid(
         speed = 0f
     }
     val chosen = photos.filter { it.uri in selection }
+    val days = remember(photos) { daysOf(photos, System.currentTimeMillis()) { timeOf(it.name) } }
     fun leave() {
         selecting = false
         selection = emptySet()
@@ -165,7 +167,8 @@ fun PhotoGrid(
             val dy = maxOf(item.offset.y - y, y - item.offset.y - item.size.height, 0f)
             return dx * dx + dy * dy
         }
-        return info.visibleItemsInfo.minByOrNull(::away)?.takeIf { nearest || away(it) == 0f }?.index
+        // the name of a day is no photo
+        return info.visibleItemsInfo.filter { it.key in places }.minByOrNull(::away)?.takeIf { nearest || away(it) == 0f }?.let { places[it.key] }
     }
     fun reach(point: Offset) {
         val s = sweep ?: return
@@ -207,17 +210,14 @@ fun PhotoGrid(
         Text("${chosen.size} selected", Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium, maxLines = 1)
         TextAction(if (all) "None" else "All", tone = Color.Transparent) { selection = if (all) emptySet() else photos.map { it.uri }.toSet() }
     } else ScreenTitle("Photos", back) {
-        // the largest letters leave no room for both
-        if (photos.isNotEmpty() && !lettersAreLarge()) Text("${photos.size}", Modifier.padding(end = 12.dp), color = Quiet, style = MaterialTheme.typography.bodyLarge)
-        if (photos.isNotEmpty()) TextAction("Import", onClick = pick)
+        if (photos.isNotEmpty()) Text("${photos.size}", Modifier.padding(end = 12.dp), color = Quiet, style = MaterialTheme.typography.bodyLarge)
     }
     if (saving > 0) Text(savingNote(saving), Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = Quiet, style = MaterialTheme.typography.bodyMedium)
     if (photos.isEmpty()) {
         Column(Modifier.weight(1f).fillMaxWidth().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
             GlyphIcon(Glyph.GRID, Modifier.padding(bottom = 14.dp).size(40.dp), Track)
             Text("No photos yet", style = MaterialTheme.typography.titleLarge)
-            Text("Photos you take with Xlab appear here. You can also edit any other photo on your phone.", Modifier.padding(top = 6.dp, bottom = 16.dp), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
-            TextAction("Import", onClick = pick)
+            Text("Photos you take with Xlab appear here. All others on your phone are in Gallery.", Modifier.padding(top = 6.dp), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
         }
         bottom()
         return@Column
@@ -256,10 +256,13 @@ fun PhotoGrid(
             horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
             userScrollEnabled = sweep == null,
         ) {
-            itemsIndexed(photos, key = { _, p -> p.uri.toString() }) { i, p ->
-                PhotoTile(p, i, source, selecting, p.uri in selection, { selecting = true; selection = selection + p.uri }) {
-                    // letting go after holding also counts as a tap here, but it only ends the gesture
-                    if (sweep != null) Unit else if (selecting) toggle(p) else open(i)
+            for (day in days) {
+                if (day.title.isNotEmpty()) item("day ${day.photos.first().value.uri}", { GridItemSpan(maxLineSpan) }) { DayTitle(day.title) }
+                items(day.photos, key = { it.value.uri.toString() }) { (i, p) ->
+                    PhotoTile(p.uri, i, source, selecting, p.uri in selection, { selecting = true; selection = selection + p.uri }, labelOf(p.name)?.first) {
+                        // letting go after holding also counts as a tap here, but it only ends the gesture
+                        if (sweep != null) Unit else if (selecting) toggle(p) else open(i)
+                    }
                 }
             }
         }
@@ -287,19 +290,19 @@ fun PhotoGrid(
 }
 
 @Composable
-private fun PhotoTile(photo: Photo, index: Int, source: PictureSource, selecting: Boolean, chosen: Boolean, choose: () -> Unit, tap: () -> Unit) {
-    val picture = load(photo.uri) { source.small(photo.uri) }
+internal fun PhotoTile(photo: Uri, index: Int, source: PictureSource, selecting: Boolean = false, chosen: Boolean = false, choose: (() -> Unit)? = null, kind: String? = null, tap: () -> Unit) {
+    val picture = load(photo) { source.small(photo) }
     Box(
         Modifier.aspectRatio(1f).background(Raised).clickable(role = if (selecting) Role.Checkbox else Role.Button, onClick = tap).semantics {
             contentDescription = "Photo ${index + 1}"
             if (selecting) selected = chosen
             // for screen readers, which cannot hold and drag
-            else onLongClick("Select") { choose(); true }
+            else if (choose != null) onLongClick("Select") { choose(); true }
         },
     ) {
         if (picture != null) Image(picture.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         // most are normal photos, so only the others say what they are
-        labelOf(photo.name)?.takeIf { it.first != "Photo" }?.let { (kind) -> PhotoLabel(kind, Modifier.align(Alignment.BottomStart).padding(6.dp)) }
+        kind?.takeIf { it != "Photo" }?.let { PhotoLabel(it, Modifier.align(Alignment.BottomStart).padding(6.dp)) }
         if (selecting) {
             if (chosen) Box(Modifier.fillMaxSize().background(Ink.copy(alpha = 0.45f)).border(3.dp, Accent))
             Box(
@@ -317,19 +320,22 @@ class ViewerActions(
     val moved: (Int) -> Unit = {},
     val share: (Photo) -> Unit = {},
     val edit: (Photo) -> Unit = {},
-    val delete: (Photo) -> Unit = {},
+    /** Null where photos are only read. */
+    val delete: ((Photo) -> Unit)? = {},
     val seeEdit: (Photo) -> Unit = {},
 )
 
 /** Such as 25 Dec 2026, 07:00. */
-private fun takenAt(fileName: String): String? = timeOf(fileName)?.let { SimpleDateFormat("d MMM yyyy, HH:mm", Locale.US).format(Date(it)) }
+private fun takenAt(fileName: String): String? = timeOf(fileName)?.let(::dateAndTime)
+
+internal fun dateAndTime(time: Long): String = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.US).format(Date(time))
 
 /** How a photo was made, such as HDR, Fuji Velvia. A normal photo only names its film. */
 private fun madeAs(fileName: String): String? = labelOf(fileName)?.let { (kind, look) -> if (kind == "Photo") look else "$kind, $look" }
 
 /** One photo at a time. Swipe for older and newer, pinch or double tap to look closer. */
 @Composable
-fun PhotoViewer(photos: List<Photo>, at: Int, saving: Int, source: PictureSource, act: ViewerActions, /** Those with an edit that was kept. */ edited: Set<Uri> = emptySet()) = Column(Modifier.fillMaxSize()) {
+fun PhotoViewer(photos: List<Photo>, at: Int, saving: Int, source: PictureSource, act: ViewerActions, /** Those with an edit that was kept. */ edited: Set<Uri> = emptySet(), /** When one was taken, and how or where. */ about: (Photo) -> Pair<String?, String?> = { takenAt(it.name) to madeAs(it.name) }) = Column(Modifier.fillMaxSize()) {
     val pager = rememberPagerState(at.coerceIn(0, photos.size - 1)) { photos.size }
     var asking by remember { mutableStateOf(false) }
     LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect(act.moved) }
@@ -337,8 +343,9 @@ fun PhotoViewer(photos: List<Photo>, at: Int, saving: Int, source: PictureSource
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         GlyphAction(Glyph.BACK, "Back", onClick = act.back)
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            takenAt(photo.name)?.let { Text(it, style = MaterialTheme.typography.titleMedium, maxLines = 1) }
-            madeAs(photo.name)?.let { Text(it, color = Quiet, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            val (time, how) = about(photo)
+            time?.let { Text(it, style = MaterialTheme.typography.titleMedium, maxLines = 1) }
+            how?.let { Text(it, color = Quiet, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         GlyphAction(Glyph.GRID, "All photos", onClick = act.all)
     }
@@ -356,13 +363,13 @@ fun PhotoViewer(photos: List<Photo>, at: Int, saving: Int, source: PictureSource
             Tool(glyph, name, Modifier.weight(if (name.length > 8 && lettersAreLarge()) 1.8f else 1f).clip(RoundedCornerShape(14.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick), if (enabled) Bright else Track)
         action(Glyph.SHARE, "Share") { act.share(photo) }
         action(Glyph.EDIT, if (photo.uri in edited) "Keep editing" else "Edit", photo.original != null) { act.edit(photo) }
-        action(Glyph.DELETE, "Delete") { asking = true }
+        if (act.delete != null) action(Glyph.DELETE, "Delete") { asking = true }
     }
     if (asking) AlertDialog(
         onDismissRequest = { asking = false }, containerColor = Raised,
         title = { Text("Delete this photo?") },
         text = { Text(deletes(photo.foreign, one = true, photo.uri in edited), color = Quiet) },
-        confirmButton = { TextAction("Delete photo") { asking = false; act.delete(photo) } },
+        confirmButton = { TextAction("Delete photo") { asking = false; act.delete?.invoke(photo) } },
         dismissButton = { TextAction("Keep") { asking = false } },
     )
 }

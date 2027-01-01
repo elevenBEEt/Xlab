@@ -18,6 +18,7 @@ import com.xlab.camera.save.ShotMeta
 import com.xlab.camera.save.deletePhoto
 import com.xlab.camera.save.deletePhotos
 import com.xlab.camera.save.dropEdit
+import com.xlab.camera.save.gallery
 import com.xlab.camera.save.mayReadLater
 import com.xlab.camera.save.hideOldFiles
 import com.xlab.camera.save.jpegOf
@@ -29,6 +30,7 @@ import com.xlab.camera.save.saveDownload
 import com.xlab.camera.save.saveJpeg
 import com.xlab.camera.save.savePicture
 import com.xlab.camera.save.timeOf
+import com.xlab.camera.ui.openPicture
 import com.xlab.core.look.CubeLut
 import com.xlab.core.look.Look
 import com.xlab.core.raw.PackedImage
@@ -60,7 +62,7 @@ class FakeMedia : ContentProvider() {
     @Volatile var gate: java.util.concurrent.CountDownLatch? = null
 
     override fun onCreate(): Boolean {
-        for (t in listOf("images", "downloads")) db.execSQL("CREATE TABLE $t (_id INTEGER PRIMARY KEY, _display_name TEXT, mime_type TEXT, relative_path TEXT, is_pending INTEGER)")
+        for (t in listOf("images", "downloads")) db.execSQL("CREATE TABLE $t (_id INTEGER PRIMARY KEY, _display_name TEXT, mime_type TEXT, relative_path TEXT, is_pending INTEGER, datetaken INTEGER, date_modified INTEGER, bucket_id TEXT, bucket_display_name TEXT)")
         return true
     }
 
@@ -68,7 +70,12 @@ class FakeMedia : ContentProvider() {
     private fun one(uri: Uri) = uri.lastPathSegment?.toLongOrNull()?.let { "_id = $it" }
     private fun file(uri: Uri) = File(context!!.cacheDir, "${table(uri)}-${uri.lastPathSegment}")
     override fun insert(uri: Uri, values: ContentValues?): Uri {
-        val row = ContentValues(values).apply { put("relative_path", getAsString("relative_path") + "/") }
+        val row = ContentValues(values).apply {
+            val folder = getAsString("relative_path").trimEnd('/')
+            put("relative_path", "$folder/")
+            put("bucket_id", folder.hashCode().toString())
+            put("bucket_display_name", folder.substringAfterLast('/'))
+        }
         return ContentUris.withAppendedId(uri, db.insertOrThrow(table(uri), null, row)).also { file(it).writeBytes(ByteArray(0)) }
     }
     /** Answers nothing, as when it was ended. */
@@ -85,6 +92,11 @@ class FakeMedia : ContentProvider() {
         if ("r" == mode) gate?.await(20, java.util.concurrent.TimeUnit.SECONDS)
         return ParcelFileDescriptor.open(file(uri), ParcelFileDescriptor.parseMode(mode))
     }
+
+    /** A photo that another app put there. */
+    fun elsewhere(name: String, bytes: ByteArray, folder: String = "DCIM/Camera", taken: Long? = null, modified: Long = 1_600_000_000, type: String = "image/png"): Uri =
+        insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply { put("_display_name", name); put("relative_path", folder); put("mime_type", type); put("datetaken", taken); put("date_modified", modified) })
+            .also { file(it).writeBytes(bytes) }
 
     fun names(collection: String): List<String> =
         db.query(collection, arrayOf("relative_path || _display_name"), null, null, null, null, "1").use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
@@ -290,6 +302,37 @@ class LibraryTest {
         app.edits.keep(last, PhotoEdit(adjust = Adjust(exposure = 2f)))
         app.deletePhotos(listOf(last), listOf(last)) { app.dropEdit(it.uri) }
         assertEquals(emptyList<Uri>(), held())
+    }
+
+    /** This phone can take photos of 200 megapixels, which need 800 MB when they are open. */
+    @Test fun aHugePhotoIsLookedAtSmaller() {
+        val out = java.io.ByteArrayOutputStream()
+        Bitmap.createBitmap(6000, 4000, Bitmap.Config.RGB_565).compress(Bitmap.CompressFormat.JPEG, 50, out)
+        val huge = media.elsewhere("huge.jpg", out.toByteArray())
+        app.openPicture(huge, Int.MAX_VALUE)!!.let { assertTrue("${it.width} x ${it.height}", it.width * it.height in 12_000_000..12_490_000) }
+        assertEquals(1200, app.openPicture(huge, 1200)!!.width)
+        assertEquals(64, app.openPicture(media.elsewhere("small.jpg", jpeg()), Int.MAX_VALUE)!!.width)
+    }
+
+    @Test fun theGalleryHasAllButXlabsOwn() {
+        oldShot()
+        app.hideOldFiles()
+        val a = media.elsewhere("IMG_1.jpg", jpeg(), taken = 2_000_000_000_000)
+        val b = media.elsewhere("Screenshot.png", jpeg(), folder = "Pictures/Screenshots", modified = 2_100_000_000)
+        media.elsewhere("IMG_2.dng", jpeg(), type = "image/x-adobe-dng")
+        media.elsewhere("XLAB_1.dng", jpeg(), folder = "Pictures/Xlab")
+        // only begins like it
+        val c = media.elsewhere("IMG_1.jpg", jpeg(), folder = "Pictures/Xlabels", taken = 1_000)
+        val all = app.gallery()
+        assertEquals(listOf(b, a, c), all.map { it.photo.uri })
+        assertEquals(listOf("Screenshots", "Camera", "Xlabels"), all.map { it.albumName })
+        assertEquals(3, all.map { it.album }.toSet().size)
+        assertEquals(2_100_000_000_000, all[0].taken)
+        assertTrue(all.all { it.photo.foreign && it.photo.original == it.photo.uri })
+        // there is nothing to ask Android for, one by one
+        assertTrue(app.mayReadLater(a))
+        assertEquals(0, app.contentResolver.persistedUriPermissions.size)
+        assertEquals(1, app.photos().size)
     }
 
     @Test fun aKeptEditHoldsItsOriginal() {

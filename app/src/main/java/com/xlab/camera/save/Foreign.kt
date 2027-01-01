@@ -28,11 +28,12 @@ internal fun Context.keepSource(shot: String, uri: Uri) {
 }
 
 /** Asks Android to let the app read a photo from elsewhere later too, and tells whether it does. */
-internal fun Context.mayReadLater(uri: Uri): Boolean = runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+internal fun Context.mayReadLater(uri: Uri): Boolean = uri.isListed() || runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
     .onFailure { Diagnostics.log("A photo from elsewhere can only be read this once", it) }.isSuccess
 
 /** Gives a photo from elsewhere back, once neither a copy nor a kept edit needs it. */
 internal fun Context.letGo(uri: Uri) {
+    if (uri.isListed()) return
     if (uri in sourcesOfCopies().values || editsNeed(uri) || contentResolver.persistedUriPermissions.none { it.uri == uri }) return
     runCatching { contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }.onFailure { Diagnostics.log("Could not give a photo back", it) }
 }

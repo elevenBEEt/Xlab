@@ -198,6 +198,9 @@ merged frame weights and the shading map.
   elsewhere are given back to Android (`letGo`) once no copy and no edit needs them. Edits are deleted with `dropEdit`. Only
   an open editor uses `drop` alone, and gives back what is no longer needed when it closes: Android may never give it again. An original stays as
   long as a photo or an edit needs it, and goes with the last of them.
+- The gallery (`Gallery.kt`) lists all photos but those in Xlab's own folders, which need no permission. They are only read: no delete, no write. A photo in
+  Android's own list can be read as long as the permission is there, so nothing is asked for one by one (`isListed`). Its `name` is the time it was taken
+  and where it lies, for `matchGallery`. Whatever opens a photo of unknown size goes through `openedAt`: this phone takes 200 megapixels.
 - The interface: lettering is Barlow (`res/font`), set once in `XlabTheme`. `Signal` yellow is only for the live camera. `Accent` blue is
   only for what someone adjusted, chose or switched on. Surfaces have no tint. Shared parts are in `Parts.kt`: use those before making new
   ones. Tests must pass at 360 dp and with large text. After a change of the look, run `*picturesForTheReadme` and `tools/make_screens.py`.
