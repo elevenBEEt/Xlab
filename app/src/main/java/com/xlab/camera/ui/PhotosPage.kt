@@ -60,14 +60,8 @@ private val Context.asked get() = getSharedPreferences("gallery", Context.MODE_P
 /** Whether the phone's photos were asked for before. From now on they were. */
 private fun Context.askedForGallery(): Boolean = asked.getBoolean("asked", false).also { asked.edit().putBoolean("asked", true).apply() }
 
-/** After two times no, Android says no by itself without asking, and only its settings help. It wants a reason in between, which tells this apart from a question that was only closed. */
-private fun Context.askedInVain(): Boolean {
-    if (findActivity()?.shouldShowRequestPermissionRationale(galleryPermissions.first()) == true) {
-        asked.edit().putBoolean("refused", true).apply()
-        return false
-    }
-    return asked.getBoolean("refused", false)
-}
+/** Android wants a reason after the first no. Before it, and after the second, it does not, and after the second it no longer asks either. */
+private fun Context.wantsAReason() = findActivity()?.shouldShowRequestPermissionRationale(galleryPermissions.first()) == true
 
 /** Opens on the newest photo. From there: swipe, see all, or edit. */
 @Composable
@@ -95,11 +89,20 @@ fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, leave:
     var album by rememberSaveable { mutableStateOf<String?>(null) }
     var resumed by remember { mutableIntStateOf(0) }
     val places = PhotoTab.entries.associateWith { rememberLazyGridState() }
+    var reason by rememberSaveable { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         val before = sees
         sees = context.sees()
         resumed++
-        if (sees == before && context.askedInVain()) context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+        // with a reason before or after it, the question was on the screen. Without one it was either closed, or Android said no by itself
+        val shown = reason || context.wantsAReason()
+        if (shown) context.asked.edit().putBoolean("refused", true).apply()
+        val inVain = !shown && before == Sees.NOTHING && sees == Sees.NOTHING && context.asked.getBoolean("refused", false)
+        if (inVain) context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+    }
+    fun askForAll() {
+        reason = context.wantsAReason()
+        ask.launch(galleryPermissions)
     }
     LifecycleResumeEffect(Unit) {
         // it can be changed in the settings of the phone, and other apps add photos
@@ -113,7 +116,7 @@ fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, leave:
     }
     LaunchedEffect(tab) {
         // asked once without a tap. After that it is up to the button
-        if (tab == PhotoTab.GALLERY && sees == Sees.NOTHING && !context.askedForGallery()) ask.launch(galleryPermissions)
+        if (tab == PhotoTab.GALLERY && sees == Sees.NOTHING && !context.askedForGallery()) askForAll()
     }
 
     LaunchedEffect(saving, changes, moved) {
@@ -189,7 +192,7 @@ fun PhotosPage(model: CameraModel, settings: Settings, looks: List<Look>, leave:
             ViewerActions(::back, { looking = null }, { i -> inAlbum.getOrNull(i)?.let { looking = it.photo.uri } }, ::share, { editing = it }, delete = null, seeEdit = ::seeEdit), edits.keys,
             about = { p -> inAlbum.find { it.photo.uri == p.uri }.let { it?.taken?.let(::dateAndTime) to it?.albumName } },
         )
-        tab == PhotoTab.GALLERY -> GalleryGrid(gallery, sees, album, source, leave, { album = it }, { ask.launch(galleryPermissions) }, { looking = it.photo.uri }, places.getValue(tab), tabs)
+        tab == PhotoTab.GALLERY -> GalleryGrid(gallery, sees, album, source, leave, { album = it }, ::askForAll, { looking = it.photo.uri }, places.getValue(tab), tabs)
         grid || all.isEmpty() -> PhotoGrid(
             all, saving, source, leave, edited = edits.keys, bottom = tabs, grid = places.getValue(PhotoTab.XLAB),
             open = {
