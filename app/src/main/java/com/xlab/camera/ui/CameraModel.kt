@@ -139,10 +139,12 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
     /** Goes to another camera, by its id from the catalog. What was set for the last one may not fit it. Not while a photo is taken. */
     fun chooseLens(id: String) {
         if (busy.value || waiting?.isActive == true) return
+        val next = runCatching { camera.catalog.find(id) }.getOrNull()
+        if (next == null || next.id == camera.lens.id) return
         aim(AimEvent.Leave)
         setZoom(1f)
         manual.value = Manual()
-        camera.choose(id)
+        camera.choose(next)
     }
 
     fun aim(event: AimEvent) {

@@ -2,6 +2,7 @@ package com.xlab.camera
 
 import android.Manifest
 import android.app.Application
+import android.content.ContentUris
 import android.graphics.ImageFormat
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
@@ -9,6 +10,7 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
 import android.os.Looper
+import android.provider.MediaStore
 import android.util.Range
 import android.util.Size
 import android.util.SizeF
@@ -17,24 +19,42 @@ import androidx.test.core.app.ApplicationProvider
 import com.xlab.camera.camera.CameraController
 import com.xlab.camera.camera.CameraDeviceCatalog
 import com.xlab.camera.camera.CameraState
+import com.xlab.camera.camera.Recipe
+import com.xlab.camera.camera.Shooter
 import com.xlab.camera.camera.buildDeviceReport
 import com.xlab.camera.ui.CameraModel
 import com.xlab.core.camera.LensKind
 import com.xlab.core.camera.Manual
 import com.xlab.core.camera.Side
+import com.xlab.core.look.CubeLut
+import com.xlab.core.look.Look
+import com.xlab.core.settings.Settings
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowCameraCharacteristics
 import org.robolectric.shadows.StreamConfigurationMapBuilder
 
 /** Xlab asks the phone which cameras it has, and can go from one to another. */
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class CameraDeviceCatalogTest {
     private val app = ApplicationProvider.getApplicationContext<App>()
@@ -50,10 +70,14 @@ class CameraDeviceCatalogTest {
 
     @Before fun allowed() = shadowOf(app as Application).grantPermissions(Manifest.permission.CAMERA)
 
-    private fun add(id: String, facing: Int, focal: Float = 5.6f, wide: Int = 1440, iso: Int = 3200, can: IntArray? = null, parts: String? = null) {
+    private fun add(
+        id: String, facing: Int, focal: Float = 5.6f, wide: Int = 1440, iso: Int = 3200, can: IntArray? = null, parts: String? = null,
+        nearest: Float = 0f, white: Int = 1023,
+    ) {
         val told = ShadowCameraCharacteristics.newCameraCharacteristics()
         val sizes = StreamConfigurationMapBuilder.newBuilder()
-            .addOutputSize(Size(wide, wide * 3 / 4)).addOutputSize(ImageFormat.YUV_420_888, Size(640, 480)).build()
+            .addOutputSize(Size(wide, wide * 3 / 4)).addOutputSize(ImageFormat.YUV_420_888, Size(640, 480))
+            .addOutputSize(ImageFormat.RAW_SENSOR, Size(640, 480)).build()
         shadowOf(told).apply {
             set(CameraCharacteristics.LENS_FACING, facing)
             set(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS, floatArrayOf(focal))
@@ -61,6 +85,9 @@ class CameraDeviceCatalogTest {
             set(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE, Range(50, iso))
             set(CameraCharacteristics.SENSOR_ORIENTATION, if (facing == front) 270 else 90)
             set(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP, sizes)
+            set(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES, intArrayOf(CameraMetadata.CONTROL_AF_MODE_OFF))
+            set(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE, nearest)
+            set(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL, white)
             parts?.let { set(partsKey, it.toByteArray()) }
             can?.let { set(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES, it) }
         }
@@ -75,10 +102,11 @@ class CameraDeviceCatalogTest {
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
-    private fun comes(what: () -> Boolean): Boolean {
+    /** [step] is how many milliseconds go by on the clock of the app each time. */
+    private fun comes(step: Long = 0, what: () -> Boolean): Boolean {
         val end = System.currentTimeMillis() + 5_000
         while (System.currentTimeMillis() < end) {
-            idle()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(step))
             if (what()) return true
             Thread.sleep(5)
         }
@@ -136,11 +164,11 @@ class CameraDeviceCatalogTest {
         add("1", front, wide = 1280, iso = 1600)
         val camera = CameraController(app)
         assertEquals(listOf(Size(1440, 1080), 3200, 90), camera.lens.run { listOf(previewSize, limits.maxIso, uprightRotation(0)) })
-        camera.choose("1")
+        camera.choose(checkNotNull(camera.catalog.find("1")))
         idle()
         assertEquals("1", camera.lens.id)
         assertEquals(listOf(Size(1280, 960), 1600, 270), camera.lens.run { listOf(previewSize, limits.maxIso, uprightRotation(0)) })
-        camera.choose("0")
+        camera.choose(camera.catalog.usual)
         idle()
         assertEquals(3200, camera.lens.limits.maxIso)
     }
@@ -161,23 +189,13 @@ class CameraDeviceCatalogTest {
         camera.open(Surface(SurfaceTexture(0)))
         assertTrue(comes { camera.state.value == CameraState.Ready })
         assertEquals("0", camera.opened)
-        camera.choose("1")
+        camera.choose(checkNotNull(camera.catalog.find("1")))
         idle()
         assertEquals("the old one is closed until there is a surface for the new one", null, camera.opened)
         assertEquals(CameraState.Opening, camera.state.value)
         camera.open(Surface(SurfaceTexture(0)))
         assertTrue(comes { camera.state.value == CameraState.Ready })
         assertEquals("1", camera.opened)
-    }
-
-    @Test fun aCameraThatIsNotThereChangesNothing() {
-        add("0", back)
-        val camera = CameraController(app)
-        camera.open(Surface(SurfaceTexture(0)))
-        assertTrue(comes { camera.state.value == CameraState.Ready })
-        camera.choose("6")
-        idle()
-        assertEquals("0" to CameraState.Ready, camera.opened to camera.state.value)
     }
 
     @Test fun whatWasSetForOneLensDoesNotGoToTheNext() {
@@ -201,5 +219,80 @@ class CameraDeviceCatalogTest {
         model.chooseLens("1")
         idle()
         assertNotEquals("1", model.camera.lens.id)
+    }
+
+    @Test fun aCameraInUseOrNotThereChangesNothing() {
+        add("0", back)
+        val model = CameraModel(app)
+        model.camera.open(Surface(SurfaceTexture(0)))
+        assertTrue(comes { model.camera.state.value == CameraState.Ready })
+        for (id in listOf("0", "6")) {
+            model.zoom.value = 2f
+            model.manual.value = Manual(iso = 3200)
+            model.chooseLens(id)
+            idle()
+            assertEquals(id, listOf("0", CameraState.Ready), model.camera.run { listOf(opened, state.value) })
+            assertEquals(id, listOf(2f, Manual(iso = 3200)), listOf(model.zoom.value, model.manual.value))
+        }
+    }
+
+    private fun CameraController.start() {
+        open(Surface(SurfaceTexture(0)))
+        assertTrue(comes { state.value == CameraState.Ready && lastResult != null })
+    }
+
+    /** Whether the camera tried to look far away, in the dark with the lens close by. */
+    private fun CameraController.looksFar(): Boolean {
+        val answer = CoroutineScope(Dispatchers.Main).async { lookFar(1e15, null) }
+        assertTrue(comes(step = 50) { answer.isCompleted })
+        return answer.getCompleted() != null
+    }
+
+    @Test @Config(shadows = [ShootingSession::class])
+    fun whetherALensCanMoveIsAskedOfEachCamera() {
+        add("0", back, nearest = 0f)
+        add("1", front, nearest = 10f)
+        val camera = CameraController(app)
+        camera.start()
+        assertFalse(camera.looksFar())
+        camera.choose(checkNotNull(camera.catalog.find("1")))
+        idle()
+        camera.start()
+        assertTrue(camera.looksFar())
+    }
+
+    @Test @Config(shadows = [ShootingSession::class, GreyImage::class]) @GraphicsMode(GraphicsMode.Mode.LEGACY)
+    fun aPhotoInTheQueueKeepsTheNumbersOfItsOwnCamera() {
+        add("0", back, white = 1000)
+        add("1", front, white = 4000)
+        val media = Robolectric.setupContentProvider(FakeMedia::class.java, MediaStore.AUTHORITY)
+        val camera = CameraController(app)
+        camera.start()
+        val gate = CountDownLatch(1)
+        app.enqueue { gate.await() }
+        val recipe = Recipe(Look("normal", "Normal"), CubeLut.identity(2), Settings(), 0)
+        val photo = CoroutineScope(Dispatchers.Main).async { Shooter(app, camera).raw(recipe) }
+        assertTrue(comes { photo.isCompleted })
+        photo.getCompleted()
+        camera.choose(checkNotNull(camera.catalog.find("1")))
+        idle()
+        assertEquals("1", camera.lens.id)
+        gate.countDown()
+        assertTrue(comes { app.pending.value == 0 })
+        assertEquals(null, app.saveError.value)
+        assertEquals(1000, whiteIn(media.dng()))
+    }
+
+    private fun FakeMedia.dng(): ByteArray {
+        val uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val id = query(uri, arrayOf("_id"), "_display_name LIKE '%.dng'", null, null)!!.use { it.moveToFirst(); it.getLong(0) }
+        return app.contentResolver.openInputStream(ContentUris.withAppendedId(uri, id))!!.use { it.readBytes() }
+    }
+
+    /** The brightest value a sensor file says its sensor can tell, entry 50717: one number of four bytes. */
+    private fun whiteIn(dng: ByteArray): Int {
+        val all = ByteBuffer.wrap(dng).order(ByteOrder.LITTLE_ENDIAN)
+        val at = (0..dng.size - 12 step 2).first { all.getShort(it) == 50717.toShort() && all.getShort(it + 2) == 4.toShort() && all.getInt(it + 4) == 1 }
+        return all.getInt(at + 8)
     }
 }

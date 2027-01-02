@@ -265,11 +265,10 @@ class CameraController(context: Context) {
         }
     }
 
-    /** Goes to the camera called [id]. It opens with the next surface, as its live picture may have another size. Not for the middle of a photo. */
-    fun choose(id: String) {
+    /** Goes to the camera [next]. It opens with the next surface, as its live picture may have another size. Not for the middle of a photo. */
+    fun choose(next: LensFacts) {
         scope.launch {
             lock.withLock {
-                val next = runCatching { catalog.find(id) }.getOrNull() ?: return@withLock
                 if (next.id == lens.id) return@withLock
                 closeNow()
                 state.value = CameraState.Opening
@@ -524,7 +523,7 @@ class CameraController(context: Context) {
         if (!mayLookFar(focusAt != null, faceAt != null, held != null, manual?.focus != null, hasRoomFor(2))) return null
         val r = lastResult ?: return null
         val near = r.get(CaptureResult.LENS_FOCUS_DISTANCE)
-        if (near == null || !canMoveLens || !mayBeFar(near, light, face ?: liveFace(r))) return null
+        if (near == null || lens.nearest <= 0f || !mayBeFar(near, light, face ?: liveFace(r))) return null
         val start = System.nanoTime()
         val shot = listOf(Shot(TEST_NS, lens.limits.maxIso))
         var seen: Compared? = null
@@ -550,11 +549,6 @@ class CameraController(context: Context) {
         }
         val what = seen?.let { "${if (it.far) "now at $FAR" else "left there"}, $it" } ?: "gave up as $why"
         "the lens at $near, $what, ${(System.nanoTime() - start) / 1_000_000} ms".also { Diagnostics.log("Looked far away: $it") }
-    }
-
-    private val canMoveLens: Boolean by lazy {
-        characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)?.contains(CaptureRequest.CONTROL_AF_MODE_OFF) == true &&
-            (characteristics.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f) > 0f
     }
 
     /** Puts the lens at [distance] diopters and waits until it is there and rests. */
