@@ -3,6 +3,7 @@ package com.xlab.camera
 import android.Manifest
 import android.app.Application
 import android.graphics.ImageFormat
+import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -22,6 +23,7 @@ import java.util.concurrent.CountDownLatch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -58,6 +60,7 @@ class TeardownTest {
             .build()
         val told = ShadowCameraCharacteristics.newCameraCharacteristics()
         shadowOf(told).set(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP, map)
+        shadowOf(told).set(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE, Rect(0, 0, 4000, 3000))
         shadowOf(app.getSystemService(CameraManager::class.java)).addCamera("0", told)
     }
 
@@ -95,6 +98,17 @@ class TeardownTest {
         assertTrue("the thread ended before the camera was closed", camera.handler.post {})
         gate.countDown()
         assertTrue("the thread goes on", comes { !camera.handler.looper.thread.isAlive })
+    }
+
+    @Test fun aTapWhileTheCameraOpensCounts() {
+        val camera = CameraController(app).keptWaiting()
+        camera.open(surface())
+        settle()
+        assertEquals(CameraState.Opening, camera.state.value)
+        camera.focus(0.3f to 0.3f)
+        gate.countDown()
+        assertTrue(comes { camera.state.value == CameraState.Ready })
+        assertNotNull("the tap was forgotten", camera.spot)
     }
 
     @Test fun theThreadEndsWithoutACameraToo() {

@@ -386,8 +386,8 @@ class CameraController(context: Context) {
 
     /** Focuses and meters at a point on the upright picture (0..1), or everywhere for null. With [lock] both then stay as they are. */
     fun focus(point: Pair<Float, Float>?, lock: Boolean = false) {
-        // closed, it has forgotten everything already
-        if (device == null) return
+        // while it opens a tap already counts, but without any camera there is nothing to tap
+        val told = runCatching { characteristics }.getOrNull() ?: return
         holding?.cancel()
         focusing?.cancel()
         // a second tap follows the reading of the first, which is of one place only. After a while nothing is known any more
@@ -408,7 +408,7 @@ class CameraController(context: Context) {
         faceAt = null
         kept = null
         tap.tapped(sharpAt)
-        val array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+        val array = told.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
         focusAt = if (point == null || array == null) null else {
             val (sx, sy) = lens.onSensor(point.first, point.second)
             val side = array.width() / 10
