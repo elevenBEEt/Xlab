@@ -21,6 +21,8 @@ private const val PREVIEW_WIDTH = 1440
 
 private const val USUAL_ORIENTATION = 90
 
+private val Size.isFourByThree get() = width * 3 == height * 4
+
 fun CameraCharacteristics.sizes(format: Int): List<Size> {
     val map = get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return emptyList()
     return map.getOutputSizes(format).orEmpty().toList() + map.getHighResolutionOutputSizes(format).orEmpty()
@@ -31,7 +33,7 @@ fun CameraCharacteristics.largest(format: Int): Size = checkNotNull(largestOf(si
 
 /** Null where there is none. */
 private fun largestOf(all: List<Size>): Size? {
-    val fourByThree = all.filter { it.width * 3 == it.height * 4 }
+    val fourByThree = all.filter { it.isFourByThree }
     return (fourByThree.ifEmpty { all }).maxByOrNull { it.width.toLong() * it.height }
 }
 
@@ -51,7 +53,7 @@ class LensFacts(val id: String, val characteristics: CameraCharacteristics) {
 
     val previewSize: Size by lazy {
         val all = map.getOutputSizes(SurfaceTexture::class.java).orEmpty()
-        all.filter { it.width * 3 == it.height * 4 && it.width <= PREVIEW_WIDTH }.maxByOrNull { it.width }
+        all.filter { it.isFourByThree && it.width <= PREVIEW_WIDTH }.maxByOrNull { it.width }
             ?: checkNotNull(all.firstOrNull()) { "The camera has no live picture" }
     }
 
