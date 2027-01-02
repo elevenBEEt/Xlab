@@ -61,7 +61,6 @@ import com.xlab.core.render.Frame
 import com.xlab.core.render.cameraExtras
 import com.xlab.core.render.frameFor
 import com.xlab.core.render.smallSquare
-import com.xlab.core.render.yuvToPacked
 import com.xlab.core.settings.Keys
 import com.xlab.core.settings.Settings
 import java.util.concurrent.Future
@@ -170,10 +169,10 @@ class Shooter(private val app: App, private val camera: CameraController) {
                 val frame = checkNotNull(shot.raw.firstOrNull()) { "The camera gave no sensor frame" }.copiedRaw()
                 app.saveDng(meta.copy(note = "RAW").name, frame, rawMeta(shot.lens.characteristics, shot.results.first()), meta)
             }.exceptionOrNull()
-            val yuv = shot.yuv.first().copiedYuv()
+            val photo = shot.yuv.first().copiedPhoto()
             shot.close()
             val start = System.nanoTime()
-            val packed = yuvToPacked(yuv.width, yuv.height, yuv.y, yuv.yStride, yuv.u, yuv.v, yuv.uvStride, yuv.uvStep)
+            val packed = photo()
             facts["work"] = "${packed.width}x${packed.height}, colors ${since(start)} ms"
             Diagnostics.log("Photo: ${facts["work"]}, asked for ${facts["asked for"]}")
             finish(packed, meta, natural, facts) { withDetails(natural, shot, null, facts) }
@@ -214,7 +213,8 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val plain = if (chosen != null) planBurst(r.exposureNs, r.iso, limits.minIso, limits.maxIso, chosen * 1_000_000L, frames, minOf(15, frames * 3 / 2))
         else planNight(r.exposureNs, r.iso, limits, frames, if (nightWantsMore(r.shot.light)) holdsStill(NIGHT_WAIT_MS, facts) else Stillness(null, null))
         val brighter = 2.0.pow(s.number(Keys.NIGHT_BRIGHTNESS).toDouble())
-        val (plan, lampFact) = nightLampOutcome(looking, picture, plain, r.shot.light, brighter, limits.minIso, limits.minNs)
+        val fitting = plain.copy(frames = camera.fitting(plain.frames))
+        val (plan, lampFact) = nightLampOutcome(looking, picture, fitting, r.shot.light, brighter, limits.minIso, limits.minNs)
         facts["lamp in view"] = lampFact
         burst(recipe, r, List(plan.frames) { Shot(plan.exposureNs, plan.iso) }, brighter, 0.6f * s.number(Keys.HDR_STRENGTH), "Night", facts)
     }
@@ -231,13 +231,13 @@ class Shooter(private val app: App, private val camera: CameraController) {
     }
 
     private suspend fun bracket(recipe: Recipe, metered: Reading, frames: Int, stops: Float, localTone: Float, kind: String, facts: MutableMap<String, Any?>, spare: Float = 0f) {
-        val l = camera.lens.limits
+        val (l, most) = camera.lens.limits to camera.fitting(frames)
         val forPeople = metered.face?.let { shutterForPeople(metered.shot.light, l.maxIso) }
         if (forPeople != null) facts["shutter for people"] = "at most $forPeople ns"
         // only where a longer shutter would help, so other photos start at once
         val still = forPeople == null && isDim(metered.shot.light) && holdsStill(PHOTO_WAIT_MS, facts).still
-        val plan = planBracket(metered.exposureNs, metered.iso, l.minIso, l.maxIso, l.minNs, frames, stops, spare = spare, still = still, longest = forPeople)
-        burst(recipe, metered, plan, 1.0, localTone, kind, facts, hasSpare = plan.size > frames)
+        val plan = planBracket(metered.exposureNs, metered.iso, l.minIso, l.maxIso, l.minNs, most, stops, spare, still, forPeople)
+        burst(recipe, metered, plan, 1.0, localTone, kind, facts, hasSpare = plan.size > most)
     }
 
     /**

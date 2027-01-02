@@ -25,14 +25,17 @@ class PatternTool(private val app: App, private val camera: CameraController) {
         order.forEachIndexed { step, which ->
             progress("Keep the lens covered: ${100 * step / order.size} %")
             val iso = if (which == 2) SensorPattern.SECOND_ISO else SensorPattern.ISO
-            camera.captureBurst(List(AT_ONCE) { Shot(DARK_NS, iso) }).use { shot ->
-                check(shot.raw.isNotEmpty()) { "The camera gave no frames" }
-                val frames = shot.raw.map { ImageRaw(it.image) }
-                val all = sums ?: List(3) { DarkSum(frames[0].width, frames[0].height) }.also { sums = it }
-                black = rawMeta(shot.lens.characteristics, shot.results[0]).black
-                frames.forEach(all[which]::add)
-                // told at once, not after half a minute
-                if (step == 0) checkDark(all[0], black)
+            // where there is less room, the same number of frames takes more bursts
+            List(AT_ONCE) { Shot(DARK_NS, iso) }.chunked(camera.fitting(AT_ONCE)).forEach { shots ->
+                camera.captureBurst(shots).use { shot ->
+                    check(shot.raw.isNotEmpty()) { "The camera gave no frames" }
+                    val frames = shot.raw.map { ImageRaw(it.image) }
+                    val all = sums ?: List(3) { DarkSum(frames[0].width, frames[0].height) }.also { sums = it }
+                    black = rawMeta(shot.lens.characteristics, shot.results[0]).black
+                    frames.forEach(all[which]::add)
+                    // told at once, not after half a minute
+                    if (step == 0) checkDark(all[0], black)
+                }
             }
         }
         progress("Working it out")

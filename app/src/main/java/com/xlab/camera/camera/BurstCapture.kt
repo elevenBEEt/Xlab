@@ -30,6 +30,7 @@ class BurstCapture(private val context: Context, private val camera: CameraContr
         val boost = metered.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100
         val meteredIso = checkNotNull(metered.get(CaptureResult.SENSOR_SENSITIVITY)) { "No ISO reading" } * boost / 100
         val plan = planBurst(meteredExposure, meteredIso, camera.lens.limits.minIso, camera.lens.limits.maxIso)
+            .let { it.copy(frames = camera.fitting(it.frames)) }
         Diagnostics.log("Burst $plan from ${meteredExposure}ns ISO $meteredIso")
 
         progress("Hold still: ${plan.frames} frames")
