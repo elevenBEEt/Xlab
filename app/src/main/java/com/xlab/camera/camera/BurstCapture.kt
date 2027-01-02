@@ -11,7 +11,6 @@ import com.xlab.core.camera.cropRaw16
 import com.xlab.core.camera.propertiesText
 import com.xlab.core.night.Shot
 import com.xlab.core.night.planBurst
-import com.xlab.core.save.uprightRotation
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
@@ -23,7 +22,7 @@ private const val CROP = 1536
 class BurstCapture(private val context: Context, private val camera: CameraController) {
 
     suspend fun record(deviceDegrees: Int, progress: (String) -> Unit) {
-        val c = camera.characteristics
+        val c = camera.lens.characteristics
         progress("Measuring the light")
         val metered = camera.meteredFromStart()
         val meteredExposure = checkNotNull(metered.get(CaptureResult.SENSOR_EXPOSURE_TIME)) { "No exposure reading" }
@@ -45,7 +44,7 @@ class BurstCapture(private val context: Context, private val camera: CameraContr
         progress("Writing the burst")
         val stamps = results.keys.sorted()
         val first = results.getValue(stamps.first())
-        val rotation = uprightRotation(c.get(CameraCharacteristics.SENSOR_ORIENTATION)!!, deviceDegrees)
+        val rotation = camera.lens.uprightRotation(deviceDegrees)
         val gains = first.get(CaptureResult.COLOR_CORRECTION_GAINS)
         val transform = first.get(CaptureResult.COLOR_CORRECTION_TRANSFORM)
         val shading = first.get(CaptureResult.STATISTICS_LENS_SHADING_CORRECTION_MAP)

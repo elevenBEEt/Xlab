@@ -2,7 +2,6 @@ package com.xlab.camera.camera
 
 import android.content.Context
 import android.graphics.ImageFormat
-import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
@@ -29,7 +28,6 @@ import com.xlab.core.camera.compare
 import com.xlab.core.camera.extraWaitMs
 import com.xlab.core.camera.mayBeFar
 import com.xlab.core.camera.mayLookFar
-import com.xlab.core.camera.Limits
 import com.xlab.core.camera.drainAvailable
 import com.xlab.core.camera.keptTimes
 import com.xlab.core.camera.Manual
@@ -44,7 +42,6 @@ import com.xlab.core.camera.skinOf
 import com.xlab.core.face.Area
 import com.xlab.core.night.Shot
 import com.xlab.core.raw.Spot
-import com.xlab.core.render.viewToSensor
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
@@ -74,11 +71,7 @@ sealed interface CameraState {
     data class Error(val message: String) : CameraState
 }
 
-const val CAMERA_ID = "0"
 private const val MAX_RAW = 17
-
-/** Past this too few of the sensor's pixels are left for a good photo. */
-private const val MOST_ZOOM = 3f
 
 /** An exposure that was locked, with what the phone brightened after the sensor and where the exposure slider stood. */
 private class Held(val shot: Shot, val boost: Int?, val stops: Float)
@@ -156,13 +149,13 @@ class SharedReader(size: Size, format: Int, private val maxImages: Int) {
 
 typealias HeldImage = SharedReader.Held
 
-/** The images of one shutter press. Must be closed. */
-class Captured(val results: List<TotalCaptureResult>, val yuv: List<HeldImage>, val raw: List<HeldImage>) : AutoCloseable {
+/** The images of one shutter press, and the [lens] they came through. Must be closed. */
+class Captured(val lens: LensFacts, val results: List<TotalCaptureResult>, val yuv: List<HeldImage>, val raw: List<HeldImage>) : AutoCloseable {
     override fun close() = (yuv + raw).forEach { it.close() }
 }
 
 /** Waits until every requested frame has arrived or is known to be lost. */
-private class Collector(private val shots: Int, private val wantYuv: Boolean, private val wantRaw: Boolean) {
+private class Collector(private val lens: LensFacts, private val shots: Int, private val wantYuv: Boolean, private val wantRaw: Boolean) {
     private val results = mutableListOf<TotalCaptureResult>()
     private val yuv = mutableListOf<HeldImage>()
     private val raw = mutableListOf<HeldImage>()
@@ -188,7 +181,7 @@ private class Collector(private val shots: Int, private val wantYuv: Boolean, pr
         val (keepYuv, dropYuv) = yuv.partition { it.timestamp in good }
         val (keepRaw, dropRaw) = raw.partition { it.timestamp in good }
         (dropYuv + dropRaw).forEach { it.close() }
-        return Captured(good.map { byTime.getValue(it) }, keepYuv.sortedBy { it.timestamp }, keepRaw.sortedBy { it.timestamp })
+        return Captured(lens, good.map { byTime.getValue(it) }, keepYuv.sortedBy { it.timestamp }, keepRaw.sortedBy { it.timestamp })
     }
 }
 
@@ -201,8 +194,12 @@ class CameraController(context: Context) {
 
     val state = MutableStateFlow<CameraState>(CameraState.Opening)
     val hasRaw = MutableStateFlow(false)
-    val characteristics: CameraCharacteristics by lazy { manager.getCameraCharacteristics(CAMERA_ID) }
-    val sensorOrientation: Int by lazy { characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90 }
+    val catalog = CameraDeviceCatalog(manager)
+
+    /** What [choose] was asked for, or null while it is the usual camera. */
+    val chosen = MutableStateFlow<LensFacts?>(null)
+    val lens: LensFacts get() = chosen.value ?: catalog.usual
+    private val characteristics get() = lens.characteristics
 
     /** Set by [shutDown]. */
     private var over = false
@@ -251,24 +248,6 @@ class CameraController(context: Context) {
     var lastResult: TotalCaptureResult? = null
         private set
 
-    /** 1440x1080 is the largest 4:3 preview Android guarantees beside full-size photo and RAW. */
-    val previewSize: Size by lazy {
-        val all = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
-            .getOutputSizes(SurfaceTexture::class.java)
-        all.filter { it.width * 3 == it.height * 4 && it.width <= 1440 }.maxByOrNull { it.width } ?: all.first()
-    }
-
-    /** 1 where the camera cannot zoom, which is so before Android 11. */
-    val maxZoom: Float by lazy {
-        if (Build.VERSION.SDK_INT < 30) 1f else minOf(MOST_ZOOM, characteristics.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.upper ?: 1f)
-    }
-
-    val limits: Limits by lazy {
-        val iso = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE) ?: Range(100, 3200)
-        val time = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE) ?: Range(100_000L, 100_000_000L)
-        Limits(iso.lower, iso.upper, time.lower, time.upper)
-    }
-
     fun open(surface: Surface) {
         scope.launch {
             lock.withLock {
@@ -277,11 +256,24 @@ class CameraController(context: Context) {
                 preview = surface
                 state.value = CameraState.Opening
                 runCatching {
-                    withTimeout(8_000) { device = opener.open(surface, ::lost) }
+                    withTimeout(8_000) { device = opener.open(lens.id, surface, ::lost) }
                     startStreams()
                 }.onSuccess {
                     state.value = CameraState.Ready
                 }.onFailure { fail("Could not open the camera", it) }
+            }
+        }
+    }
+
+    /** Goes to the camera called [id]. It opens with the next surface, as its live picture may have another size. Not for the middle of a photo. */
+    fun choose(id: String) {
+        scope.launch {
+            lock.withLock {
+                val next = runCatching { catalog.find(id) }.getOrNull() ?: return@withLock
+                if (next.id == lens.id) return@withLock
+                closeNow()
+                state.value = CameraState.Opening
+                chosen.value = next
             }
         }
     }
@@ -318,7 +310,7 @@ class CameraController(context: Context) {
     }
 
     /** What the camera read before the tap, for the brightness asked for now. */
-    val readingBefore: Shot? get() = before?.takeIf { focusAt != null }?.let { it.shot.brighter(exposureStops - it.stops, limits) }
+    val readingBefore: Shot? get() = before?.takeIf { focusAt != null }?.let { it.shot.brighter(exposureStops - it.stops, lens.limits) }
 
     /** How bright the camera found the place tapped last, and since when that tap is over. Tells whether the camera lets go of it in time. */
     private var tapRead: Shot? = null
@@ -341,7 +333,7 @@ class CameraController(context: Context) {
 
     /** The live picture and Fast photos are zoomed by the camera. Sensor frames always show everything and are cut later. */
     fun setZoom(value: Float) {
-        val wanted = if (value <= 1f) 1f else minOf(value, maxZoom)
+        val wanted = if (value <= 1f) 1f else minOf(value, lens.maxZoom)
         if (wanted == zoom) return
         zoom = wanted
         refresh()
@@ -366,14 +358,8 @@ class CameraController(context: Context) {
         refresh()
     }
 
-    private val faceMode: Int? by lazy {
-        val modes = characteristics.get(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES)
-        Diagnostics.log("Ways the camera can look for faces: ${modes?.joinToString()}")
-        CaptureRequest.STATISTICS_FACE_DETECT_MODE_SIMPLE.takeIf { modes?.contains(it) == true }
-    }
-
     /** Whether this camera can look for faces at all. */
-    val knowsFaces: Boolean get() = faceMode != null
+    val knowsFaces: Boolean get() = lens.faceMode != null
 
     /** The largest face the camera sees in the live picture, each side from 0 to 1. */
     fun liveFace(result: CaptureResult? = lastResult): Area? {
@@ -434,7 +420,7 @@ class CameraController(context: Context) {
         tap.tapped(sharpAt)
         val array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
         focusAt = if (point == null || array == null) null else {
-            val (sx, sy) = viewToSensor(point.first, point.second, sensorOrientation)
+            val (sx, sy) = lens.onSensor(point.first, point.second)
             val side = array.width() / 10
             MeteringRectangle(
                 (sx * array.width() - side / 2).toInt().coerceIn(0, array.width() - side),
@@ -540,7 +526,7 @@ class CameraController(context: Context) {
         val near = r.get(CaptureResult.LENS_FOCUS_DISTANCE)
         if (near == null || !canMoveLens || !mayBeFar(near, light, face ?: liveFace(r))) return null
         val start = System.nanoTime()
-        val shot = listOf(Shot(TEST_NS, limits.maxIso))
+        val shot = listOf(Shot(TEST_NS, lens.limits.maxIso))
         var seen: Compared? = null
         var why = "the time was up"
         try {
@@ -731,7 +717,7 @@ class CameraController(context: Context) {
                 setup(i)
             }.build()
         }
-        val wait = Collector(shots, wantYuv, wantRaw)
+        val wait = Collector(lens, shots, wantYuv, wantRaw)
         collector = wait
         firstFrameAt = null
         try {
@@ -842,7 +828,7 @@ class CameraController(context: Context) {
         if (characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)?.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON) == true) {
             b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
         }
-        if (seesFaces) faceMode?.let { b.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, it) }
+        if (seesFaces) lens.faceMode?.let { b.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, it) }
         val point = focusAt
         val onFace = faceAt
         val still = kept
@@ -878,15 +864,15 @@ class CameraController(context: Context) {
         val h = held
         when {
             // with only one of them set the camera has to go on metering, to choose the other
-            m?.exposureNs != null && m.iso != null -> expose(b, previewShot(Shot(m.exposureNs!!, m.iso!!), limits), null)
+            m?.exposureNs != null && m.iso != null -> expose(b, previewShot(Shot(m.exposureNs!!, m.iso!!), lens.limits), null)
             // the flash needs the camera's own exposure
             h != null && flash != "off" && m == null -> b.set(CaptureRequest.CONTROL_AE_LOCK, true)
-            h != null -> expose(b, h.shot.brighter(exposureStops - h.stops, limits), h.boost)
+            h != null -> expose(b, h.shot.brighter(exposureStops - h.stops, lens.limits), h.boost)
         }
     }
 
     private fun zoomTo(b: CaptureRequest.Builder, value: Float) {
-        if (Build.VERSION.SDK_INT >= 30 && maxZoom > 1f) b.set(CaptureRequest.CONTROL_ZOOM_RATIO, value)
+        if (Build.VERSION.SDK_INT >= 30 && lens.maxZoom > 1f) b.set(CaptureRequest.CONTROL_ZOOM_RATIO, value)
     }
 
     private fun expose(b: CaptureRequest.Builder, shot: Shot, boost: Int?) {
@@ -897,20 +883,6 @@ class CameraController(context: Context) {
         if (boost != null && characteristics.get(CameraCharacteristics.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE) != null) {
             b.set(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, boost)
         }
-    }
-
-    /** White balance presets this camera has, as Android's numbers. */
-    val whiteBalances: List<Int> by lazy { characteristics.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES)?.toList().orEmpty() }
-
-    /** How near the lens can focus by hand, in diopters, or 0 where it cannot. */
-    val nearest: Float by lazy {
-        val byHand = characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)?.contains(CaptureRequest.CONTROL_AF_MODE_OFF) == true
-        if (byHand) characteristics.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f else 0f
-    }
-
-    /** Whether the lens reports real distances. */
-    val knowsDistance: Boolean by lazy {
-        characteristics.get(CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION).let { it != null && it != CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_UNCALIBRATED }
     }
 
     /** The exposure of the live picture right now. */

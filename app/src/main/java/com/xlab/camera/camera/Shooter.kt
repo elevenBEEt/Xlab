@@ -62,7 +62,6 @@ import com.xlab.core.render.cameraExtras
 import com.xlab.core.render.frameFor
 import com.xlab.core.render.smallSquare
 import com.xlab.core.render.yuvToPacked
-import com.xlab.core.save.uprightRotation
 import com.xlab.core.settings.Keys
 import com.xlab.core.settings.Settings
 import java.util.concurrent.Future
@@ -150,7 +149,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val facts = linkedMapOf<String, Any?>("phone" to phone.read().facts, "set by hand" to m)
         if (!m.fixesBrightness) return ordinary(recipe, "Manual", facts)
         val r = meter(asRead = true)
-        val plan = planManual(m, r.exposureNs, r.iso, camera.limits)
+        val plan = planManual(m, r.exposureNs, r.iso, camera.lens.limits)
         burst(recipe, r, plan, 1.0, PHOTO_TONE, "Manual", facts, chosen = plan.maxBy { it.light })
     }
 
@@ -164,12 +163,12 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val natural = recipe.copy(look = NATURAL_LOOK, lut = ORIGINAL_LUT)
         val shot = camera.capturePhoto(withRaw, s.text(Keys.PHONE_SHARPEN), s.text(Keys.PHONE_NOISE))
         waited(recipe, camera.focusWait, facts)
-        val meta = describe(shot.results.first(), natural, "Photo")
+        val meta = describe(shot.lens, shot.results.first(), natural, "Photo")
         enqueue(shot) {
             // copying and describing the sensor frame can fail too, and must not cost the photo beside it
             val rawProblem = if (!withRaw) null else runCatching {
                 val frame = checkNotNull(shot.raw.firstOrNull()) { "The camera gave no sensor frame" }.copiedRaw()
-                app.saveDng(meta.copy(note = "RAW").name, frame, rawMeta(camera.characteristics, shot.results.first()), meta)
+                app.saveDng(meta.copy(note = "RAW").name, frame, rawMeta(shot.lens.characteristics, shot.results.first()), meta)
             }.exceptionOrNull()
             val yuv = shot.yuv.first().copiedYuv()
             shot.close()
@@ -206,7 +205,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val r = meter()
         val picture = small?.let { withTimeoutOrNull(LAMP_WAIT_MS) { it.await() } }
         small?.cancel()
-        val limits = camera.limits
+        val limits = camera.lens.limits
         val frames = s.number(Keys.NIGHT_FRAMES).toInt()
         val facts = linkedMapOf<String, Any?>("phone" to condition.facts)
         // before looking whether everything holds still, which only counts right before the frames
@@ -232,7 +231,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
     }
 
     private suspend fun bracket(recipe: Recipe, metered: Reading, frames: Int, stops: Float, localTone: Float, kind: String, facts: MutableMap<String, Any?>, spare: Float = 0f) {
-        val l = camera.limits
+        val l = camera.lens.limits
         val forPeople = metered.face?.let { shutterForPeople(metered.shot.light, l.maxIso) }
         if (forPeople != null) facts["shutter for people"] = "at most $forPeople ns"
         // only where a longer shutter would help, so other photos start at once
@@ -256,7 +255,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
         val live = metered.face
         facts["the camera's own face"] = if (!camera.knowsFaces) "it cannot look for faces" else live?.let { "%.2f %.2f to %.2f %.2f".format(java.util.Locale.ROOT, it.left, it.top, it.right, it.bottom) } ?: "none"
         metered.faceFocus?.let { facts["focus corrected"] = it }
-        val correction = camera.characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f
+        val correction = camera.lens.characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f
         val slider = (metered.result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION) ?: 0) * correction
         val asked = slider + log2(brighter).toFloat()
         val all = camera.captureBurst(plan)
@@ -268,22 +267,22 @@ class Shooter(private val app: App, private val camera: CameraController) {
         metered.tap?.let { facts["last tap"] = it }
         facts["plan"] = plan.groupingBy { it }.eachCount().entries.joinToString(" + ") { (s, n) -> "$n of ${s.exposureNs} ns ISO ${s.iso}" }
         facts["taking the frames"] = "${since(pressed)} ms"
-        shot.raw.firstOrNull()?.image?.let { facts["the camera's own pace"] = rawPace(camera.characteristics, Size(it.width, it.height)) }
+        shot.raw.firstOrNull()?.image?.let { facts["the camera's own pace"] = rawPace(all.lens.characteristics, Size(it.width, it.height)) }
         // what the camera really did, which is not always what it was asked
         val taken = shot.results.mapIndexed { i, r -> Shot(r.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: plan[minOf(i, plan.lastIndex)].exposureNs, r.get(CaptureResult.SENSOR_SENSITIVITY) ?: plan[minOf(i, plan.lastIndex)].iso) }
         val darkest = taken.indices.minBy { taken[it].light }
         val main = taken.indices.maxBy { taken[it].light }
         Diagnostics.log("$kind: ${facts["plan"]}, taking the frames took ${facts["taking the frames"]}, ${facts["phone"]}")
-        val meta = describe(shot.results[main], recipe, kind)
+        val meta = describe(shot.lens, shot.results[main], recipe, kind)
         val s = recipe.settings
         enqueue(shot) {
             val start = System.nanoTime()
-            val metas = shot.results.map { rawMeta(camera.characteristics, it) }
+            val metas = shot.results.map { rawMeta(shot.lens.characteristics, it) }
             // copies are closed right away, the others once the last one is read
             val frames = handedOver(shot.raw, copy = { it.copiedRaw() }, read = { ImageRaw(it.image) })
             val whole = Crop(0, 0, frames[0].width, frames[0].height)
             // the phone may have cut these frames itself, although it is asked not to
-            val cut = if (cutByThePhone(shot.results[main])) whole else zoomCrop(whole.width, whole.height, recipe.zoom)
+            val cut = if (cutByThePhone(shot.lens, shot.results[main])) whole else zoomCrop(whole.width, whole.height, recipe.zoom)
             facts["zoom"] = "${recipe.zoom}, ${cut.width}x${cut.height} of ${whole.width}x${whole.height}${if (locked) ", locked" else ""}"
             // a white balance chosen by hand is meant as it is
             val byItself = shot.results[main].get(CaptureResult.CONTROL_AWB_MODE) == CaptureResult.CONTROL_AWB_MODE_AUTO
@@ -295,7 +294,7 @@ class Shooter(private val app: App, private val camera: CameraController) {
             // looked for while the frames are put together, so it takes no extra time
             val seeing = if (s.on(Keys.FACES) && chosen == null) faceIn(frames[main].part(cut), raw, meta.rotation) else null
             var face: Pair<Area?, Long>? = null
-            val pattern = if (s.on(Keys.PATTERN)) app.pattern.get()?.takeIf { it.width == whole.width && it.height == whole.height }?.part(cut) else null
+            val pattern = if (s.on(Keys.PATTERN) && shot.lens === camera.catalog.usual) app.pattern.get()?.takeIf { it.width == whole.width && it.height == whole.height }?.part(cut) else null
             val expected = pattern?.amount(taken[main].iso) ?: 0
             val seen = if (pattern == null || expected == 0) null else
                 runCatching { strengthIn(frames[main].part(cut), pattern, metas[main]) }.onFailure { Diagnostics.log("The sensor pattern could not be looked for", it) }.getOrNull()
@@ -346,20 +345,20 @@ class Shooter(private val app: App, private val camera: CameraController) {
     private fun withoutSpare(all: Captured, facts: MutableMap<String, Any?>, testing: Boolean): Pair<Captured, Float> {
         val lights = all.results.map { (it.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0).toDouble() * (it.get(CaptureResult.SENSOR_SENSITIVITY) ?: 0) }
         val seen = sortedMapOf<Int, Float>()
-        val drop = leftOut(lights) { i -> fullShare(ImageRaw(all.raw[i].image), rawMeta(camera.characteristics, all.results[i])).also { seen[i] = it } }
+        val drop = leftOut(lights) { i -> fullShare(ImageRaw(all.raw[i].image), rawMeta(all.lens.characteristics, all.results[i])).also { seen[i] = it } }
         facts["too bright for the sensor"] = if (drop == null) "a frame got lost" else
             seen.entries.joinToString { (i, share) -> "%.2f %% of the frame with %.0f %% light%s".format(java.util.Locale.ROOT, share * 100, 100 * lights[i] / lights.max(), if (i == drop) ", left out" else "") }
         if (testing) testingShot = TestingShot(shortFrameOf(drop, lights))
         if (drop == null) return all to 1f
         all.raw[drop].close()
         fun <T> List<T>.rest() = filterIndexed { i, _ -> i != drop }
-        return Captured(all.results.rest(), all.yuv, all.raw.rest()) to minOf(1.0, lights.rest().min() / lights[drop]).toFloat()
+        return Captured(all.lens, all.results.rest(), all.yuv, all.raw.rest()) to minOf(1.0, lights.rest().min() / lights[drop]).toFloat()
     }
 
-    private fun cutByThePhone(r: CaptureResult): Boolean {
+    private fun cutByThePhone(lens: LensFacts, r: CaptureResult): Boolean {
         if (Build.VERSION.SDK_INT < 34) return false
         val shown = r.get(CaptureResult.SCALER_RAW_CROP_REGION) ?: return false
-        val all = camera.characteristics.get(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE) ?: return false
+        val all = lens.characteristics.get(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE) ?: return false
         return shown.width() < 0.95f * all.width()
     }
 
@@ -413,9 +412,9 @@ class Shooter(private val app: App, private val camera: CameraController) {
 
     private fun since(start: Long) = (System.nanoTime() - start) / 1_000_000
 
-    private fun describe(r: CaptureResult, recipe: Recipe, kind: String) = ShotMeta(
+    private fun describe(lens: LensFacts, r: CaptureResult, recipe: Recipe, kind: String) = ShotMeta(
         timeMillis = System.currentTimeMillis(),
-        rotation = uprightRotation(camera.sensorOrientation, recipe.deviceDegrees),
+        rotation = lens.uprightRotation(recipe.deviceDegrees),
         exposureNs = r.get(CaptureResult.SENSOR_EXPOSURE_TIME),
         iso = r.get(CaptureResult.SENSOR_SENSITIVITY),
         aperture = r.get(CaptureResult.LENS_APERTURE),

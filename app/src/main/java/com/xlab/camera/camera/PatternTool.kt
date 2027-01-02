@@ -16,6 +16,7 @@ private const val DARK_NS = 50_000_000L
 /** Measures with the lens covered what every pixel of this phone's sensor reads too high or too low. */
 class PatternTool(private val app: App, private val camera: CameraController) {
     suspend fun measure(progress: (String) -> Unit) = withContext(Dispatchers.Default) {
+        check(camera.lens === camera.catalog.usual) { "Only the main camera can be measured" }
         val start = System.nanoTime()
         // both halves are taken in turn, so that a sensor that gets warmer meanwhile does so in both
         val order = listOf(0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2)
@@ -28,7 +29,7 @@ class PatternTool(private val app: App, private val camera: CameraController) {
                 check(shot.raw.isNotEmpty()) { "The camera gave no frames" }
                 val frames = shot.raw.map { ImageRaw(it.image) }
                 val all = sums ?: List(3) { DarkSum(frames[0].width, frames[0].height) }.also { sums = it }
-                black = rawMeta(camera.characteristics, shot.results[0]).black
+                black = rawMeta(shot.lens.characteristics, shot.results[0]).black
                 frames.forEach(all[which]::add)
                 // told at once, not after half a minute
                 if (step == 0) checkDark(all[0], black)

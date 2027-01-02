@@ -3,9 +3,11 @@ package com.xlab.camera.camera
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCharacteristics
 import android.os.Build
+import com.xlab.core.camera.Lens
+import kotlin.math.roundToInt
 
 /** Everything the camera tells this app, as text that can be shared. */
-fun buildDeviceReport(c: CameraCharacteristics): String = buildString {
+fun buildDeviceReport(c: CameraCharacteristics, lenses: List<Lens>): String = buildString {
     fun line(name: String, value: Any?) = appendLine(
         "$name: " + when (value) {
             null -> "not reported"
@@ -15,6 +17,7 @@ fun buildDeviceReport(c: CameraCharacteristics): String = buildString {
     )
 
     line("Phone", "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
+    for (lens in lenses) line("Camera ${lens.id}", lens.told())
     val map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
     for ((name, format) in listOf("JPEG" to ImageFormat.JPEG, "YUV" to ImageFormat.YUV_420_888, "RAW" to ImageFormat.RAW_SENSOR)) {
         line("$name sizes", map?.getOutputSizes(format)?.joinToString { it.toString() })
@@ -37,4 +40,11 @@ fun buildDeviceReport(c: CameraCharacteristics): String = buildString {
     line("Lens shading already applied", c.get(CameraCharacteristics.SENSOR_INFO_LENS_SHADING_APPLIED))
     line("Pixel array", c.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE))
     line("Hardware level", c.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL))
+}
+
+private fun Lens.told(): String {
+    val what = "${side.name.lowercase()}, ${kind.name.lowercase().replace('_', '-')}"
+    val length = mm?.let { "as ${it.roundToInt()} mm on film" } ?: "length not reported"
+    val inside = parts.joinToString("") { "; in it ${it.id}: ${it.told()}" }
+    return "$what, $length$inside"
 }
