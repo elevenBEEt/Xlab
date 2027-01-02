@@ -71,14 +71,12 @@ sealed interface CameraState {
     data class Error(val message: String) : CameraState
 }
 
-private const val MAX_RAW = 17
-
 /** An exposure that was locked, with what the phone brightened after the sensor and where the exposure slider stood. */
 private class Held(val shot: Shot, val boost: Int?, val stops: Float)
 
 /** An image reader that stays alive until the last of its images has been processed. */
-class SharedReader(size: Size, format: Int, private val maxImages: Int) {
-    private val reader = ImageReader.newInstance(size.width, size.height, format, maxImages)
+class SharedReader(size: Size, val format: Int, val room: Int) {
+    private val reader = ImageReader.newInstance(size.width, size.height, format, room)
     private var held = 0
     private var retired = false
     val surface: Surface = reader.surface
@@ -106,7 +104,7 @@ class SharedReader(size: Size, format: Int, private val maxImages: Int) {
 
     /** How many more images fit before some have to be processed. */
     @Synchronized
-    fun free() = maxImages - held
+    fun free() = room - held
 
     @Synchronized
     fun retire() {
@@ -193,8 +191,9 @@ class CameraController(context: Context) {
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var preview: Surface? = null
-    private var yuvReader: SharedReader? = null
-    private var rawReader: SharedReader? = null
+    private val readers = PhotoOutputs(context.allMemory()) { reader, raw ->
+        reader.listen(handler) { i -> collector?.let { if (raw) it.raw(i) else it.yuv(i) } ?: i.close() }
+    }
     private val frames = MutableStateFlow(0L)
     /** Preview frames so far. The testing overlay reads this; nothing else has to. */
     val previewTick: MutableStateFlow<Long> get() = frames
@@ -609,8 +608,12 @@ class CameraController(context: Context) {
         return lock.withLock {
             settleFocus(asked)
             if (flash != "off") meterFlash()
-            capture(1, wantYuv = true, wantRaw = withRaw && rawReader != null) { _ ->
+            capture(1, wantYuv = true, wantRaw = withRaw && readers.raw != null) { _ ->
                 applyControls(this)
+                if (readers.photo?.format == ImageFormat.JPEG) {
+                    set(CaptureRequest.JPEG_ORIENTATION, 0)
+                    set(CaptureRequest.JPEG_QUALITY, BEST)
+                }
                 val edges = characteristics.get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)
                 pick(edges, edge, CaptureRequest.EDGE_MODE_OFF, CaptureRequest.EDGE_MODE_FAST, CaptureRequest.EDGE_MODE_HIGH_QUALITY)
                     ?.let { set(CaptureRequest.EDGE_MODE, it) }
@@ -621,7 +624,10 @@ class CameraController(context: Context) {
         }
     }
 
-    fun hasRoomFor(rawFrames: Int) = (rawReader?.free() ?: 0) >= rawFrames
+    fun hasRoomFor(rawFrames: Int) = (readers.raw?.free() ?: 0) >= rawFrames
+
+    /** As many of [rawFrames] as the camera could hold with nothing else waiting. A longer burst could never be taken. */
+    fun fitting(rawFrames: Int) = readers.raw?.let { minOf(rawFrames, it.room) } ?: rawFrames
 
     /** What the preview measured, once the focus has settled. */
     suspend fun metered(): TotalCaptureResult {
@@ -691,8 +697,8 @@ class CameraController(context: Context) {
     ): Captured {
         val camera = checkNotNull(device) { "The camera is not open" }
         val current = checkNotNull(session) { "The camera is not ready" }
-        val yuv = if (wantYuv) checkNotNull(yuvReader) { "The camera is not ready" } else null
-        val raw = if (wantRaw) checkNotNull(rawReader) { "RAW is not available" } else null
+        val yuv = if (wantYuv) checkNotNull(readers.photo) { "The camera is not ready" } else null
+        val raw = if (wantRaw) checkNotNull(readers.raw) { "RAW is not available" } else null
         val requests = List(shots) { i ->
             camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                 if (yuv != null) addTarget(yuv.surface)
@@ -894,26 +900,8 @@ class CameraController(context: Context) {
     /** Keeps photo and RAW outputs ready all the time, so the shutter never waits for a restart. */
     private suspend fun startStreams() {
         val camera = device ?: return
-        val yuv = yuvReader ?: run {
-            val size = checkNotNull(lens.photoSize(ImageFormat.YUV_420_888)) { "The camera gives no pictures that Xlab can read" }
-            SharedReader(size, ImageFormat.YUV_420_888, 5).also { r -> r.listen(handler) { i -> collector?.yuv(i) ?: i.close() } }
-        }.also { yuvReader = it }
-        val rawSize = lens.photoSize(ImageFormat.RAW_SENSOR)
-        if (rawReader == null && rawSize != null) {
-            rawReader = SharedReader(rawSize, ImageFormat.RAW_SENSOR, MAX_RAW)
-                .also { r -> r.listen(handler) { i -> collector?.raw(i) ?: i.close() } }
-        }
-        val base = listOf(shown(), yuv.surface)
-        val withRaw = rawReader?.let { base + it.surface }
-        val current = if (withRaw == null) configure(base) else try {
-            configure(withRaw)
-        } catch (e: IllegalStateException) {
-            Diagnostics.log("RAW beside photos was refused, HDR and Night are off", e)
-            rawReader?.retire()
-            rawReader = null
-            configure(base)
-        }
-        hasRaw.value = rawReader != null
+        val current = readers.start(lens) { configure(listOf(shown()) + it) }
+        hasRaw.value = readers.raw != null
         repeatPreview(camera, current)
     }
 
@@ -939,8 +927,10 @@ class CameraController(context: Context) {
         suspendCancellableCoroutine { c ->
             val callback = object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(s: CameraCaptureSession) {
+                    // too late, something else was asked for since
+                    if (!c.isActive) return s.close()
                     session = s
-                    if (c.isActive) c.resume(s)
+                    c.resume(s)
                 }
 
                 override fun onConfigureFailed(s: CameraCaptureSession) {
@@ -958,12 +948,9 @@ class CameraController(context: Context) {
     private fun closeNow() {
         runCatching { session?.close() }
         runCatching { device?.close() }
-        yuvReader?.retire()
-        rawReader?.retire()
+        readers.retire()
         session = null
         device = null
-        yuvReader = null
-        rawReader = null
         lastResult = null
         focusAt = null
         faceAt = null
@@ -987,6 +974,9 @@ class CameraController(context: Context) {
     companion object {
         /** The shutter of the two frames that tell where the lens has to be. */
         private const val TEST_NS = 50_000_000L
+
+        /** For a JPEG that is developed further. */
+        private const val BEST: Byte = 100
 
         const val RAW = ImageFormat.RAW_SENSOR
     }
