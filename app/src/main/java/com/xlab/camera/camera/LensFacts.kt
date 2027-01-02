@@ -3,6 +3,7 @@ package com.xlab.camera.camera
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.params.StreamConfigurationMap
 import android.os.Build
 import android.util.Range
 import android.util.Size
@@ -20,6 +21,22 @@ private const val PREVIEW_WIDTH = 1440
 
 private const val USUAL_ORIENTATION = 90
 
+private val Size.isFourByThree get() = width * 3 == height * 4
+
+fun CameraCharacteristics.sizes(format: Int): List<Size> {
+    val map = get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return emptyList()
+    return map.getOutputSizes(format).orEmpty().toList() + map.getHighResolutionOutputSizes(format).orEmpty()
+}
+
+/** Largest 4:3 size, or the largest of any shape if the camera has no 4:3 one. */
+fun CameraCharacteristics.largest(format: Int): Size = checkNotNull(largestOf(sizes(format))) { "The camera gives no such pictures" }
+
+/** Null where there is none. */
+private fun largestOf(all: List<Size>): Size? {
+    val fourByThree = all.filter { it.isFourByThree }
+    return (fourByThree.ifEmpty { all }).maxByOrNull { it.width.toLong() * it.height }
+}
+
 /** What one camera can do. A photo keeps the one it was taken with, as another may be chosen before it is developed. */
 class LensFacts(val id: String, val characteristics: CameraCharacteristics) {
     val side: Side = when (characteristics.get(CameraCharacteristics.LENS_FACING)) {
@@ -30,11 +47,18 @@ class LensFacts(val id: String, val characteristics: CameraCharacteristics) {
 
     val sensorOrientation: Int = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: USUAL_ORIENTATION
 
-    val previewSize: Size by lazy {
-        val map = checkNotNull(characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)) { "The camera lists no sizes" }
-        val all = map.getOutputSizes(SurfaceTexture::class.java)
-        all.filter { it.width * 3 == it.height * 4 && it.width <= PREVIEW_WIDTH }.maxByOrNull { it.width } ?: all.first()
+    private val map: StreamConfigurationMap by lazy {
+        checkNotNull(characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)) { "The camera lists no sizes" }
     }
+
+    val previewSize: Size by lazy {
+        val all = map.getOutputSizes(SurfaceTexture::class.java).orEmpty()
+        all.filter { it.isFourByThree && it.width <= PREVIEW_WIDTH }.maxByOrNull { it.width }
+            ?: checkNotNull(all.firstOrNull()) { "The camera has no live picture" }
+    }
+
+    /** The size of a whole photo in [format] at the camera's full speed, or null where it has none. */
+    fun photoSize(format: Int): Size? = largestOf(map.getOutputSizes(format).orEmpty().toList())
 
     /** 1 where the camera cannot zoom, which is so before Android 11. */
     val maxZoom: Float by lazy {
