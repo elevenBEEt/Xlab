@@ -18,7 +18,6 @@ import com.xlab.camera.save.ShotMeta
 import com.xlab.camera.save.saveDng
 import com.xlab.camera.save.savePicture
 import com.xlab.core.camera.yuv420ToNv21
-import com.xlab.core.save.uprightRotation
 import java.io.File
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -34,8 +33,8 @@ private const val QUALITY = 97
 class StillCapture(private val context: Context, private val camera: CameraController) {
 
     suspend fun compare(deviceDegrees: Int, progress: (String) -> Unit) {
-        val c = camera.characteristics
-        val rotation = uprightRotation(c.get(CameraCharacteristics.SENSOR_ORIENTATION)!!, deviceDegrees)
+        val c = camera.lens.characteristics
+        val rotation = camera.lens.uprightRotation(deviceDegrees)
         val stamp = System.currentTimeMillis()
 
         progress("Hold still: phone JPEG and RAW")
@@ -53,7 +52,7 @@ class StillCapture(private val context: Context, private val camera: CameraContr
     }
 
     private suspend fun defaultAndRaw(rotation: Int, stamp: Long) {
-        val c = camera.characteristics
+        val c = camera.lens.characteristics
         val jpegSize = c.largest(ImageFormat.JPEG)
         val rawSize = c.largest(ImageFormat.RAW_SENSOR)
         val jpeg = ImageReader.newInstance(jpegSize.width, jpegSize.height, ImageFormat.JPEG, 2)
@@ -85,7 +84,7 @@ class StillCapture(private val context: Context, private val camera: CameraContr
     }
 
     private suspend fun processed(rotation: Int, stamp: Long) {
-        val c = camera.characteristics
+        val c = camera.lens.characteristics
         val size = c.largest(ImageFormat.YUV_420_888)
         val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 2)
         val edges = c.get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)
@@ -114,7 +113,7 @@ class StillCapture(private val context: Context, private val camera: CameraContr
     }
 
     private suspend fun sceneHdr(rotation: Int, stamp: Long) {
-        val size = camera.characteristics.largest(ImageFormat.JPEG)
+        val size = camera.lens.characteristics.largest(ImageFormat.JPEG)
         val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.JPEG, 2)
         try {
             camera.withOutputs(listOf(reader.surface)) { device, session ->

@@ -16,6 +16,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -79,7 +80,10 @@ fun XlabApp(model: CameraModel, input: PhoneInput) {
         "camera" -> CameraPage(model, input, settings) { page = it }
         "settings" -> SettingsPage(model, settings, looks, input, { page = it }) { openLook(it, "settings") }
         "phone" -> {
-            val report = remember { runCatching { buildDeviceReport(model.camera.characteristics) }.getOrElse { "The camera could not be read: ${it.message}" } }
+            val report = remember {
+                runCatching { model.camera.run { buildDeviceReport(lens.characteristics, catalog.lenses()) } }
+                    .getOrElse { "The camera could not be read: ${it.message}" }
+            }
             DeviceScreen(report, { page = "settings" }) { context.shareText("Xlab camera report", report) }
         }
         "photos" -> PhotosPage(model, settings, looks) { page = "camera" }
@@ -97,6 +101,7 @@ private fun CameraPage(model: CameraModel, input: PhoneInput, settings: Settings
     val window = LocalActivity.current?.window
     val state by model.camera.state.collectAsStateWithLifecycle()
     val hasRaw by model.camera.hasRaw.collectAsStateWithLifecycle()
+    val lens by model.camera.chosen.collectAsStateWithLifecycle()
     val baked by model.baked.collectAsStateWithLifecycle()
     val mode by model.mode.collectAsStateWithLifecycle()
     val flash by model.flash.collectAsStateWithLifecycle()
@@ -131,7 +136,7 @@ private fun CameraPage(model: CameraModel, input: PhoneInput, settings: Settings
             testing = testingHud(
                 settings,
                 runCatching { model.camera.liveFaces(r) }.getOrDefault(emptyList()),
-                runCatching { model.camera.sensorOrientation }.getOrDefault(90),
+                runCatching { model.camera.lens.sensorOrientation }.getOrDefault(90),
                 zoom,
                 model.testingShot,
                 r?.get(CaptureResult.SENSOR_SENSITIVITY),
@@ -220,8 +225,8 @@ private fun CameraPage(model: CameraModel, input: PhoneInput, settings: Settings
                 else -> null
             },
             heat = heatSign(condition.heat, condition.batteryC), thumbnail = last?.thumbnail, focusPoint = aim?.let { it.x to it.y }, locked = holding && aim?.locked == true, tilt = input.lean, turned = input.degrees,
-            zoom = zoom, maxZoom = if (ready) model.camera.maxZoom else 1f, manual = manual,
-            reach = if (ready) ManualReach(model.camera.limits, model.camera.whiteBalances, model.camera.nearest, model.camera.knowsDistance, model.camera::reading) else ManualReach(),
+            zoom = zoom, maxZoom = if (ready) model.camera.lens.maxZoom else 1f, manual = manual,
+            reach = if (ready) ManualReach(model.camera.lens.limits, model.camera.lens.whiteBalances, model.camera.lens.nearest, model.camera.lens.knowsDistance, model.camera::reading) else ManualReach(),
             testing = testing,
         ),
         CameraActions(
@@ -234,15 +239,18 @@ private fun CameraPage(model: CameraModel, input: PhoneInput, settings: Settings
             retry = { if (granted) surface?.let(model.camera::open) else ask.launch(Manifest.permission.CAMERA) },
         ),
     ) { modifier ->
-        AndroidView(
-            factory = {
-                LookPreview(it, { model.camera.previewSize }, { s -> surface = s }, model.camera::letGo)
-                    .also { v -> preview = v; model.peekAt(v) }
-            },
-            modifier = modifier,
-            onRelease = { model.stopPeekingAt(it); it.release() },
-            update = { v -> baked?.let { v.setLook(it.look, it.lut) } },
-        )
+        // another camera may have another size, so it gets a new view and a new surface
+        key(lens) {
+            AndroidView(
+                factory = {
+                    LookPreview(it, { model.camera.lens.previewSize }, { s -> surface = s }, model.camera::letGo)
+                        .also { v -> preview = v; model.peekAt(v) }
+                },
+                modifier = modifier,
+                onRelease = { model.stopPeekingAt(it); it.release() },
+                update = { v -> baked?.let { v.setLook(it.look, it.lut) } },
+            )
+        }
     }
 }
 

@@ -13,7 +13,6 @@ import android.view.Surface
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
-import com.xlab.camera.camera.CAMERA_ID
 import com.xlab.camera.camera.CameraController
 import com.xlab.camera.camera.CameraState
 import com.xlab.camera.render.LookPreview
@@ -59,7 +58,7 @@ class TeardownTest {
             .build()
         val told = ShadowCameraCharacteristics.newCameraCharacteristics()
         shadowOf(told).set(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP, map)
-        shadowOf(app.getSystemService(CameraManager::class.java)).addCamera(CAMERA_ID, told)
+        shadowOf(app.getSystemService(CameraManager::class.java)).addCamera("0", told)
     }
 
     @After fun letTheCameraThreadGoOn() = gate.countDown()
@@ -170,7 +169,7 @@ class TeardownTest {
 
     @Test fun aCameraThatCannotBeOpenedHoldsNothing() {
         val surface = surface()
-        shadowOf(app.getSystemService(CameraManager::class.java)).removeCamera(CAMERA_ID)
+        shadowOf(app.getSystemService(CameraManager::class.java)).removeCamera("0")
         val camera = CameraController(app)
         camera.open(surface)
         assertTrue(comes { camera.state.value is CameraState.Error })

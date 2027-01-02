@@ -26,7 +26,7 @@ class DeviceOpener(private val manager: CameraManager) {
 
     /** [lost] is called on the camera's thread, for a device that was open and is taken away. */
     @SuppressLint("MissingPermission") // the screen asks for permission before the camera is opened
-    suspend fun open(surface: Surface, lost: (CameraDevice, String) -> Unit): CameraDevice = suspendCancellableCoroutine { c ->
+    suspend fun open(id: String, surface: Surface, lost: (CameraDevice, String) -> Unit): CameraDevice = suspendCancellableCoroutine { c ->
         val use = Use(surface)
         fun end(camera: CameraDevice, message: String) {
             camera.close()
@@ -44,7 +44,7 @@ class DeviceOpener(private val manager: CameraManager) {
         }
         uses.update { it + use }
         try {
-            manager.openCamera(CAMERA_ID, executor, callback)
+            manager.openCamera(id, executor, callback)
         } catch (e: Exception) {
             uses.update { it - use }
             throw e
