@@ -76,19 +76,6 @@ private const val MAX_RAW = 17
 /** An exposure that was locked, with what the phone brightened after the sensor and where the exposure slider stood. */
 private class Held(val shot: Shot, val boost: Int?, val stops: Float)
 
-fun CameraCharacteristics.sizes(format: Int): List<Size> {
-    val map = get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return emptyList()
-    return map.getOutputSizes(format).orEmpty().toList() + map.getHighResolutionOutputSizes(format).orEmpty()
-}
-
-/** Largest 4:3 size, or the largest of any shape if the camera has no 4:3 one. */
-fun CameraCharacteristics.largest(format: Int): Size = largestOf(sizes(format))
-
-private fun largestOf(all: List<Size>): Size {
-    val fourByThree = all.filter { it.width * 3 == it.height * 4 }
-    return (fourByThree.ifEmpty { all }).maxBy { it.width.toLong() * it.height }
-}
-
 /** An image reader that stays alive until the last of its images has been processed. */
 class SharedReader(size: Size, format: Int, private val maxImages: Int) {
     private val reader = ImageReader.newInstance(size.width, size.height, format, maxImages)
@@ -256,6 +243,8 @@ class CameraController(context: Context) {
                 preview = surface
                 state.value = CameraState.Opening
                 runCatching {
+                    // also tells when a camera has no live picture, before it is opened for nothing
+                    Diagnostics.log("Opening camera ${lens.id}, live picture ${lens.previewSize}")
                     withTimeout(8_000) { device = opener.open(lens.id, surface, ::lost) }
                     startStreams()
                 }.onSuccess {
@@ -397,6 +386,8 @@ class CameraController(context: Context) {
 
     /** Focuses and meters at a point on the upright picture (0..1), or everywhere for null. With [lock] both then stay as they are. */
     fun focus(point: Pair<Float, Float>?, lock: Boolean = false) {
+        // closed, it has forgotten everything already
+        if (device == null) return
         holding?.cancel()
         focusing?.cancel()
         // a second tap follows the reading of the first, which is of one place only. After a while nothing is known any more
@@ -672,7 +663,7 @@ class CameraController(context: Context) {
     ): T = lock.withLock {
         val camera = checkNotNull(device) { "The camera is not open" }
         try {
-            val current = configure(listOf(preview!!) + outputs)
+            val current = configure(listOf(shown()) + outputs)
             repeatPreview(camera, current)
             awaitFrames(12)
             block(camera, current)
@@ -700,12 +691,13 @@ class CameraController(context: Context) {
     ): Captured {
         val camera = checkNotNull(device) { "The camera is not open" }
         val current = checkNotNull(session) { "The camera is not ready" }
-        check(!wantRaw || rawReader != null) { "RAW is not available" }
+        val yuv = if (wantYuv) checkNotNull(yuvReader) { "The camera is not ready" } else null
+        val raw = if (wantRaw) checkNotNull(rawReader) { "RAW is not available" } else null
         val requests = List(shots) { i ->
             camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
-                if (wantYuv) addTarget(yuvReader!!.surface)
-                if (wantRaw) {
-                    addTarget(rawReader!!.surface)
+                if (yuv != null) addTarget(yuv.surface)
+                if (raw != null) {
+                    addTarget(raw.surface)
                     set(CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE, CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE_ON)
                 }
                 setup(i)
@@ -728,8 +720,8 @@ class CameraController(context: Context) {
             // a lost buffer is not always reported, so work with what arrived in time
             withTimeoutOrNull(4_000L + 700L * shots + extraMs) { wait.done.await() } ?: Diagnostics.log("Some frames never arrived")
             // a callback that ran before the collector was set, or that left frames behind, must not keep reader slots
-            if (wantYuv) yuvReader?.drain { wait.yuv(it) }
-            if (wantRaw) rawReader?.drain { wait.raw(it) }
+            yuv?.drain { wait.yuv(it) }
+            raw?.drain { wait.raw(it) }
         } catch (e: Throwable) {
             wait.finish().close()
             throw e
@@ -850,6 +842,7 @@ class CameraController(context: Context) {
             ?.let { b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
         zoomTo(b, zoom)
         val m = manual
+        val (ns, iso) = m?.exposureNs to m?.iso
         m?.whiteBalance?.let { b.set(CaptureRequest.CONTROL_AWB_MODE, it) }
         m?.focus?.let {
             b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
@@ -858,7 +851,7 @@ class CameraController(context: Context) {
         val h = held
         when {
             // with only one of them set the camera has to go on metering, to choose the other
-            m?.exposureNs != null && m.iso != null -> expose(b, previewShot(Shot(m.exposureNs!!, m.iso!!), lens.limits), null)
+            ns != null && iso != null -> expose(b, previewShot(Shot(ns, iso), lens.limits), null)
             // the flash needs the camera's own exposure
             h != null && flash != "off" && m == null -> b.set(CaptureRequest.CONTROL_AE_LOCK, true)
             h != null -> expose(b, h.shot.brighter(exposureStops - h.stops, lens.limits), h.boost)
@@ -884,9 +877,11 @@ class CameraController(context: Context) {
 
     val isLocked: Boolean get() = held != null
 
+    private fun shown(): Surface = checkNotNull(preview) { "There is nothing to show the picture on" }
+
     private fun previewRequest(camera: CameraDevice) =
         camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-            addTarget(preview!!)
+            addTarget(shown())
             applyControls(this)
         }
 
@@ -899,18 +894,16 @@ class CameraController(context: Context) {
     /** Keeps photo and RAW outputs ready all the time, so the shutter never waits for a restart. */
     private suspend fun startStreams() {
         val camera = device ?: return
-        val c = characteristics
-        val map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
-        if (yuvReader == null) {
-            yuvReader = SharedReader(largestOf(map.getOutputSizes(ImageFormat.YUV_420_888).toList()), ImageFormat.YUV_420_888, 5)
-                .also { r -> r.listen(handler) { i -> collector?.yuv(i) ?: i.close() } }
-        }
-        val rawSizes = map.getOutputSizes(ImageFormat.RAW_SENSOR).orEmpty().toList()
-        if (rawReader == null && rawSizes.isNotEmpty()) {
-            rawReader = SharedReader(largestOf(rawSizes), ImageFormat.RAW_SENSOR, MAX_RAW)
+        val yuv = yuvReader ?: run {
+            val size = checkNotNull(lens.photoSize(ImageFormat.YUV_420_888)) { "The camera gives no pictures that Xlab can read" }
+            SharedReader(size, ImageFormat.YUV_420_888, 5).also { r -> r.listen(handler) { i -> collector?.yuv(i) ?: i.close() } }
+        }.also { yuvReader = it }
+        val rawSize = lens.photoSize(ImageFormat.RAW_SENSOR)
+        if (rawReader == null && rawSize != null) {
+            rawReader = SharedReader(rawSize, ImageFormat.RAW_SENSOR, MAX_RAW)
                 .also { r -> r.listen(handler) { i -> collector?.raw(i) ?: i.close() } }
         }
-        val base = listOf(preview!!, yuvReader!!.surface)
+        val base = listOf(shown(), yuv.surface)
         val withRaw = rawReader?.let { base + it.surface }
         val current = if (withRaw == null) configure(base) else try {
             configure(withRaw)

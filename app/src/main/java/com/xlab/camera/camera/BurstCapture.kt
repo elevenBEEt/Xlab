@@ -29,15 +29,14 @@ class BurstCapture(private val context: Context, private val camera: CameraContr
         // RAW does not receive the digital boost the preview used, so fold it into the ISO
         val boost = metered.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100
         val meteredIso = checkNotNull(metered.get(CaptureResult.SENSOR_SENSITIVITY)) { "No ISO reading" } * boost / 100
-        val isoRange = c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)!!
-        val plan = planBurst(meteredExposure, meteredIso, isoRange.lower, isoRange.upper)
+        val plan = planBurst(meteredExposure, meteredIso, camera.lens.limits.minIso, camera.lens.limits.maxIso)
         Diagnostics.log("Burst $plan from ${meteredExposure}ns ISO $meteredIso")
 
         progress("Hold still: ${plan.frames} frames")
         val captured = camera.captureBurst(List(plan.frames) { Shot(plan.exposureNs, plan.iso) })
         val size = captured.raw.first().image.let { Size(it.width, it.height) }
         val crop = centerCrop(size.width, size.height, CROP)
-        val results = captured.results.associateBy { it.get(CaptureResult.SENSOR_TIMESTAMP)!! }
+        val results = captured.results.mapNotNull { r -> r.get(CaptureResult.SENSOR_TIMESTAMP)?.let { it to r } }.toMap()
         // only the middle is kept, so whole frames are never copied
         val pixels = captured.use { all -> all.raw.associate { held -> held.timestamp to ImageRaw(held.image).let { cropRaw16(it.buffer, it.stride, crop) } } }
 

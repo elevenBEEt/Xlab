@@ -132,8 +132,9 @@ class CameraModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setZoom(value: Float) {
-        // going back must also work when the camera cannot be asked
-        zoom.value = if (value <= 1f) 1f else minOf(value, camera.lens.maxZoom)
+        // without a camera there is nothing to zoom
+        val most = runCatching { camera.lens.maxZoom }.getOrDefault(1f)
+        zoom.value = if (value <= 1f) 1f else minOf(value, most)
     }
 
     /** Goes to another camera, by its id from the catalog. What was set for the last one may not fit it. Not while a photo is taken. */

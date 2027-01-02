@@ -206,9 +206,10 @@ class LookPreview(
         GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexture)
         smooth(GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
         lutChanged = true
-        val size = previewSize()
+        // the camera gets its surface all the same, as only opening it tells the person what is wrong
+        val size = runCatching(previewSize).onFailure { Diagnostics.log("The live picture has no size", it) }.getOrNull()
         val t = SurfaceTexture(cameraTexture).apply {
-            setDefaultBufferSize(size.width, size.height)
+            if (size != null) setDefaultBufferSize(size.width, size.height)
             setOnFrameAvailableListener { requestRender() }
         }
         val s = Surface(t)
