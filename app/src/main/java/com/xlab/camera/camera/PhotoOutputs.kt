@@ -53,14 +53,15 @@ class PhotoOutputs(private val memory: Long, private val listen: (SharedReader, 
         private set
     private var accepted: Streams? = null
 
-    /** Calls [configure] with the surfaces beside the live picture, until the camera takes them. What it took once is asked for again. */
+    /** Calls [configure] with the surfaces beside the live picture, until the camera takes them. What it refused is not asked for again. */
     suspend fun <T> start(lens: LensFacts, configure: suspend (List<Surface>) -> T): T {
         val yuvSize = lens.photoSize(ImageFormat.YUV_420_888)
         val jpegSize = lens.photoSize(ImageFormat.JPEG)
         val rawSize = lens.photoSize(ImageFormat.RAW_SENSOR)
         val room = if (rawSize == null || lens.characteristics.get(CameraCharacteristics.REQUEST_MAX_NUM_OUTPUT_RAW) == 0) 0
         else rawRoom(rawSize.width.toLong() * rawSize.height, memory)
-        val order = accepted?.let(::listOf) ?: streamsToTry(yuvSize != null, jpegSize != null, room > 0)
+        val best = accepted ?: Streams.entries.first()
+        val order = streamsToTry(yuvSize != null, jpegSize != null, room > 0).filter { it >= best }
         return firstAccepted(order) { streams ->
             val photo =
                 if (streams == Streams.JPEG) photoReader(jpegSize, ImageFormat.JPEG) else photoReader(yuvSize, ImageFormat.YUV_420_888)

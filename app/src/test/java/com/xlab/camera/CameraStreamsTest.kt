@@ -135,6 +135,16 @@ class CameraStreamsTest {
         assertEquals(CameraState.Ready, camera.state.value)
     }
 
+    @Test fun aRefusalAfterAToolStillGoesOnWithoutRaw() {
+        val camera = opened()
+        val tool = CoroutineScope(Dispatchers.Main).async { runCatching { camera.withOutputs(emptyList()) { _, _ -> } } }
+        assertTrue(comes { PickyCamera.outputs.size == 2 })
+        PickyCamera.refusals += IllegalStateException("busy")
+        assertTrue(comes { tool.isCompleted })
+        assertEquals(listOf(3, 1, 3, 2), PickyCamera.outputs)
+        assertEquals(listOf(CameraState.Ready, false), listOf(camera.state.value, camera.hasRaw.value))
+    }
+
     @Test fun aCameraThatOnlyGivesJpegsOpens() = assertEquals(CameraState.Ready, opened(listOf(ImageFormat.JPEG)).state.value)
 
     @Test fun whenNothingWorksTheFirstReasonIsTold() {
