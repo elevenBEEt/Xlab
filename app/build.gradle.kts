@@ -60,3 +60,5 @@ dependencies {
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
+
+tasks.matching { it.name == "lint" }.configureEach { dependsOn(":detekt", ":ktlint", ":checkRules") }

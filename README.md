@@ -229,7 +229,7 @@ You need the Android SDK with the NDK version named in [`app/build.gradle.kts`](
 
 ```sh
 # test, check and build
-./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
+./gradlew :core:test :app:testDebugUnitTest lint :app:assembleRelease
 
 # sign
 tools/sign.sh xlab.apk
